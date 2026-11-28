@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { rememberMarket, bestRememberedPrices } from '../game/price-memory.js';
 import '../ui/screens.css';
-import { U, COMMODITIES, ECON, RESCUE, FACTIONS, EPICS, RANK_LADDER, rankFor, createShipState, SHIP_CLASSES, HERMIT, FACTION_SERVICES, FACTION_COMP, HIDDEN_MOUNTS, MINING_LASERS, miningLaserFor, SYSTEMS, ORE_TYPES, ACES, NAMED_GUNS, cargoHoldFor, HOLD_RACK_STEP, HOLD_RACK_MAX, REPAIR_RATES, repairClassMultiplier, RECOVERY_HAZARD_TIERS } from '../game/state.js'; // #375 hazard pay
+import { U, COMMODITIES, ECON, RESCUE, FACTIONS, EPICS, RANK_LADDER, rankFor, createShipState, SHIP_CLASSES, HERMIT, FACTION_SERVICES, FACTION_COMP, HIDDEN_MOUNTS, MINING_LASERS, miningLaserFor, SYSTEMS, ORE_TYPES, ACES, NAMED_GUNS, cargoHoldFor, HOLD_RACK_STEP, HOLD_RACK_MAX, RECOVERY_HAZARD_TIERS, REPAIR_RATES, repairClassMultiplier } from '../game/state.js'; // #375 hazard pay
 import { claimedHullsOf } from '../game/derelict.js';
 import { dockFactionOf, yardStockFor } from '../game/shipyard.js'; // issue #186: the outfitter names the yard that sells a bigger hold
 import * as pods from '../game/pods.js';
@@ -6387,14 +6387,82 @@ export function initStation(ctx) {
       return true;
     },
     repairAll() {
-      const { missing, cost, corrupt } = repairCost();
-      if ((missing < 1 && !corrupt) || ctx.world.credits < cost) {
-        ui.notice = missing < 1 && !corrupt ? 'She reads whole on every channel.' : 'Not enough UU for the yard.';
+      const { missing, cost, parts, corrupt, repairMult, classMult } = repairCost();
+      if (missing < 1 && !corrupt) {
+        ui.notice = 'She reads whole on every channel.';
+        render();
+        return false;
+      }
+      const p = ctx.player;
+      if (ctx.world.credits < cost) {
+        // Issue #371: on a starter (light) hull, if the pilot cannot afford the
+        // bundled multi-channel yard quote (e.g. hull + screen + shell + engine
+        // after an ambush), spend available credits on affordable structural
+        // repairs in priority order (hull, engine, shell, screen) rather than
+        // hard-locking the career out of repairs. Refuses with 'Not enough UU
+        // for the yard.' when credits cannot cover even 1 point of repair (or on
+        // larger capital hulls where #208's all-or-nothing bill contract holds).
+        const baseKey = Object.prototype.hasOwnProperty.call(SHIP_CLASSES, p?.classKey) ? p.classKey : 'light';
+        if (p && baseKey === 'light') {
+          const priority = ['hull', 'engine', 'shell', 'screen'];
+          let budget = Math.max(0, Math.floor(ctx.world.credits));
+          let spent = 0;
+          let restoredTotal = 0;
+          for (const key of priority) {
+            const part = parts.find((row) => row.key === key);
+            if (!part || part.cost <= 0) continue;
+            const max = p[key + 'Max'];
+            const cur = p[key];
+            if (!Number.isFinite(max) || !Number.isFinite(cur)) continue;
+            const lack = Math.max(0, max - cur);
+            if (lack < 1) continue;
+            if (budget >= part.cost) {
+              p[key] = max;
+              budget -= part.cost;
+              spent += part.cost;
+              restoredTotal += Math.round(lack);
+            } else {
+              const rate = REPAIR_RATES[key] * repairMult * classMult;
+              const unitCost = Math.max(1, Math.ceil(rate));
+              if (budget >= unitCost && rate > 0) {
+                const maxPts = Math.floor(lack);
+                let pts = Math.min(maxPts, Math.floor(budget / rate));
+                while (pts > 0 && Math.ceil(pts * rate) > budget) pts--;
+                if (pts >= 1) {
+                  const c = Math.ceil(pts * rate);
+                  p[key] = Math.min(max, cur + pts);
+                  budget -= c;
+                  spent += c;
+                  restoredTotal += pts;
+                }
+              }
+            }
+          }
+          if (restoredTotal > 0 || corrupt) {
+            ctx.world.credits -= spent;
+            const fresh = createShipState(baseKey, { name: p.name, faction: p.faction });
+            for (const key of Object.keys(REPAIR_RATES)) {
+              const maxKey = key + 'Max';
+              if (!Number.isFinite(p[maxKey])) {
+                p[maxKey] = fresh[maxKey];
+                p[key] = p[maxKey];
+              } else if (!Number.isFinite(p[key])) {
+                p[key] = p[maxKey];
+              }
+            }
+            if (p.engineMax > 0 && p.engine / p.engineMax > 0.3) p.engineOut = false;
+            if (p.hullMax > 0 && p.hull / p.hullMax > 0.15) p.disabled = false;
+            ui.notice = 'Yard crews patch what your purse covers (' + spent + ' UU).';
+            requestAutosave(ctx);
+            render();
+            return true;
+          }
+        }
+        ui.notice = 'Not enough UU for the yard.';
         render();
         return false;
       }
       ctx.world.credits -= cost;
-      const p = ctx.player;
       // Re-true scrambled channels against the class baseline, then make her
       // whole. Without this a NaN channel would be copied right back by the
       // repair that was meant to fix it.
@@ -8241,7 +8309,8 @@ export function initStation(ctx) {
       for (const part of parts) part.cost = 0;
       cost = 0;
     }
-    return { missing, cost, parts, corrupt, comped };
+    const classMult = p ? repairClassMultiplier(p.classKey) : repairClassMultiplier('light');
+    return { missing, cost, parts, corrupt, comped, repairMult, classMult };
   }
   function renderRepair(panel) {
     h('div', 'screen-sub', panel, 'REPAIR BAYS — hull & systems');
@@ -9208,6 +9277,18 @@ export function initStation(ctx) {
     applyBerthFlight(ctx, null);
     applyBerthInput(ctx, 'dock');
     ctx.flags.docked = true;
+    // Issue #371: berth umbilical restores regenerating shield layers (screen
+    // & shell) on dock so a ship berthing right after an ambush does not get
+    // billed 97+ UU for unregenerated shields or see phantom station-to-station
+    // quote disparities for identical hull/engine damage.
+    if (ctx.player) {
+      if (Number.isFinite(ctx.player.screenMax) && Number.isFinite(ctx.player.screen) && ctx.player.screen < ctx.player.screenMax) {
+        ctx.player.screen = ctx.player.screenMax;
+      }
+      if (Number.isFinite(ctx.player.shellMax) && Number.isFinite(ctx.player.shell) && ctx.player.shell < ctx.player.shellMax) {
+        ctx.player.shell = ctx.player.shellMax;
+      }
+    }
     ensureArrivalHold(ctx);
     displayedHaulQuotes.clear(); // no quote from an earlier berth visit
     ui.open = true;
