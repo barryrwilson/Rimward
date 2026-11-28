@@ -1284,6 +1284,7 @@ export function standingLiveNotes() {
   const marked = ladderNameAt(-1000) || 'Marked';
   const suspect = ladderNameAt(-25) || 'Suspect';
   const fearOpen = ECON.fear.tributeOpensAt;
+  const fearClose = ECON.fear.lawfulClosesAt;
   const skipNames = [];
   JUMP_REFUSE_SKIP.forEach((key) => {
     if (typeof key !== 'string' || !key) return;
@@ -1293,6 +1294,7 @@ export function standingLiveNotes() {
   const skipJoin = skipNames.join(', ');
   return [
     'Patrols hunt at standing -10 or below.',
+    `Lawful patrols hunt at fear ${fearClose} or more.`,
     `Hostile band standing below 0 and above -10, ${POLICE_LEAVE_RADIUS} u: ${POLICE_LEAVE_LINE}`,
     'Yards refuse a sale when standing is below 0.',
     `Ace hulls need ${known} 10. Frigate hulls need ${trusted} 25.`,

@@ -1,3 +1,122 @@
+## Fear counter-pressure: non-lethal extortion standing loss, high-fear patrol hostility, and patrol surrender exemption — #382
+
+Implemented on `dsh/issue-382-balance-piracy-fear-100-has-zero-counter`. In the
+#335 2-hour piracy playtest, the pirate spent 69 unpaused minutes at `fear =
+100` across 72 hail encounters with zero standing loss from 69 non-lethal
+extortions (52 `demandRansom` + 17 `demandCargo`), unscratched faction patrols
+never engaged because standing stayed `> -10`, and 6 attacked faction patrol
+heavies (`role === 'patrol'`) entered `bargaining` and paid 1,240 UU in ransoms
+to the pirate.
+
+- `src/game/kill-standing.js` & `src/systems/hail.js`:
+  - Exports `EXTORTION_STANDING_DELTA = -3` and `applyExtortionStanding(ctx,
+    ship)`, applying a `-3` standing penalty with the victim's faction on
+    non-lethal piracy extortion (`demandRansom` and non-salvage `demandCargo` in
+    `hail.js`), using the same victim role (`trader`, `miner`, `patrol`) and
+    faction eligibility rules as `applyPlayerKillStanding` (pirates, aces,
+    `independent`, and reserved keys are skipped; salvaging a disabled wreck
+    remains exempt).
+- `src/systems/npc.js` (`mayHuntPlayer`, `updateResolve`, `canDemandTerms`):
+  - `mayHuntPlayer` checks `ctx.world.fear >= ECON.fear.lawfulClosesAt` (`50`)
+    for local lawful faction patrols (`!foreignLaw(ctx, fac)` and not
+    `redledger`, `hollow`, `independent`, or `unknowables`), so lawful patrols
+    actively hunt a feared pirate at `fear >= 50` even if faction standing is
+    still above `-10`.
+  - Lawful faction patrols (`role === 'patrol'`) are immune to player fear
+    intimidation (`fear: 0` in `computeResolve`), have a resolve floor at `40`
+    (`shaken` band, above `bargaining` / `capitulate`) unless bound as an
+    accepted kill-contract quarry (`isKillContractQuarry`, preserving #325/#366
+    war-contract siege conversion), never open bargaining surrender cards, and
+    are refused by `canDemandTerms`.
+- `src/systems/station.js` (`standingLiveNotes`):
+  - Surfaces `Lawful patrols hunt at fear ${ECON.fear.lawfulClosesAt} or more.`
+    in the Standing desk's `LIVE CONSEQUENCES` notes.
+- `scripts/issue-382-fear-counter-pressure-test.mjs` (`npm run
+  test:fear-counter-pressure`, wired into `test:boot`) verifies non-lethal
+  extortion standing penalties on `demandRansom` and `demandCargo`, exemptions
+  for pirates/independent/salvage, lawful patrol hunting at
+  `ECON.fear.lawfulClosesAt` (`50`), patrol resolve floor and bargaining/ransom
+  refusal at `fear = 100`, and bound war-contract quarry compatibility.
+
+## NPC freighter living-rock cargo weighting and piracy looted-cargo balance — #381
+
+Implemented on `dsh/issue-381-balance-piracy-looted-cargo-ransom-loop` (base
+master `9994d6e`). In the 2-hour piracy playtest (#335), both featured cast
+freighters (`traderCargo()`) and #339 ambient crowd freighters (`crowdCargo()`)
+rolled 1–2 commodities uniformly across the 4 `legal && bulk` keys
+(`provisions`, `refinedMetals`, `rawOre`, `livingRock`) with 3–12 units per
+slot, putting 3–12 units of `livingRock` (600 UU base; ~743 UU/unit at Veridian
+Spire) in 25.25% of all freighter cargo slots (37.88% of all freighters) and
+driving 73.3% of piracy cargo sales (33,551 UU of 45,756 UU).
+
+- `src/game/world.js` (`STAPLE_BULK_KEYS`, `freighterCommodityFromRoll`,
+  `resolveFreighterCommodity`, `freighterUnitsFromRoll`, `crowdCargo`,
+  `traderCargo`):
+  - Maps the single commodity roll `r in [0, 1)` per slot so mundane bulk
+    staples (`provisions`, `refinedMetals`, `rawOre`) account for ~95% of
+    freighter cargo slots at 3–12 units/slot, while `livingRock` rolls only on
+    `r >= 0.95` (~5% of slots, matching its 5% Band 0–2 asteroid field weight
+    in `ORE_BAND_WEIGHTS`) and spawns in 1–2 unit specimen lots mapped from the
+    existing quantity draw.
+  - Preserves the exact 4-quartile collision loop and `Math.random()` draw
+    count in `traderCargo()` (and zero `Math.random()` draws in `crowdCargo()`)
+    so the seeded boot RNG stream (72,386 draws on `bootGameSystems()`; 5,892
+    draws across all 101 banks) is 100% unchanged while ensuring 2-slot
+    manifests never duplicate a commodity key.
+  - Across all 101 systems (1,766 freighters, 2,649 cargo slots), `livingRock`
+    slot share drops from 25.25% to 5.29% (7.93% of freighters), total galaxy
+    freighter `livingRock` stock drops from 5,026 units to 216 units (-95.7%),
+    `livingRock` share of freighter cargo book value drops from 56.14% to
+    4.28%, and mean freighter manifest book value drops from 3,041.5 UU to
+    1,715.5 UU. Applying the new `livingRock` freighter expectation to the #335
+    2-hour playtest sample reduces expected `livingRock` piracy sales from
+    33,551 UU (52 units) to ~1,300 UU (~2 units), bringing total 2-hour piracy
+    cargo sales from 45,756 UU to ~13,500 UU (~6,750 UU/h cargo; ~12,400 UU/h
+    total gross with ransoms and bounties, down from 28,458 UU/h).
+- `scripts/issue-381-piracy-cargo-balance-test.mjs` (`npm run
+  test:piracy-cargo-balance`, wired into `test:boot`) pins the 101-system RNG
+  draw count, manifest non-duplication, ~5% `livingRock` slot share, 1–2 unit
+  `livingRock` lot cap, and 72,386-draw `bootGameSystems()` stream invariant.
+
+## Carver Illyx non-lethal surrender lineage guard and target-aware ace bounty resolution — #380
+
+Implemented on `dsh/issue-380-piracy-bounty-non-lethal-surrender-ranso` (base
+master `9994d6e`). In the #335 2-hour piracy playtest, non-lethal surrenders of
+`Carver Illyx` via `demandCargo` (`outcome: 'jettison'`) and `demandRansom`
+(`outcome: 'ransom'`) called `enterEscapeFlee` and let the ace escape across a
+gate into `recordBanks.veridian`, yet scheduled a duplicate Gen-1 `Carver Illyx`
+in `recordBanks.freehold` (or falsely fired `illyxLineBroken` on Gen-1), while
+target-agnostic `liveAceRecord(ctx)` returned `Sister Vane` from `redmarch` and
+dropped accepted `bounty-ace` `heat` to `undefined` in Freehold.
+
+- `src/game/world.js` (`SURVIVED_BY_FLIGHT_OUTCOMES`, `livingFledBearerExists`,
+  `consumeIncidents`):
+  - Treats every non-lethal surrender outcome where the ace survives and flees
+    (`'flee'`, `'ransom'`, `'jettison'`) as `survivedByFlight`: stamps
+    `rec.survivedByFlight = true`, does not schedule `rivalry.illyxDownAt` /
+    `rivalry.hunterDownAt`, and does not fire `illyxLineBroken` /
+    `namedGunBroken`.
+  - `livingFledBearerExists(ctx, name)` scans `ctx.world.records` and every
+    generated `recordBanks` entry for any living (non-dead, non-captured,
+    non-derelict) bearer with `survivedByFlight === true`, `escapedFrom`,
+    `escapeTransit === true`, or an active/completed `escape` plan, so
+    `spawnIllyxSuccessor` / `spawnHunterSuccessor` never spawns a duplicate
+    bearer while an escaped one is still alive in another system bank.
+- `src/systems/station.js` (`liveAceRecord`, `resolveBountyQuarry`,
+  `bountyPosterFaction`):
+  - `liveAceRecord(ctx, targetName, expectedReward)` accepts an optional target
+    name and expected reward so target-bound callers (`resolveBountyQuarry`,
+    accepted gate-hint notes, and `bountyPosterFaction`) resolve the living ace
+    matching `job.target` across all banks (preferring an exact `job.reward`
+    match or highest-bounty/newest bearer when multiple records exist) instead
+    of returning an unrelated ace from another bank.
+- `scripts/issue-380-illyx-nonlethal-surrender-test.mjs` (`npm run
+  test:illyx-nonlethal-surrender`, wired into `test:boot`) verifies Gen-0
+  `jettison` + gate escape to Veridian without duplicate Gen-1 spawn, Gen-1
+  `ransom` without `illyxLineBroken`, target-aware `bounty-ace` `heat` across
+  Freehold/Veridian/Redmarch alongside `Sister Vane`, and terminal defeat
+  firing `illyxLineBroken`.
+
 ## Feed & Tend living-rock supply path and refusal clarity — #374
 
 Implemented on `dsh/issue-374-feedrock-rejects-ore-supply-path-clarity` (base
