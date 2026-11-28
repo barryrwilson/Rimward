@@ -2254,20 +2254,70 @@ function isLiveRecord(rec) {
   return !!rec && rec.state !== 'dead' && rec.state !== 'captured' && rec.state !== 'derelict';
 }
 /**
- * Issue #269: the living Named Gun the ace posting should name, or null when
- * none flies. Only real ace records qualify. Order: the current system's bank
- * (a local Named Gun such as Sister Vane), then the authored ace home, then
- * any other generated bank, and finally the authored default while the home
- * bank has never been generated. A dead, captured or derelict bearer is
+ * Issue #269 / #380: the living Named Gun the ace posting should name, or null
+ * when none flies. Only real ace records qualify. Order: the current system's
+ * bank (a local Named Gun such as Sister Vane), then the authored ace home,
+ * then any other generated bank, and finally the authored default while the
+ * home bank has never been generated. A dead, captured or derelict bearer is
  * skipped, so a defeated ace can never keep the posting.
+ *
+ * Issue #380: when `targetName` is supplied (resolving a specific job target),
+ * only living ace records carrying that name match; if multiple living bearers
+ * of the same name exist across banks, a bearer matching `expectedReward`
+ * wins, else the highest-bounty / newest bearer wins.
  */
-function liveAceRecord(ctx) {
+function liveAceRecord(ctx, targetName = null, expectedReward = null) {
   const banks = ctx.world.recordBanks ?? {};
   const currentId = ctx.world.currentSystem;
   const homeId = aceHomeSystem(ctx);
+  const wantName = typeof targetName === 'string' && targetName.length > 0 ? targetName : null;
+  const wantReward = typeof expectedReward === 'number' && Number.isFinite(expectedReward) && expectedReward > 0
+    ? expectedReward : null;
+  if (wantName) {
+    const orderedBanks = [];
+    const seenBanks = new Set();
+    const pushBank = (bank) => {
+      if (Array.isArray(bank) && !seenBanks.has(bank)) {
+        seenBanks.add(bank);
+        orderedBanks.push(bank);
+      }
+    };
+    pushBank(ctx.world.records);
+    pushBank(banks[homeId]);
+    for (const sysId of Object.keys(banks).sort()) {
+      if (sysId === currentId || sysId === homeId) continue;
+      pushBank(banks[sysId]);
+    }
+    const matches = [];
+    for (const bank of orderedBanks) {
+      for (let i = bank.length - 1; i >= 0; i--) {
+        const r = bank[i];
+        if (r && r.name === wantName && isAceRecord(r) && isLiveRecord(r)) matches.push(r);
+      }
+    }
+    if (matches.length > 0) {
+      if (wantReward !== null) {
+        const exact = matches.find((r) => Math.round(r.bounty) === Math.round(wantReward));
+        if (exact) return exact;
+      }
+      let best = matches[0];
+      for (let i = 1; i < matches.length; i++) {
+        const cand = matches[i];
+        if ((cand.bounty ?? 0) > (best.bounty ?? 0)) best = cand;
+      }
+      return best;
+    }
+    if (!Array.isArray(banks[homeId]) && wantName === DEFAULT_ACE_NAME) {
+      return { name: DEFAULT_ACE_NAME, bounty: DEFAULT_ACE_BOUNTY, system: homeId };
+    }
+    return null;
+  }
   const firstLive = (bank) => {
     if (!Array.isArray(bank)) return null;
-    for (const r of bank) if (isAceRecord(r) && isLiveRecord(r)) return r;
+    for (let i = bank.length - 1; i >= 0; i--) {
+      const r = bank[i];
+      if (isAceRecord(r) && isLiveRecord(r)) return r;
+    }
     return null;
   };
   const current = firstLive(ctx.world.records);
@@ -3241,7 +3291,7 @@ function resolveBountyQuarry(ctx, job) {
   const target = typeof job.target === 'string' ? job.target : '';
   if (!target) return null;
   if (id === 'bounty-ace') {
-    const ace = liveAceRecord(ctx);
+    const ace = liveAceRecord(ctx, target, job.reward);
     return ace && ace.name === target ? ace : null;
   }
   if (!id.startsWith('bounty-pirate-')) return null;
@@ -7881,10 +7931,10 @@ export function initStation(ctx) {
         // never named an ace.
         let noteHomeId = null;
         if (job.state === 'accepted') {
-          const rec = findClaimableRecord(ctx, job.target);
+          const rec = liveAceRecord(ctx, job.target, job.reward) ?? findClaimableRecord(ctx, job.target);
           if (rec && isAceRecord(rec) && isLiveRecord(rec)) noteHomeId = rec.system ?? null;
         } else {
-          noteHomeId = liveAceRecord(ctx)?.system ?? null;
+          noteHomeId = (liveAceRecord(ctx, job.target, job.reward) ?? liveAceRecord(ctx))?.system ?? null;
         }
         if (noteHomeId && currentId !== noteHomeId) {
           h('div', 'job-state', card,
@@ -9809,7 +9859,7 @@ export function initStation(ctx) {
     const id = typeof job?.id === 'string' ? job.id : '';
     let sysId = null;
     if (id === 'bounty-ace') {
-      const ace = liveAceRecord(ctx);
+      const ace = liveAceRecord(ctx, job?.target, job?.reward) ?? liveAceRecord(ctx);
       sysId = ace?.system ?? aceHomeSystem(ctx);
     } else if (id.startsWith('bounty-pirate-')) {
       sysId = typeof job.system === 'string' && Object.hasOwn(SYSTEMS, job.system)
