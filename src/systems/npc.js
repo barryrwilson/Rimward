@@ -1915,6 +1915,9 @@ export function canDemandTerms(ctx, live, range = U.TARGET_RANGE) {
   if (!st || !ai || !live.object) return false;
   if (st.destroyed || st.disabled || st.surrendered === true || ai.surrenderDone === true) return false;
   if (ai.demanding === true) return false;
+  const role = ai.role ?? live.role ?? live.record?.role;
+  const fac = live.record?.faction ?? st.faction;
+  if (role === 'patrol' && isLawfulPatrolFaction(fac)) return false;
   if (!ctx || !ctx.ships || !ctx.ships.includes(live)) return false;
   if (!ctx.ship || !ctx.ship.object) return false;
   const band = Number.isFinite(st.resolve) ? resolveBand(st.resolve) : '';
@@ -2072,12 +2075,25 @@ function foreignLaw(ctx, fac) {
   return local !== null && fac != null && fac !== local;
 }
 
+const LAWFUL_PATROL_SKIP = new Set(['redledger', 'hollow', 'independent', 'unknowables']);
+
+function isLawfulPatrolFaction(fac) {
+  return typeof fac === 'string'
+    && fac.length > 0
+    && Object.hasOwn(FACTIONS, fac)
+    && !LAWFUL_PATROL_SKIP.has(fac);
+}
+
 export function mayHuntPlayer(ctx, live) {
   const role = live?.ai?.role ?? live?.role ?? live?.record?.role;
   if (isCivilianRole(role)) return false;
   if (role === 'patrol') {
     const fac = live?.record?.faction ?? live?.state?.faction;
-    if (standingOf(ctx, live) <= HOSTILE_STANDING && !foreignLaw(ctx, fac)) return true;
+    if (!foreignLaw(ctx, fac)) {
+      if (standingOf(ctx, live) <= HOSTILE_STANDING) return true;
+      const fear = Number.isFinite(ctx?.world?.fear) ? ctx.world.fear : 0;
+      if (fear >= ECON.fear.lawfulClosesAt && isLawfulPatrolFaction(fac)) return true;
+    }
     return isScratched(live) && lastAttackerOf(live) === 'player';
   }
   return role === 'pirate' || role === 'ace';
@@ -2352,14 +2368,20 @@ function updateResolve(ctx, live, now) {
     const ownFrac = shieldFrac * 0.5 + (st.hull / st.hullMax) * 0.5;
     force = clamp01(0.5 + (playerFrac - ownFrac) * 0.5);
   }
+  const patrolFac = live.record?.faction ?? st.faction;
+  const lawfulPatrol = (ai.role ?? live.role ?? live.record?.role) === 'patrol'
+    && isLawfulPatrolFaction(patrolFac);
   // Pirate resolve gets the faction epic's pirateResolveMod as an additive
   // nudge alongside personality (Red Ledger epic stage 3 = -10: they yield
   // sooner). epicEffects is pure — reads ctx.world.epics, writes nothing.
+  // Issue #382: lawful faction patrols are law enforcement — immune to player
+  // fear intimidation and floored at the shaken band (40) unless bound as an
+  // accepted kill-contract quarry (#325/#366).
   st.resolve = computeResolve(
     {
       defense: clamp01(defense),
       force,
-      fear: clamp01(ctx.world.fear / 100),
+      fear: lawfulPatrol ? 0 : clamp01(ctx.world.fear / 100),
       cargoAtStake: clamp01(cargoValueSafe(st.cargo, ctx.world.prices) / 2000),
       doctrine: FACTIONS[st.faction]?.doctrine ?? 0.5,
     },
@@ -2375,6 +2397,9 @@ function updateResolve(ctx, live, now) {
   // the stand-down gate above, so a paid-off or bluffed-into-flight pirate
   // never carries it — one that fights on keeps it for the encounter.
   st.resolve = Math.min(95, st.resolve + (ai.resolveBoost ?? 0));
+  if (lawfulPatrol && !isKillContractQuarry(ctx, live.record)) {
+    st.resolve = Math.max(40, st.resolve);
+  }
   const preBand = resolveBand(st.resolve);
   // Issue #366: sustained player damage inside a broken band erodes resolve.
   // The recompute above is a pure function of the instant, so a slow siege
@@ -2399,6 +2424,9 @@ function updateResolve(ctx, live, now) {
   } else if (!threatened || !brokenBand) {
     ai.siegeErosion = 0;
   }
+  if (lawfulPatrol && !isKillContractQuarry(ctx, live.record)) {
+    st.resolve = Math.max(40, st.resolve);
+  }
   // The post-erosion resolve decides the transition, so an eroded sample can
   // reach capitulate this pass and the branch below yields the hull.
   const band = resolveBand(st.resolve);
@@ -2408,7 +2436,8 @@ function updateResolve(ctx, live, now) {
   // Issue #99: proximity is not authorship. A break the player did not cause
   // opens no bargaining card — the hull simply keeps flying, and the capitulate
   // branch below still yields it later without paying anyone.
-  if (band === 'bargaining' && !ai.hailed && !ai.demanding
+  // Issue #382: lawful patrols never open bargaining cards to pay ransom.
+  if (band === 'bargaining' && !lawfulPatrol && !ai.hailed && !ai.demanding
     && surrenderCauserOf(live) === 'player' && playerNear(ctx, live, U.TARGET_RANGE)) {
     ai.hailed = true;
     say(ctx, live, 'Terms. Name them.');

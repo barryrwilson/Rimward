@@ -1,4 +1,5 @@
 import { ECON, FACTIONS, U, ransomFor, CALLOW, HIDDEN_MOUNTS, SYSTEMS } from '../game/state.js';
+import { applyExtortionStanding } from '../game/kill-standing.js';
 import { claimableDerelict, claimDerelict } from '../game/derelict.js';
 import { cargoValueSafe } from '../game/data-trade.js';
 import { bumpTrust, addFavor } from '../game/contacts.js';
@@ -829,6 +830,7 @@ export function initHail(ctx) {
           // above, so the player really did break them — say so explicitly
           // rather than leaving world.js and station.js to assume it.
           ctx2.emit('npcSurrendered', { ship: live, outcome: 'jettison', causer: 'player' });
+          applyExtortionStanding(ctx2, live);
         }
         break;
       }
@@ -840,6 +842,7 @@ export function initHail(ctx) {
         enterEscapeFlee(ctx2, live, 'player'); // issue #68: shared refuge + trail
         ctx2.emit('commLine', { text: 'Paid. Go.', from: st.name });
         ctx2.emit('npcSurrendered', { ship: live, outcome: 'ransom', causer: 'player' });
+        applyExtortionStanding(ctx2, live);
         break;
       }
       case 'acceptTribute': {
