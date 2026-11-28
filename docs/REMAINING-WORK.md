@@ -1,3 +1,42 @@
+## Carver Illyx non-lethal surrender lineage guard and target-aware ace bounty resolution — #380
+
+Implemented on `dsh/issue-380-piracy-bounty-non-lethal-surrender-ranso` (base
+master `9994d6e`). In the #335 2-hour piracy playtest, non-lethal surrenders of
+`Carver Illyx` via `demandCargo` (`outcome: 'jettison'`) and `demandRansom`
+(`outcome: 'ransom'`) called `enterEscapeFlee` and let the ace escape across a
+gate into `recordBanks.veridian`, yet scheduled a duplicate Gen-1 `Carver Illyx`
+in `recordBanks.freehold` (or falsely fired `illyxLineBroken` on Gen-1), while
+target-agnostic `liveAceRecord(ctx)` returned `Sister Vane` from `redmarch` and
+dropped accepted `bounty-ace` `heat` to `undefined` in Freehold.
+
+- `src/game/world.js` (`SURVIVED_BY_FLIGHT_OUTCOMES`, `livingFledBearerExists`,
+  `consumeIncidents`):
+  - Treats every non-lethal surrender outcome where the ace survives and flees
+    (`'flee'`, `'ransom'`, `'jettison'`) as `survivedByFlight`: stamps
+    `rec.survivedByFlight = true`, does not schedule `rivalry.illyxDownAt` /
+    `rivalry.hunterDownAt`, and does not fire `illyxLineBroken` /
+    `namedGunBroken`.
+  - `livingFledBearerExists(ctx, name)` scans `ctx.world.records` and every
+    generated `recordBanks` entry for any living (non-dead, non-captured,
+    non-derelict) bearer with `survivedByFlight === true`, `escapedFrom`,
+    `escapeTransit === true`, or an active/completed `escape` plan, so
+    `spawnIllyxSuccessor` / `spawnHunterSuccessor` never spawns a duplicate
+    bearer while an escaped one is still alive in another system bank.
+- `src/systems/station.js` (`liveAceRecord`, `resolveBountyQuarry`,
+  `bountyPosterFaction`):
+  - `liveAceRecord(ctx, targetName, expectedReward)` accepts an optional target
+    name and expected reward so target-bound callers (`resolveBountyQuarry`,
+    accepted gate-hint notes, and `bountyPosterFaction`) resolve the living ace
+    matching `job.target` across all banks (preferring an exact `job.reward`
+    match or highest-bounty/newest bearer when multiple records exist) instead
+    of returning an unrelated ace from another bank.
+- `scripts/issue-380-illyx-nonlethal-surrender-test.mjs` (`npm run
+  test:illyx-nonlethal-surrender`, wired into `test:boot`) verifies Gen-0
+  `jettison` + gate escape to Veridian without duplicate Gen-1 spawn, Gen-1
+  `ransom` without `illyxLineBroken`, target-aware `bounty-ace` `heat` across
+  Freehold/Veridian/Redmarch alongside `Sister Vane`, and terminal defeat
+  firing `illyxLineBroken`.
+
 ## Feed & Tend living-rock supply path and refusal clarity — #374
 
 Implemented on `dsh/issue-374-feedrock-rejects-ore-supply-path-clarity` (base

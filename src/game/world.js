@@ -714,26 +714,39 @@ function rebuildTransitRegistry(ctx) {
 }
 
 /**
- * Issue #68: is a bearer of `name` still flying BECAUSE IT FLED — in this
- * bank, mid-crossing, or in another system's bank? Dead and captured records
- * do not count, and neither does any other surrender alternative: a ransomed
- * or jettisoning ace keeps the pre-existing successor semantics exactly.
- * Only flight — the outcome this issue made survivable — stands a pending
- * timer down. Bounded scan over already-generated banks, run only when a
- * lineage timer comes due.
+ * Issue #68 / #380: is a bearer of `name` still flying BECAUSE IT FLED — in
+ * this bank, mid-crossing, or in another system's bank? Dead, captured and
+ * crew-gone derelict records do not count. Every surrender outcome where the
+ * bearer survives and flees ('flee', 'ransom', 'jettison') stands a pending
+ * successor timer down so a second living bearer of the same name is never
+ * spawned while the original is still flying. Bounded scan over live records
+ * and already-generated banks, run only when a lineage timer comes due.
  */
+const SURVIVED_BY_FLIGHT_OUTCOMES = new Set(['flee', 'ransom', 'jettison']);
 function livingFledBearerExists(ctx, name) {
+  if (!ctx?.world || typeof name !== 'string') return false;
+  const escapedAndAlive = (rec) => {
+    if (!rec || rec.name !== name) return false;
+    if (rec.state === 'dead' || rec.state === 'captured' || rec.state === 'derelict') return false;
+    if (rec.survivedByFlight === true) return true;
+    if (typeof rec.escapedFrom === 'string' && rec.escapedFrom.length > 0) return true;
+    if (rec.escapeTransit === true) return true;
+    if (readEscape(rec) !== null) return true;
+    return false;
+  };
+  if (Array.isArray(ctx.world.records)) {
+    for (let i = 0; i < ctx.world.records.length; i++) {
+      if (escapedAndAlive(ctx.world.records[i])) return true;
+    }
+  }
   const banks = ctx.world.recordBanks;
-  if (!banks || typeof banks !== 'object' || typeof name !== 'string') return false;
+  if (!banks || typeof banks !== 'object') return false;
   for (const sysId in banks) {
     if (!Object.hasOwn(banks, sysId)) continue;
     const bank = banks[sysId];
     if (!Array.isArray(bank)) continue;
     for (let i = 0; i < bank.length; i++) {
-      const rec = bank[i];
-      if (!rec || rec.name !== name) continue;
-      if (rec.state === 'dead' || rec.state === 'captured') continue;
-      if (rec.survivedByFlight === true) return true;
+      if (escapedAndAlive(bank[i])) return true;
     }
   }
   return false;
@@ -2886,14 +2899,15 @@ export function initWorld(ctx) {
           rivalry.defeats++;
           rivalry.lastOutcome = outcome; // 'flee' | 'jettison' | 'ransom' | ...
           fireMilestone(ctx, 'firstAceDefeated', `${ctx.world.shipName ?? 'your ship'} — your name in the dark now.`);
-          // Issue #68: a bearer that BROKE OFF and is still flying is a
+          // Issue #68 / #380: a bearer that BROKE OFF or surrendered non-lethally
+          // via ransom/jettison and is still flying (enterEscapeFlee) is a
           // witnessed defeat — counted above, rematch ladder untouched — but
-          // it is not a death. Flight alone must not schedule a successor,
-          // break a line, or tell an ending story about a hull the player can
-          // still chase through a gate. Every other surrender alternative
-          // (ransom, jettison, capture, cut engines) keeps its old bookkeeping.
-          const survivedByFlight = outcome === 'flee'
-            && rec.state !== 'dead' && rec.state !== 'captured';
+          // it is not a death. Flight must not schedule a successor, break a
+          // line, or tell an ending story about a hull the player can still
+          // chase through a gate. Terminal surrenders (captured, crewPods/derelict)
+          // still schedule the successor or break the line.
+          const survivedByFlight = SURVIVED_BY_FLIGHT_OUTCOMES.has(outcome)
+            && rec.state !== 'dead' && rec.state !== 'captured' && rec.state !== 'derelict';
           // Durable and JSON-plain: the pending-timer guard below (and after a
           // reload) has to know this bearer is alive because it RAN, not
           // because some other yield left it breathing.
