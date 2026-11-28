@@ -310,18 +310,64 @@ function crowdJitter(v, amount, sysId, role, slot, salt) {
   return v;
 }
 
+// Issue #381: weight freighter bulk cargo so mundane staples (provisions,
+// refinedMetals, rawOre) make up ~95% of freighter commodity slots and rare
+// livingRock makes up ~5% (matching Band 0–2 asteroid field weight in state.js)
+// in 1–2 unit specimen lots rather than 3–12 unit bulk loads. Quartiles 0..2
+// of the [0, 1) draw stay on the three mundane staples; quartile 3 [0.75, 1.0)
+// splits into provisions [0.75, 0.85), rawOre [0.85, 0.95), and livingRock
+// [0.95, 1.0), preserving the exact 4-quartile collision loop and Math.random
+// draw count of traderCargo().
+const STAPLE_BULK_KEYS = ['provisions', 'refinedMetals', 'rawOre'];
+
+function freighterCommodityFromRoll(r) {
+  if (r < 0.25) return 'provisions';
+  if (r < 0.50) return 'refinedMetals';
+  if (r < 0.75) return 'rawOre';
+  if (r < 0.85) return 'provisions';
+  if (r < 0.95) return 'rawOre';
+  return 'livingRock';
+}
+
+function resolveFreighterCommodity(r, usedKeys) {
+  const key = freighterCommodityFromRoll(r);
+  if (!usedKeys.has(key)) return key;
+  const start = Math.max(0, STAPLE_BULK_KEYS.indexOf(key));
+  for (let k = 1; k <= STAPLE_BULK_KEYS.length; k++) {
+    const alt = STAPLE_BULK_KEYS[(start + k) % STAPLE_BULK_KEYS.length];
+    if (!usedKeys.has(alt)) return alt;
+  }
+  return key;
+}
+
+function freighterUnitsFromRoll(key, uRoll) {
+  return key === 'livingRock'
+    ? 1 + ((uRoll * 2) | 0)
+    : 3 + ((uRoll * 10) | 0);
+}
+
 /** Deterministic 1-2 commodity manifest, mirroring traderCargo without draws. */
 function crowdCargo(sysId, slot) {
   const n = 1 + ((crowdUnit(sysId, 'trader', slot, 'cargoN') * 2) | 0);
   const manifest = [];
-  const used = new Set();
+  const usedIdx = new Set();
+  const usedKeys = new Set();
   for (let i = 0; i < n; i++) {
-    let idx = (crowdUnit(sysId, 'trader', slot, 'cargoKey:' + i) * LEGAL_KEYS.length) | 0;
+    const r = crowdUnit(sysId, 'trader', slot, 'cargoKey:' + i);
+    let idx = (r * LEGAL_KEYS.length) | 0;
     let guard = 0;
-    while (used.has(LEGAL_KEYS[idx]) && guard++ < LEGAL_KEYS.length) idx = (idx + 1) % LEGAL_KEYS.length;
-    const key = LEGAL_KEYS[idx];
-    used.add(key);
-    manifest.push({ commodity: key, units: 3 + ((crowdUnit(sysId, 'trader', slot, 'cargoUnits:' + i) * 10) | 0) });
+    let collided = false;
+    while (usedIdx.has(idx) && guard++ < LEGAL_KEYS.length) {
+      idx = (idx + 1) % LEGAL_KEYS.length;
+      collided = true;
+    }
+    usedIdx.add(idx);
+    const sub = r * LEGAL_KEYS.length - Math.floor(r * LEGAL_KEYS.length);
+    const effRoll = collided ? (idx + sub) / LEGAL_KEYS.length : r;
+    const key = resolveFreighterCommodity(effRoll, usedKeys);
+    usedKeys.add(key);
+    const uRoll = crowdUnit(sysId, 'trader', slot, 'cargoUnits:' + i);
+    manifest.push({ commodity: key, units: freighterUnitsFromRoll(key, uRoll) });
   }
   return manifest;
 }
@@ -442,12 +488,19 @@ function makeRecord(ctx, { name, classKey, faction, role, route, cargo, bounty =
 function traderCargo() {
   const n = 1 + ((Math.random() * 2) | 0); // 1–2 commodity kinds
   const manifest = [];
-  const used = new Set();
+  const usedIdx = new Set();
+  const usedKeys = new Set();
   for (let i = 0; i < n; i++) {
-    let key = LEGAL_KEYS[(Math.random() * LEGAL_KEYS.length) | 0];
-    while (used.has(key)) key = LEGAL_KEYS[(Math.random() * LEGAL_KEYS.length) | 0];
-    used.add(key);
-    manifest.push({ commodity: key, units: 3 + ((Math.random() * 10) | 0) });
+    let r = Math.random();
+    let idx = (r * LEGAL_KEYS.length) | 0;
+    while (usedIdx.has(idx)) {
+      r = Math.random();
+      idx = (r * LEGAL_KEYS.length) | 0;
+    }
+    usedIdx.add(idx);
+    const key = resolveFreighterCommodity(r, usedKeys);
+    usedKeys.add(key);
+    manifest.push({ commodity: key, units: freighterUnitsFromRoll(key, Math.random()) });
   }
   return manifest;
 }
