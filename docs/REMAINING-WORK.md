@@ -1,3 +1,43 @@
+## Fear counter-pressure: non-lethal extortion standing loss, high-fear patrol hostility, and patrol surrender exemption — #382
+
+Implemented on `dsh/issue-382-balance-piracy-fear-100-has-zero-counter`. In the
+#335 2-hour piracy playtest, the pirate spent 69 unpaused minutes at `fear =
+100` across 72 hail encounters with zero standing loss from 69 non-lethal
+extortions (52 `demandRansom` + 17 `demandCargo`), unscratched faction patrols
+never engaged because standing stayed `> -10`, and 6 attacked faction patrol
+heavies (`role === 'patrol'`) entered `bargaining` and paid 1,240 UU in ransoms
+to the pirate.
+
+- `src/game/kill-standing.js` & `src/systems/hail.js`:
+  - Exports `EXTORTION_STANDING_DELTA = -3` and `applyExtortionStanding(ctx,
+    ship)`, applying a `-3` standing penalty with the victim's faction on
+    non-lethal piracy extortion (`demandRansom` and non-salvage `demandCargo` in
+    `hail.js`), using the same victim role (`trader`, `miner`, `patrol`) and
+    faction eligibility rules as `applyPlayerKillStanding` (pirates, aces,
+    `independent`, and reserved keys are skipped; salvaging a disabled wreck
+    remains exempt).
+- `src/systems/npc.js` (`mayHuntPlayer`, `updateResolve`, `canDemandTerms`):
+  - `mayHuntPlayer` checks `ctx.world.fear >= ECON.fear.lawfulClosesAt` (`50`)
+    for local lawful faction patrols (`!foreignLaw(ctx, fac)` and not
+    `redledger`, `hollow`, `independent`, or `unknowables`), so lawful patrols
+    actively hunt a feared pirate at `fear >= 50` even if faction standing is
+    still above `-10`.
+  - Lawful faction patrols (`role === 'patrol'`) are immune to player fear
+    intimidation (`fear: 0` in `computeResolve`), have a resolve floor at `40`
+    (`shaken` band, above `bargaining` / `capitulate`) unless bound as an
+    accepted kill-contract quarry (`isKillContractQuarry`, preserving #325/#366
+    war-contract siege conversion), never open bargaining surrender cards, and
+    are refused by `canDemandTerms`.
+- `src/systems/station.js` (`standingLiveNotes`):
+  - Surfaces `Lawful patrols hunt at fear ${ECON.fear.lawfulClosesAt} or more.`
+    in the Standing desk's `LIVE CONSEQUENCES` notes.
+- `scripts/issue-382-fear-counter-pressure-test.mjs` (`npm run
+  test:fear-counter-pressure`, wired into `test:boot`) verifies non-lethal
+  extortion standing penalties on `demandRansom` and `demandCargo`, exemptions
+  for pirates/independent/salvage, lawful patrol hunting at
+  `ECON.fear.lawfulClosesAt` (`50`), patrol resolve floor and bargaining/ransom
+  refusal at `fear = 100`, and bound war-contract quarry compatibility.
+
 ## NPC freighter living-rock cargo weighting and piracy looted-cargo balance — #381
 
 Implemented on `dsh/issue-381-balance-piracy-looted-cargo-ransom-loop` (base
