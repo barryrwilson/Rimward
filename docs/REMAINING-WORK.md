@@ -1,3 +1,43 @@
+## NPC freighter living-rock cargo weighting and piracy looted-cargo balance — #381
+
+Implemented on `dsh/issue-381-balance-piracy-looted-cargo-ransom-loop` (base
+master `9994d6e`). In the 2-hour piracy playtest (#335), both featured cast
+freighters (`traderCargo()`) and #339 ambient crowd freighters (`crowdCargo()`)
+rolled 1–2 commodities uniformly across the 4 `legal && bulk` keys
+(`provisions`, `refinedMetals`, `rawOre`, `livingRock`) with 3–12 units per
+slot, putting 3–12 units of `livingRock` (600 UU base; ~743 UU/unit at Veridian
+Spire) in 25.25% of all freighter cargo slots (37.88% of all freighters) and
+driving 73.3% of piracy cargo sales (33,551 UU of 45,756 UU).
+
+- `src/game/world.js` (`STAPLE_BULK_KEYS`, `freighterCommodityFromRoll`,
+  `resolveFreighterCommodity`, `freighterUnitsFromRoll`, `crowdCargo`,
+  `traderCargo`):
+  - Maps the single commodity roll `r in [0, 1)` per slot so mundane bulk
+    staples (`provisions`, `refinedMetals`, `rawOre`) account for ~95% of
+    freighter cargo slots at 3–12 units/slot, while `livingRock` rolls only on
+    `r >= 0.95` (~5% of slots, matching its 5% Band 0–2 asteroid field weight
+    in `ORE_BAND_WEIGHTS`) and spawns in 1–2 unit specimen lots mapped from the
+    existing quantity draw.
+  - Preserves the exact 4-quartile collision loop and `Math.random()` draw
+    count in `traderCargo()` (and zero `Math.random()` draws in `crowdCargo()`)
+    so the seeded boot RNG stream (72,386 draws on `bootGameSystems()`; 5,892
+    draws across all 101 banks) is 100% unchanged while ensuring 2-slot
+    manifests never duplicate a commodity key.
+  - Across all 101 systems (1,766 freighters, 2,649 cargo slots), `livingRock`
+    slot share drops from 25.25% to 5.29% (7.93% of freighters), total galaxy
+    freighter `livingRock` stock drops from 5,026 units to 216 units (-95.7%),
+    `livingRock` share of freighter cargo book value drops from 56.14% to
+    4.28%, and mean freighter manifest book value drops from 3,041.5 UU to
+    1,715.5 UU. Applying the new `livingRock` freighter expectation to the #335
+    2-hour playtest sample reduces expected `livingRock` piracy sales from
+    33,551 UU (52 units) to ~1,300 UU (~2 units), bringing total 2-hour piracy
+    cargo sales from 45,756 UU to ~13,500 UU (~6,750 UU/h cargo; ~12,400 UU/h
+    total gross with ransoms and bounties, down from 28,458 UU/h).
+- `scripts/issue-381-piracy-cargo-balance-test.mjs` (`npm run
+  test:piracy-cargo-balance`, wired into `test:boot`) pins the 101-system RNG
+  draw count, manifest non-duplication, ~5% `livingRock` slot share, 1–2 unit
+  `livingRock` lot cap, and 72,386-draw `bootGameSystems()` stream invariant.
+
 ## Carver Illyx non-lethal surrender lineage guard and target-aware ace bounty resolution — #380
 
 Implemented on `dsh/issue-380-piracy-bounty-non-lethal-surrender-ranso` (base
