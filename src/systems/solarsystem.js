@@ -130,15 +130,63 @@ function makeGlowTexture(sunColor) {
     size / 2, size / 2, 0,
     size / 2, size / 2, size / 2,
   );
-  grad.addColorStop(0, rgb(coreR * 255, coreG * 255, coreB * 255, 1));
-  grad.addColorStop(0.25, rgb(r * 255, gr * 255, b * 255, 0.55));
-  grad.addColorStop(0.6, rgb(r * 0.75 * 255, gr * 0.75 * 255, b * 0.75 * 255, 0.18));
-  grad.addColorStop(1, rgb(r * 0.6 * 255, gr * 0.6 * 255, b * 0.6 * 255, 0));
+  // Smooth exponential corona falloff reaching 0 well before the texture edge
+  // so no circular disc boundary or muddy mid-ring ever shows against space.
+  grad.addColorStop(0.0, rgb(coreR * 255, coreG * 255, coreB * 255, 1.0));
+  grad.addColorStop(0.14, rgb(coreR * 255, coreG * 255, coreB * 255, 0.72));
+  grad.addColorStop(0.30, rgb(r * 255, gr * 255, b * 255, 0.36));
+  grad.addColorStop(0.52, rgb(r * 0.9 * 255, gr * 0.88 * 255, b * 0.85 * 255, 0.12));
+  grad.addColorStop(0.74, rgb(r * 0.75 * 255, gr * 0.72 * 255, b * 0.7 * 255, 0.025));
+  grad.addColorStop(0.92, rgb(r * 0.6 * 255, gr * 0.6 * 255, b * 0.6 * 255, 0.0));
+  grad.addColorStop(1.0, rgb(r * 0.6 * 255, gr * 0.6 * 255, b * 0.6 * 255, 0.0));
   g.fillStyle = grad;
   g.fillRect(0, 0, size, size);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
+}
+
+/**
+ * Incandescent star photosphere material: keeps MeshBasicMaterial + .color so
+ * existing callers/disposal stay identical, while limb-brightening the center
+ * past 1.0 so ACES tone mapping reads a glowing star rather than a flat matte
+ * beige disc.
+ */
+function makeSunMaterial(sunColor) {
+  const mat = new THREE.MeshBasicMaterial({ color: sunColor });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying float vSunFacing;',
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        {
+          vec3 sn = normalize(normalMatrix * normal);
+          vec3 sv = normalize(-mvPosition.xyz);
+          vSunFacing = clamp(abs(dot(sn, sv)), 0.0, 1.0);
+        }`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying float vSunFacing;',
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          float core = pow(vSunFacing, 0.65);
+          vec3 rimCol = diffuseColor.rgb * 0.95;
+          vec3 hotCol = mix(diffuseColor.rgb, vec3(1.0, 0.99, 0.96), 0.72) * 2.1;
+          diffuseColor.rgb = mix(rimCol, hotCol, core);
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'rimward-sun-photosphere';
+  return mat;
 }
 
 /** Faint orbit ring line for a given radius. */
@@ -249,7 +297,7 @@ export function initSolarSystem(ctx) {
     ctx.config.world.sunRadius = def.sunRadius;
     sun = new THREE.Mesh(
       new THREE.SphereGeometry(def.sunRadius, 32, 24),
-      new THREE.MeshBasicMaterial({ color: def.sunColor }),
+      makeSunMaterial(def.sunColor),
     );
     root.add(sun);
 
@@ -391,7 +439,7 @@ export function buildStarModel(systemId = 'freehold') {
   // Sun mesh
   const sun = new THREE.Mesh(
     new THREE.SphereGeometry(def.sunRadius, 32, 24),
-    new THREE.MeshBasicMaterial({ color: def.sunColor }),
+    makeSunMaterial(def.sunColor),
   );
   group.add(sun);
 

@@ -56,9 +56,11 @@ function makeGlowTexture(inner, outer) {
   canvas.width = canvas.height = size;
   const g = canvas.getContext('2d');
   const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  grad.addColorStop(0, inner);
-  grad.addColorStop(0.35, outer);
-  grad.addColorStop(1, 'rgba(255,150,50,0)');
+  grad.addColorStop(0.0, inner);
+  grad.addColorStop(0.28, outer);
+  grad.addColorStop(0.62, 'rgba(255,150,50,0.06)');
+  grad.addColorStop(0.92, 'rgba(255,150,50,0)');
+  grad.addColorStop(1.0, 'rgba(255,150,50,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, size, size);
   const texture = new THREE.CanvasTexture(canvas);

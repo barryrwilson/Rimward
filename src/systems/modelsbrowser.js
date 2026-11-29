@@ -943,6 +943,12 @@ export function initModelsBrowser(ctx) {
 
     camera.position.copy(center).add(direction.multiplyScalar(distance));
 
+    // Scale near/far to the framed model so 24-bit depth precision stays sharp
+    // on large freighters and stations instead of stretching 0.01..100000.
+    camera.near = Math.max(0.05, safeRadius * 0.01);
+    camera.far = Math.max(10000, safeRadius * 200);
+    camera.updateProjectionMatrix();
+
     controls.minDistance = safeRadius * 0.02;
     controls.maxDistance = safeRadius * 60;
 

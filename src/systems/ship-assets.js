@@ -10,6 +10,8 @@ import {
   classCruise,
 } from '../game/living-cadence.js';
 import { gaitFor } from '../game/living-gait.js';
+import { styleFor } from '../game/faction-style.js';
+import { withoutGlobalRandom } from '../game/random-scope.js';
 import { attachThruster, updateThruster, releaseThruster } from './thruster-fx.js';
 
 export { SWIM_IDLE_HZ, SWIM_CRUISE_HZ };
@@ -47,8 +49,60 @@ export const NPC_SHIP_ASSETS = Object.freeze(Object.fromEntries(
 
 let assetFileReader = null;
 const glowGeometry = new THREE.SphereGeometry(1, 12, 8);
+const flareMaterials = new Map();
 let renderer = null;
 let ktx2Loader = null;
+
+// Soft Fresnel-faded additive flare for mechanical drive cores (RIMWARD_ENGINE_GLOW).
+// A flat-colored MeshBasicMaterial sphere against black space reads as a solid
+// hard-edged ball; weighting by |n·v|^2.4 melts the silhouette smoothly into
+// space and lifts the center toward incandescent white-hot. Shared per faction.
+const FLARE_VERTEX = /* glsl */ `
+varying float vFacing;
+void main() {
+  vec3 n = normalize(normalMatrix * normal);
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vec3 v = normalize(-mv.xyz);
+  vFacing = abs(dot(n, v));
+  gl_Position = projectionMatrix * mv;
+}
+`;
+const FLARE_FRAGMENT = /* glsl */ `
+uniform vec3 uColor;
+varying float vFacing;
+void main() {
+  float halo = pow(vFacing, 2.4);
+  float hot = pow(vFacing, 5.0);
+  vec3 col = mix(uColor, vec3(1.0), hot * 0.72) * (halo * 1.35);
+  gl_FragColor = vec4(col, 1.0);
+  #include <colorspace_fragment>
+}
+`;
+
+function engineFlareMaterial(faction) {
+  let mat = flareMaterials.get(faction);
+  if (!mat) {
+    // Scene/material construction calls THREE.MathUtils.generateUUID() (which
+    // reads Math.random). Scope it so the seeded world/boot RNG stream stays
+    // byte-identical regardless of when a faction's flare is first cached.
+    withoutGlobalRandom(() => {
+      const st = styleFor(faction);
+      mat = new THREE.ShaderMaterial({
+        name: `RIMWARD_ENGINE_FLARE:${faction}`,
+        vertexShader: FLARE_VERTEX,
+        fragmentShader: FLARE_FRAGMENT,
+        uniforms: {
+          uColor: { value: new THREE.Color(st.glow) },
+        },
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      flareMaterials.set(faction, mat);
+    });
+  }
+  return mat;
+}
 
 // Beautiful NPC GPU swim. Matches player idle→cruise Hz (ship.js) without a
 // CPU vertex loop. Per-instance uniform objects: shared module uniforms would
@@ -240,6 +294,7 @@ function loadMaterials(faction, role, classKey) {
         name: `RIMWARD_FIELD:${key}`,
         color: 0xffffff,
         map: emissiveMap,
+        transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
@@ -461,12 +516,23 @@ export function buildShipAsset(classKey, faction, role = 'trader') {
   glow.name = 'engine-effect';
   let bead = engine;
   if (engine) {
-    // The drive flare is additive light, not an opaque bead. RIMWARD_FIELD is the
-    // additive slot; the opaque emissive material rendered it as a solid pearl.
-    engine.material = engine.geometry?.attributes.color ? boundMaterials.fieldVC : boundMaterials.field;
+    // Beautiful Ones swim organically with no propulsion nozzle or glow pod;
+    // keep the node in the glow group for contract parity, hidden from render.
+    if (resolvedFaction === 'beautiful') {
+      engine.material = engine.geometry?.attributes.color ? boundMaterials.fieldVC : boundMaterials.field;
+      engine.visible = false;
+    } else if (resolvedFaction === 'unknowables') {
+      engine.material = engine.geometry?.attributes.color ? boundMaterials.fieldVC : boundMaterials.field;
+    } else {
+      engine.material = engineFlareMaterial(resolvedFaction);
+    }
     glow.add(engine);
   } else {
-    bead = new THREE.Mesh(glowGeometry, boundMaterials.field);
+    bead = new THREE.Mesh(
+      glowGeometry,
+      resolvedFaction === 'unknowables' ? boundMaterials.field : engineFlareMaterial(resolvedFaction),
+    );
+    if (resolvedFaction === 'beautiful') bead.visible = false;
     glow.add(bead);
   }
   root.add(glow);

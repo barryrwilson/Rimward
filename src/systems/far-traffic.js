@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { recordPosition } from '../game/world.js';
 import { styleFor } from '../game/faction-style.js';
+import { scaleFor } from '../game/ship-scale.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { MID_RANGE, FAR_CAP } from '../game/traffic-tiers.js';
 
@@ -40,16 +41,25 @@ import { MID_RANGE, FAR_CAP } from '../game/traffic-tiers.js';
 const CAPACITY = FAR_CAP; // issue #338: 150–300 impostors, one draw call
 const REFRESH_SECONDS = 1; // issue #338: 1 Hz from abstract records
 const MESH_NAME = 'far-traffic-impostors';
-const BASE_SCALE = 30; // world units; far lights, not true hull scale
 const PROXY_TRIANGLES = 8;
+// Ship-like proportions matching mid-traffic.js (#349) so the 2500 u handoff
+// never pops into oversized neon shards. Dart basis spans X:4, Y:2, Z:6.
+const MIN_LENGTH = 8;
+const BEAM_RATIO = 0.22;
+const HEIGHT_RATIO = 0.08;
+const HULL_TONE_MIX = 0.65;
+const MATERIAL_OPACITY = 0.45;
+const FORWARD = new THREE.Vector3(0, 0, 1);
 
 const _pos = new THREE.Vector3();
+const _dir = new THREE.Vector3();
 const _scale = new THREE.Vector3();
 const _euler = new THREE.Euler();
 const _quat = new THREE.Quaternion();
 const _matrix = new THREE.Matrix4();
 const _hidden = new THREE.Matrix4().makeScale(0, 0, 0);
 const _color = new THREE.Color();
+const _hullColor = new THREE.Color();
 
 /** FNV-1a — stable string hash (no Math.random: rebuilds stay deterministic). */
 function hashString(text) {
@@ -177,20 +187,35 @@ export function initFarTraffic(ctx) {
         continue;
       }
       const key = typeof rec.id === 'string' ? rec.id : String(slot);
-      const s = BASE_SCALE * (0.8 + unit(seed, 'scale:' + key) * 0.8);
-      _scale.set(s * 0.55, s * 0.42, s * 1.7);
-      _euler.set(
-        (unit(seed, 'pitch:' + key) - 0.5) * 0.6,
-        (unit(seed, 'yaw:' + key) - 0.5) * 0.9,
-        (unit(seed, 'roll:' + key) - 0.5) * Math.PI * 2,
-        'YXZ',
-      );
-      _quat.setFromEuler(_euler);
+      const targetLen = scaleFor(rec.classKey).target;
+      const len = Math.max(MIN_LENGTH, targetLen * (0.92 + unit(seed, 'scale:' + key) * 0.16));
+      _scale.set((len * BEAM_RATIO) / 4, (len * HEIGHT_RATIO) / 2, len / 6);
+      // Orient along the route leg when available (matching mid-traffic); fall
+      // back to a calm yaw-only heading so far hulls never tumble wildly.
+      const route = Array.isArray(rec.route) ? rec.route : null;
+      const leg = Number.isInteger(rec.leg) ? rec.leg : 0;
+      const dirSign = rec.dir === -1 ? -1 : 1;
+      const nextIdx = route ? leg + dirSign : -1;
+      const nextPt = route && nextIdx >= 0 && nextIdx < route.length ? route[nextIdx] : null;
+      if (nextPt && Number.isFinite(nextPt.x) && Number.isFinite(nextPt.y) && Number.isFinite(nextPt.z)) {
+        _dir.set(nextPt.x - _pos.x, nextPt.y - _pos.y, nextPt.z - _pos.z);
+        if (_dir.lengthSq() > 1e-4) {
+          _dir.normalize();
+          _quat.setFromUnitVectors(FORWARD, _dir);
+        } else {
+          _euler.set(0, unit(seed, 'yaw:' + key) * Math.PI * 2, 0, 'YXZ');
+          _quat.setFromEuler(_euler);
+        }
+      } else {
+        _euler.set(0, unit(seed, 'yaw:' + key) * Math.PI * 2, 0, 'YXZ');
+        _quat.setFromEuler(_euler);
+      }
       _matrix.compose(_pos, _quat, _scale);
       mesh.setMatrixAt(slot, _matrix);
       const style = styleFor(rec.faction);
-      _color.setHex(style.accent);
-      _color.multiplyScalar(0.85 + unit(seed, 'bright:' + key) * 0.3);
+      _hullColor.setHex(style.hull);
+      _color.setHex(style.accent).lerp(_hullColor, HULL_TONE_MIX);
+      _color.multiplyScalar(0.5 + unit(seed, 'bright:' + key) * 0.15);
       mesh.setColorAt(slot, _color);
       const id = typeof rec.id === 'string' ? rec.id : null;
       ids[slot] = id;
@@ -229,10 +254,9 @@ export function initFarTraffic(ctx) {
       color: 0xffffff,
       vertexColors: true,
       transparent: true,
-      opacity: 0.9,
+      opacity: MATERIAL_OPACITY,
       depthWrite: false,
       side: THREE.DoubleSide,
-      toneMapped: false,
     });
     mesh = new THREE.InstancedMesh(geometry, material, CAPACITY);
     mesh.name = MESH_NAME;

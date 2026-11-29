@@ -37,18 +37,45 @@ function makeRng(seed) {
   };
 }
 
+/** Soft circular glow sprite so PointsMaterial beacons never draw flat squares. */
+function makeBeaconDotTexture() {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext('2d');
+  const half = size / 2;
+  const grad = g.createRadialGradient(half, half, 0, half, half, half);
+  grad.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+  grad.addColorStop(0.22, 'rgba(255,255,255,0.68)');
+  grad.addColorStop(0.50, 'rgba(255,255,255,0.18)');
+  grad.addColorStop(0.78, 'rgba(255,255,255,0.03)');
+  grad.addColorStop(0.95, 'rgba(255,255,255,0.0)');
+  grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /** Remove the subtree from the scene and dispose every owned resource once. */
 function disposeObject(root) {
   if (!root) return;
   const geometries = new Set();
   const materials = new Set();
+  const textures = new Set();
   root.traverse((obj) => {
     if (obj.geometry) geometries.add(obj.geometry);
     const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
-    for (const mat of mats) if (mat) materials.add(mat);
+    for (const mat of mats) {
+      if (!mat) continue;
+      materials.add(mat);
+      if (mat.map && mat.map.isTexture) textures.add(mat.map);
+    }
   });
   for (const geo of geometries) geo.dispose();
   for (const mat of materials) mat.dispose();
+  for (const tex of textures) tex.dispose();
   root.parent?.remove(root);
 }
 
@@ -114,8 +141,9 @@ export function initRegions(ctx) {
       geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       const points = new THREE.Points(geo, new THREE.PointsMaterial({
-        size: 2.6,
+        size: 3.2,
         sizeAttenuation: true,
+        map: makeBeaconDotTexture(),
         vertexColors: true,
         transparent: true,
         opacity: 0.85,
@@ -174,9 +202,11 @@ export function initRegions(ctx) {
       const beaconGeo = new THREE.BufferGeometry();
       beaconGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(beaconPos), 3));
       beaconGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(beaconCol), 3));
+      const beaconDot = makeBeaconDotTexture();
       const beacons = new THREE.Points(beaconGeo, new THREE.PointsMaterial({
         size: 14,
         sizeAttenuation: true,
+        map: beaconDot,
         vertexColors: true,
         transparent: true,
         opacity: 0.9,

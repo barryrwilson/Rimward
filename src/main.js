@@ -80,7 +80,7 @@ applyShipLighting(renderer, scene);
 const camera = new THREE.PerspectiveCamera(
   70,
   window.innerWidth / window.innerHeight,
-  0.1,
+  0.5,
   20000,
 );
 

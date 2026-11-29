@@ -65,7 +65,10 @@ function makeSoftTexture() {
   const g = canvas.getContext('2d');
   const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
   grad.addColorStop(0.0, 'rgba(255,255,255,0.95)');
-  grad.addColorStop(0.4, 'rgba(255,255,255,0.35)');
+  grad.addColorStop(0.20, 'rgba(255,255,255,0.52)');
+  grad.addColorStop(0.45, 'rgba(255,255,255,0.18)');
+  grad.addColorStop(0.72, 'rgba(255,255,255,0.035)');
+  grad.addColorStop(0.94, 'rgba(255,255,255,0)');
   grad.addColorStop(1.0, 'rgba(255,255,255,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, size, size);
@@ -317,6 +320,7 @@ export function initDeepField(ctx) {
     const lights = new THREE.Points(lightGeo, new THREE.PointsMaterial({
       size: 16,
       sizeAttenuation: true,
+      map: texture,
       vertexColors: true,
       transparent: true,
       opacity: 0.9,
