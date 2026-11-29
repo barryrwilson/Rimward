@@ -307,3 +307,139 @@ def surf_flat(stations, inset=0.0):
             return 0.0
         return fw
     return at
+
+
+# ---------------------------------------------------------------------------
+# Pass C smooth curved carapace cross-section math
+#
+# Replaces flat 45-degree octagons (whose edges exceed Blender's 38-degree
+# auto-smooth threshold) with a sleek C1-continuous super-ellipse carapace:
+# full arched ceramic dome above the chine (px < 1), taut tucked underbelly
+# below (bx > 1). Every adjacent segment on a 20-point ring turns by < 24 deg,
+# so weighted normals catch continuous clearcoat HDR specular bands.
+# ---------------------------------------------------------------------------
+
+CARAPACE_PX = 0.80   # upper carapace fullness (full arched lacquered dome)
+CARAPACE_BX = 1.12   # lower hull tuck (sleek overhanging gallery shoulder)
+
+
+def carapace_point(hw, hh, yo, ang, px=CARAPACE_PX, bx=CARAPACE_BX):
+    """Evaluate ship-space (x, y) on the smooth carapace ring at angle ``ang``.
+
+    ang = 0      -> starboard mid-flank (+hw, yo)
+    ang = +pi/2  -> dorsal crown (0, yo + hh)
+    ang = pi     -> port mid-flank (-hw, yo)
+    ang = -pi/2  -> ventral keel (0, yo - hh)
+    """
+    c = math.cos(ang)
+    s = math.sin(ang)
+    p = px if s >= 0.0 else bx
+    if abs(c) < 1e-9:
+        x = 0.0
+    else:
+        x = hw * math.copysign(abs(c) ** p, c)
+    y = yo + hh * s
+    return (x, y)
+
+
+def carapace_ring(hw, hh, yo, n_ring=20, px=CARAPACE_PX, bx=CARAPACE_BX):
+    """Return ``n_ring`` (x, y) points around the smooth carapace cross-section.
+
+    Starts at dorsal crown (0, yo + hh) and proceeds clockwise in ship (X, Y)
+    (which is CCW when viewed from Blender +Y / ship -Z).
+    """
+    pts = []
+    step = 2.0 * math.pi / n_ring
+    for i in range(n_ring):
+        ang = math.pi * 0.5 - i * step
+        pts.append(carapace_point(hw, hh, yo, ang, px=px, bx=bx))
+    return pts
+
+
+def carapace_flank_x(stations, z, y, px=CARAPACE_PX, bx=CARAPACE_BX):
+    """Exact half-beam on the smooth carapace at station ``z`` and height ``y``.
+
+    Returns 0.0 when ``z`` is outside the loft or ``y`` is outside the section.
+    """
+    if z < stations[0][0] or z > stations[-1][0]:
+        return 0.0
+    hw, hh, yo, _ch = section(stations, z)
+    if hw <= 0.0 or hh <= 0.0:
+        return 0.0
+    s = (y - yo) / hh
+    if abs(s) >= 1.0:
+        return 0.0
+    c = math.sqrt(max(0.0, 1.0 - s * s))
+    p = px if s >= 0.0 else bx
+    return hw * (c ** p)
+
+
+def carapace_top_y(stations, z, x=0.0, px=CARAPACE_PX):
+    """Exact dorsal carapace height at station ``z`` and offset ``x``."""
+    hw, hh, yo, _ch = section(stations, z)
+    if hw <= 0.0 or hh <= 0.0:
+        return yo
+    xn = abs(x) / hw
+    if xn >= 1.0:
+        return yo
+    c = xn ** (1.0 / px)
+    s = math.sqrt(max(0.0, 1.0 - c * c))
+    return yo + hh * s
+
+
+def carapace_bottom_y(stations, z, x=0.0, bx=CARAPACE_BX):
+    """Exact ventral carapace height at station ``z`` and offset ``x``."""
+    hw, hh, yo, _ch = section(stations, z)
+    if hw <= 0.0 or hh <= 0.0:
+        return yo
+    xn = abs(x) / hw
+    if xn >= 1.0:
+        return yo
+    c = xn ** (1.0 / bx)
+    s = math.sqrt(max(0.0, 1.0 - c * c))
+    return yo - hh * s
+
+
+def surf_carapace_flank(stations, y, inset=0.0, px=CARAPACE_PX, bx=CARAPACE_BX):
+    """Return callable(z) -> smooth carapace half-beam at ``y`` minus ``inset``, or 0.0."""
+    z0 = stations[0][0]
+    z1 = stations[-1][0]
+
+    def at(z):
+        if z < z0 or z > z1:
+            return 0.0
+        fx = carapace_flank_x(stations, z, y, px=px, bx=bx) - inset
+        if fx <= 0.0:
+            return 0.0
+        return fx
+    return at
+
+
+def surf_carapace_top(stations, x=0.0, drop=0.0, px=CARAPACE_PX):
+    """Return callable(z) -> smooth dorsal height at ``x`` minus ``drop``, or 0.0."""
+    z0 = stations[0][0]
+    z1 = stations[-1][0]
+
+    def at(z):
+        if z < z0 or z > z1:
+            return 0.0
+        hw, hh, _yo, _ch = section(stations, z)
+        if hw <= 0.0 or hh <= 0.0 or abs(x) >= hw:
+            return 0.0
+        return carapace_top_y(stations, z, x, px=px) - drop
+    return at
+
+
+def surf_carapace_bottom(stations, x=0.0, rise=0.0, bx=CARAPACE_BX):
+    """Return callable(z) -> smooth ventral height at ``x`` plus ``rise``, or 0.0."""
+    z0 = stations[0][0]
+    z1 = stations[-1][0]
+
+    def at(z):
+        if z < z0 or z > z1:
+            return 0.0
+        hw, hh, _yo, _ch = section(stations, z)
+        if hw <= 0.0 or hh <= 0.0 or abs(x) >= hw:
+            return 0.0
+        return carapace_bottom_y(stations, z, x, bx=bx) + rise
+    return at
