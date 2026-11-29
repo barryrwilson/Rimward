@@ -14,7 +14,7 @@
  */
 
 import * as THREE from 'three';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { withoutGlobalRandom } from '../game/random-scope.js';
 
 /**
  * Frozen lighting parameters shared by the Models Browser viewer and the
@@ -53,16 +53,16 @@ import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
  * }>}
  */
 export const SHIP_LIGHT_RIG = Object.freeze({
-  keyIntensity:         5.2,       // dominant: plane separation comes from the key
-  fillSkyColor:         0x8ea6bd,  // cool blue-grey — space-ambient sky hemisphere
-  fillGroundColor:      0x3a3124,  // warm dark earth — stops undersides going black
-  fillIntensity:        1.35,      // supports the key; must not flatten form
-  rimColor:             0x9cc4dc,  // cool blue — silhouette separation against space
-  rimIntensity:         0.90,      // reads the far edge without lighting whole faces
-  ambientColor:         0x2b3542,  // neutral dark — minimal concavity floor
-  ambientIntensity:     0.16,
-  environmentIntensity: 2.20,      // the HDR is authored at 0.35 strength; recover IBL
-  exposure:             1.25,      // lifts the ACESFilmic shadow floor off black
+  keyIntensity:         3.4,       // dominant: strong key without clipping bright paint into bloom
+  fillSkyColor:         0x7a96b4,  // cool blue-grey — space-ambient sky hemisphere
+  fillGroundColor:      0x34291e,  // warm dark bronze — lifts undersides subtly
+  fillIntensity:        0.90,      // supports form without flattening shadows
+  rimColor:             0x8ec8f0,  // cool steel-blue — crisp silhouette separation
+  rimIntensity:         1.25,      // catches far edges and bevels cleanly
+  ambientColor:         0x1f2836,  // minimal concavity floor
+  ambientIntensity:     0.10,
+  environmentIntensity: 1.15,      // calibrated for the 360-degree HDR PMREM rig
+  exposure:             1.10,      // balanced ACESFilmic contrast + shadow floor
 });
 
 /**
@@ -134,45 +134,97 @@ export function applyShipToneMapping(renderer) {
   renderer.toneMappingExposure = SHIP_LIGHT_RIG.exposure;
 }
 
-// Per-renderer promise cache. The PMREMGenerator result is expensive to build
-// and identical for every scene on the same renderer; keying on the renderer
-// (WeakMap, so it cannot prevent GC) avoids both cross-renderer texture sharing
-// (different GL contexts) and redundant double-loads when several scenes share
-// one renderer.
+// Per-renderer PMREM cache (WeakMap so it never prevents GC).
 const environments = new WeakMap();
 
 /**
- * Apply the shared ship HDR reflection environment to `scene` without
- * changing the visible background. Also sets scene.environmentIntensity
- * from SHIP_LIGHT_RIG so the environment map's IBL contribution reaches
- * its intended level (the HDR is authored at 0.35 background strength and
- * needs the multiplier to lift specular and metalness response on hulls).
- *
- * The environment texture promise is cached per renderer; calling this
- * function multiple times with the same renderer (for different scenes,
- * or after a system load) is safe and incurs no extra GPU work.
+ * Build a true 360-degree HDR space-studio PMREM environment synchronously via
+ * PMREMGenerator.fromScene(). Replaces the old perspective-rendered HDR image
+ * (which was mostly pitch black and left metallic hulls looking like flat clay)
+ * with crisp directional HDR light panels, a cool space rim strip, overhead
+ * grazing bars, and a subtle warm nadir bounce — zero network latency and zero
+ * frame-1 pop-in.
+ */
+function buildSpaceStudioEnvironment(renderer) {
+  let envTexture = null;
+  withoutGlobalRandom(() => {
+    const envScene = new THREE.Scene();
+    const disposables = [];
+    const track = (geo, mat) => {
+      disposables.push(geo, mat);
+      return new THREE.Mesh(geo, mat);
+    };
+
+    // Subtle cosmic ambient shell so dark iron/ceramic shadow planes still
+    // pick up cool space bounce rather than crushing to flat black.
+    const domeGeo = new THREE.SphereGeometry(40, 24, 16);
+    const domeMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color().setRGB(0.055, 0.075, 0.125),
+      side: THREE.BackSide,
+    });
+    envScene.add(track(domeGeo, domeMat));
+
+    // Helper for HDR emissive reflection panels aimed at the origin.
+    const addPanel = (pos, size, rgb) => {
+      const geo = new THREE.PlaneGeometry(size[0], size[1]);
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2]),
+        side: THREE.DoubleSide,
+      });
+      const mesh = track(geo, mat);
+      mesh.position.set(pos[0], pos[1], pos[2]);
+      mesh.lookAt(0, 0, 0);
+      envScene.add(mesh);
+    };
+
+    // Primary sun key softbox (matches directional key at upper-front-right)
+    addPanel([7, 14, 12], [11, 11], [7.5, 7.0, 6.2]);
+    // Hot specular core inside the sun softbox for crisp bevel glints
+    addPanel([6.8, 13.5, 11.6], [3.6, 3.6], [14.0, 13.0, 11.5]);
+    // Cool nebula/space rim strip opposite the key — carves metallic silhouettes
+    addPanel([-8, -11, -13], [22, 7], [2.4, 4.0, 6.2]);
+    // Overhead grazing specular bar — puts sleek light rolls across top armor
+    addPanel([0, 17, -4], [24, 4.5], [3.4, 4.0, 5.2]);
+    // Starboard cool fill card — prevents shadow flank from reading flat
+    addPanel([16, 2, -6], [12, 8], [1.6, 2.2, 3.2]);
+    // Port warm industrial bounce card — adds warm/cool metallic split
+    addPanel([-15, -3, 7], [14, 7], [2.2, 1.45, 0.92]);
+    // Subtle nadir bounce — gives hull undersides metallic form
+    addPanel([0, -16, 4], [22, 16], [0.9, 0.72, 0.52]);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    const rt = pmrem.fromScene(envScene, 0.025);
+    envTexture = rt.texture;
+
+    for (const item of disposables) item.dispose();
+    pmrem.dispose();
+  });
+  return envTexture;
+}
+
+/**
+ * Apply the shared 360-degree HDR ship reflection environment to `scene`
+ * without changing the visible background. Sets `scene.environmentIntensity`
+ * from `SHIP_LIGHT_RIG`. Cached per renderer; safe no-op on headless stubs.
  *
  * @param {THREE.WebGLRenderer} renderer
  * @param {THREE.Scene} scene
  */
 export function applyShipLighting(renderer, scene) {
-  let environment = environments.get(renderer);
-  if (!environment) {
-    environment = new RGBELoader()
-      .loadAsync('/assets/environment/ship-reflection-rig.hdr')
-      .then((texture) => {
-        const pmrem = new THREE.PMREMGenerator(renderer);
-        const result = pmrem.fromEquirectangular(texture).texture;
-        texture.dispose();
-        pmrem.dispose();
-        return result;
-      });
-    environments.set(renderer, environment);
+  if (!renderer || !scene || typeof renderer.getContext !== 'function') return;
+  let texture = environments.get(renderer);
+  if (!texture) {
+    try {
+      texture = buildSpaceStudioEnvironment(renderer);
+      if (texture) environments.set(renderer, texture);
+    } catch (error) {
+      console.error('Ship reflection rig build failed', error);
+      return;
+    }
   }
-  environment
-    .then((texture) => {
-      scene.environment = texture;
-      scene.environmentIntensity = SHIP_LIGHT_RIG.environmentIntensity;
-    })
-    .catch((error) => console.error('Ship reflection rig load failed', error));
+  if (texture) {
+    scene.environment = texture;
+    scene.environmentIntensity = SHIP_LIGHT_RIG.environmentIntensity;
+  }
 }

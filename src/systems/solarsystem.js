@@ -178,9 +178,9 @@ function makeSunMaterial(sunColor) {
         '#include <color_fragment>',
         `#include <color_fragment>
         {
-          float core = pow(vSunFacing, 0.65);
+          float core = pow(max(vSunFacing, 0.001), 0.65);
           vec3 rimCol = diffuseColor.rgb * 0.95;
-          vec3 hotCol = mix(diffuseColor.rgb, vec3(1.0, 0.99, 0.96), 0.72) * 2.1;
+          vec3 hotCol = mix(diffuseColor.rgb, vec3(1.0, 0.99, 0.96), 0.72) * 2.6;
           diffuseColor.rgb = mix(rimCol, hotCol, core);
         }`,
       );

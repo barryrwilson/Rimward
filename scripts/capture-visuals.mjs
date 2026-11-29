@@ -571,10 +571,9 @@ async function main() {
         ctx.camera.position.set(pos.x + 150, pos.y + 75, pos.z + 190);
         ctx.camera.lookAt(pos.x, pos.y, pos.z);
         ctx.camera.updateMatrixWorld(true);
-        ctx.renderer.render(ctx.scene, ctx.camera);
         return true;
       })()`);
-      await cdp.waitFrames(3);
+      await cdp.waitFrames(4);
       await cdp.shot(join(opts.outDir, 'flight-02-station-closeup.png'));
       report.shots.push({ kind: 'flight', label: 'Station close-up in live scene', file: 'flight-02-station-closeup.png' });
 
@@ -587,10 +586,9 @@ async function main() {
         ctx.camera.position.set(p.x + 8, p.y + 4, p.z + 10);
         ctx.camera.lookAt(p.x, p.y, p.z);
         ctx.camera.updateMatrixWorld(true);
-        ctx.renderer.render(ctx.scene, ctx.camera);
         return true;
       })()`);
-      await cdp.waitFrames(3);
+      await cdp.waitFrames(4);
       await cdp.shot(join(opts.outDir, 'flight-03-player-ship.png'));
       report.shots.push({ kind: 'flight', label: 'Player ship close-up in live scene', file: 'flight-03-player-ship.png' });
 
@@ -607,7 +605,6 @@ async function main() {
         ctx.camera.position.set(pos.x + r * 0.8, pos.y + r * 0.45, pos.z + r * 0.9);
         ctx.camera.lookAt(pos.x, pos.y, pos.z);
         ctx.camera.updateMatrixWorld(true);
-        ctx.renderer.render(ctx.scene, ctx.camera);
         return {
           name: target.record?.name || target.id,
           faction: target.record?.faction || target.state?.faction || null,
@@ -615,7 +612,7 @@ async function main() {
         };
       })()`);
       if (npcFramed) {
-        await cdp.waitFrames(3);
+        await cdp.waitFrames(4);
         await cdp.shot(join(opts.outDir, 'flight-04-npc-closeup.png'));
         report.shots.push({ kind: 'flight', label: `NPC close-up (${npcFramed.faction} ${npcFramed.classKey})`, file: 'flight-04-npc-closeup.png', meta: npcFramed });
       }
@@ -627,10 +624,9 @@ async function main() {
         ctx.camera.position.set(base.x + 650, base.y + 280, base.z + 820);
         ctx.camera.lookAt(base.x, base.y, base.z);
         ctx.camera.updateMatrixWorld(true);
-        ctx.renderer.render(ctx.scene, ctx.camera);
         return true;
       })()`);
-      await cdp.waitFrames(3);
+      await cdp.waitFrames(4);
       await cdp.shot(join(opts.outDir, 'flight-05-system-wide.png'));
       report.shots.push({ kind: 'flight', label: 'Wide system view', file: 'flight-05-system-wide.png' });
     }

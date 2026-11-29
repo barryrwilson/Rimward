@@ -63,6 +63,7 @@ import { CLASS_ORDER, SHIP_SCALE, UNITS_PER_METRE } from '../game/ship-scale.js'
 import { FACTION_LORE, SHIP_ROLE_NAME } from '../game/model-lore.js';
 import { configureShipAssets } from './ship-assets.js';
 import { applyShipLighting, addShipLightRig, applyShipToneMapping } from './ship-lighting.js';
+import { createPostFx } from './postfx.js';
 import '../ui/models.css';
 
 const STAR_COUNT = 1500;
@@ -107,6 +108,7 @@ const OPENER_ID = 'rw-title-models';
 export function initModelsBrowser(ctx) {
   let overlayEl = null;
   let renderer = null;
+  let postfx = null;
   let scene = null;
   let camera = null;
   let controls = null;
@@ -306,6 +308,9 @@ export function initModelsBrowser(ctx) {
     camera = new THREE.PerspectiveCamera(CAMERA_FOV, aspect, CAMERA_NEAR, CAMERA_FAR);
     camera.position.set(0, 0, 20);
 
+    // Shared HDR selective bloom + ACES tone-mapping output pass
+    postfx = createPostFx(renderer, scene, camera);
+
     // OrbitControls
     controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -411,6 +416,7 @@ export function initModelsBrowser(ctx) {
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     renderer.setSize(width, height);
+    postfx?.setSize(width, height);
   }
 
   // -------------------------------------------------------------------------
@@ -1389,7 +1395,8 @@ export function initModelsBrowser(ctx) {
       }
 
       controls.update();
-      renderer.render(scene, camera);
+      if (postfx) postfx.render();
+      else renderer.render(scene, camera);
     }
 
     loop();
