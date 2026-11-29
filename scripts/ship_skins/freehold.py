@@ -7,7 +7,7 @@ SKIN = {
     'pattern': 'repair_patch',
     'roughness': (0.65, 0.72, 0.68),
     'panel_density': 0.44,
-    'accent_density': 0.32,
+    'accent_density': 1.0,
     'wear': 0.55,
     'emissive_strength': 1.5,
     'secondary_parts': ('keel', 'water-tank'),

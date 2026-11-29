@@ -17,11 +17,11 @@ Roles carry the patchwork, so the faction palette does the painting
 (ship_skins/freehold.py, paint_parts_vc):
     ROLE_HULL    barn-red-brown original hull          #6A3B33
     ROLE_ARMOUR  donated sections and plate courses     #B8AC91 weathered cream
-    ROLE_ACCENT  replaced panels and clamp-on lockers   #638092 faded blue,
-                 thinned to 32 % by accent_density so two thirds stay brown —
-                 the mismatch IS the history, not a uniform blue stripe.
+    ROLE_ACCENT  replaced panels and clamp-on lockers   #638092 faded blue
+                 (accent_density=1.0: coverage is authored directly via geometry
+                 so patchwork history reads intentionally across all 6 classes).
     ROLE_TRIM    deck plating, rails, frames            cream × 1.12
-    ROLE_RECESS  seams                                  base × 0.62
+    ROLE_RECESS  seams, window wells, mullions          base × 0.62
 Emissive stays warm amber and small: windows, floods, nav markers, drive glow.
 
 Proportions are checked by scripts/measure-ships.mjs, not asserted here.

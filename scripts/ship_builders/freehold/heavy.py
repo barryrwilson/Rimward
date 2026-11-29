@@ -1,57 +1,25 @@
-"""Freehold Compact — HEAVY, the militia monitor.
+"""Freehold Compact — HEAVY, the militia monitor (Pass C overhaul).
 
 Bible §4.3: "a reinforced work hull carrying bolt-on armour and defensive
 turrets around an intact civilian core. Keep the greenhouse/cabin warmth
 visible behind protection."
 
-Three zones with hard seams between them (SpaceShipIdeas/synthesis/20 rule 1):
-  bow  19 %  broad blunt work face: this hull pushes and lifts, not wedges
-             through.  Bow fender ring on standoffs, forefoot keel wedge,
-             rescue hatch, and flood lamps.  Seam collar at -28 % marks the
-             structural junction where the work bow bolts onto the mid body.
-  mid  55 %  armoured civilian core: the original farm/work hull body survives
-             intact under bolt-on ROLE_ARMOUR plate courses.  Greenhouse house
-             with barrel roof and a warm window row under the eaves sits exposed
-             between the armour bands — warmth visible behind protection.
-             Two shoulder flares break the outline at both ends of the armour
-             zone (§21 G2 outline breaker).  Two militia barbettes on the
-             forward shoulders carry clear arcs over the armour.
-  stern 26 % an OPEN SOUND FRAME (12 % of l, §21 G2 outline breaker) — four
-             longitudinal spars, two hoops and crossed yard bracing over a
-             slung water tank — then a solid drive block with flat empty
-             radiator panels and four countable nozzles in a 2×2 group
-             (§21 G3 visible thermal hardware and distinct drive face).
-The frame gap is 12 % of hull length (2.04 m at l = 17.0).
-
-Bolt-on armour is ADDED history, not moulded hull: ROLE_ARMOUR plate_grid
-courses stand proud on shadow gaps; flanks outside the armour band stay calm
-(§20 rule 2 detail in a band).  Port-only rescue bracket is the deliberate
-asymmetric yard detail (§21 G4).
-
-Satisfies: §20 rule 1 (three zones + seams), rule 2 (detail in one band),
-rule 3 (≤5 % emissive), rule 4 (constant-pitch human modules), rule 5
-(exposed frame + empty truss gap), rule 6 (countable nozzle group 2×2),
-rule 7 (flat radiators + distinct drive face), §21 G2 (outline breakers at
-both shoulder flares), §21 G3 (radiators + drive face), §21 G4 (asymmetric
-yard detail on port side only).
-
-Connectivity fix: panel-seam strips now cut into the armour plate face
-  (not the hull circumference), so each strip overlaps both the hull body
-  and the armour plate — one 26-connected component guaranteed.
-  Mid-deck greeble field capped to l×0.06 in z (was l×0.18) so no
-  component outruns the hull top at the forward field edge.
-
-Measured (node scripts/measure-ships.mjs freehold, l = 17.0):
-  verts 14 340, span 17.0 in the heavy band [10.20, 23.80]
-  spanZ/spanX 1.76, spanY/spanZ 0.43, spanX/spanZ 0.57
-  proxyCover 100 %, fit w 24 % / h 24 % / l 34 %
-  lod0 7 460 triangles (cap 60 000); one 26-connected body under
-  node scripts/probe-ship-islands.mjs freehold heavy lod0
-
-The density comes from the armour band, not from the calm hull: the flank
-plate_grid courses run 9×7 per side and the shoulder flares carry 2×6 forward
-and 2×5 aft, which is what lifts the monitor above the cutter it outranks
-(charter floor for the class is 9 000 hull verts, SHIP_SCALE.heavy).
+Pass C overhaul focus:
+  - Eliminates the flat waffle-board plate_grid billboards and white deck
+    confetti greeble_field completely.
+  - Builds a muscular reinforced work hull wearing thick, multi-segment
+    beveled bolt-on armor slabs (weathered cream + faded slate-blue militia
+    refit slabs over a barn-red hull core) on structural mounting brackets,
+    framed by swept shoulder armor flares.
+  - Keeps the warm civilian greenhouse core unmistakably visible behind
+    armored side coamings: a broad raked panoramic greenhouse bridge backed
+    by an arch-ribbed barrel-roof civilian cabin + recessed flank window bays.
+  - Broad blunt push-bow with rescue fender ring, heavy tubular push-bar &
+    corner headlights, rescue airlock, paired dual-barrel forward shoulder
+    militia turrets, parabolic comms dish mast, port-side external rescue
+    winch porch (asymmetric yard detail), and twin belly water tanks.
+  - Heavy exposed open sound frame with cradled water cistern, broad swept
+    flat radiator wings, and 4 large hollow glowing stern drives (2x2).
 """
 import sys
 from pathlib import Path
@@ -59,540 +27,287 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import ship_kit as kit
 
+from . import hardware as hw
 from . import surface as sf
 
 
-def _heavy_stations(l, b, h):
-    """Militia monitor hull stations, bow face to transom collar.
-
-    Thirteen stations give the work hull its character: the bow widens fast
-    from a blunt face to full beam at the shoulder (a pusher bow, not a wedge),
-    the mid section holds its beam and height for the full armour zone, and
-    the last three stations taper quickly to a narrow transom collar that the
-    sound-frame spars bolt into.  The overall section sits low on the Y axis
-    (negative y_offset) so the keel and skid read below the datum.
-    """
+def _heavy_stations():
+    """Twelve-station militia monitor work hull loft (nose -7.56, transom +4.16)."""
     return [
-        sf.fair(-l * 0.46, b * 0.22, h * 0.16, -h * 0.060),  # blunt work face
-        sf.fair(-l * 0.42, b * 0.30, h * 0.20, -h * 0.052),  # bow widens fast
-        sf.fair(-l * 0.36, b * 0.38, h * 0.26, -h * 0.040),  # shoulder rising
-        sf.fair(-l * 0.28, b * 0.42, h * 0.32, -h * 0.025),  # bow/mid seam
-        sf.fair(-l * 0.20, b * 0.44, h * 0.40, -h * 0.008),  # mid body fills
-        sf.fair(-l * 0.10, b * 0.45, h * 0.44,  h * 0.010),  # mid full beam
-        sf.fair( 0.0,      b * 0.45, h * 0.45,  h * 0.015),  # mid peak
-        sf.fair( l * 0.08, b * 0.44, h * 0.44,  h * 0.012),  # mid holds
-        sf.fair( l * 0.14, b * 0.42, h * 0.42,  h * 0.006),  # mid steps
-        sf.fair( l * 0.18, b * 0.38, h * 0.36, -h * 0.002),  # stepping down
-        sf.fair( l * 0.21, b * 0.28, h * 0.28, -h * 0.014),  # transom narrows
-        sf.fair( l * 0.23, b * 0.20, h * 0.22, -h * 0.024),  # transom collar
-        sf.fair( l * 0.25, b * 0.14, h * 0.17, -h * 0.032),  # transom face
+        sf.fair(-7.56, 1.92, 0.96, -0.34, k=0.34),  # blunt reinforced push-bow
+        sf.fair(-6.80, 2.58, 1.18, -0.28, k=0.34),  # bow shoulder swell
+        sf.fair(-5.70, 3.24, 1.50, -0.20, k=0.34),  # forward turret shoulder
+        sf.fair(-4.40, 3.60, 1.88, -0.10, k=0.34),  # bow/mid armor collar
+        sf.fair(-3.00, 3.76, 2.18,  0.00, k=0.34),  # mid full monitor beam
+        sf.fair(-1.20, 3.82, 2.28,  0.05, k=0.34),  # midship peak
+        sf.fair( 0.60, 3.80, 2.26,  0.04, k=0.34),  # aft civilian core
+        sf.fair( 1.90, 3.58, 2.08,  0.00, k=0.34),  # aft armor shoulder
+        sf.fair( 2.85, 2.94, 1.72, -0.06, k=0.34),  # aft taper
+        sf.fair( 3.55, 2.04, 1.30, -0.12, k=0.34),  # transom approach
+        sf.fair( 4.16, 1.38, 0.98, -0.16, k=0.34),  # transom flange bulkhead
     ]
 
 
-# =============================================================================
-# HEAVY - MILITIA MONITOR
-# Called with l=17.0 b=8.84 h=5.78 (from CLASSES).
-# =============================================================================
 def build_heavy(parts, glow, l, b, h, hull_mat, glow_mat, detail):
-    H = kit.ROLE_HULL
-    D = kit.ROLE_ARMOUR   # donated sections / cream plate-work / civilian core
-    A = kit.ROLE_ACCENT   # bolt-on replacement panels, clamp-on fittings
-    T = kit.ROLE_TRIM
+    """Build the Pass C Freehold Compact Militia Monitor Heavy."""
+    _ = (l, b, h)
+    H = kit.ROLE_HULL     # barn red civilian work hull
+    D = kit.ROLE_ARMOUR   # weathered cream bolt-on armor & greenhouse cabin
+    A = kit.ROLE_ACCENT   # faded slate blue militia refit plates
+    T = kit.ROLE_TRIM     # bare structural alloy / brackets / rails
+    segs = 2 if detail >= 3 else 1
+    bev = 0.075 if detail >= 2 else 0.03
 
-    st = _heavy_stations(l, b, h)
+    st = _heavy_stations()
 
-    # Frame gap geometry — shared by the spars, the hoops and the bracing.
-    # frame_z0 is the transom face of the mid body (last station z).
-    frame_z0 = st[-1][0]          # = l * 0.25
-    frame_z1 = l * 0.37           # forward face of the drive block
-    frame_x  = b * 0.12
-    frame_y  = h * 0.14
+    # ── 1. Primary lofted work hull, forefoot & landing skid (detail 0+) ─────
+    kit.hull_loft(parts, 'heavy.hull', H, st, hull_mat)
 
-    # Drive block — its own local anchors, because it is a separated volume.
-    drive_z      = l * 0.40
-    drive_len    = l * 0.14
-    drive_cy     = h * 0.02
-    drive_hw     = b * 0.22
-    drive_hh     = h * 0.24
-    drive_ch     = h * 0.18
-    drive_flat   = drive_hw - drive_ch
-    drive_top    = drive_cy + drive_hh
-    drive_face_z = drive_z + drive_len * 0.5   # aft nozzle face
+    kit.wedge(parts, 'heavy.forefoot', H,
+              (0.0, -1.36, -6.68), (1.76, 0.68, 2.10),
+              hull_mat, taper=(0.16, 0.44), bevel=0.045)
 
-    # Zone boundary positions, used for seam collars and armour band limits.
-    bow_mid_z   = -l * 0.28   # bow-to-mid zone seam
-    mid_frame_z = frame_z0    # mid-to-frame zone seam (= l * 0.25)
+    kit.taper_block(parts, 'heavy.keel-skid', D,
+                    (0.0, -2.28, -0.60), (2.28, 0.36, 6.20),
+                    hull_mat, front=(0.54, 0.44), back=(0.70, 0.54),
+                    bevel=0.045)
 
-    # Greenhouse house — the intact civilian cabin visible between the armour
-    # courses.  The house is ROLE_ARMOUR: a donated structure that predates the
-    # militia fit-out, not part of the original framed hull.
-    house_z   = l * 0.03
-    house_len = l * 0.20
-    house_zs  = (house_z - house_len * 0.5, house_z, house_z + house_len * 0.5)
-    house_hw  = min(sf.flat_half(st, z) for z in house_zs) * 0.86
-    house_bot = min(sf.top_y(st, z, 0.0) for z in house_zs) - h * 0.02
-    house_h   = h * 0.24
-    house_cy  = house_bot + house_h * 0.5
-    house_top = house_bot + house_h
-    barrel_r  = house_hw * 0.72
-    barrel_cy = house_top - barrel_r * 0.42
+    # Structural circumferential bulkhead collars separating bow / mid / stern
+    if detail >= 1:
+        hw.bulkhead_collar(parts, 'heavy.collar.bow', st, -4.40,
+                           depth=0.40, proud=0.12, hull_mat=hull_mat,
+                           detail=detail, role=T)
+        hw.bulkhead_collar(parts, 'heavy.collar.aft', st, 2.10,
+                           depth=0.40, proud=0.12, hull_mat=hull_mat,
+                           detail=detail, role=T)
 
-    # Armour band geometry.  The host volume for plate_grid is zero-thickness so
-    # the face sits flush with the hull surface; the plate depth itself determines
-    # how far the plates stand proud (75 %) and how far they dip in (25 %).
-    plate_d      = b * 0.030     # plate depth: visible proud edge against barn-red hull
-    armour_h     = h * 0.34     # band height: vertical extent of the armour zone
-    armour_cy    = 0.0          # band centred on the datum; calm hull above and below
-    armour_z_fwd = -l * 0.23   # forward edge of armour band
-    armour_z_aft =  l * 0.16   # aft edge of armour band
-    armour_z_len = armour_z_aft - armour_z_fwd   # = l * 0.39
-    armour_z_ctr = (armour_z_fwd + armour_z_aft) * 0.5
-    host_sx      = 0.02         # near-zero host volume thickness
+    # ── 2. Warm civilian greenhouse core behind armored coamings (detail 0+) ─
+    # Panoramic forward greenhouse bridge sitting proudly on the mid-forward deck
+    bridge_y = min(sf.top_y(st, z, 0.0) for z in (-3.20, -1.90, -0.70)) - 0.14
+    hw.greenhouse_canopy(parts, glow, 'heavy.bridge',
+                         (0.0, bridge_y, -2.05),
+                         width=3.48, height=1.46, length=3.20,
+                         hull_mat=hull_mat, glow_mat=glow_mat, detail=detail,
+                         rake=0.46, mullions=6,
+                         roof_role=D, sill_role=H, side_glass=True)
 
-    # Shoulder flare size — breaks the silhouette at both ends of the armour band.
-    shldr_w = b * 0.044
-    shldr_h = h * 0.40
-
-    # 2×2 nozzle group spacing.
-    drive_dx = b * 0.10
-    drive_dy = h * 0.10
-
-    # Bow references (station 0).
-    bow_z  = st[0][0]
-    bow_hw = st[0][1]
-    bow_hh = st[0][2]
-    bow_yo = st[0][3]
-
-    # ── Primary masses (all detail levels) ────────────────────────────────────
-
-    kit.hull_loft(parts, 'hull-body', H, st, hull_mat)
-
-    # Forefoot keel wedge — this hull grounds at homesteads and braces against
-    # push loads.  It takes the first knock so the hull plating does not.
-    foot_zs  = (-l * 0.46, -l * 0.36)
-    foot_h   = h * 0.14
-    foot_top = min(sf.bottom_y(st, z, 0.0) for z in foot_zs) + h * 0.06
-    kit.wedge(parts, 'forefoot', H,
-              (0.0, foot_top - foot_h * 0.5, -l * 0.42),
-              (b * 0.18, foot_h, l * 0.12),
-              hull_mat, taper=(0.12, 0.38), bevel=h * 0.010)
-
-    # Bow fender ring — the circular bumper at the work face, on four standoffs
-    # that read as bolted hardware against the hull plating.
-    fender_r     = min(bow_hh * 0.88, bow_hw * 0.82)
-    fender_minor = h * 0.055
-    fender_z     = bow_z - fender_minor * 1.4
-    kit.torus(parts, 'bow-fender-ring', D,
-              (0.0, bow_yo, fender_z),
-              fender_r, fender_minor,
-              hull_mat, rotation=sf.CYL_ALONG_Z)
-    for si, (sx, sy) in enumerate(((-0.70, -0.60), (0.70, -0.60),
-                                    (-0.70,  0.60), (0.70,  0.60))):
-        kit.strut(parts, 'fender-standoff.%02d' % si, T,
-                  (fender_r * sx, bow_yo + fender_r * sy, bow_z + h * 0.02),
-                  (fender_r * sx, bow_yo + fender_r * sy, fender_z),
-                  hull_mat, radius=h * 0.018)
-
-    # Drive block — the second solid volume, held off by the open sound frame.
-    kit.chamfer_block(parts, 'drive-block', H,
-                      (0.0, drive_cy, drive_z),
-                      (drive_hw * 2.0, drive_hh * 2.0, drive_len),
-                      hull_mat, chamfer=drive_ch, bevel=h * 0.012)
-
-    # Flat radiator panels port and starboard of the drive block.  Empty and
-    # plain: they break the outline and carry no detail (§20 rule 2, §21 G3).
-    rad_hw = b * 0.14
-    rad_cy = drive_cy + h * 0.02
-    for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-        kit.taper_block(parts, 'radiator-%s' % side, D,
-                        (sign * (drive_hw + rad_hw - h * 0.04), rad_cy,
-                         drive_z - l * 0.02),
-                        (rad_hw * 2.0, h * 0.028, l * 0.18),
-                        hull_mat, front=(0.58, 0.32), back=(1.0, 0.88),
-                        bevel=h * 0.006)
-
-    # Sound frame — the faction thumbnail: four longitudinal spars across the
-    # empty gap.  Both ends of each spar sit inside the volumes they join (the
-    # transom of the mid body and the forward face of the drive block) so
-    # probe-ship-islands sees ONE connected component.
-    for xi, yi, tag in ((-1, -1, 'lower-port'), (1, -1, 'lower-stbd'),
-                         (-1,  1, 'upper-port'), (1,  1, 'upper-stbd')):
-        kit.strut(parts, 'sound-frame-spar-%s' % tag, T,
-                  (xi * frame_x, yi * frame_y, frame_z0 - l * 0.01),
-                  (xi * frame_x, yi * frame_y, frame_z1 + l * 0.01),
-                  hull_mat, radius=h * 0.024)
-
-    # Two rectangular hoops inside the gap — structural rhythm at constant pitch.
-    for hi, hz in enumerate((l * 0.285, l * 0.335)):
-        kit.strut(parts, 'sound-frame-hoop-top.%02d' % hi, T,
-                  (-frame_x,  frame_y, hz), (frame_x,  frame_y, hz),
-                  hull_mat, radius=h * 0.020)
-        kit.strut(parts, 'sound-frame-hoop-bottom.%02d' % hi, T,
-                  (-frame_x, -frame_y, hz), (frame_x, -frame_y, hz),
-                  hull_mat, radius=h * 0.020)
-        kit.strut(parts, 'sound-frame-hoop-port.%02d' % hi, T,
-                  (-frame_x, -frame_y, hz), (-frame_x, frame_y, hz),
-                  hull_mat, radius=h * 0.020)
-        kit.strut(parts, 'sound-frame-hoop-stbd.%02d' % hi, T,
-                  ( frame_x, -frame_y, hz), ( frame_x, frame_y, hz),
-                  hull_mat, radius=h * 0.020)
-    # Diagonal yard bracing — opposite crossing directions, yard work not factory.
-    kit.strut(parts, 'sound-frame-brace-port', T,
-              (-frame_x, -frame_y, frame_z0), (-frame_x,  frame_y, frame_z1),
-              hull_mat, radius=h * 0.018)
-    kit.strut(parts, 'sound-frame-brace-stbd', T,
-              ( frame_x,  frame_y, frame_z0), ( frame_x, -frame_y, frame_z1),
-              hull_mat, radius=h * 0.018)
-
-    # Water tank slung inside the frame — the gap carries function, not void.
-    # Radius held under frame_y so the tank sits in the cradle of the spars.
-    kit.cyl(parts, 'water-tank', D,
-            (0.0, -h * 0.02, l * 0.31),
-            frame_y * 0.90, l * 0.10, hull_mat,
-            rotation=sf.CYL_ALONG_Z, vertices=16)
-
-    # Four nozzles in a countable 2×2 group (§20 rule 6 / §21 G3).
-    # Each pair shares a horizontal row; the pattern is legible from astern.
-    for di, (dx, dy) in enumerate(((-drive_dx,  drive_dy),
-                                    ( drive_dx,  drive_dy),
-                                    (-drive_dx, -drive_dy),
-                                    ( drive_dx, -drive_dy))):
-        kit.nozzle_ring(parts, glow, 'main-drive.%02d' % di,
-                        (dx, drive_cy + dy, drive_face_z),
-                        hull_mat, glow_mat, radius=h * 0.12, depth=l * 0.06)
-
-    # Greenhouse house — the original crew accommodation, predating the armour.
-    # It stays exposed between the armour courses; the warmth is the civilian
-    # read at thumbnail size.
-    kit.chamfer_block(parts, 'greenhouse-house', D,
-                      (0.0, house_cy, house_z),
+    # Intact civilian barrel-roof greenhouse habitation house aft of bridge
+    house_z = 0.72
+    house_len = 3.10
+    house_y = min(sf.top_y(st, z, 0.0) for z in (-0.70, 0.72, 2.00)) - 0.12
+    house_hw = min(sf.flat_half(st, z) for z in (-0.70, 0.72, 2.00)) * 0.80
+    house_h = 1.08
+    kit.chamfer_block(parts, 'heavy.civilian-house', D,
+                      (0.0, house_y + house_h * 0.5, house_z),
                       (house_hw * 2.0, house_h, house_len),
-                      hull_mat, chamfer=house_h * 0.26, bevel=h * 0.010)
+                      hull_mat, chamfer=0.28, bevel=bev)
+    hw.barrel_greenhouse(parts, glow, 'heavy.greenhouse-barrel',
+                         (0.0, house_y + house_h + 0.18, house_z),
+                         radius=house_hw * 0.68, length=house_len * 1.04,
+                         hull_mat=hull_mat, glow_mat=glow_mat, detail=detail,
+                         ribs=4, role=D, rib_role=H, skylight_rows=3)
 
-    # Barrel roof over the greenhouse: 16 sides read as a true curve.  The
-    # rotation aligns the cylinder axis with ship Z so the profile is an arc
-    # in section rather than a flat slab.
-    kit.cyl(parts, 'greenhouse-barrel-roof', D,
-            (0.0, barrel_cy, house_z),
-            barrel_r, house_len * 1.04, hull_mat,
-            rotation=sf.CYL_ALONG_Z, vertices=16)
-
-    # Zone seam collars: one at each structural junction in the plate courses.
-    # Bow/mid collar at -28 % marks where the work bow bolts onto the civilian hull.
-    bmz_hw, bmz_hh, bmz_yo, _ = sf.section(st, bow_mid_z)
-    kit.box(parts, 'bow-mid-seam-collar', T,
-            (0.0, bmz_yo, bow_mid_z),
-            (bmz_hw * 2.0 + h * 0.06, bmz_hh * 0.12, h * 0.04),
-            hull_mat, bevel=h * 0.006)
-    # Mid/frame collar at +25 % is the last body course before the truss gap.
-    mfz_hw, mfz_hh, mfz_yo, _ = sf.section(st, mid_frame_z)
-    kit.box(parts, 'mid-frame-seam-collar', T,
-            (0.0, mfz_yo, mid_frame_z),
-            (mfz_hw * 2.0 + h * 0.06, mfz_hh * 0.14, h * 0.05),
-            hull_mat, bevel=h * 0.008)
-
-    # Keel skid — the monitor grounds at homesteads under full armour weight.
-    # Tapers fore and aft so it reads as a fitted shoe, not a dropped slab.
-    skid_zs  = (-l * 0.22, -l * 0.04, l * 0.14)
-    skid_h   = h * 0.055
-    skid_top = min(sf.bottom_y(st, z, 0.0) for z in skid_zs) + skid_h * 0.32
-    kit.taper_block(parts, 'keel-skid', D,
-                    (0.0, skid_top - skid_h * 0.5, -l * 0.03),
-                    (b * 0.26, skid_h, l * 0.36),
-                    hull_mat, front=(0.52, 0.38), back=(0.68, 0.52),
-                    bevel=h * 0.008)
-
-    # ── Bolt-on armour: plate courses, shoulder flares, barbettes (detail 1+) ──
-    # The armour was added AFTER the hull was operational: cream ROLE_ARMOUR
-    # plates stand proud against the barn-red hull.  Flanks outside the armour
-    # band stay calm; all structural detail is inside this one band (§20 rule 2).
+    # Protective armored side coaming parapets flanking the civilian house
+    # (waist-high protection so the warm glowing cabin windows shine right over!)
     if detail >= 1:
         for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-            fx_mid   = sf.flank_x(st, armour_z_ctr, armour_cy)
-            face_dir = 'x' if sign > 0 else '-x'
-            # Armour course: host-volume face sits at the hull surface; plates
-            # dip 25 % of plate_d for connectivity and stand 75 % proud.
-            # cols=6, rows=5 give 30 plates per side — denser course language.
-            kit.plate_grid(parts, 'armour-course-%s' % side, D,
-                           (sign * (fx_mid - host_sx * 0.5),
-                            armour_cy, armour_z_ctr),
-                           (host_sx, armour_h, armour_z_len),
-                           hull_mat, cols=9, rows=7, face=face_dir,
-                           depth=plate_d, gap=0.06)
+            cx = sign * (house_hw + 0.34)
+            kit.box(parts, 'heavy.coaming.%s' % side, H,
+                    (cx, house_y + 0.24, -0.35),
+                    (0.36, 0.54, 5.20), hull_mat, bevel=bev * 0.8, segments=segs)
 
-            # Forward shoulder flare — tapers to a thin leading edge at the bow
-            # side, widening the silhouette at the bow/mid seam (§21 G2).
-            fx_fwd = sf.flank_x(st, armour_z_fwd, armour_cy)
-            kit.taper_block(parts, 'shoulder-flare-fwd-%s' % side, D,
-                            (sign * (fx_fwd + plate_d * 0.30 + shldr_w * 0.5),
-                             armour_cy, armour_z_fwd - l * 0.04),
-                            (shldr_w, shldr_h, l * 0.10),
-                            hull_mat, front=(0.52, 0.74), back=(1.0, 1.0),
-                            bevel=h * 0.008)
+    # ── 3. Broad blunt push-bow, rescue fender & belly water tanks ───────────
+    bow_z = st[0][0]
+    bow_hw, bow_hh, bow_yo, _ = sf.section(st, bow_z)
+    fender_r = min(bow_hh * 0.86, bow_hw * 0.56)
+    kit.torus(parts, 'heavy.bow-fender', D,
+              (0.0, bow_yo + 0.10, bow_z - 0.28),
+              fender_r, 0.18, hull_mat, rotation=sf.CYL_ALONG_Z)
+    for si, (sx, sy) in enumerate(((-0.70, -0.60), (0.70, -0.60),
+                                   (-0.70,  0.60), (0.70,  0.60))):
+        kit.strut(parts, 'heavy.fender-stay.%d' % si, T,
+                  (fender_r * sx, bow_yo + 0.10 + fender_r * sy, bow_z + 0.20),
+                  (fender_r * sx, bow_yo + 0.10 + fender_r * sy, bow_z - 0.28),
+                  hull_mat, radius=0.085, vertices=10)
 
-            # Shoulder flare face plates — bolt-on plating on the outboard face
-            # of each flare; the face is in the y-z plane so we use face='x'/'x'.
-            # Plates dip 25 % into the flare → overlap guaranteed.
-            # Inner x: fx_fwd + plate_d*0.30 + shldr_w*0.5 - shldr_w*0.5025
-            #         = fx_fwd + plate_d*0.30 - 0.0025*shldr_w → inside flare ✓
-            kit.plate_grid(parts, 'shoulder-fwd-plates-%s' % side, D,
-                           (sign * (fx_fwd + plate_d * 0.30 + shldr_w * 0.5),
-                            armour_cy, armour_z_fwd - l * 0.04),
-                           (shldr_w, shldr_h * 0.90, l * 0.10 * 0.90),
-                           hull_mat, cols=2, rows=6, face=face_dir,
-                           depth=shldr_w * 0.40, gap=0.08)
+    if detail >= 1:
+        hw.bow_bumper(parts, glow, 'heavy.bumper',
+                      bow_z=bow_z, bow_y=bow_yo,
+                      half_w=bow_hw * 0.94, half_h=bow_hh,
+                      hull_mat=hull_mat, glow_mat=glow_mat, detail=detail,
+                      tube_r=0.095, lamps=True)
 
-            # Aft shoulder flare — marks the end of the armoured zone before
-            # the truss gap opens up; tapers forward to nothing.
-            fx_aft = sf.flank_x(st, armour_z_aft, armour_cy)
-            kit.taper_block(parts, 'shoulder-flare-aft-%s' % side, D,
-                            (sign * (fx_aft + plate_d * 0.30 + shldr_w * 0.5),
-                             armour_cy, armour_z_aft + l * 0.03),
-                            (shldr_w, h * 0.36, l * 0.08),
-                            hull_mat, front=(1.0, 1.0), back=(0.58, 0.72),
-                            bevel=h * 0.008)
-
-            kit.plate_grid(parts, 'shoulder-aft-plates-%s' % side, D,
-                           (sign * (fx_aft + plate_d * 0.30 + shldr_w * 0.5),
-                            armour_cy, armour_z_aft + l * 0.03),
-                           (shldr_w, h * 0.36 * 0.90, l * 0.08 * 0.90),
-                           hull_mat, cols=2, rows=5, face=face_dir,
-                           depth=shldr_w * 0.40, gap=0.08)
-
-        # Two defensive barbettes on the forward armour shoulders.  Placed for
-        # clear upper arcs over the armour belt; formally positioned but on a
-        # work hull — militia, not navy.
+        # Twin smooth underslung belly water cisterns
         for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-            barb_z = armour_z_fwd - l * 0.04
-            barb_x = sign * sf.flank_x(st, barb_z, armour_cy) * 0.62
-            # Base ring bottom sunk slightly into hull deck for connectivity.
-            barb_y = sf.top_y(st, barb_z, abs(barb_x)) - h * 0.04
-            kit.barbette(parts, glow, 'barbette-%s' % side,
-                         (barb_x, barb_y, barb_z),
-                         hull_mat, glow_mat, radius=h * 0.18, height=h * 0.14)
+            hw.underslung_tank(parts, 'heavy.belly-tank.%s' % side,
+                               (sign * 1.48, -2.08, -0.60),
+                               radius=0.58, length=3.80,
+                               hull_mat=hull_mat, detail=detail,
+                               tank_role=D, strap_role=H, straps=3)
 
-        # Drive housings around each nozzle: machinery of this mass is built
-        # from tubes, not boxes, so it reads as functional rather than blocky.
-        for di, (dx, dy) in enumerate(((-drive_dx,  drive_dy),
-                                        ( drive_dx,  drive_dy),
-                                        (-drive_dx, -drive_dy),
-                                        ( drive_dx, -drive_dy))):
-            kit.cyl(parts, 'drive-housing.%02d' % di, H,
-                    (dx, drive_cy + dy, drive_z + drive_len * 0.30),
-                    h * 0.14, l * 0.05, hull_mat,
-                    rotation=sf.CYL_ALONG_Z, vertices=16)
+    # ── 4. Heavy sculpted bolt-on armor slabs (NO waffle grids!) (detail 1+) ─
+    if detail >= 1:
+        arm_y = -0.14
+        for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
+            # Three thick beveled bolt-on armor slabs mounted on dark shadow
+            # backing ribs — reads as authentic heavy bolted militia armor!
+            slabs = (
+                ('fwd', -3.10, 2.25, 1.56, D),
+                ('mid', -0.60, 2.40, 1.66, A if side == 'stbd' else D),
+                ('aft',  1.65, 1.85, 1.48, D if side == 'stbd' else A),
+            )
+            for sname, sz, slen, sh, srole in slabs:
+                fx = sf.flank_x(st, sz, arm_y)
+                # Dark mounting backing rib bridging hull to armor slab
+                kit.box(parts, 'heavy.armor-mount.%s.%s' % (side, sname),
+                        kit.ROLE_RECESS,
+                        (sign * (fx + 0.04), arm_y, sz),
+                        (0.36, sh * 0.84, slen * 0.88), hull_mat)
+                # Thick multi-segment beveled outer armor slab
+                kit.box(parts, 'heavy.armor-slab.%s.%s' % (side, sname),
+                        srole,
+                        (sign * (fx + 0.24), arm_y, sz),
+                        (0.40, sh, slen), hull_mat,
+                        bevel=0.09 if detail >= 2 else 0.04, segments=segs)
+                # Heavy vertical structural rib strapping the slab top & bottom
+                if detail >= 2:
+                    for rz_off, rtag in ((-slen * 0.36, 'f'), (slen * 0.36, 'a')):
+                        kit.box(parts, 'heavy.armor-bolt.%s.%s.%s' % (side, sname, rtag),
+                                T,
+                                (sign * (fx + 0.26), arm_y, sz + rz_off),
+                                (0.48, sh * 1.06, 0.16), hull_mat,
+                                bevel=0.025, segments=1)
 
-    # ── Working gear and service fittings (detail 2+) ────────────────────────
+            # Swept forward & aft armored shoulder flares (§21 G2 outline breakers)
+            fx_f = sf.flank_x(st, -4.55, arm_y)
+            kit.taper_block(parts, 'heavy.shoulder-fwd.%s' % side, H,
+                            (sign * (fx_f + 0.36), arm_y, -4.65),
+                            (0.68, 1.68, 1.62), hull_mat,
+                            front=(0.48, 0.72), back=(1.0, 1.0), bevel=0.06)
+            fx_a = sf.flank_x(st, 2.75, arm_y)
+            kit.taper_block(parts, 'heavy.shoulder-aft.%s' % side, H,
+                            (sign * (fx_a + 0.34), arm_y, 2.75),
+                            (0.62, 1.48, 1.38), hull_mat,
+                            front=(1.0, 1.0), back=(0.50, 0.70), bevel=0.06)
+
+            # Bow cheek barn-red bumper armor blocks
+            fx_b = sf.flank_x(st, -6.20, -0.22)
+            kit.box(parts, 'heavy.bow-cheek.%s' % side, D,
+                    (sign * (fx_b + 0.04), -0.22, -6.20),
+                    (0.32, 0.96, 1.75), hull_mat, bevel=bev, segments=segs)
+
+        # Two substantial paired forward dorsal militia turrets
+        for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
+            tz = -4.50
+            tx = sign * 1.98
+            ty = sf.top_y(st, tz, abs(tx)) - 0.10
+            hw.turret_barbette(parts, glow, 'heavy.turret.%s' % side,
+                               (tx, ty, tz), radius=0.86, height=0.76,
+                               hull_mat=hull_mat, glow_mat=glow_mat,
+                               detail=detail, barrels=2, role=D)
+
+    # ── 5. Rescue gear, port winch porch, lockers & warm windows (detail 2+) ─
     if detail >= 2:
-        # Supply lockers — clamp-on, with strap struts that cross the shadow
-        # gap to the hull flank.  Six lockers, two per side, at mid-zone pitch.
-        locker_cy  = armour_cy - armour_h * 0.5 - sf.SUPPLY_LOCKER[1] * 0.42
-        locker_gap = h * 0.042
-        locker_zs  = (-l * 0.14, -l * 0.02, l * 0.10) if detail >= 3 \
-                else (-l * 0.10, l * 0.04)
-        for li, lz in enumerate(locker_zs):
-            for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-                lname = 'supply-locker-%s.%02d' % (side, li)
-                lx = sign * (sf.flank_x(st, lz, locker_cy)
-                             + locker_gap + sf.SUPPLY_LOCKER[0] * 0.5)
-                kit.chamfer_block(parts, lname, A,
-                                  (lx, locker_cy, lz),
-                                  sf.SUPPLY_LOCKER, hull_mat,
-                                  chamfer=0.15, bevel=0.035)
-                # Clamp straps cross from hull surface to the locker inboard face.
-                for ci, cs in ((0, -1.0), (1, 1.0)):
-                    cz = lz + cs * 0.28
-                    kit.strut(parts, '%s-clamp.%02d' % (lname, ci), T,
-                              (sign * (sf.flank_x(st, cz, locker_cy) - h * 0.02),
-                               locker_cy, cz),
-                              (lx - sign * sf.SUPPLY_LOCKER[0] * 0.5,
-                               locker_cy, cz),
-                              hull_mat, radius=h * 0.014)
-
-        # Sensor mast on the mid deck, aft of the barrel roof — thin and fragile
-        # against the hull mass behind it: the Freehold scale contrast (§20 rule 4).
-        mast_z    = l * 0.15
-        mast_base = sf.top_y(st, mast_z, 0.0) - h * 0.010
-        kit.sensor_mast(parts, glow, 'sensor-mast',
-                        (0.0, mast_base, mast_z),
-                        hull_mat, glow_mat, height=h * 0.28, radius=h * 0.032)
-
-        # Handrails along both edges of the mid deck.  The post pitch is
-        # human-scale regardless of hull length (§20 rule 4 scale from repetition).
-        # y0 is set so the rail strip sits AT the hull deck top (not proud of it)
-        # — this ensures the strip voxels overlap the hull body for 26-connectivity.
-        rail_z = -l * 0.14
-        for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-            kit.handrail(parts, 'mid-deck-rail-%s' % side,
-                         (sign * sf.flat_half(st, rail_z) * 0.88,
-                          sf.top_y(st, rail_z, 0.0) - h * 0.026, rail_z),
-                         hull_mat, length=l * 0.22, axis='z', posts=6)
-
-        # Aft mid-deck handrail at the greenhouse aft end — second course of
-        # railing gives human-pitch rhythm along the entire work deck.
-        rail_z2 = l * 0.10
-        for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-            kit.handrail(parts, 'aft-deck-rail-%s' % side,
-                         (sign * sf.flat_half(st, rail_z2) * 0.88,
-                          sf.top_y(st, rail_z2, 0.0) - h * 0.026, rail_z2),
-                         hull_mat, length=l * 0.12, axis='z', posts=4)
-
-        # Rescue hatch on the bow work face — the Compact always carries rescue
-        # gear; this hatch is sized for a stretcher (sf.AIRLOCK is the fleet size).
-        kit.rescue_hatch(parts, glow, 'bow-rescue-hatch',
-                         (0.0, bow_yo, bow_z + sf.AIRLOCK[2] * 0.5),
+        # Bow rescue airlock inside fender ring
+        kit.rescue_hatch(parts, glow, 'heavy.bow-rescue-hatch',
+                         (0.0, bow_yo + 0.10, bow_z + sf.AIRLOCK[2] * 0.45),
                          hull_mat, glow_mat, sf.AIRLOCK, face='-z')
 
-        # Port-only rescue gear bracket — the deliberate asymmetric yard detail
-        # (§21 G4).  Starboard is the docking approach; port is the rescue side,
-        # chosen by crew convention and marked by one extra fitting.
-        bkt_z = -l * 0.40
-        bkt_x = -sf.flat_half(st, bkt_z) * 0.58
-        bkt_y = sf.top_y(st, bkt_z, abs(bkt_x)) - h * 0.020
-        kit.box(parts, 'rescue-bracket-port', A,
-                (bkt_x, bkt_y, bkt_z),
-                (0.40, 0.18, 0.60), hull_mat, bevel=0.04)
+        # Port-only external rescue winch porch (deliberate asymmetric yard detail)
+        pz = -5.55
+        py = 0.08
+        pfx = sf.flank_x(st, pz, py)
+        hw.work_porch(parts, glow, 'heavy.rescue-porch-port',
+                      (-pfx, py, pz), side=-1.0,
+                      length=1.85, height=1.08, depth=0.76,
+                      hull_mat=hull_mat, glow_mat=glow_mat, detail=detail)
 
-        # Two work flood lamps at the bow quarters — one per side, human scale,
-        # aimed toward the work face.  Size constant across the fleet (§20 rule 4).
-        for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-            fl_z = -l * 0.38
-            fl_x = sign * sf.flat_half(st, fl_z) * 0.70
-            fl_y = sf.top_y(st, fl_z, fl_x) + sf.FLOOD_LAMP[1] * 0.5
-            kit.window_row(glow, 'flood-lamp-%s' % side,
-                           (fl_x, fl_y, fl_z),
-                           glow_mat, 1, 0.0, sf.FLOOD_LAMP)
-
-        # Armour plate seams: thin strips cut into the armour plate face on each
-        # flank.  Each strip's inner edge is inside the hull body; its outer edge
-        # is within the armour plate — both neighbours present → 26-connected.
-        #
-        # Connectivity proof (at z=0 for stbd, l=17.0 b=8.84 h=5.78):
-        #   fx = sf.flank_x(st, 0.0, 0.0) = b*0.45 = 3.978 (vertical flank).
-        #   Seam center x = fx + plate_d*0.25 = 3.978 + 0.066 = 4.044.
-        #   Seam x span (axis='z' → psize_x = plate_d*1.005):
-        #     inner = 4.044 − plate_d*0.5025 = 4.044 − 0.133 = 3.911
-        #     outer = 4.044 + plate_d*0.5025 = 4.177
-        #   Hull flank at y=0, z=0 is at x=3.978 > inner 3.911 ✓ inside hull.
-        #   Armour plate face spans x=[3.911, 4.177] ✓ same range → overlap.
-        for pi, pz in enumerate((-l * 0.20, -l * 0.10, 0.0, l * 0.08)):
+        # Clamp-on beveled supply lockers tucked cleanly below the armor belt
+        l_cy = -1.24
+        for li, lz in enumerate((-2.60, -0.60, 1.35)):
+            if detail == 2 and li == 1:
+                continue
             for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-                fx = sf.flank_x(st, pz, armour_cy)
-                kit.panel_lines(parts, 'armour-seam-%s.%02d' % (side, pi),
-                                (sign * (fx + plate_d * 0.25), armour_cy, pz),
-                                (plate_d, armour_h * 0.90, h * 0.018),
-                                hull_mat, count=1, axis='z',
-                                depth=armour_h * 0.90)
+                fx = sf.flank_x(st, lz, l_cy)
+                lx = sign * (fx + 0.16 + sf.SUPPLY_LOCKER[0] * 0.5)
+                lrole = A if (li % 2 == 0) else D
+                hw.supply_locker(parts, 'heavy.locker.%s.%02d' % (side, li),
+                                 (lx, l_cy, lz), sign, fx,
+                                 hull_mat, detail, role=lrole)
 
-        # Greenhouse face plates at detail 2: bolt-on trim course on the forward
-        # face of the house (face='-z') — two rows of three plates each.
-        kit.plate_grid(parts, 'greenhouse-fwd-plates', D,
-                       (0.0, house_cy, house_z - house_len * 0.5),
-                       (house_hw * 2.0 * 0.88, house_h * 0.88, 0.02),
-                       hull_mat, cols=4, rows=3, face='-z',
-                       depth=plate_d * 0.60, gap=0.08)
+        # Parabolic comms dish mast aft of the barrel greenhouse
+        hw.comms_dish_mast(parts, glow, 'heavy.comms-mast',
+                           (0.0, sf.top_y(st, 2.55, 0.0) - 0.04, 2.55),
+                           height=1.55, radius=0.090,
+                           hull_mat=hull_mat, glow_mat=glow_mat, detail=detail)
 
-    # ── Emissive: windows, lamps, markers (detail 2+) ────────────────────────
-    if detail >= 2:
-        # Greenhouse windows under the barrel eave — the civilian warmth visible
-        # from outside the armour belt.  PORT_LIGHT size and PORT_SPACING pitch
-        # are the same on this ship as on the smallest cutter (§20 rule 4).
-        # sf.flat_half caps the count so no pane overhangs the house chamfer.
-        win_count = 9 if detail >= 3 else 5
-        max_win   = max(1, int(house_hw * 2.0 / sf.PORT_SPACING))
-        win_count = min(win_count, max_win)
-        window_z  = house_z - house_len * 0.5 - 0.02
-        window_y  = house_bot + house_h * 0.44
-        kit.window_row(glow, 'greenhouse-eave-windows',
-                       (0.0, window_y, window_z),
-                       glow_mat, win_count, sf.PORT_SPACING, sf.PORT_LIGHT)
-
-        # Aft greenhouse window row (detail 3): eave on the aft face gives the
-        # house a second warm face visible from the sound frame side.
-        if detail >= 3:
-            window_z_aft = house_z + house_len * 0.5 + 0.02
-            kit.window_row(glow, 'greenhouse-aft-windows',
-                           (0.0, window_y, window_z_aft),
-                           glow_mat, win_count, sf.PORT_SPACING, sf.PORT_LIGHT)
-
-        # Flank cabin windows peeking through the armour band — each in its own
-        # z-slot, one window per position.  Constant PORT_SPACING pitch, constant
-        # FLANK_PORT size; more windows per ship means more ship, not bigger panes.
-        flank_zs = (-l * 0.18, -l * 0.10, -l * 0.02, l * 0.06,
-                    l * 0.12, l * 0.14) if detail >= 3 \
-            else (-l * 0.10, l * 0.06)
+        # Forward deck handrails & work deck tread plates
         for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-            for wi, wz in enumerate(flank_zs):
-                kit.window_row(glow, 'cabin-window-%s.%02d' % (side, wi),
-                               (sign * (sf.flank_x(st, wz, armour_cy)
-                                + plate_d * 0.70),
-                                armour_cy, wz),
-                               glow_mat, 1, 0.0, sf.FLANK_PORT)
+            rz = -5.85
+            kit.handrail(parts, 'heavy.fwd-rail.%s' % side,
+                         (sign * sf.flat_half(st, rz) * 0.84,
+                          sf.top_y(st, rz, 0.0) - 0.04, rz),
+                         hull_mat, length=2.40, axis='z', posts=5)
 
-        # Navigation markers: bow quarters on the flank, mid deck shoulders above.
-        # Positions are human-readable from outside; sizes are human-scale always.
+        # Recessed warm civilian cabin window galleries visible above & between
+        # the protective bolt-on armor!
         for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-            mk_z = -l * 0.34
-            kit.window_row(glow, 'nav-marker-bow-%s' % side,
-                           (sign * sf.flank_x(st, mk_z, -h * 0.02),
-                            -h * 0.02, mk_z),
-                           glow_mat, 1, 0.0, sf.MARKER_LAMP)
-            mk2_z = l * 0.08
-            mk2_x = sf.flat_half(st, mk2_z) * 0.80
-            kit.window_row(glow, 'nav-marker-mid-%s' % side,
-                           (sign * mk2_x,
-                            sf.top_y(st, mk2_z, mk2_x), mk2_z),
-                           glow_mat, 1, 0.0, sf.MARKER_LAMP)
-            # Extra marker lamp at z=-l*0.08 (mid-deck lamp at l/8 spacing):
-            mk3_z = -l * 0.08
-            mk3_x = sf.flat_half(st, mk3_z) * 0.80
-            kit.window_row(glow, 'nav-marker-fwd-%s' % side,
-                           (sign * mk3_x,
-                            sf.top_y(st, mk3_z, mk3_x), mk3_z),
-                           glow_mat, 1, 0.0, sf.MARKER_LAMP)
+            # Civilian deckhouse flank window bank (above armored coaming lip)
+            hw.recessed_window_bank(parts, glow, 'heavy.house-win.%s' % side,
+                                    (sign * (house_hw + 0.01),
+                                     house_y + house_h * 0.62, house_z),
+                                    count=6, spacing=sf.PORT_SPACING,
+                                    face='x' if sign > 0 else '-x',
+                                    hull_mat=hull_mat, glow_mat=glow_mat,
+                                    detail=detail, pane_w=0.22, pane_h=0.16)
+            # Protected recessed vision slits in upper hull shoulder above armor
+            wy_u = 1.02
+            for wi, wz in enumerate((-3.10, -0.60, 1.55)):
+                fx_u = sf.flank_x(st, wz, wy_u)
+                if fx_u > 0.5:
+                    hw.recessed_window_bank(
+                        parts, glow, 'heavy.hull-win.%s.%d' % (side, wi),
+                        (sign * (fx_u + 0.01), wy_u, wz),
+                        count=3, spacing=sf.PORT_SPACING,
+                        face='x' if sign > 0 else '-x',
+                        hull_mat=hull_mat, glow_mat=glow_mat,
+                        detail=detail, pane_w=0.20, pane_h=0.14)
 
-        # Drive-status readouts on the drive-block roof (§21 G3 function hardware).
-        kit.window_row(glow, 'drive-status',
-                       (0.0, drive_top, drive_z - drive_len * 0.28),
-                       glow_mat, 2, sf.PORT_SPACING, sf.STATUS_SLIT)
+        # Aft civilian house warm eave windows facing the open frame
+        hw.recessed_window_bank(parts, glow, 'heavy.house-win-aft',
+                                (0.0, house_y + house_h * 0.58,
+                                 house_z + house_len * 0.5 + 0.01),
+                                count=5, spacing=sf.PORT_SPACING, face='z',
+                                hull_mat=hull_mat, glow_mat=glow_mat,
+                                detail=detail, pane_w=0.22, pane_h=0.15)
 
-    # ── Greeble fields (detail 3 only) ────────────────────────────────────────
-    if detail >= 3:
-        # Mid-deck greebles — three safe sub-fields cover the mid zone without
-        # producing floating components.  Each field's z-extent is chosen so the
-        # hull-top drop from center to edge stays below 1 voxel (0.06 m).
-        #
-        # Field 1 (gear_z = −l×0.08, sz = l×0.04 = 0.68 m):
-        #   forward edge z = −1.36 − 0.34 = −1.70.  hull_top(−1.70) = 2.601;
-        #   face_y ≈ 2.642; gap = 0.037 m = 0.62 vox → same voxel ✓.
-        #   Minimum greeble cz = −1.36 − 0.306 = −1.67 — cannot reach z ≈ −2.43. ✓
-        gear_z = -l * 0.08
-        kit.greeble_field(parts, 'mid-deck-gear', T,
-                          (0.0, sf.top_y(st, gear_z, 0.0) - h * 0.012, gear_z),
-                          (sf.flat_half(st, gear_z) * 1.28, h * 0.032, l * 0.04),
-                          hull_mat, seed=401, count=20, detail=detail)
+        # Bow quarter & mid-shoulder nav markers
+        for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
+            for mz, my, mtag in ((-6.60, 0.05, 'bow'), (1.85, 1.60, 'aft')):
+                mx = sf.flank_x(st, mz, my) + 0.06
+                kit.box(parts, 'heavy.nav-well.%s.%s' % (mtag, side),
+                        kit.ROLE_RECESS,
+                        (sign * (mx - 0.04), my, mz),
+                        (0.16, 0.16, 0.18), hull_mat)
+                nl = kit.box(glow, 'heavy.navigation-light.%s.%s' % (mtag, side),
+                             kit.ROLE_RECESS,
+                             (sign * mx, my, mz), sf.MARKER_LAMP, glow_mat)
+                hw.glow_tag(nl)
 
-        # Field 2: centred on z=0 (mid peak), hull-top ≈ 2.688 throughout.
-        # Gap ≤ 0.04 m at both edges — well within one voxel.
-        gear_z3 = 0.0
-        kit.greeble_field(parts, 'mid-deck-gear-ctr', T,
-                          (0.0, sf.top_y(st, gear_z3, 0.0) - h * 0.012, gear_z3),
-                          (sf.flat_half(st, gear_z3) * 1.28, h * 0.032, l * 0.06),
-                          hull_mat, seed=405, count=16, detail=detail)
+    # ── 6. Heavy exposed open sound frame & 4 hollow glowing stern drives ────
+    frame_z0 = 4.16
+    frame_z1 = 6.18
+    hw.sound_frame(parts, 'heavy.frame',
+                   z0=frame_z0, z1=frame_z1,
+                   frame_x=1.08, frame_y=0.78, center_y=-0.10,
+                   spar_r=0.135, hull_mat=hull_mat, detail=detail,
+                   hoops=2, asym_brace=True, tank_r=0.62, tank_role=D)
 
-        # Field 3: aft zone, sz capped to l×0.04 because hull_top drops more
-        # steeply aft of l×0.06.  Safe gap at both edges < 0.05 m.
-        gear_z2 = l * 0.06
-        kit.greeble_field(parts, 'mid-deck-gear-aft', T,
-                          (0.0, sf.top_y(st, gear_z2, 0.0) - h * 0.012, gear_z2),
-                          (sf.flat_half(st, gear_z2) * 1.28, h * 0.032, l * 0.04),
-                          hull_mat, seed=407, count=14, detail=detail)
-
-        # Drive-block surface gear: status connectors and inspection panels.
-        # drive_top is the local face anchor; face_y = drive_top − h×0.012 +
-        # h×0.032/2 = drive_top + h×0.004 sits 0.02 m above drive_top, which
-        # is < 1 voxel — greeble sink of 15 % bridges it reliably.
-        kit.greeble_field(parts, 'drive-block-gear', T,
-                          (0.0, drive_top - h * 0.012, drive_z + l * 0.01),
-                          (drive_flat * 1.28, h * 0.032, l * 0.10),
-                          hull_mat, seed=403, count=15, detail=detail)
+    # Stern drive block with broad swept flat radiators & 4 large hollow drives
+    hw.drive_block(parts, glow, 'heavy.drive',
+                   loc=(0.0, -0.10, 7.26),
+                   half_w=1.88, half_h=1.32, length=2.16,
+                   nozzles=4, hull_mat=hull_mat, glow_mat=glow_mat,
+                   detail=detail,
+                   rad_span=2.15, rad_len=2.65, rad_t=0.16,
+                   accent_patch=True)
