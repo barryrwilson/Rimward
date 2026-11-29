@@ -22,7 +22,7 @@ SKIN = {
     # Dried red — scored tally marks, boarding spike, prize-count scratches.
     'accent': '#8C2E22',
 
-    # Amber — functional work lights, no decorative intent.
+    # Amber — functional work lights & glowing captured drives, no decorative intent.
     'emissive': '#C47828',
 
     # Pattern slug: repeating short-stroke tally runs.
@@ -36,14 +36,15 @@ SKIN = {
     # seams and transfer points, thinned so the iron field stays dominant.
     'panel_density': 0.34,
 
-    # Accent density: tally marks discrete, confined to prize-logging surfaces.
-    'accent_density': 0.30,
+    # Accent density: 1.0 so authored dried-red tally bands and boarding spikes
+    # render faithfully without random drop-outs; coverage is controlled in geometry.
+    'accent_density': 1.0,
 
     # Heavy wear: captured and re-welded hardware shows its full service history.
     'wear': 0.74,
 
-    # Amber work lights are functional; moderate output.
-    'emissive_strength': 1.1,
+    # Amber work lights & hollow stern drive cores bloom cleanly under Pass A/B HDR.
+    'emissive_strength': 1.35,
 
     # Parts receiving panel (tarnished copper) treatment.
     # Matches: transfer-collar, transfer-bay, grapple-arm.
