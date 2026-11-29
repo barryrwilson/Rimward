@@ -28,11 +28,10 @@ Skin
 Roles carry the paint, so the faction palette does the painting
 (ship_skins/redledger.py, paint_parts_vc):
     ROLE_HULL    dark iron captured plate                #242226
-    ROLE_ARMOUR  tarnished-copper mechanism and adapter   #7B5C3A
-    ROLE_ACCENT  dried-red tally strokes and the spike     #8C2E22, thinned to
-                 30 % by accent_density — a tally band is a mark, not a stripe
-    ROLE_TRIM    deck plating, rails, lamp strips          copper × 1.12
-    ROLE_RECESS  seams, shutter wells                      iron × 0.62
+    ROLE_ARMOUR  weathered iron-brown / tarnished copper  #5E4630
+    ROLE_ACCENT  dried-red tally bands and boarding spike #8C2E22 (accent_density=1.0)
+    ROLE_TRIM    copper rails, clamp teeth, companion bars panel × 1.12
+    ROLE_RECESS  seams, shutter wells, nozzle throats     iron × 0.62
 Emissive is amber work light only: windows, work lamps, status slits, drive
 glow. Never decorative, never edge-lit, ≤ 5 % of hull area.
 

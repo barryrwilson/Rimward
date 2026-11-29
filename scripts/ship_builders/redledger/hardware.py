@@ -1,768 +1,212 @@
-"""Red Ledger shared equipment language.
+"""Red Ledger Pass C shared equipment and predatory war-machine kit.
 
-Every function builds geometry through ``ship_kit`` only.  No hull queries
-live here.  The caller computes anchors with ``surface`` (sf.*) and passes
-them as explicit absolute ship-space coordinates.
+Inspired directly by docs/FactionExamples/04-red-ledger-ship.png and
+docs/FactionShipDesignBible.md §4.4 ("captured hardware reorganized into a
+deliberate predatory machine — long grasping/boarding prows, visible clamps
+and grapples, dark iron, dried-red tally divisions, tarnished copper, amber
+work lights").
 
-Ship-space convention (inherited from ship_kit):
-    x = beam        (+ starboard,  - port)
-    y = height      (+ up)
-    z = length      (+ stern,  nose at -Z)
-
-FACING notes appear in every docstring.  A construct mounted backwards passes
-every numeric gate and only shows in the render.
-
-SIZE convention, and it is load-bearing because the kit is NOT uniform:
-    kit.box / kit.plate_grid / kit.panel_lines / kit.greeble_field  -> HALF-extents
-    kit.plate_course -> axis figure is a FULL span, the two cross figures are HALF
-    kit.chamfer_block / kit.taper_block / kit.wedge -> FULL extents (halved inside)
-    kit.cyl / kit.torus / kit.strut -> real radius and depth
-The absolute constants below are FULL sizes, so a `kit.box` call halves one
-first. Getting this wrong is silent — no gate sees it — and it cost this wave a
-round in both directions: full extents into `kit.box` made every seam bead a
-copper frame twice the hull beam, and halved extents into `kit.taper_block`
-detached the heavy's ram from its own hull.
+Craft rules enforced across every helper:
+  - Consistent FULL-EXTENT sizing matching ship_kit.py (no half-extent drift).
+  - Multi-segment bevels (segments=2 at detail >= 3) so Blender 5.2 weighted
+    normals produce crisp specular edge highlights on dark iron and copper.
+  - Smooth high-segment cylinders (16-20 sides at detail >= 3) for hinge drums,
+    breaching bores, drive bells, and gun barrels.
+  - Hollow torus-bezeled glowing amber stern nozzles (and forward braking
+    nozzles) with proud emissive cores over dark recessed throats — never
+    occluded by solid cylinder caps.
+  - Every part overlaps its host cleanly (>= 0.10-0.18 u) so voxel island
+    probes always report ONE CONNECTED BODY across every LOD.
 """
+import math
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import ship_kit as kit
 
-import math
+
+_CYL_Z = (math.pi * 0.5, 0.0, 0.0)
+_CYL_X = (0.0, math.pi * 0.5, 0.0)
+_BURY = 0.14
 
 
-# ---------------------------------------------------------------------------
-# Human-scale absolute constants — NEVER multiplied by l, b or h.
-# A larger Red Ledger ship carries MORE of these, never bigger ones.
-# ---------------------------------------------------------------------------
-_LAMP_SIZE    = (0.14, 0.12, 0.08)   # one amber work-lamp face
-_TALLY_W      = 0.05                  # tally stroke width  (X)
-_TALLY_H      = 0.22                  # tally stroke height (Y)  ≈ TALLY_SPACING
-_TALLY_D      = 0.04                  # tally stroke depth  (Z)
-_STATUS_SLIT  = (0.10, 0.05, 0.04)   # amber status slit (one unit)
-_BOLT_HEAD    = (0.06, 0.06, 0.06)   # one bolt head on a door ring
-_CAGE_BAR_R   = 0.025                # cage bar radius (transfer lock)
-_PAD_H        = 0.20                 # stand-off pad height
-_PAD_R        = 0.06                 # stand-off pad radius
-_PORT_SPACING = 0.34                 # window centre-to-centre pitch
-_PORT_LIGHT   = (0.20, 0.13, 0.06)  # one cabin window size
-_AIRLOCK_SIZE = (0.72, 0.60, 0.42)  # rescue-hatch / airlock bounding volume
+def _segs(detail):
+    return 2 if detail >= 3 else 1
 
 
-# ---------------------------------------------------------------------------
-# Internal helper: glow-tagged box through kit — no direct bpy calls needed.
-# kit.box appends to its first argument ('parts'); we pass 'glow' there so the
-# object lands in the glow list, then we overwrite skin_role to 'glow'.
-# ---------------------------------------------------------------------------
-def _glow_box(glow, name, loc, size, glow_mat):
-    """Create one emissive box appended to *glow*; skin_role forced to 'glow'."""
-    obj = kit.box(glow, name, kit.ROLE_TRIM, loc, size, glow_mat)
-    obj['skin_role'] = 'glow'
+def _cyl_v(detail, hi=18, mid=14, lo=10):
+    if detail >= 3:
+        return hi
+    if detail >= 2:
+        return mid
+    return lo
+
+
+def glow_tag(obj):
+    """Force skin_role='glow' on an emissive part."""
+    if obj:
+        obj['skin_role'] = 'glow'
     return obj
 
 
+def _glow_box(glow, name, loc, size, glow_mat):
+    """Create one emissive box appended to *glow* with FULL extents *size*."""
+    obj = kit.box(glow, name, kit.ROLE_RECESS, loc, size, glow_mat)
+    return glow_tag(obj)
+
+
 # ===========================================================================
-# 1.  WELD BEAD
+# 1.  HOLLOW TORUS-BEZELED NOZZLE & CAPTURED DRIVE COWLINGS
 # ===========================================================================
-def weld_bead(parts, name, hw, hh, yo, ch, z, mat,
-              thickness=0.10, over=0.06, detail=1):
-    """Raised armour bead ring at a butt-welded section seam.
+def hollow_nozzle(parts, glow, name, loc, radius, depth,
+                  hull_mat, glow_mat, detail,
+                  facing=1.0, casing_role=kit.ROLE_HULL,
+                  lip_role=kit.ROLE_TRIM, use_torus=True):
+    """Single hollow torus-bezeled glowing amber nozzle.
 
-    Facing: symmetric — wraps the cross-section at ship-Z = ``z``; the ring
-    has no preferred nose/stern face.
-
-    Anchor: call ``sf.seam_ring(stations, z)`` → (hw, hh, yo, ch) and pass
-    those four values here together with ``z`` as the absolute seam position.
-    ``ch`` is accepted for caller convenience (seam_ring returns a 4-tuple)
-    but is not used internally — the bead is a rectangular ring of four boxes.
-
-    Detail:
-        0 → nothing (decorative work suppressed)
-        1+ → four overlapping ROLE_ARMOUR blocks forming a closed ring; each
-              block sinks ``over`` into the loft on its inward face, guaranteeing
-              intersection with the hull body on all four sides (anti-floating gate).
+    loc    -- centre on the mounting plane (bell extends toward facing * Z).
+    facing -- +1.0 for stern drive exhaust (+Z), -1.0 for bow reverse brake (-Z).
     """
-    if detail < 1:
-        return []
+    x, y, z = loc
+    sgn = 1.0 if facing >= 0.0 else -1.0
+    c_verts = _cyl_v(detail, 18, 14, 10)
     objs = []
-    # SIZE CONVENTION: every kit primitive takes HALF-extents. A strap that is
-    # `thickness` proud and buried `over` deep is (thickness + over) FULL in the
-    # radial axis, so its half-extent is half of that. Passing the full figure
-    # here is what once made every seam render as a copper frame twice the beam.
-    zh = thickness            # half of a 2 * thickness axial band
-    rh = (thickness + over) * 0.5
 
-    # Top strap: stands `thickness` proud of the section top, buried `over` deep.
-    top_cy = yo + hh + thickness * 0.5 - over * 0.5
-    objs.append(kit.box(parts, name + '.top', kit.ROLE_ARMOUR,
-                        (0.0, top_cy, z),
-                        (hw + thickness, rh, zh), mat))
+    # Outer armored bell shroud buried cleanly into housing
+    bell_len = depth + _BURY
+    bell_z = z + sgn * (depth * 0.5 - _BURY * 0.5)
+    objs.append(kit.cyl(parts, name + '.bell', casing_role,
+                        (x, y, bell_z), radius * 1.02, bell_len,
+                        hull_mat, rotation=_CYL_Z, vertices=c_verts))
 
-    # Bottom strap
-    bot_cy = yo - hh - thickness * 0.5 + over * 0.5
-    objs.append(kit.box(parts, name + '.bot', kit.ROLE_ARMOUR,
-                        (0.0, bot_cy, z),
-                        (hw + thickness, rh, zh), mat))
+    # Recessed dark inner throat inside the bell (anchored into transom plane,
+    # stops short of mouth so hollow glowing core is never occluded)
+    throat_d = depth * 0.80 + _BURY
+    throat_z = z + sgn * (depth * 0.40 - _BURY * 0.5)
+    objs.append(kit.cyl(parts, name + '.throat', kit.ROLE_RECESS,
+                        (x, y, throat_z), radius * 0.85, throat_d,
+                        hull_mat, rotation=_CYL_Z, vertices=c_verts))
 
-    # Port strap: outboard of the port hull face, buried `over` inward (+X).
-    port_cx = -(hw + thickness * 0.5 - over * 0.5)
-    objs.append(kit.box(parts, name + '.port', kit.ROLE_ARMOUR,
-                        (port_cx, yo, z),
-                        (rh, hh, zh), mat))
+    # Hollow armored torus lip framing the glowing exhaust core
+    mouth_z = z + sgn * depth
+    lip_minor = max(radius * 0.19, 0.036)
+    if use_torus:
+        objs.append(kit.torus(parts, name + '.lip', lip_role,
+                              (x, y, mouth_z + sgn * lip_minor * 0.22),
+                              radius * 0.90, lip_minor,
+                              hull_mat, rotation=_CYL_Z))
+    else:
+        objs.append(kit.cyl(parts, name + '.lip', lip_role,
+                            (x, y, mouth_z), radius * 1.06,
+                            max(lip_minor * 1.5, 0.08),
+                            hull_mat, rotation=_CYL_Z, vertices=c_verts))
 
-    # Starboard strap
-    stbd_cx = hw + thickness * 0.5 - over * 0.5
-    objs.append(kit.box(parts, name + '.stbd', kit.ROLE_ARMOUR,
-                        (stbd_cx, yo, z),
-                        (rh, hh, zh), mat))
+    # Proud warm amber exhaust core inside the hollow torus mouth
+    core_d = max(depth * 0.26, 0.07)
+    core_z = mouth_z + sgn * (0.04 if not use_torus else -core_d * 0.08)
+    disc = kit.cyl(glow, name + '.core', kit.ROLE_RECESS,
+                   (x, y, core_z), radius * 0.72, core_d,
+                   glow_mat, rotation=_CYL_Z, vertices=max(8, c_verts - 4))
+    glow_tag(disc)
+    objs.append(disc)
 
+    # Four armored actuator struts around the outer bell (detail 3)
+    if detail >= 3 and radius >= 0.17:
+        for ai in range(4):
+            ang = math.pi * 0.25 + ai * math.pi * 0.5
+            bx = x + math.cos(ang) * radius * 0.98
+            by = y + math.sin(ang) * radius * 0.98
+            objs.append(kit.box(parts, '%s.rib.%d' % (name, ai), kit.ROLE_ARMOUR,
+                                (bx, by, z + sgn * depth * 0.36),
+                                (max(radius * 0.16, 0.045),
+                                 max(radius * 0.16, 0.045),
+                                 max(depth * 0.70, 0.12)),
+                                hull_mat, bevel=0.012, segments=1))
     return objs
 
 
-# ===========================================================================
-# 2.  CAPTURE COLLAR
-# ===========================================================================
-def capture_collar(parts, name, hw, hh, yo, ch, z, mat,
-                   depth, ribs=4, detail=1):
-    """Heavy zone-boundary collar: thick bead ring plus longitudinal ribs.
+def octagonal_drive_cowling(parts, glow, name, loc, half_w, half_h, length,
+                            nozzles, hull_mat, glow_mat, detail,
+                            collar_role=kit.ROLE_ARMOUR, use_torus=True):
+    """Chunky beveled octagonal Red Ledger stern drive cowling.
 
-    Used at ZONE seams where two differently-captured hull sections are
-    butt-joined.  The longitudinal ribs read as mechanical capture hardware
-    binding the two sections together — the signature that the seam is a
-    deliberate join, not a crack.  ROLE_ARMOUR throughout.
-
-    Facing: symmetric at ``z``; ribs extend ``depth`` units toward +Z (stern).
-    Call with ``z`` at the zone boundary.
-
-    Anchor: call ``sf.seam_ring(stations, z)`` → (hw, hh, yo, ch), then pass
-    those values plus ``z`` and an absolute ``depth`` (typically 0.18 – 0.30 m).
-
-    Detail:
-        0 → nothing
-        1 → bead ring only (thicker than a plain weld_bead)
-        2+ → bead ring plus ``ribs`` longitudinal straps at equal angular pitch
+    Directly inspired by docs/FactionExamples/04-red-ledger-ship.png: heavy
+    chamfered iron drive shroud with welded capture collar, recessed mechanical
+    side galleries, and clustered hollow glowing amber exhaust bells.
     """
-    objs = []
-    if detail < 1:
-        return objs
-
-    # Thicker bead ring
-    objs.extend(weld_bead(parts, name + '.bead', hw, hh, yo, ch, z, mat,
-                          thickness=0.14, over=0.08, detail=detail))
-
-    if detail < 2:
-        return objs
-
-    # Longitudinal ribs binding the two captured sections together.
-    #
-    # These used to be projected from an even ANGULAR sweep onto the section's
-    # rectangular perimeter, which puts a rib on the chamfered CORNERS — where
-    # the real lofted hull has already fallen away, so the rib touches nothing
-    # and the probe reports it as a floating group. Ribs are distributed across
-    # the four FLAT faces instead, inside each face's straight span, where the
-    # bead straps already sit.
-    rib_w  = 0.08   # rib cross-section width (full)
-    rib_t  = 0.06   # rib outward protrusion (full)
-    rib_cz = z + depth * 0.5
-    flat_hw = max(hw - ch, hw * 0.25)   # straight span of the top/bottom faces
-    flat_hh = max(hh - ch, hh * 0.25)   # straight span of the port/stbd faces
-
-    for i in range(ribs):
-        face = i % 4                     # 0 top, 1 starboard, 2 bottom, 3 port
-        step = i // 4                    # second lap sits inboard of the first
-        frac = 0.62 if step == 0 else 0.30
-        if face == 0:      # top face, offset in X, rib proud in +Y
-            rib_cx = flat_hw * frac
-            rib_cy = yo + hh + (rib_t - 0.10) * 0.5
-        elif face == 2:    # bottom face
-            rib_cx = -flat_hw * frac
-            rib_cy = yo - hh - (rib_t - 0.10) * 0.5
-        elif face == 1:    # starboard flank, offset in Y, rib proud in +X
-            rib_cx = hw + (rib_t - 0.10) * 0.5
-            rib_cy = yo + flat_hh * frac
-        else:              # port flank
-            rib_cx = -(hw + (rib_t - 0.10) * 0.5)
-            rib_cy = yo - flat_hh * frac
-
-        objs.append(kit.box(parts, '%s.rib.%02d' % (name, i), kit.ROLE_ARMOUR,
-                            (rib_cx, rib_cy, rib_cz),
-                            (rib_w * 0.5, rib_t * 0.5, depth * 0.5), mat))
-
-    return objs
-
-
-# ===========================================================================
-# 3.  TALLY BAND
-# ===========================================================================
-def tally_band(parts, name, x, y, z0, z1, mat, strokes, inward, detail=1):
-    """Disciplined run of ROLE_ACCENT dried-red tally strokes on one flank.
-
-    Each stroke is a fixed-size box, half-buried into the hull flank to read
-    as scratched-in prize marks.  Strokes are evenly pitched over the Z run;
-    count is always supplied by the caller.
-
-    Facing: strokes are mounted perpendicular to the hull flank, parallel to
-    ship Y.  They face outward along the X axis.  A tally band on the starboard
-    face uses a negative ``inward``; one on the port face uses a positive ``inward``.
-
-    Anchor: ``x`` from ``sf.flank_anchor(stations, z, y, inset)``; mirror with
-    negative sign for port.  ``y`` is the vertical centre of the band in
-    absolute ship space.  ``inward`` is +1 to bury into the +X face (port) or
-    -1 to bury into the -X face (starboard): each stroke shifts by
-    ``inward * _TALLY_W * 0.5`` so its inner half is inside the hull surface.
-
-    Detail:
-        0 → nothing
-        1+ → all ``strokes`` tally marks at even pitch across z0 – z1
-
-    Strokes are NEVER scaled with the hull: _TALLY_W / _TALLY_H / _TALLY_D
-    are absolute constants.  A larger ship carries more strokes, not bigger ones.
-    """
-    if detail < 1 or strokes < 1:
-        return []
-    objs = []
-    run   = z1 - z0
-    pitch = run / strokes
-    # Half-bury: shift stroke centre into the hull surface by half its width
-    sx = x + inward * _TALLY_W * 0.5
-
-    for i in range(strokes):
-        sz = z0 + (i + 0.5) * pitch
-        objs.append(kit.box(parts, '%s.%02d' % (name, i), kit.ROLE_ACCENT,
-                            (sx, y, sz),
-                            (_TALLY_W * 0.5, _TALLY_H * 0.5, _TALLY_D * 0.5), mat))
-    return objs
-
-
-# ===========================================================================
-# 4.  GRAPPLE ARM
-# ===========================================================================
-def grapple_arm(parts, glow, name, root, tip, mat, glow_mat, radius, jaw, detail):
-    """Swept grasping arm from inside the hull body to a boarding tip.
-
-    The arm sweeps outward from ``root`` (which MUST sit inside the hull
-    volume) to ``tip`` through a jointed strut pair with a knuckle box at the
-    midpoint, terminating in a two-piece converging jaw that opens toward -Z
-    (the nose / approach direction).
-
-    Facing: jaw opens toward -Z (nose).  The arm extends from hull interior
-    outward; if ``root`` is outside the hull the arm will be detached and fail
-    the connectivity gate.
-
-    Anchor: derive ``root`` in the class file using ``sf.flank_x`` at a y below
-    the section midline so the root coordinate is inboard of the hull surface.
-    ``tip`` is the absolute boarding tip position.  ``jaw`` is the total jaw
-    opening width in the X direction (beam axis) at the tip.
-
-    Detail:
-        0 → nothing
-        1 → two strut segments root→knuckle→tip only (ROLE_ARMOUR)
-        2 → segments + knuckle chamfer_block + converging two-piece jaw at tip
-        3 → detail 2 + small amber sensor_mast status lamp at the knuckle joint
-    """
-    if detail < 1:
-        return []
-    objs = []
-    rx, ry, rz = root
-    tx, ty, tz = tip
-
-    # Knuckle at arm midpoint
-    kx = (rx + tx) * 0.5
-    ky = (ry + ty) * 0.5
-    kz = (rz + tz) * 0.5
-    knuckle = (kx, ky, kz)
-
-    # Two arm segments
-    seg0 = kit.strut(parts, name + '.seg0', kit.ROLE_ARMOUR, root, knuckle, mat, radius)
-    if seg0:
-        objs.append(seg0)
-    seg1 = kit.strut(parts, name + '.seg1', kit.ROLE_ARMOUR, knuckle, tip, mat, radius)
-    if seg1:
-        objs.append(seg1)
-
-    if detail < 2:
-        return objs
-
-    # Knuckle box: chamfered armour block housing the joint.
-    # kit.chamfer_block takes FULL extents, so this cube is 2.8 r on a side.
-    ksize = radius * 2.8
-    kbox = kit.chamfer_block(parts, name + '.knuckle', kit.ROLE_ARMOUR,
-                             knuckle, (ksize, ksize, ksize), mat)
-    objs.append(kbox)
-
-    # Two-piece converging jaw: two struts diverge from a forward apex to the tip spread
-    jaw_half  = jaw * 0.5
-    jaw_r     = radius * 0.72
-    jaw_apex  = (tx, ty, tz - jaw * 0.75)   # apex forward of tip, toward nose (-Z)
-    jaw_a     = (tx - jaw_half, ty, tz)
-    jaw_b     = (tx + jaw_half, ty, tz)
-    j0 = kit.strut(parts, name + '.jaw.a', kit.ROLE_ARMOUR, jaw_apex, jaw_a, mat, jaw_r)
-    j1 = kit.strut(parts, name + '.jaw.b', kit.ROLE_ARMOUR, jaw_apex, jaw_b, mat, jaw_r)
-    jt = kit.box(parts, name + '.jaw.tip', kit.ROLE_ARMOUR,
-                 jaw_apex, (jaw_r, jaw_r, jaw_r), mat)
-    if j0:
-        objs.append(j0)
-    if j1:
-        objs.append(j1)
-    objs.append(jt)
-
-    if detail < 3:
-        return objs
-
-    # Amber status lamp at the knuckle: sensor_mast provides housing + glow eye
-    lamp_objs = kit.sensor_mast(parts, glow, name + '.lamp',
-                                (kx, ky + ksize * 0.5 + 0.02, kz),
-                                mat, glow_mat, 0.12, 0.04)
-    objs.extend(lamp_objs)
-
-    return objs
-
-
-# ===========================================================================
-# 5.  CLAMP PAD
-# ===========================================================================
-def clamp_pad(parts, name, loc, mat, size, teeth=3, detail=1):
-    """Magnetic clamp pad with countable gripping teeth.
-
-    Facing: teeth point in the +Y direction (away from the hull surface the
-    pad mounts against).  Mount the pad with its -Y face flush against or
-    slightly buried in the hull surface so it reads attached.
-
-    Anchor: ``loc`` is the pad volume centre in absolute ship space.  No surface
-    query needed; caller places the pad by offsetting from ``sf.top_y`` or
-    ``sf.flank_x`` by half the pad Y size.
-
-    Detail:
-        0 → nothing
-        1 → main pad body only (ROLE_ARMOUR box)
-        2+ → pad body plus ``teeth`` gripping teeth on the +Y face; tooth height
-              is a fixed absolute constant, never scaled by hull size
-    """
-    if detail < 1:
-        return []
     lx, ly, lz = loc
-    sx, sy, sz = size
-    pad = kit.box(parts, name + '.pad', kit.ROLE_ARMOUR, loc, size, mat)
-    objs = [pad]
-
-    if detail < 2:
-        return objs
-
-    # Teeth: absolute size, evenly spaced along Z, sitting on the pad +Y face
-    tooth_w = sx * 0.40   # tooth footprint in X (proportional to the pad, not hull)
-    tooth_h = 0.06        # absolute height — never hull-scaled
-    tooth_d = 0.04        # absolute depth in Z
-    tooth_y = ly + sy * 0.5 + tooth_h * 0.5
-
-    for i in range(teeth):
-        tz = lz - sz * 0.5 + sz * (i + 0.5) / teeth
-        objs.append(kit.box(parts, '%s.tooth.%02d' % (name, i), kit.ROLE_ARMOUR,
-                            (lx, tooth_y, tz),
-                            (tooth_w, tooth_h, tooth_d), mat))
-    return objs
-
-
-# ===========================================================================
-# 6.  BREACH TUBE
-# ===========================================================================
-def breach_tube(parts, glow, name, z0, z1, mat, glow_mat, radius, detail):
-    """Armoured centreline boarding/breaching tube running along ship Z.
-
-    Facing: the MOUTH faces the NOSE (-Z direction).  ``z0`` is the nose
-    (forward) end — the lit entry throat that points at the target.  ``z1``
-    is the stern end where the tube is welded into the hull body.
-
-    The tube is placed at ship x=0, y=0 (centreline) by this function.  The
-    class file must choose z0 and z1 in absolute ship-Z coordinates.
-
-    Anchor: ``z0`` and ``z1`` are absolute ship-Z values.  Caller derives them
-    from hull station data; no hull query is made here.
-
-    Detail:
-        0 → nothing
-        1 → main armoured cylinder only (ROLE_ARMOUR)
-        2 → cylinder plus torus reinforcement rings along the length
-        3 → detail 2 + lit nozzle_ring throat at z0 (the nose-facing mouth)
-    """
-    if detail < 1:
-        return []
-    objs  = []
-    length = z1 - z0
-    ctr_z  = (z0 + z1) * 0.5
-    rot_z  = (math.pi * 0.5, 0.0, 0.0)   # align cylinder depth along ship +Z
-
-    # Main body
-    body = kit.cyl(parts, name + '.body', kit.ROLE_ARMOUR,
-                   (0.0, 0.0, ctr_z), radius, length, mat, rotation=rot_z)
-    objs.append(body)
-
-    if detail < 2:
-        return objs
-
-    # Torus reinforcement rings: spaced along the tube length
-    n_rings   = max(2, int(length / 1.5))
-    ring_minor = radius * 0.10
-    for i in range(n_rings):
-        rz = z0 + (i + 1) * length / (n_rings + 1)
-        ring = kit.torus(parts, '%s.ring.%02d' % (name, i), kit.ROLE_ARMOUR,
-                         (0.0, 0.0, rz),
-                         radius + ring_minor, ring_minor, mat,
-                         rotation=rot_z)
-        objs.append(ring)
-
-    if detail < 3:
-        return objs
-
-    # Lit throat collar at the nose mouth (z0): nozzle_ring provides an
-    # armoured annular collar and amber interior glow.
-    throat_objs = kit.nozzle_ring(parts, glow, name + '.throat',
-                                  (0.0, 0.0, z0), mat, glow_mat,
-                                  radius, radius * 0.18)
-    objs.extend(throat_objs)
-
-    return objs
-
-
-# ===========================================================================
-# 7.  SHUTTER WELL
-# ===========================================================================
-def shutter_well(parts, name, loc, mat, size, plates=2, open_frac=0.0, detail=1):
-    """Hidden weapon position: a recessed well with sliding shutter plates.
-
-    Facing: the well opens in the +Y direction (hull surface normal); mount
-    with the +Y face of the well at the hull surface.  Shutter plates slide
-    in the X direction (beam axis) to reveal the weapon below.
-
-    Anchor: ``loc`` is the well volume centre in absolute ship space.  No surface
-    query needed; caller places the centre so the +Y face aligns with the hull
-    surface (typically derived from ``sf.top_y``).
-
-    ``open_frac`` 0.0 = plates fully closed (hairline seam at centreline);
-    1.0 = plates fully retracted (weapon position completely exposed).
-
-    Detail:
-        0 → nothing
-        1 → ROLE_RECESS well only
-        2+ → well plus ``plates`` sliding cover panels (ROLE_HULL) arranged as
-              left/right pairs; for plates > 2, pairs are stacked in Z slices
-    """
-    if detail < 1:
-        return []
-    lx, ly, lz = loc
-    sx, sy, sz = size
+    segs = _segs(detail)
+    ch = min(half_w, half_h) * 0.38
+    bev = min(half_w, half_h) * 0.08 if detail >= 2 else 0.02
     objs = []
 
-    # Recessed well
-    well = kit.box(parts, name + '.well', kit.ROLE_RECESS, loc, size, mat)
-    objs.append(well)
+    # Main heavy octagonal iron cowling
+    objs.append(kit.chamfer_block(parts, name + '.cowling', kit.ROLE_HULL,
+                                  (lx, ly, lz),
+                                  (half_w * 2.0, half_h * 2.0, length),
+                                  hull_mat, chamfer=ch, bevel=bev))
 
-    if detail < 2:
-        return objs
+    # Raised capture weld collar where cowling grafts onto hull (-Z face)
+    if detail >= 1:
+        col_d = max(length * 0.18, 0.16)
+        proud = max(min(half_w, half_h) * 0.08, 0.05)
+        objs.append(kit.chamfer_block(parts, name + '.collar', collar_role,
+                                      (lx, ly, lz - length * 0.44),
+                                      ((half_w + proud) * 2.0,
+                                       (half_h + proud) * 2.0, col_d),
+                                      hull_mat, chamfer=ch * 1.05,
+                                      bevel=bev * 0.8))
 
-    # Sliding cover plates: left/right pairs; for plates > 2, stacked in Z.
-    plate_thick = 0.04   # absolute plate thickness
-    pairs       = max(1, plates // 2)
-    pair_sz     = sz / pairs
+    # Armored aft perimeter shroud lip & recessed dark transom face
+    transom_z = lz + length * 0.5
+    objs.append(kit.chamfer_block(parts, name + '.transom', kit.ROLE_RECESS,
+                                  (lx, ly, transom_z - 0.04),
+                                  (half_w * 1.76, half_h * 1.76, 0.18),
+                                  hull_mat, chamfer=ch * 0.88))
 
-    for p in range(pairs):
-        pair_z_ctr = lz - sz * 0.5 + (p + 0.5) * pair_sz
-        for s, side in enumerate((+1, -1)):
-            # Closed: centre at ±sx/4.  Open: centre at ±3*sx/4 (retracted past edge).
-            cx  = lx + side * (sx * 0.25 + open_frac * sx * 0.50)
-            cy  = ly + sy * 0.5 + plate_thick * 0.5
-            idx = p * 2 + s
-            objs.append(kit.box(parts, '%s.plate.%02d' % (name, idx),
-                                kit.ROLE_HULL,
-                                (cx, cy, pair_z_ctr),
-                                (sx * 0.5, plate_thick, pair_sz), mat))
-
-    return objs
-
-
-# ===========================================================================
-# 8.  VAULT BLOCK
-# ===========================================================================
-def vault_block(parts, glow, name, loc, mat, glow_mat, size, detail, pads=4):
-    """Bolted ransom/cargo vault on stand-off pads.
-
-    A heavy armoured chamfer_block raised above the hull on cylindrical stand-off
-    pads.  The door face is on +Z (stern).  One amber status slit sits above
-    the bolt ring on the door face.
-
-    Facing: door on +Z (stern); bolt ring visible from behind the ship.
-    Call with ``loc`` positioned so pad cylinder bottoms are buried inside the
-    hull body — the pads are the connectivity element that anchors the vault.
-
-    Anchor: ``loc`` is the vault box centre in absolute ship space.  Caller
-    raises loc.y above the hull surface by (_PAD_H + size.y / 2) so pads
-    reach down into the hull.  Derive the hull surface from ``sf.top_y``.
-
-    Detail:
-        0 → nothing
-        1 → main vault chamfer_block only (ROLE_ARMOUR)
-        2 → vault + stand-off pads (absolute _PAD_R / _PAD_H) + recessed door panel
-        3 → detail 2 + countable bolt ring (8 × _BOLT_HEAD) + amber status slit
-    """
-    if detail < 1:
-        return []
-    lx, ly, lz = loc
-    sx, sy, sz = size
-    objs = []
-
-    # Main vault body
-    vault = kit.chamfer_block(parts, name + '.vault', kit.ROLE_ARMOUR, loc, size, mat)
-    objs.append(vault)
-
-    if detail < 2:
-        return objs
-
-    # Stand-off pads: arranged in a 2 × cols grid at the bottom face corners
-    cols   = max(1, (pads + 1) // 2)
-    emitted = 0
-    for r in range(2):
-        px = lx + (sx * 0.35 if r == 1 else -sx * 0.35)
-        for c in range(cols):
-            if emitted >= pads:
-                break
-            pz = lz + (-sz * 0.35 + c * sz * 0.70 / max(cols - 1, 1)) if cols > 1 else lz
-            py = ly - sy * 0.5 - _PAD_H * 0.5
-            obj = kit.cyl(parts, '%s.pad.%02d' % (name, emitted), kit.ROLE_ARMOUR,
-                          (px, py, pz), _PAD_R, _PAD_H, mat)
-            objs.append(obj)
-            emitted += 1
-
-    # Recessed door panel on the +Z (stern) face
-    door_z = lz + sz * 0.5
-    door   = kit.box(parts, name + '.door', kit.ROLE_RECESS,
-                     (lx, ly, door_z + 0.02),
-                     (sx * 0.74, sy * 0.74, 0.06), mat)
-    objs.append(door)
-
-    if detail < 3:
-        return objs
-
-    # Countable bolt ring: 8 bolt heads arranged in a circle around the door
-    n_bolts     = 8
-    bolt_ring_r = min(sx, sy) * 0.38
-    bz          = door_z + _BOLT_HEAD[2] * 0.5
-    for i in range(n_bolts):
-        angle = 2.0 * math.pi * i / n_bolts
-        bx = lx + bolt_ring_r * math.cos(angle)
-        by = ly + bolt_ring_r * math.sin(angle)
-        objs.append(kit.box(parts, '%s.bolt.%02d' % (name, i), kit.ROLE_ARMOUR,
-                            (bx, by, bz), _BOLT_HEAD, mat))
-
-    # Amber status slit above the bolt ring
-    slit_loc = (lx, ly + bolt_ring_r + _STATUS_SLIT[1], door_z + _STATUS_SLIT[2] * 0.5)
-    slit     = _glow_box(glow, name + '.slit', slit_loc, _STATUS_SLIT, glow_mat)
-    objs.append(slit)
-
-    return objs
-
-
-# ===========================================================================
-# 9.  COUNTING HOUSE
-# ===========================================================================
-def counting_house(parts, glow, name, loc, mat, glow_mat, size, detail):
-    """Mobile counting-house command module.
-
-    A squat armoured house for prize accounting and short-range coordination.
-    Window row faces forward (-Z / nose) so the crew can watch the approach.
-    Transfer hatch is on the stern face (+Z) for docking access.
-    An amber interior band below the windows lights the work at detail 3.
-
-    Facing: windows on -Z face (looking toward nose); hatch on +Z face (stern).
-    Mount with the -Y face of the module at the hull surface.
-
-    Anchor: ``loc`` is the module centre in absolute ship space.  Caller places
-    it using ``sf.top_y`` for the deck height; loc.y = top_y + size.y / 2.
-
-    Detail:
-        0 → nothing
-        1 → armoured house body only (ROLE_HULL chamfer_block)
-        2 → house + forward window row (glow) + stern transfer hatch
-        3 → detail 2 + amber interior light band below the windows
-    """
-    if detail < 1:
-        return []
-    lx, ly, lz = loc
-    sx, sy, sz = size
-    objs = []
-
-    # Pre-compute positions used at both detail 2 and detail 3
-    win_face_z = lz - sz * 0.5         # nose face (-Z)
-    win_y      = ly + sy * 0.28        # upper portion of the face
-
-    # Squat armoured house
-    house = kit.chamfer_block(parts, name + '.house', kit.ROLE_HULL, loc, size, mat)
-    objs.append(house)
-
+    # Structural armor ribs & recessed amber work-light side slots (detail 2+)
     if detail >= 2:
-        # Window row: _PORT_SPACING pitch, fixed absolute window size
-        win_count = max(1, int(sx / _PORT_SPACING))
-        wins = kit.window_row(glow, name + '.wins',
-                              (lx, win_y, win_face_z),
-                              glow_mat, win_count, _PORT_SPACING, _PORT_LIGHT)
-        objs.extend(wins)
+        rib_t = max(min(half_w, half_h) * 0.10, 0.06)
+        for sign, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+            # Beveled side armor cheek frame
+            objs.append(kit.box(parts, '%s.cheek.%s' % (name, tag),
+                                kit.ROLE_ARMOUR,
+                                (lx + sign * (half_w - rib_t * 0.25), ly, lz + length * 0.06),
+                                (rib_t * 1.3, (half_h - ch) * 1.45, length * 0.62),
+                                hull_mat, bevel=bev * 0.5, segments=segs))
+            # Recessed dark vent channel + amber work light slit
+            if detail >= 3:
+                vent_x = lx + sign * (half_w + rib_t * 0.22)
+                objs.append(kit.box(parts, '%s.vent.%s' % (name, tag),
+                                    kit.ROLE_RECESS,
+                                    (vent_x, ly, lz + length * 0.06),
+                                    (rib_t * 0.75, (half_h - ch) * 0.85, length * 0.44),
+                                    hull_mat))
+                objs.append(_glow_box(glow, '%s.slit.%s' % (name, tag),
+                                      (lx + sign * (half_w + rib_t * 0.52), ly,
+                                       lz + length * 0.06),
+                                      (0.04, max((half_h - ch) * 0.28, 0.05),
+                                       length * 0.30),
+                                      glow_mat))
+        # Dorsal & ventral spine armor cap plates on the cowling
+        for sy_s, tag in ((1.0, 'top'), (-1.0, 'bot')):
+            objs.append(kit.box(parts, '%s.cap.%s' % (name, tag),
+                                kit.ROLE_ARMOUR,
+                                (lx, ly + sy_s * (half_h - rib_t * 0.2), lz + length * 0.04),
+                                ((half_w - ch) * 1.45, rib_t * 1.2, length * 0.58),
+                                hull_mat, bevel=bev * 0.5, segments=segs))
 
-        # Transfer hatch on the stern face (+Z), human-scale size
-        hatch_objs = kit.rescue_hatch(parts, glow, name + '.hatch',
-                                      (lx, ly, lz + sz * 0.5),
-                                      mat, glow_mat, _AIRLOCK_SIZE, face='z')
-        objs.extend(hatch_objs)
-
-    if detail >= 3:
-        # Amber interior light band: thin glow strip just below the window row
-        band_size = (sx * 0.65, 0.04, 0.04)
-        band_loc  = (lx, win_y - _PORT_LIGHT[1] - 0.03, win_face_z + 0.02)
-        band      = _glow_box(glow, name + '.band', band_loc, band_size, glow_mat)
-        objs.append(band)
-
-    return objs
-
-
-# ===========================================================================
-# 10. TRANSFER LOCK
-# ===========================================================================
-def transfer_lock(parts, glow, name, loc, mat, glow_mat, size, detail):
-    """Caged prisoner/cargo transfer lock.
-
-    An armoured bore collar running along Z, surrounded by a ring of cage bars,
-    with a rescue hatch at the entry face (-Z / nose) and a hazard amber lamp
-    at the cage crown.
-
-    Facing: entry hatch on -Z face (nose); bore runs along Z from forward entry
-    to aft interior.  Mount so the -Z face is accessible from outside the hull.
-
-    Anchor: ``loc`` is the assembly centre in absolute ship space.  Derive it
-    from ``sf.flank_x`` or ``sf.top_y`` so the hatch face aligns with the hull
-    surface.  ``size.z`` sets cage depth; ``size.x`` / ``size.y`` set the cage
-    cross-section (bore radius scales to 28 % of the smaller axis).
-
-    Detail:
-        0 → nothing
-        1 → armoured bore collar + rescue hatch at -Z entry face
-        2 → detail 1 + six cage bars (ROLE_ARMOUR struts) around the bore
-        3 → detail 2 + amber hazard sensor_mast lamp at cage crown
-    """
-    if detail < 1:
-        return []
-    lx, ly, lz = loc
-    sx, sy, sz = size
-    objs = []
-
-    bore_r = min(sx, sy) * 0.28          # bore radius, proportional to lock cross-section
-    cage_r = bore_r * 1.90               # cage bar ring radius (pre-computed for detail 3)
-    rot_z  = (math.pi * 0.5, 0.0, 0.0)  # cylinder along ship Z
-
-    # Armoured bore collar
-    bore = kit.cyl(parts, name + '.bore', kit.ROLE_ARMOUR,
-                   (lx, ly, lz), bore_r, sz, mat, rotation=rot_z)
-    objs.append(bore)
-
-    # Entry hatch on the nose face (-Z), human-scale size
-    hatch_objs = kit.rescue_hatch(parts, glow, name + '.hatch',
-                                  (lx, ly, lz - sz * 0.5),
-                                  mat, glow_mat, _AIRLOCK_SIZE, face='-z')
-    objs.extend(hatch_objs)
-
-    if detail >= 2:
-        # Cage bar ring: six struts parallel to Z around the bore
-        n_bars = 6
-        for i in range(n_bars):
-            angle = 2.0 * math.pi * i / n_bars
-            bar_x = lx + cage_r * math.cos(angle)
-            bar_y = ly + cage_r * math.sin(angle)
-            bar   = kit.strut(parts, '%s.bar.%02d' % (name, i), kit.ROLE_ARMOUR,
-                              (bar_x, bar_y, lz - sz * 0.5),
-                              (bar_x, bar_y, lz + sz * 0.5),
-                              mat, _CAGE_BAR_R)
-            if bar:
-                objs.append(bar)
-
-    if detail >= 3:
-        # Hazard amber lamp at the cage crown (top of cage ring)
-        lamp_objs = kit.sensor_mast(parts, glow, name + '.lamp',
-                                    (lx, ly + cage_r + 0.02, lz - sz * 0.25),
-                                    mat, glow_mat, 0.12, 0.04)
-        objs.extend(lamp_objs)
-
-    return objs
-
-
-# ===========================================================================
-# 11. CAPTURED DRIVE
-# ===========================================================================
-def captured_drive(parts, glow, name, loc, mat, glow_mat, radius, depth, nozzles, detail):
-    """A seized drive package welded onto the hull from a different ship family.
-
-    The housing is a chamfer_block whose proportions deliberately do not match
-    the surrounding hull section (wider, squatter), making the foreign origin
-    legible at a glance.
-
-    The adapter collar at the -Z (hull-facing) end is THE visual key: it is
-    the raised weld ring that announces the drive was grafted in, not fitted
-    from new.  Without the collar, the drive reads as original equipment.
-
-    Callers MUST mount pairs deliberately mismatched: give each side a different
-    ``radius``, ``depth``, and vertical / axial position in ``loc``.  Symmetric
-    captured drives break the predatory asymmetry that is the Ledger's mark.
-
-    Facing: nozzles face +Z (stern exhaust); adapter collar faces -Z (hull
-    attachment end).  ``loc`` is the housing centre.
-
-    Anchor: ``loc`` in absolute ship space; caller uses ``sf.flank_x`` and
-    ``sf.top_y`` in the class file to place the housing clear of the main loft.
-
-    Detail:
-        0 → nothing
-        1 → drive housing only (ROLE_HULL chamfer_block, foreign proportions)
-        2 → housing + adapter collar at -Z face (ROLE_ARMOUR chamfer_block)
-        3 → detail 2 + countable nozzle group at +Z face via engine_bank
-    """
-    if detail < 1:
-        return []
-    lx, ly, lz = loc
-    objs = []
-
-    # Housing: wide/squat proportions read as "not this hull's section family".
-    # kit.chamfer_block takes FULL extents (it halves internally), unlike
-    # kit.box — 2.4 r across the beam, 2.0 r tall, `depth` long.
-    house_size = (radius * 2.4, radius * 2.0, depth)
-    housing    = kit.chamfer_block(parts, name + '.housing', kit.ROLE_HULL,
-                                   loc, house_size, mat)
-    objs.append(housing)
-
-    if detail >= 2:
-        # Adapter collar: raised weld ring at hull-attachment end (-Z face)
-        collar_d  = max(0.14, depth * 0.10)
-        collar_sz = (radius * 2.6, radius * 2.2, collar_d)   # FULL extents
-        collar_z  = lz - depth * 0.5 - collar_d * 0.5
-        collar    = kit.chamfer_block(parts, name + '.collar', kit.ROLE_ARMOUR,
-                                      (lx, ly, collar_z), collar_sz, mat)
-        objs.append(collar)
-
-    if detail >= 3:
-        # Countable nozzle group on the stern face (+Z), laid as a GRID that is
-        # BOUNDED BY THE HOUSING FACE.
-        #
-        # This used to hand `nozzles` and a radius-derived spacing to
-        # kit.engine_bank, which lays every nozzle in ONE ROW along X. A
-        # six-nozzle drive then measured 15 units across on the frigate — wider
-        # than the ship's hull — and no gate could see it, because a wide part is
-        # still a part and the span pins read the whole sculpt. A drive face is a
-        # cluster, not a rail.
+    # Countable hollow glowing stern nozzles arranged strictly inside transom
+    if nozzles >= 1:
         cols = 1 if nozzles <= 1 else (2 if nozzles <= 4 else (3 if nozzles <= 6 else 4))
         rows = int(math.ceil(float(nozzles) / cols))
-        face_hw = radius * 1.2          # housing half-width  (FULL 2.4 r)
-        face_hh = radius * 1.0          # housing half-height (FULL 2.0 r)
-        # Cell size that keeps the whole group inside the face, with a margin.
-        cell_w = (face_hw * 1.86) / cols
-        cell_h = (face_hh * 1.86) / rows
-        noz_r  = min(cell_w, cell_h) * 0.42
-        noz_d  = max(0.06, depth * 0.10)
-        nozzle_z = lz + depth * 0.5
+        usable_w = half_w * 1.54
+        usable_h = half_h * 1.54
+        cell_w = usable_w / cols
+        cell_h = usable_h / rows
+        noz_r = min(cell_w, cell_h) * 0.43
+        noz_d = max(min(length * 0.26, noz_r * 1.15), 0.14)
         emitted = 0
         for r in range(rows):
             for c in range(cols):
@@ -770,221 +214,1021 @@ def captured_drive(parts, glow, name, loc, mat, glow_mat, radius, depth, nozzles
                     break
                 nx = lx + (c - (cols - 1) * 0.5) * cell_w
                 ny = ly + (r - (rows - 1) * 0.5) * cell_h
-                objs.extend(kit.nozzle_ring(parts, glow,
-                                            '%s.nozzle.%02d' % (name, emitted),
-                                            (nx, ny, nozzle_z),
-                                            mat, glow_mat, noz_r, noz_d))
+                objs.extend(hollow_nozzle(
+                    parts, glow, '%s.noz.%02d' % (name, emitted),
+                    (nx, ny, transom_z - 0.04), noz_r, noz_d,
+                    hull_mat, glow_mat, detail,
+                    facing=1.0, use_torus=use_torus))
                 emitted += 1
+    return objs
+
+
+def captured_drive(parts, glow, name, loc, mat, glow_mat, radius, depth,
+                   nozzles, detail, use_torus=True):
+    """Seized asymmetric drive package welded onto a Ledger hull.
+
+    Upgraded for Pass C: beveled octagonal iron housing, thick tarnished-copper
+    capture adapter collar at -Z, and hollow torus-bezeled glowing amber nozzles.
+    """
+    if detail < 1:
+        return []
+    return octagonal_drive_cowling(
+        parts, glow, name, loc,
+        half_w=radius * 1.18, half_h=radius * 0.98, length=depth,
+        nozzles=nozzles, hull_mat=mat, glow_mat=glow_mat, detail=detail,
+        collar_role=kit.ROLE_ARMOUR, use_torus=use_torus)
+
+
+# ===========================================================================
+# 2.  SIGNATURE FORKED BOARDING JAWS (FROM 04-RED-LEDGER-SHIP.PNG)
+# ===========================================================================
+def boarding_jaws(parts, glow, name, root_z, tip_z, half_span, y_mid,
+                  jaw_height, beam_thick, hull_mat, glow_mat, detail,
+                  asym=0.0, lower_chord=True, red_stripes=True):
+    """Heavy articulated twin-mandible Red Ledger boarding prow.
+
+    Directly inspired by the iconic forward grasping jaws in
+    docs/FactionExamples/04-red-ledger-ship.png:
+      - Twin heavy beveled iron upper mandibles projecting forward from
+        armored circular hinge drums buried deeply inside the bow cheeks.
+      - Optional lower parallel structural beams forming a heavy double-deck
+        truss frame joined by vertical stanchions and diagonal cross-braces.
+      - Serrated forward boarding claws/spikes and copper hydraulic clamps.
+      - Optional dried-red tally markings on upper mandible cheeks and warm
+        amber recessed boarding work lights tucked inside the jaw throat.
+
+    root_z -- Z coordinate deeply INSIDE the bow hull (>= 0.25 u burial).
+    tip_z  -- forward Z extent of the nominal jaw tips (tip_z < root_z).
+    asym   -- extra forward extension on port jaw (in world units, >= 0).
+    """
+    if detail < 1:
+        return []
+    segs = _segs(detail)
+    bev = min(beam_thick * 0.22, 0.045) if detail >= 2 else 0.015
+    c_verts = _cyl_v(detail, 16, 12, 8)
+    objs = []
+
+    y_up = y_mid + (jaw_height * 0.34 if lower_chord else 0.0)
+    y_lo = y_mid - jaw_height * 0.44
+
+    for sign, stag in ((-1.0, 'port'), (1.0, 'stbd')):
+        extra = asym if sign < 0.0 else 0.0
+        z_end = tip_z - extra
+        arm_len = root_z - z_end
+        if arm_len <= 0.1:
+            continue
+        x_arm = sign * half_span
+        cz = (root_z + z_end) * 0.5
+
+        # Heavy circular hinge drum anchoring jaw root into the bow hull
+        drum_r = max(beam_thick * 1.15, jaw_height * 0.32)
+        drum_w = max(beam_thick * 1.45, 0.14)
+        objs.append(kit.cyl(parts, '%s.hinge.%s' % (name, stag), kit.ROLE_ARMOUR,
+                            (x_arm * 0.86, y_mid, root_z - arm_len * 0.08),
+                            drum_r, drum_w, hull_mat,
+                            rotation=_CYL_X, vertices=c_verts))
+        # Structural shoulder socket tying hinge drum cleanly into hull core
+        objs.append(kit.box(parts, '%s.socket.%s' % (name, stag), kit.ROLE_HULL,
+                            (x_arm * 0.55, y_mid, root_z - arm_len * 0.06),
+                            (abs(x_arm) * 0.95, drum_r * 1.45, drum_r * 1.65),
+                            hull_mat, bevel=bev, segments=segs))
+
+        # Main upper beveled iron mandible beam (tapered slightly toward claw)
+        objs.append(kit.taper_block(
+            parts, '%s.upper.%s' % (name, stag), kit.ROLE_HULL,
+            (x_arm, y_up, cz),
+            (beam_thick * 1.15, beam_thick * 1.35, arm_len),
+            hull_mat, front=(0.76, 0.72), back=(1.08, 1.10), bevel=bev))
+
+        # Lower parallel structural jaw beam (double-deck truss from concept art)
+        if lower_chord:
+            lo_end = z_end + arm_len * 0.06
+            lo_len = root_z - lo_end
+            lo_cz = (root_z + lo_end) * 0.5
+            objs.append(kit.taper_block(
+                parts, '%s.lower.%s' % (name, stag), kit.ROLE_HULL,
+                (x_arm, y_lo, lo_cz),
+                (beam_thick * 0.95, beam_thick * 0.92, lo_len),
+                hull_mat, front=(0.78, 0.78), back=(1.05, 1.05), bevel=bev * 0.8))
+
+            # Vertical cross-posts tying upper & lower jaw chords together
+            n_posts = 3 if detail >= 3 else 2
+            post_h = (y_up - y_lo) + beam_thick * 0.65
+            for pi in range(n_posts):
+                frac = 0.24 + 0.66 * (pi / float(max(n_posts - 1, 1)))
+                pz = root_z - frac * arm_len
+                objs.append(kit.box(parts, '%s.post.%s.%d' % (name, stag, pi),
+                                    kit.ROLE_ARMOUR,
+                                    (x_arm, (y_up + y_lo) * 0.5, pz),
+                                    (beam_thick * 0.78, post_h, beam_thick * 0.78),
+                                    hull_mat, bevel=bev * 0.5, segments=1))
+
+            # Diagonal truss brace & hydraulic cylinder inside the jaw frame (detail 3)
+            if detail >= 3:
+                for bi in range(n_posts - 1):
+                    f0 = 0.24 + 0.66 * (bi / float(max(n_posts - 1, 1)))
+                    f1 = 0.24 + 0.66 * ((bi + 1) / float(max(n_posts - 1, 1)))
+                    z_a = root_z - f0 * arm_len
+                    z_b = root_z - f1 * arm_len
+                    p0 = (x_arm, y_lo if bi % 2 == 0 else y_up, z_a)
+                    p1 = (x_arm, y_up if bi % 2 == 0 else y_lo, z_b)
+                    kit.strut(parts, '%s.diag.%s.%d' % (name, stag, bi),
+                              kit.ROLE_TRIM, p0, p1, hull_mat,
+                              radius=max(beam_thick * 0.22, 0.028), vertices=8)
+
+        # Forward grappling claw / ram tip & inward-biting tooth
+        claw_len = max(arm_len * 0.20, beam_thick * 2.2)
+        claw_z = z_end - claw_len * 0.35
+        objs.append(kit.taper_block(
+            parts, '%s.claw.%s' % (name, stag), kit.ROLE_ARMOUR,
+            (x_arm - sign * beam_thick * 0.18, y_up, claw_z),
+            (beam_thick * 0.92, beam_thick * 1.15, claw_len),
+            hull_mat, front=(0.18, 0.24), back=(1.0, 1.0), bevel=bev * 0.6))
+        if lower_chord:
+            lo_claw_len = claw_len * 0.85
+            lo_claw_z = lo_end - lo_claw_len * 0.22
+            objs.append(kit.taper_block(
+                parts, '%s.claw-lo.%s' % (name, stag), kit.ROLE_ARMOUR,
+                (x_arm - sign * beam_thick * 0.14, y_lo, lo_claw_z),
+                (beam_thick * 0.84, beam_thick * 0.90, lo_claw_len),
+                hull_mat, front=(0.20, 0.25), back=(1.0, 1.0), bevel=bev * 0.5))
+
+        # Inward-facing clamping bite jaw pad near tip (detail 2+)
+        if detail >= 2:
+            objs.append(kit.box(parts, '%s.bite.%s' % (name, stag),
+                                kit.ROLE_TRIM,
+                                (x_arm - sign * beam_thick * 0.62, y_up,
+                                 z_end + arm_len * 0.18),
+                                (beam_thick * 0.68, beam_thick * 0.78,
+                                 arm_len * 0.22),
+                                hull_mat, bevel=bev * 0.4, segments=1))
+
+        # Dried-red tally armor cladding along upper outer mandible cheek
+        if red_stripes and detail >= 2:
+            objs.append(kit.box(parts, '%s.tally.%s' % (name, stag),
+                                kit.ROLE_ACCENT,
+                                (x_arm + sign * beam_thick * 0.46, y_up,
+                                 root_z - arm_len * 0.42),
+                                (beam_thick * 0.34, beam_thick * 0.88,
+                                 arm_len * 0.42),
+                                hull_mat, bevel=bev * 0.3, segments=1))
+
+        # Warm amber boarding work light tucked on the inner cheek near hinge
+        if detail >= 3:
+            objs.append(_glow_box(
+                glow, '%s.lamp.%s' % (name, stag),
+                (x_arm - sign * beam_thick * 0.46, y_up - beam_thick * 0.12,
+                 root_z - arm_len * 0.24),
+                (max(beam_thick * 0.26, 0.045),
+                 max(beam_thick * 0.34, 0.055),
+                 max(arm_len * 0.09, 0.08)),
+                glow_mat))
+
+    # Recessed lower forward spreader tie-bar bridging port & stbd lower chords
+    if lower_chord and detail >= 2:
+        bar_z = root_z - (root_z - tip_z) * 0.32
+        objs.append(kit.box(parts, name + '.spreader', kit.ROLE_ARMOUR,
+                            (0.0, y_lo, bar_z),
+                            (half_span * 2.04, beam_thick * 0.72, beam_thick * 0.85),
+                            hull_mat, bevel=bev * 0.5, segments=segs))
+    return objs
+
+
+# ===========================================================================
+# 3.  WELD BEAD & CAPTURE COLLAR (WATERPROOF BEVELED OCTAGONAL RINGS)
+# ===========================================================================
+def weld_bead(parts, name, hw, hh, yo, ch, z, mat,
+              thickness=0.10, over=0.06, detail=1):
+    """Raised beveled octagonal armour weld ring wrapping a section seam."""
+    if detail < 1:
+        return []
+    segs = _segs(detail)
+    bev = min(thickness * 0.28, 0.035) if detail >= 2 else 0.01
+    ring = kit.chamfer_block(
+        parts, name + '.ring', kit.ROLE_ARMOUR,
+        (0.0, yo, z),
+        ((hw + thickness) * 2.0, (hh + thickness) * 2.0, max(thickness * 2.0, 0.16)),
+        mat, chamfer=ch, bevel=bev)
+    _ = (over, segs)
+    return [ring]
+
+
+def capture_collar(parts, name, hw, hh, yo, ch, z, mat,
+                   depth, ribs=4, detail=1):
+    """Heavy zone-boundary capture collar: octagonal weld ring + beveled tie-ribs."""
+    if detail < 1:
+        return []
+    segs = _segs(detail)
+    objs = []
+    thick = max(min(hw, hh) * 0.075, 0.11)
+    bev = min(thick * 0.25, 0.04) if detail >= 2 else 0.015
+
+    # Primary heavy octagonal weld flange
+    objs.append(kit.chamfer_block(
+        parts, name + '.flange', kit.ROLE_ARMOUR,
+        (0.0, yo, z),
+        ((hw + thick) * 2.0, (hh + thick) * 2.0, max(depth * 0.42, 0.20)),
+        mat, chamfer=ch, bevel=bev))
+
+    # Recessed dark weld seam groove right beside the flange
+    if detail >= 2:
+        objs.append(kit.chamfer_block(
+            parts, name + '.seam', kit.ROLE_RECESS,
+            (0.0, yo, z + depth * 0.24),
+            ((hw + thick * 0.55) * 2.0, (hh + thick * 0.55) * 2.0,
+             max(depth * 0.18, 0.10)),
+            mat, chamfer=ch))
+
+        # Beveled longitudinal mechanical tie-clamps on the four flat faces
+        rib_w = max(min(hw, hh) * 0.08, 0.08)
+        rib_t = max(thick * 1.05, 0.10)
+        rib_cz = z + depth * 0.36
+        flat_hw = max(hw - ch, hw * 0.30)
+        flat_hh = max(hh - ch, hh * 0.30)
+        for i in range(ribs):
+            face = i % 4
+            step = i // 4
+            frac = 0.58 if step == 0 else 0.24
+            if face == 0:
+                loc = (flat_hw * frac, yo + hh + rib_t * 0.15, rib_cz)
+                sz = (rib_w, rib_t * 1.4, depth)
+            elif face == 2:
+                loc = (-flat_hw * frac, yo - hh - rib_t * 0.15, rib_cz)
+                sz = (rib_w, rib_t * 1.4, depth)
+            elif face == 1:
+                loc = (hw + rib_t * 0.15, yo + flat_hh * frac, rib_cz)
+                sz = (rib_t * 1.4, rib_w, depth)
+            else:
+                loc = (-(hw + rib_t * 0.15), yo - flat_hh * frac, rib_cz)
+                sz = (rib_t * 1.4, rib_w, depth)
+            objs.append(kit.box(parts, '%s.rib.%02d' % (name, i), kit.ROLE_TRIM,
+                                loc, sz, mat, bevel=bev * 0.45, segments=segs))
+    return objs
+
+
+# ===========================================================================
+# 4.  TALLY BAND (DISCIPLINED DRIED-RED SCORED MARKS)
+# ===========================================================================
+def tally_band(parts, name, x, y, z0, z1, mat, strokes, inward, detail=1):
+    """Disciplined run of beveled dried-red tally strokes on one flank."""
+    if detail < 1 or strokes < 1:
+        return []
+    objs = []
+    run = z1 - z0
+    pitch = run / float(strokes)
+    stroke_w = 0.14   # full X extent (buried deep inside flank)
+    stroke_h = 0.34   # full Y extent
+    stroke_d = min(0.08, pitch * 0.48)
+    sx = x + inward * (stroke_w * 0.5 - 0.04)
+
+    for i in range(strokes):
+        sz = z0 + (i + 0.5) * pitch
+        objs.append(kit.box(parts, '%s.%02d' % (name, i), kit.ROLE_ACCENT,
+                            (sx, y, sz), (stroke_w, stroke_h, stroke_d),
+                            mat, bevel=0.012 if detail >= 3 else 0.0, segments=1))
+    return objs
+
+
+# ===========================================================================
+# 5.  GRAPPLE ARM (ARTICULATED HYDRAULIC BOARDING BOOM)
+# ===========================================================================
+def grapple_arm(parts, glow, name, root, tip, mat, glow_mat, radius, jaw, detail):
+    """Swept articulated hydraulic grappling arm with beveled knuckle & claws."""
+    if detail < 1:
+        return []
+    objs = []
+    rx, ry, rz = root
+    tx, ty, tz = tip
+    segs = _segs(detail)
+    s_verts = 12 if detail >= 3 else 8
+
+    # Elbow knuckle biased slightly outward for an aggressive predatory crook
+    kx = (rx + tx) * 0.5 + (0.14 * (1.0 if tx >= rx else -1.0) * max(radius * 4.0, 0.25))
+    ky = (ry + ty) * 0.5 + radius * 0.6
+    kz = (rz + tz) * 0.5
+
+    # Reinforced cylindrical anchor socket at root (inside hull)
+    objs.append(kit.cyl(parts, name + '.root-drum', kit.ROLE_ARMOUR,
+                        root, radius * 2.0, radius * 2.4, mat,
+                        rotation=_CYL_X, vertices=s_verts))
+
+    # Main upper & lower hydraulic arm segments
+    s0 = kit.strut(parts, name + '.seg0', kit.ROLE_HULL, root, (kx, ky, kz),
+                   mat, radius * 1.15, vertices=s_verts)
+    s1 = kit.strut(parts, name + '.seg1', kit.ROLE_ARMOUR, (kx, ky, kz), tip,
+                   mat, radius * 0.96, vertices=s_verts)
+    if s0:
+        objs.append(s0)
+    if s1:
+        objs.append(s1)
+
+    if detail < 2:
+        return objs
+
+    # Beveled octagonal elbow knuckle housing
+    ksize = radius * 3.1
+    objs.append(kit.chamfer_block(parts, name + '.knuckle', kit.ROLE_ARMOUR,
+                                  (kx, ky, kz), (ksize, ksize, ksize * 1.15),
+                                  mat, chamfer=ksize * 0.26, bevel=radius * 0.22))
+
+    # Parallel copper hydraulic actuator rod along upper segment (detail 3)
+    if detail >= 3:
+        p0 = (rx, ry + radius * 1.35, rz)
+        p1 = (kx, ky + radius * 1.25, kz)
+        act = kit.strut(parts, name + '.piston', kit.ROLE_TRIM, p0, p1,
+                        mat, radius * 0.45, vertices=8)
+        if act:
+            objs.append(act)
+
+    # Converging pincer jaw opening toward -Z (nose)
+    jaw_half = jaw * 0.5
+    jaw_r = radius * 0.72
+    wrist = (tx, ty, tz)
+    objs.append(kit.chamfer_block(parts, name + '.wrist', kit.ROLE_HULL,
+                                  wrist, (jaw * 0.72, radius * 2.2, radius * 2.4),
+                                  mat, chamfer=radius * 0.45, bevel=radius * 0.16))
+    for s_j, jtag in ((-1.0, 'a'), (1.0, 'b')):
+        p_out = (tx + s_j * jaw_half, ty, tz - jaw * 0.42)
+        p_tip = (tx + s_j * jaw_half * 0.55, ty, tz - jaw * 0.92)
+        j0 = kit.strut(parts, '%s.jaw0.%s' % (name, jtag), kit.ROLE_ARMOUR,
+                       wrist, p_out, mat, jaw_r, vertices=8)
+        j1 = kit.strut(parts, '%s.jaw1.%s' % (name, jtag), kit.ROLE_TRIM,
+                       p_out, p_tip, mat, jaw_r * 0.80, vertices=8)
+        if j0:
+            objs.append(j0)
+        if j1:
+            objs.append(j1)
+
+    if detail >= 3:
+        # Amber status work light seated directly on the knuckle top
+        objs.append(_glow_box(glow, name + '.lamp',
+                              (kx, ky + ksize * 0.48, kz),
+                              (max(radius * 1.1, 0.07),
+                               max(radius * 0.7, 0.05),
+                               max(radius * 1.1, 0.07)),
+                              glow_mat))
+    _ = segs
+    return objs
+
+
+# ===========================================================================
+# 6.  CLAMP PAD
+# ===========================================================================
+def clamp_pad(parts, name, loc, mat, size, teeth=3, detail=1):
+    """Beveled magnetic clamp pad with gripping teeth on +Y face."""
+    if detail < 1:
+        return []
+    lx, ly, lz = loc
+    sx, sy, sz = size
+    segs = _segs(detail)
+    bev = min(sx, sy, sz) * 0.14 if detail >= 2 else 0.01
+    objs = [kit.box(parts, name + '.pad', kit.ROLE_ARMOUR, loc, size, mat,
+                    bevel=bev, segments=segs)]
+    if detail < 2:
+        return objs
+    tooth_w = sx * 0.52
+    tooth_h = max(sy * 0.42, 0.06)
+    tooth_d = min(sz / max(teeth * 2.2, 1.0), 0.12)
+    tooth_y = ly + sy * 0.5 + tooth_h * 0.35
+    for i in range(teeth):
+        tz = lz - sz * 0.42 + sz * 0.84 * (i / float(max(teeth - 1, 1))) if teeth > 1 else lz
+        objs.append(kit.box(parts, '%s.tooth.%02d' % (name, i), kit.ROLE_TRIM,
+                            (lx, tooth_y, tz), (tooth_w, tooth_h, tooth_d),
+                            mat, bevel=0.01, segments=1))
+    return objs
+
+
+# ===========================================================================
+# 7.  BREACH TUBE
+# ===========================================================================
+def breach_tube(parts, glow, name, z0, z1, mat, glow_mat, radius, detail, y_offset=0.0):
+    """Armoured centreline breaching tube facing -Z with hollow glowing throat."""
+    if detail < 1:
+        return []
+    objs = []
+    length = z1 - z0
+    ctr_z = (z0 + z1) * 0.5
+    c_verts = _cyl_v(detail, 18, 14, 10)
+
+    # Main heavy armored breaching bore
+    objs.append(kit.cyl(parts, name + '.body', kit.ROLE_HULL,
+                        (0.0, y_offset, ctr_z), radius, length, mat,
+                        rotation=_CYL_Z, vertices=c_verts))
+
+    if detail >= 2:
+        # Torus armored reinforcement collars along the breaching tube
+        n_rings = max(2, min(4, int(length / 1.4)))
+        ring_minor = max(radius * 0.13, 0.032)
+        for i in range(n_rings):
+            rz = z0 + (i + 0.8) * length / float(n_rings + 0.8)
+            objs.append(kit.torus(parts, '%s.ring.%02d' % (name, i),
+                                  kit.ROLE_ARMOUR,
+                                  (0.0, y_offset, rz),
+                                  radius + ring_minor * 0.65, ring_minor,
+                                  mat, rotation=_CYL_Z))
+
+    # Hollow breaching mouth seal at z0 (-Z) with recessed warm amber lock light
+    mouth_d = max(radius * 0.36, 0.12)
+    objs.extend(hollow_nozzle(parts, glow, name + '.mouth',
+                              (0.0, y_offset, z0 + mouth_d * 0.45),
+                              radius * 0.98, mouth_d, mat, glow_mat, detail,
+                              facing=-1.0, casing_role=kit.ROLE_ARMOUR,
+                              lip_role=kit.ROLE_TRIM, use_torus=True))
+    return objs
+
+
+# ===========================================================================
+# 8.  SHUTTER WELL (RECESSED HIDDEN WEAPON BAY)
+# ===========================================================================
+def shutter_well(parts, name, loc, mat, size, plates=2, open_frac=0.0, detail=1):
+    """Beveled recessed weapon well with sliding armored shutter doors."""
+    if detail < 1:
+        return []
+    lx, ly, lz = loc
+    sx, sy, sz = size
+    segs = _segs(detail)
+    objs = []
+
+    # Armored beveled coaming frame buried into deck
+    bev = min(sx, sz) * 0.08 if detail >= 2 else 0.01
+    objs.append(kit.box(parts, name + '.coaming', kit.ROLE_ARMOUR,
+                        (lx, ly, lz), (sx * 1.12, sy, sz * 1.10),
+                        mat, bevel=bev, segments=segs))
+    # Recessed dark weapon well interior
+    objs.append(kit.box(parts, name + '.well', kit.ROLE_RECESS,
+                        (lx, ly + sy * 0.10, lz), (sx * 0.94, sy * 0.90, sz * 0.94),
+                        mat))
+    if detail < 2:
+        return objs
+
+    # Sliding beveled cover doors
+    plate_t = max(sy * 0.24, 0.045)
+    pairs = max(1, plates // 2)
+    pair_sz = (sz * 0.92) / float(pairs)
+    for p in range(pairs):
+        pz = lz - sz * 0.46 + (p + 0.5) * pair_sz
+        for s_idx, side in enumerate((-1.0, 1.0)):
+            cx = lx + side * (sx * 0.23 + open_frac * sx * 0.28)
+            cy = ly + sy * 0.52
+            objs.append(kit.box(parts, '%s.plate.%02d' % (name, p * 2 + s_idx),
+                                kit.ROLE_HULL,
+                                (cx, cy, pz),
+                                (sx * 0.44, plate_t, pair_sz * 0.92),
+                                mat, bevel=min(plate_t * 0.35, 0.018),
+                                segments=1))
+    return objs
+
+
+# ===========================================================================
+# 9.  ARMORED TURRET (PASS C BROADSIDE / DORSAL BARBETTE)
+# ===========================================================================
+def armored_turret(parts, glow, name, loc, radius, height,
+                   hull_mat, glow_mat, detail, barrels=2):
+    """Crisp beveled Red Ledger gun barbette with twin smooth iron barrels."""
+    if detail < 1:
+        return []
+    lx, ly, lz = loc
+    segs = _segs(detail)
+    c_verts = _cyl_v(detail, 16, 12, 8)
+    objs = []
+
+    # Armored circular barbette pedestal buried cleanly into deck
+    objs.append(kit.cyl(parts, name + '.base', kit.ROLE_ARMOUR,
+                        (lx, ly + height * 0.12 - _BURY * 0.5, lz),
+                        radius * 1.08, height * 0.46 + _BURY,
+                        hull_mat, vertices=c_verts))
+
+    # Beveled hexagonal/chamfered gun turret house
+    house_y = ly + height * 0.58
+    house_h = height * 0.62
+    objs.append(kit.chamfer_block(parts, name + '.house', kit.ROLE_HULL,
+                                  (lx, house_y, lz + radius * 0.08),
+                                  (radius * 1.85, house_h, radius * 2.05),
+                                  hull_mat, chamfer=radius * 0.38,
+                                  bevel=min(radius * 0.12, 0.04)))
+
+    # Gun barrels projecting forward (-Z)
+    b_len = radius * 2.45
+    b_r = max(radius * 0.14, 0.036)
+    b_z = lz - radius * 0.65 - b_len * 0.42
+    offsets = [0.0] if barrels <= 1 else [-radius * 0.34, radius * 0.34]
+    for bi, ox in enumerate(offsets):
+        objs.append(kit.cyl(parts, '%s.barrel.%d' % (name, bi), kit.ROLE_HULL,
+                            (lx + ox, house_y + house_h * 0.04, b_z),
+                            b_r, b_len, hull_mat,
+                            rotation=_CYL_Z, vertices=max(8, c_verts - 4)))
+        if detail >= 2:
+            objs.append(kit.cyl(parts, '%s.sleeve.%d' % (name, bi), kit.ROLE_TRIM,
+                                (lx + ox, house_y + house_h * 0.04,
+                                 b_z + b_len * 0.25),
+                                b_r * 1.38, b_len * 0.34, hull_mat,
+                                rotation=_CYL_Z, vertices=max(8, c_verts - 4)))
+
+    # Recessed amber optic sight slit on forward turret brow (detail 3)
+    if detail >= 3:
+        objs.append(_glow_box(glow, name + '.sight',
+                              (lx, house_y + house_h * 0.28, lz - radius * 0.94),
+                              (radius * 0.52, max(house_h * 0.16, 0.04), 0.06),
+                              glow_mat))
+    _ = segs
+    return objs
+
+
+# ===========================================================================
+# 10. VAULT BLOCK (SCULPTURAL BEVELED RANSOM / PRIZE VAULT)
+# ===========================================================================
+def vault_block(parts, glow, name, loc, mat, glow_mat, size, detail, pads=4):
+    """Heavy beveled ransom/cargo vault locked in an armored structural cradle."""
+    if detail < 1:
+        return []
+    lx, ly, lz = loc
+    sx, sy, sz = size
+    segs = _segs(detail)
+    ch = min(sx, sy) * 0.24
+    bev = min(sx, sy, sz) * 0.07 if detail >= 2 else 0.02
+    objs = []
+
+    # Main armored dark-iron octagonal vault hull
+    objs.append(kit.chamfer_block(parts, name + '.body', kit.ROLE_HULL,
+                                  loc, size, mat, chamfer=ch, bevel=bev))
+
+    # Armored copper structural clamping ribs wrapping the vault
+    if detail >= 2:
+        rib_d = max(sz * 0.12, 0.12)
+        for rz_off, rtag in ((-sz * 0.30, 'fwd'), (sz * 0.30, 'aft')):
+            objs.append(kit.chamfer_block(parts, '%s.rib.%s' % (name, rtag),
+                                          kit.ROLE_ARMOUR,
+                                          (lx, ly, lz + rz_off),
+                                          (sx * 1.07, sy * 1.07, rib_d),
+                                          mat, chamfer=ch * 1.05, bevel=bev * 0.6))
+
+        # Heavy armored cradle legs burying cleanly into host hull
+        leg_h = max(sy * 0.26, 0.22)
+        for s_x, xtag in ((-1.0, 'p'), (1.0, 's')):
+            objs.append(kit.box(parts, '%s.cradle.%s' % (name, xtag),
+                                kit.ROLE_ARMOUR,
+                                (lx + s_x * sx * 0.34, ly - sy * 0.5 - leg_h * 0.25, lz),
+                                (sx * 0.20, leg_h + _BURY, sz * 0.82),
+                                mat, bevel=bev * 0.4, segments=1))
+
+        # Recessed vault door on stern (+Z) face with copper locking bar
+        door_z = lz + sz * 0.5
+        objs.append(kit.box(parts, name + '.door', kit.ROLE_RECESS,
+                            (lx, ly, door_z - 0.01),
+                            (sx * 0.68, sy * 0.66, 0.08), mat))
+        objs.append(kit.box(parts, name + '.lockbar', kit.ROLE_TRIM,
+                            (lx, ly, door_z + 0.03),
+                            (sx * 0.52, max(sy * 0.10, 0.06), 0.06),
+                            mat, bevel=0.01, segments=1))
+
+    if detail >= 3:
+        # Amber seal status slit above the vault door
+        door_z = lz + sz * 0.5
+        objs.append(_glow_box(glow, name + '.slit',
+                              (lx, ly + sy * 0.30, door_z + 0.03),
+                              (min(sx * 0.34, 0.28), max(sy * 0.08, 0.05), 0.05),
+                              glow_mat))
+    _ = (pads, segs)
+    return objs
+
+
+# ===========================================================================
+# 11. ARMORED BRIDGE & COUNTING HOUSE SUPERSTRUCTURES
+# ===========================================================================
+def armored_bridge(parts, glow, name, loc, width, height, length,
+                   hull_mat, glow_mat, detail, tiers=2, antennas=True):
+    """Stepped beveled Red Ledger command citadel (from 04-red-ledger-ship.png).
+
+    loc -- (cx, y_base, cz) where y_base sits on the deck; buried cleanly below.
+    """
+    if detail < 1:
+        return []
+    cx, y0, cz = loc
+    segs = _segs(detail)
+    bev = min(width, height) * 0.07 if detail >= 2 else 0.02
+    objs = []
+
+    # Tier 1: sloped armored citadel plinth burying into hull deck
+    t1_h = height * (0.56 if tiers >= 2 else 1.0)
+    t1_y = y0 + t1_h * 0.5 - _BURY * 0.4
+    objs.append(kit.taper_block(
+        parts, name + '.tier1', kit.ROLE_HULL,
+        (cx, t1_y, cz),
+        (width, t1_h + _BURY * 0.8, length),
+        hull_mat, front=(0.82, 0.86), back=(0.94, 0.96), bevel=bev))
+
+    # Tier 1 beveled shoulder armor strakes
+    if detail >= 2:
+        for sign, stag in ((-1.0, 'port'), (1.0, 'stbd')):
+            objs.append(kit.box(parts, '%s.cheek.%s' % (name, stag),
+                                kit.ROLE_ARMOUR,
+                                (cx + sign * width * 0.46, y0 + t1_h * 0.46, cz + length * 0.06),
+                                (width * 0.14, t1_h * 0.52, length * 0.72),
+                                hull_mat, bevel=bev * 0.6, segments=segs))
+
+    # Upper command bridge deck (Tier 2) or single-tier bridge visor
+    if tiers >= 2:
+        t2_w = width * 0.72
+        t2_h = height * 0.48
+        t2_l = length * 0.66
+        t2_z = cz + length * 0.08
+        t2_y = y0 + t1_h + t2_h * 0.44
+        objs.append(kit.taper_block(
+            parts, name + '.tier2', kit.ROLE_HULL,
+            (cx, t2_y, t2_z),
+            (t2_w, t2_h, t2_l),
+            hull_mat, front=(0.86, 0.88), back=(0.96, 0.96), bevel=bev * 0.8))
+        brow_w, brow_h, brow_l, brow_y, brow_z = t2_w, t2_h, t2_l, t2_y, t2_z
+    else:
+        brow_w, brow_h, brow_l, brow_y, brow_z = width, t1_h, length, y0 + t1_h * 0.5, cz
+
+    # Armored visor overhang & deeply recessed warm-amber command slit gallery
+    vis_z = brow_z - brow_l * 0.44
+    vis_y = brow_y + brow_h * 0.12
+    slit_h = max(brow_h * 0.22, 0.08)
+    objs.append(kit.box(parts, name + '.visor-cap', kit.ROLE_ARMOUR,
+                        (cx, vis_y + slit_h * 0.85, vis_z - 0.04),
+                        (brow_w * 0.86, max(brow_h * 0.18, 0.08), brow_l * 0.30),
+                        hull_mat, bevel=bev * 0.5, segments=segs))
+    objs.append(kit.box(parts, name + '.gallery-well', kit.ROLE_RECESS,
+                        (cx, vis_y, vis_z - 0.02),
+                        (brow_w * 0.78, slit_h * 1.15, brow_l * 0.16),
+                        hull_mat))
+    objs.append(_glow_box(glow, name + '.bridge-slit',
+                          (cx, vis_y, vis_z - brow_l * 0.07),
+                          (brow_w * 0.68, slit_h * 0.62, 0.08),
+                          glow_mat))
+
+    # Crisp dark armored mullions dividing the bridge viewport slit
+    if detail >= 2:
+        n_mul = 3 if brow_w >= 1.8 else 2
+        for mi in range(n_mul):
+            frac = -0.5 + (mi + 0.5) / float(n_mul)
+            mx = cx + frac * brow_w * 0.62
+            objs.append(kit.box(parts, '%s.mul.%d' % (name, mi), kit.ROLE_HULL,
+                                (mx, vis_y, vis_z - brow_l * 0.08),
+                                (max(brow_w * 0.055, 0.045), slit_h * 1.25, 0.11),
+                                hull_mat))
+
+    # Recessed side command slits on Tier 1 flanks (detail 3)
+    if detail >= 3:
+        for sign, stag in ((-1.0, 'port'), (1.0, 'stbd')):
+            objs.append(_glow_box(
+                glow, '%s.side-slit.%s' % (name, stag),
+                (cx + sign * (width * 0.47), y0 + t1_h * 0.72, cz - length * 0.04),
+                (0.06, max(t1_h * 0.12, 0.06), length * 0.34),
+                glow_mat))
+
+    # Stepped command cupola + twin communications masts (from concept art)
+    if antennas and detail >= 2:
+        top_y = brow_y + brow_h * 0.5
+        cup_w = brow_w * 0.44
+        cup_h = max(brow_h * 0.34, 0.14)
+        cup_l = brow_l * 0.38
+        objs.append(kit.chamfer_block(parts, name + '.cupola', kit.ROLE_ARMOUR,
+                                      (cx, top_y + cup_h * 0.35, brow_z + brow_l * 0.08),
+                                      (cup_w, cup_h, cup_l),
+                                      hull_mat, chamfer=cup_w * 0.22,
+                                      bevel=bev * 0.4))
+        mast_h = max(height * 0.46, 0.45)
+        mast_r = max(min(width, height) * 0.028, 0.025)
+        c_v = _cyl_v(detail, 10, 8, 6)
+        objs.append(kit.cyl(parts, name + '.mast.main', kit.ROLE_TRIM,
+                            (cx - cup_w * 0.18, top_y + cup_h * 0.5 + mast_h * 0.45,
+                             brow_z + brow_l * 0.08),
+                            mast_r, mast_h, hull_mat, vertices=c_v))
+        if detail >= 3:
+            objs.append(kit.cyl(parts, name + '.mast.sec', kit.ROLE_HULL,
+                                (cx + cup_w * 0.22, top_y + cup_h * 0.5 + mast_h * 0.32,
+                                 brow_z + brow_l * 0.22),
+                                mast_r * 0.85, mast_h * 0.72, hull_mat, vertices=c_v))
+    return objs
+
+
+def counting_house(parts, glow, name, loc, mat, glow_mat, size, detail):
+    """Mobile counting-house command module with beveled armor & amber slits."""
+    if detail < 1:
+        return []
+    lx, ly, lz = loc
+    sx, sy, sz = size
+    return armored_bridge(
+        parts, glow, name,
+        (lx, ly - sy * 0.5, lz),
+        width=sx, height=sy, length=sz,
+        hull_mat=mat, glow_mat=glow_mat, detail=detail,
+        tiers=1, antennas=(detail >= 2))
+
+
+# ===========================================================================
+# 12. TRANSFER LOCK (CAGED PRISONER / CARGO LOCK)
+# ===========================================================================
+def transfer_lock(parts, glow, name, loc, mat, glow_mat, size, detail):
+    """Caged prisoner/cargo transfer lock facing -Z."""
+    if detail < 1:
+        return []
+    lx, ly, lz = loc
+    sx, sy, sz = size
+    c_verts = _cyl_v(detail, 16, 12, 8)
+    objs = []
+
+    bore_r = min(sx, sy) * 0.30
+    cage_r = bore_r * 1.72
+
+    # Armored transfer bore cylinder
+    objs.append(kit.cyl(parts, name + '.bore', kit.ROLE_HULL,
+                        (lx, ly, lz), bore_r, sz, mat,
+                        rotation=_CYL_Z, vertices=c_verts))
+    # Front & aft armored torus collar rings
+    objs.append(kit.torus(parts, name + '.collar-f', kit.ROLE_ARMOUR,
+                          (lx, ly, lz - sz * 0.44), bore_r * 1.12,
+                          max(bore_r * 0.22, 0.035), mat, rotation=_CYL_Z))
+
+    if detail >= 2:
+        # Recessed dark hatch face on -Z entry
+        objs.append(kit.cyl(parts, name + '.hatch', kit.ROLE_RECESS,
+                            (lx, ly, lz - sz * 0.48), bore_r * 0.76, 0.08,
+                            mat, rotation=_CYL_Z, vertices=c_verts))
+        # Six longitudinal heavy cage bars anchored into front/aft rings
+        bar_r = max(bore_r * 0.11, 0.028)
+        objs.append(kit.torus(parts, name + '.cage-ring-f', kit.ROLE_ARMOUR,
+                              (lx, ly, lz - sz * 0.42), cage_r, bar_r * 1.2,
+                              mat, rotation=_CYL_Z))
+        objs.append(kit.torus(parts, name + '.cage-ring-a', kit.ROLE_ARMOUR,
+                              (lx, ly, lz + sz * 0.42), cage_r, bar_r * 1.2,
+                              mat, rotation=_CYL_Z))
+        for i in range(6):
+            ang = 2.0 * math.pi * i / 6.0
+            bx = lx + cage_r * math.cos(ang)
+            by = ly + cage_r * math.sin(ang)
+            bar = kit.strut(parts, '%s.bar.%02d' % (name, i), kit.ROLE_TRIM,
+                            (bx, by, lz - sz * 0.44),
+                            (bx, by, lz + sz * 0.44),
+                            mat, bar_r, vertices=6)
+            if bar:
+                objs.append(bar)
+        # Radial spokes tying outer cage ring solidly to inner bore
+        for i in range(3):
+            ang = 2.0 * math.pi * i / 3.0
+            sx_e = lx + cage_r * math.cos(ang)
+            sy_e = ly + cage_r * math.sin(ang)
+            kit.strut(parts, '%s.spoke.%d' % (name, i), kit.ROLE_ARMOUR,
+                      (lx, ly, lz), (sx_e, sy_e, lz), mat, bar_r * 1.1, vertices=6)
+
+    if detail >= 3:
+        objs.append(_glow_box(glow, name + '.lamp',
+                              (lx, ly + cage_r - 0.02, lz - sz * 0.36),
+                              (0.09, 0.08, 0.11), glow_mat))
+    return objs
+
+
+# ===========================================================================
+# 13. REVERSE BLOCK (FORWARD-FACING BRAKING THRUSTERS)
+# ===========================================================================
+def reverse_block(parts, glow, name, loc, mat, glow_mat, size, detail):
+    """Forward-facing reverse-thrust braking block with hollow -Z nozzles."""
+    if detail < 1:
+        return []
+    lx, ly, lz = loc
+    sx, sy, sz = size
+    ch = min(sx, sy) * 0.26
+    bev = min(sx, sy) * 0.08 if detail >= 2 else 0.015
+    objs = []
+
+    objs.append(kit.chamfer_block(parts, name + '.housing', kit.ROLE_HULL,
+                                  loc, size, mat, chamfer=ch, bevel=bev))
+    if detail >= 2:
+        # Welded copper collar band around aft attachment end
+        objs.append(kit.chamfer_block(parts, name + '.collar', kit.ROLE_ARMOUR,
+                                      (lx, ly, lz + sz * 0.34),
+                                      (sx * 1.08, sy * 1.08, sz * 0.24),
+                                      mat, chamfer=ch * 1.05, bevel=bev * 0.6))
+        # Hollow braking nozzles facing -Z (nose)
+        n_noz = 2 if sx >= sy * 1.35 else 1
+        noz_r = min((sx * 0.80) / float(n_noz) * 0.44, sy * 0.36)
+        noz_d = max(sz * 0.18, 0.09)
+        face_z = lz - sz * 0.5 + 0.02
+        for i in range(n_noz):
+            nx = lx + ((i - (n_noz - 1) * 0.5) * (sx * 0.46) if n_noz > 1 else 0.0)
+            objs.extend(hollow_nozzle(parts, glow, '%s.noz.%d' % (name, i),
+                                      (nx, ly, face_z), noz_r, noz_d,
+                                      mat, glow_mat, detail,
+                                      facing=-1.0, casing_role=kit.ROLE_ARMOUR,
+                                      lip_role=kit.ROLE_TRIM,
+                                      use_torus=(detail >= 3)))
+    return objs
+
+
+# ===========================================================================
+# 14. RAM PROW (FIXED TAPERED BEVELED WEDGE WEAPON)
+# ===========================================================================
+def ram_prow(parts, name, z_tip, z_root, half_w, half_h, mat,
+             courses=3, detail=1, y_offset=0.0):
+    """Deep welded beveled iron wedge ram with properly tapered armor ribs.
+
+    Fixes old Pass B defect where un-tapered plate_course boxes stuck out
+    like a flat cardboard slab.
+    """
+    if detail < 1:
+        return []
+    objs = []
+    prow_len = z_root - z_tip
+    if prow_len <= 0.05:
+        return []
+    ctr_z = (z_tip + z_root) * 0.5
+    bev = min(half_w, half_h) * 0.08 if detail >= 2 else 0.02
+
+    # Main beveled dark-iron tapered ram core
+    objs.append(kit.taper_block(
+        parts, name + '.core', kit.ROLE_HULL,
+        (0.0, y_offset, ctr_z),
+        (half_w * 2.0, half_h * 2.0, prow_len),
+        mat, front=(0.12, 0.16), back=(1.0, 1.0), bevel=bev))
+
+    # Hardened copper/iron cutting prow blade running top-to-bottom along centreline
+    objs.append(kit.taper_block(
+        parts, name + '.blade', kit.ROLE_ARMOUR,
+        (0.0, y_offset, ctr_z - prow_len * 0.04),
+        (half_w * 0.42, half_h * 2.16, prow_len * 0.96),
+        mat, front=(0.14, 0.34), back=(0.92, 0.96), bevel=bev * 0.6))
+
+    if detail >= 2:
+        # Properly tapered stepped cheek armor plates hugging the wedge slope
+        n_steps = max(2, min(courses, 3))
+        for si in range(n_steps):
+            t0 = si / float(n_steps)
+            t1 = (si + 1) / float(n_steps)
+            s_z0 = z_tip + t0 * prow_len
+            s_z1 = z_tip + t1 * prow_len
+            s_len = (s_z1 - s_z0) * 0.90
+            s_cz = (s_z0 + s_z1) * 0.5
+            # Interpolate section width/height cleanly along the wedge taper
+            w0 = half_w * (0.12 + 0.88 * t0)
+            w1 = half_w * (0.12 + 0.88 * t1)
+            h0 = half_h * (0.16 + 0.84 * t0)
+            h1 = half_h * (0.16 + 0.84 * t1)
+            role = kit.ROLE_ARMOUR if si == 0 else kit.ROLE_HULL
+            objs.append(kit.taper_block(
+                parts, '%s.strake.%d' % (name, si), role,
+                (0.0, y_offset, s_cz),
+                (w1 * 2.08, h1 * 1.42, s_len),
+                mat, front=(max(w0 / max(w1, 0.05), 0.18),
+                            max(h0 / max(h1, 0.05), 0.24)),
+                back=(1.0, 1.0), bevel=bev * 0.45))
+
+        # Horizontal cheek breaker ribs (copper trim)
+        objs.append(kit.taper_block(
+            parts, name + '.chin-rib', kit.ROLE_TRIM,
+            (0.0, y_offset - half_h * 0.62, ctr_z + prow_len * 0.08),
+            (half_w * 1.48, half_h * 0.36, prow_len * 0.78),
+            mat, front=(0.20, 0.55), back=(1.0, 1.0), bevel=bev * 0.35))
 
     return objs
 
 
 # ===========================================================================
-# 12. REVERSE BLOCK
+# 15. RECESSED AMBER MECHANICAL GALLERY (FROM 04-RED-LEDGER-SHIP.PNG)
 # ===========================================================================
-def reverse_block(parts, glow, name, loc, mat, glow_mat, size, detail):
-    """Forward-facing reverse-thrust block for boarding deceleration.
+def recessed_amber_gallery(parts, glow, name, x, y, z0, z1, height, face,
+                           hull_mat, glow_mat, detail, bays=5, surf=None):
+    """Longitudinal recessed mechanical bay with warm amber interior work lights.
 
-    NOZZLES FACE -Z (TOWARD THE NOSE).  This block is mounted near the bow so
-    exhaust is directed forward, braking the ship for a boarding approach.
-    Nozzles are placed at the -Z face of the housing so that from the front of
-    the ship you see the exhaust throats head-on.
+    Directly reproduces the glowing under-deck and mid-flank industrial bays
+    from docs/FactionExamples/04-red-ledger-ship.png.
+    face -- 'x' (starboard) or '-x' (port).
+    """
+    if detail < 2 or z1 <= z0:
+        return []
+    sgn = 1.0 if face == 'x' else -1.0
+    segs = _segs(detail)
+    run = z1 - z0
+    n_bays = max(2, bays if detail >= 3 else max(2, bays // 2))
+    bay_len = run / float(n_bays)
+    objs = []
 
-    Mounting this block with the -Z face toward the stern points exhaust aft,
-    which is a propulsion block, not a reverse block.  The class file must
-    position the -Z face forward.
+    for i in range(n_bays):
+        cz = z0 + (i + 0.5) * bay_len
+        sx = surf(cz, y) if surf is not None else x
+        if surf is not None and sx == 0.0:
+            continue
+        # Recessed dark bay cavity buried deeply into hull (outer face at sx + 0.04)
+        objs.append(kit.box(parts, '%s.bay.%02d' % (name, i), kit.ROLE_RECESS,
+                            (sx - sgn * 0.06, y, cz),
+                            (0.20, height * 0.86, bay_len * 0.84),
+                            hull_mat))
+        # Upper & lower beveled armor brow rails framing the recessed slit (outer face sx + 0.12)
+        for y_s, rtag in ((1.0, 'top'), (-1.0, 'bot')):
+            objs.append(kit.box(parts, '%s.rail.%02d.%s' % (name, i, rtag),
+                                kit.ROLE_ARMOUR,
+                                (sx + sgn * 0.02, y + y_s * height * 0.44, cz),
+                                (0.20, max(height * 0.22, 0.05), bay_len * 0.94),
+                                hull_mat, bevel=0.015 if detail >= 3 else 0.0,
+                                segments=segs))
+        # Warm amber interior work-light slit proudly visible inside the dark recess
+        objs.append(_glow_box(glow, '%s.glow.%02d' % (name, i),
+                              (sx + sgn * 0.055, y, cz),
+                              (0.045, max(height * 0.38, 0.06), bay_len * 0.68),
+                              glow_mat))
+    return objs
 
-    Facing: nozzles on -Z face (nose direction).  Housing +Z face attaches to
-    the hull body.
 
-    Anchor: ``loc`` is the housing centre in absolute ship space.  Caller places
-    it near the bow using ``sf.top_y`` or ``sf.flank_x`` for vertical offset.
+# ===========================================================================
+# 16. LAMP RUN & BEVELED RADIATOR ARMOR WING & SEIZED CONTAINER RACK
+# ===========================================================================
+def lamp_run(parts, glow, name, x, y, z0, z1, glow_mat, mat, spacing, detail):
+    """Amber work lamps mounted on a beveled copper mounting rail."""
+    if detail < 1 or z1 <= z0:
+        return []
+    objs = []
+    run_len = z1 - z0
+    ctr_z = (z0 + z1) * 0.5
+    objs.append(kit.box(parts, name + '.strip', kit.ROLE_TRIM,
+                        (x, y, ctr_z), (0.09, 0.07, run_len),
+                        mat, bevel=0.01 if detail >= 3 else 0.0, segments=1))
+    if detail < 2:
+        return objs
+    count = max(1, int(run_len / spacing))
+    if detail == 2:
+        count = max(1, (count + 1) // 2)
+    pitch = run_len / float(count)
+    for i in range(count):
+        lz = z0 + (i + 0.5) * pitch
+        objs.append(_glow_box(glow, '%s.lamp.%02d' % (name, i),
+                              (x, y + 0.04, lz), (0.10, 0.08, 0.09), glow_mat))
+    return objs
 
-    Detail:
-        0 → nothing
-        1 → armoured housing only (ROLE_ARMOUR chamfer_block)
-        2 → housing + nozzle ring array at the -Z face (ROLE_HULL + glow)
+
+def radiator_panel(parts, name, loc, mat, size, fins=0, detail=1):
+    """Beveled armored Red Ledger thermal radiator wing (never a flat box)."""
+    if detail < 1:
+        return []
+    lx, ly, lz = loc
+    sx, sy, sz = size
+    segs = _segs(detail)
+    bev = min(sx, sy, sz) * 0.16 if detail >= 2 else 0.015
+    objs = []
+
+    # Main beveled dark-iron armor panel
+    objs.append(kit.box(parts, name + '.panel', kit.ROLE_HULL,
+                        loc, size, mat, bevel=bev, segments=segs))
+    if detail >= 2:
+        # Reinforced tarnished-copper spine root & leading/trailing edge frame
+        objs.append(kit.box(parts, name + '.frame-f', kit.ROLE_ARMOUR,
+                            (lx, ly, lz - sz * 0.44),
+                            (sx * 1.18, sy * 1.04, max(sz * 0.12, 0.09)),
+                            mat, bevel=bev * 0.5, segments=1))
+        objs.append(kit.box(parts, name + '.frame-a', kit.ROLE_ARMOUR,
+                            (lx, ly, lz + sz * 0.44),
+                            (sx * 1.18, sy * 1.04, max(sz * 0.12, 0.09)),
+                            mat, bevel=bev * 0.5, segments=1))
+        # Recessed dark thermal channel across panel mid
+        objs.append(kit.box(parts, name + '.core', kit.ROLE_RECESS,
+                            loc, (sx * 1.08, sy * 0.62, sz * 0.68), mat))
+    _ = fins
+    return objs
+
+
+def seized_container_rack(parts, glow, name, loc, size, hull_mat, glow_mat,
+                          detail, count=4, accent_idx=1):
+    """Modular seized cargo container cluster with armored clamp frames.
+
+    Replaces giant flat freighter slabs with crisp, architectural beveled
+    shipping pods held in heavy Red Ledger tie-down cradles.
     """
     if detail < 1:
         return []
     lx, ly, lz = loc
     sx, sy, sz = size
+    segs = _segs(detail)
+    bev = min(sx, sy) * 0.06 if detail >= 2 else 0.02
     objs = []
 
-    # Armoured housing
-    housing = kit.chamfer_block(parts, name + '.housing', kit.ROLE_ARMOUR,
-                                loc, size, mat)
-    objs.append(housing)
+    # Heavy structural rack rail base buried into host spine
+    objs.append(kit.box(parts, name + '.rail', kit.ROLE_ARMOUR,
+                        (lx, ly - sy * 0.46, lz),
+                        (sx * 1.04, sy * 0.22 + _BURY, sz * 1.02),
+                        hull_mat, bevel=bev * 0.5, segments=1))
 
-    if detail >= 2:
-        # Nozzles at the nose-facing (-Z) face; engine_bank spaces them along X
-        nozzle_r   = min(sx, sy) * 0.22
-        n_nozzles  = max(2, int(sx / (nozzle_r * 2.6)))
-        nozzle_spc = nozzle_r * 2.5
-        nozzle_z   = lz - sz * 0.5   # the -Z (nose) face of the block
-        noz_objs   = kit.engine_bank(parts, glow, name + '.nozzles',
-                                     (lx, ly, nozzle_z),
-                                     mat, glow_mat,
-                                     nozzle_r, sz * 0.12,
-                                     n_nozzles, nozzle_spc)
-        objs.extend(noz_objs)
-
+    n = max(1, count if detail >= 2 else max(1, count // 2))
+    gap = sz * 0.04
+    pod_z = (sz - gap * (n - 1)) / float(n)
+    for i in range(n):
+        pz = lz - sz * 0.5 + (i + 0.5) * pod_z + i * gap
+        if i == accent_idx:
+            role = kit.ROLE_ACCENT
+        elif i % 2 == 1:
+            role = kit.ROLE_ARMOUR
+        else:
+            role = kit.ROLE_HULL
+        objs.append(kit.chamfer_block(
+            parts, '%s.pod.%02d' % (name, i), role,
+            (lx, ly + sy * 0.02, pz),
+            (sx * 0.96, sy * 0.88, pod_z * 0.94),
+            hull_mat, chamfer=min(sx, sy) * 0.16, bevel=bev))
+        # Structural tie-down clamp strap over each container (detail 3)
+        if detail >= 3:
+            objs.append(kit.box(parts, '%s.clamp.%02d' % (name, i), kit.ROLE_TRIM,
+                                (lx, ly + sy * 0.04, pz),
+                                (sx * 1.04, sy * 0.94, pod_z * 0.16),
+                                hull_mat, bevel=bev * 0.35, segments=1))
+    _ = (glow, glow_mat, segs)
     return objs
-
-
-# ===========================================================================
-# 13. RAM PROW
-# ===========================================================================
-def ram_prow(parts, name, z_tip, z_root, half_w, half_h, mat, courses=3, detail=1):
-    """Deep welded wedge ram: taper_block body with stepped plate_course strakes.
-
-    The prow tapers from the root cross-section (half_w × half_h) at z_root
-    down to a sharp tip at z_tip.  Plate courses are overlapping armour strakes
-    that run the prow length; no course extends past the root seam.
-
-    Facing: TIP at z_tip (nose, -Z direction); ROOT at z_root (joins the hull
-    body, +Z side).  z_tip < z_root always (tip is more negative in Z).
-    A reversed prow (z_tip > z_root) puts the sharp end at the stern and will
-    fail the design review.
-
-    Anchor: ``half_w`` and ``half_h`` at the root come from
-    ``sf.section(stations, z_root)`` in the class file.  ``z_tip`` is the
-    desired absolute forward protrusion in ship-Z.
-
-    Detail:
-        0 → nothing
-        1 → taper_block body only (ROLE_ARMOUR)
-        2+ → body + ``courses`` plate_course strakes (ROLE_ARMOUR), none
-              extending past z_root
-    """
-    if detail < 1:
-        return []
-    objs    = []
-    prow_len = z_root - z_tip          # positive; tip is more negative in Z
-    ctr_z   = (z_tip + z_root) * 0.5
-    tip_sc  = (0.08, 0.10)             # sharp tip: -Z face (nose) of taper_block
-
-    # kit.taper_block takes FULL extents (it halves internally): the root face
-    # is the full root section (2 * half_w by 2 * half_h) and the body is
-    # prow_len long.
-    body = kit.taper_block(parts, name + '.body', kit.ROLE_ARMOUR,
-                           (0.0, 0.0, ctr_z),
-                           (half_w * 2.0, half_h * 2.0, prow_len),
-                           mat,
-                           front=tip_sc,      # -Z face = nose = sharp tip
-                           back=(1.0, 1.0))   # +Z face = root = full section
-    objs.append(body)
-
-    if detail < 2:
-        return objs
-
-    # Plate courses: overlapping strakes across the prow length.
-    # kit.plate_course distributes over the AXIS size as a full span, but hands
-    # the two cross-section figures to kit.box as HALF-extents — so the axis
-    # gets course_len and the cross-section gets the section half-widths, a
-    # hair proud of the ram body it clads.
-    course_len   = prow_len * 0.94
-    course_ctr_z = z_tip + prow_len * 0.03 + course_len * 0.5
-    course_objs  = kit.plate_course(parts, name + '.courses', kit.ROLE_ARMOUR,
-                                    (0.0, 0.0, course_ctr_z),
-                                    (half_w * 1.02, half_h * 1.02, course_len),
-                                    mat, count=courses, axis='z')
-    objs.extend(course_objs)
-
-    return objs
-
-
-# ===========================================================================
-# 14. LAMP RUN
-# ===========================================================================
-def lamp_run(parts, glow, name, x, y, z0, z1, glow_mat, mat, spacing, detail):
-    """Amber work lamps at a fixed absolute pitch on a ROLE_TRIM mounting strip.
-
-    The lamp count is derived from the run length divided by ``spacing``
-    (caller passes 1.20 m); lamp SIZE is the fixed absolute constant _LAMP_SIZE
-    regardless of run length or hull dimensions — a longer run carries MORE
-    lamps, NEVER bigger ones.
-
-    The mounting strip is built first so every lamp sits on a physical surface.
-    No lamp group floats: the strip is the connectivity element that joins both
-    Z endpoints to the hull.
-
-    Facing: lamps face +Y (outward from hull surface); strip runs along +Z
-    (stern direction).  ``x`` is the absolute lateral anchor; ``y`` is the
-    strip centre height.
-
-    Anchor: ``x`` from ``sf.flank_anchor(stations, z, y, inset)`` (mirror sign
-    for port side); ``y`` from ``sf.top_y`` or ``sf.straight_top``.  All of
-    ``x``, ``y``, ``z0``, ``z1``, and ``spacing`` (1.20) are absolute values;
-    the function performs no hull queries.
-
-    Detail:
-        0 → nothing
-        1 → ROLE_TRIM mounting strip only
-        2+ → strip plus lamp boxes (glow-tagged, appended to glow list)
-    """
-    if detail < 1:
-        return []
-    objs    = []
-    run_len = z1 - z0
-    ctr_z   = (z0 + z1) * 0.5
-
-    # Thin mounting strip spanning the run. HALF-extents throughout.
-    strip_w = 0.06   # strip width in X (absolute, full)
-    strip_h = 0.04   # strip height in Y (absolute, full)
-    strip   = kit.box(parts, name + '.strip', kit.ROLE_TRIM,
-                      (x, y, ctr_z),
-                      (strip_w * 0.5, strip_h * 0.5, run_len * 0.5), mat)
-    objs.append(strip)
-
-    if detail < 2:
-        return objs
-
-    # Lamp count from run length / spacing — never from lamp size
-    count  = max(1, int(run_len / spacing))
-    pitch  = run_len / count          # actual pitch, ≤ spacing
-    # Lamp base sinks 0.01 into the strip's top face so no lamp is ever its own
-    # island at the 0.06 voxel the connectivity gate uses.
-    lamp_y = y + strip_h * 0.5 + _LAMP_SIZE[1] * 0.5 - 0.01
-
-    for i in range(count):
-        lamp_z = z0 + (i + 0.5) * pitch
-        lamp   = _glow_box(glow, '%s.lamp.%02d' % (name, i),
-                           (x, lamp_y, lamp_z),
-                           (_LAMP_SIZE[0] * 0.5, _LAMP_SIZE[1] * 0.5, _LAMP_SIZE[2] * 0.5),
-                           glow_mat)
-        objs.append(lamp)
-
-    return objs
-
-
-# ===========================================================================
-# 15. RADIATOR PANEL
-# ===========================================================================
-def radiator_panel(parts, name, loc, mat, size, fins=0, detail=1):
-    """Flat outline-breaking armour panel; carries NO fins or greeble by rule.
-
-    The ``fins`` parameter is accepted for caller compatibility but is IGNORED.
-    The Red Ledger design bible prohibits greeble on radiator panels: the
-    flat dark-iron slab is the faction's secondary silhouette mark, and adding
-    surface detail dissolves the contrast that makes it readable at thumbnail.
-
-    Every heavy-class, frigate, and freighter in the Red Ledger fleet MUST
-    include at least two of these panels on opposing flanks.
-
-    Facing: the panel face is determined entirely by caller positioning of
-    ``loc`` and ``size``.  The box has no preferred facing; caller must orient
-    it against the correct hull face (typically +X / -X flank, or +Y top face).
-
-    Anchor: ``loc`` is the panel centre in absolute ship space.  Caller places
-    it using ``sf.flank_x`` or ``sf.top_y`` to seat the inward face flush
-    against the hull surface.
-
-    Detail:
-        0 → nothing
-        1+ → ROLE_ARMOUR box panel at ``loc`` with the given ``size``
-    """
-    if detail < 1:
-        return []
-    obj = kit.box(parts, name, kit.ROLE_ARMOUR, loc, size, mat)
-    return [obj]
