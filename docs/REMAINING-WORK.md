@@ -1,3 +1,43 @@
+## Uncontracted rawOre mining fallback income vs career job pay — #372
+
+Implemented on `dsh/issue-372-balance-mining-mining-fallback-income-10` (base
+master `d7121e9`). In the #333 salvager playtest at Veridian Spire
+(`field.oreMult: 1.5`, seeded 6–18 `rawOre` per rock), uncontracted stock-head
+automine passes on `rawOre` rocks (including rock id 89, seeded 6 units) plus
+nearby pods yielded 20 `rawOre` and sold at Veridian Spire for +2,120 UU (106
+UU/unit), dwarfing career job pay (recovery 300–450 UU, patrol 300 UU, ferry
+350 UU) by 5–7×.
+
+- `src/game/state.js` adds `MINING_FALLBACK = Object.freeze({
+  uncontractedRawOreDeplete: 4, stockMaxLaserTier: 1 })`: tuning constants for
+  uncontracted stock-head player `rawOre` extraction. `COMMODITIES.rawOre.base`
+  (140), `ORE_TYPES.rawOre` (`unitsMult: 1.0`), `MINING_LASERS` extraction
+  rates, and asteroid-field RNG draw counts stay untouched.
+- `src/systems/asteroids.js` checks `acceptedMiningOreKeys(ctx)` and the
+  beam's `laserTier` when a player-emitted `mineHit` (`actor === 'player'`)
+  extracts from a `rawOre` asteroid:
+  - When the player uses the stock Mk I laser (`laserTier <= 1`) and no
+    accepted `rawOre` mining contract is active in the current system, each
+    extracted pod drains `MINING_FALLBACK.uncontractedRawOreDeplete` (4) units
+    of rock ore capacity (clamped to remaining `rock.ore`), yielding
+    `Math.ceil(seedOre / 4)` pods per rock.
+  - At Veridian Spire (`oreMult: 1.5`, seeded 6–18 `rawOre`, sell fill 106
+    UU/unit), an uncontracted rock pass yields 2–5 pods (**212–530 UU**; rock
+    id 89 yields **2 pods = 212 UU**, and a max 18-unit rock yields **5 pods =
+    530 UU** instead of 18 pods = 1,908 UU).
+  - At Freehold Landing (`oreMult: 1.0`, seeded 4–12 `rawOre`, sell fill 133
+    UU/unit), an uncontracted rock pass yields 1–3 pods (**133–399 UU**).
+  - With an accepted `rawOre` mining contract in the current system, an
+    upgraded cutting head (Mk II–IV, `laserTier >= 2`), or when cutting
+    `livingRock`, any hardness 2–4 exotic ore, or via NPC/internal `mineHit`,
+    rock ore capacity drains 1:1 as before.
+- `scripts/issue-372-mining-balance-test.mjs` (`npm run test:mining-balance`,
+  wired into `test:boot`) verifies the #333 Veridian rock id 89 uncontracted
+  pass (5 pods → +530 UU), full-field uncontracted payout bounds across
+  Freehold (133–399 UU) and Veridian (212–530 UU), 1:1 contracted `rawOre`
+  extraction, 1:1 `livingRock` / exotic / NPC extraction, and byte-identical
+  Wave 51/69 Freehold seed-11 first-8 asteroid tuples.
+
 ## Starter-hull repair accessibility & berth shield recharge — #371
 
 Implemented on `dsh/issue-371-balance-starter-hull-repair-floor-per-st` (base
