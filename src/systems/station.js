@@ -308,6 +308,13 @@ const EXPLORE_SLOTS_PER_SYSTEM = 2;
 const ESPIONAGE_SLOTS_PER_SYSTEM = 2;
 const WAR_SLOTS_PER_SYSTEM = 2;
 const MINING_REP = 2;
+// Issue #377: explorer survey balance. Surveys no longer borrow the
+// RECOVERY_REWARD * HAUL_MARGIN (420 UU) pod-haul quote, the 600 s
+// MINING_DEADLINE, or the +2 MINING_REP standing grant; they use dedicated
+// explorer-tuned constants (180 UU base, 240 s deadline, +1 standing).
+const EXPLORE_REWARD_BASE = 180;
+const EXPLORE_DEADLINE = 240;
+const EXPLORE_REP = 1;
 const SPY_EXPOSE_DELTA = -2;
 const WAR_TARGET_DELTA = -2;
 // Cite world.js WRECK_TTL (line 811). Do not import world.js.
@@ -3885,6 +3892,12 @@ function explorePayBase() {
   return Math.round(RECOVERY_REWARD * HAUL_MARGIN);
 }
 
+// Issue #377: explorer-tuned survey quote base (decoupled from espionage's
+// explorePayBase pod-haul formula).
+function surveyPayBase() {
+  return EXPLORE_REWARD_BASE;
+}
+
 // Issue #375: hazard-aware recovery pay. Recovery is single-system — the job
 // carries no destSystem, so the job-distance.js hop ladder (postingHops /
 // hopPayMult, src/game/job-distance.js:149-159) does not apply; hazard — the
@@ -3931,7 +3944,7 @@ function nextExploreId(jobs, sysId) {
 function exploreTwin(ctx, origin, slot, skip) {
   const site = resolveExploreSite(ctx, origin, slot);
   if (!site) return false;
-  const pay = jobPayFor(ctx, origin, explorePayBase());
+  const pay = jobPayFor(ctx, origin, surveyPayBase());
   return ctx.world.jobs.some(j => {
     if (j === skip || j.kind !== 'explore' || j.originSystem !== origin || j.need !== 1
       || (j.state !== 'offered' && !(j.state === 'accepted' && j.payQuoted === pay))) return false;
@@ -3966,7 +3979,7 @@ function makeExploreJob(ctx, sysId, slot) {
     need: 1,
     progress: 0,
     state: 'offered',
-    deadline: ctx.world.time + MINING_DEADLINE,
+    deadline: ctx.world.time + EXPLORE_DEADLINE,
   };
 }
 
@@ -5539,13 +5552,14 @@ function tickFenceMarker(ctx) {
 }
 
 /** Throttled checks: bounty claim + delivery + mining expire/replace. */
-function rewardDeliveryStanding(ctx, job, faction) {
+function rewardDeliveryStanding(ctx, job, faction, repDelta = MINING_REP) {
+  const delta = Number.isFinite(repDelta) ? repDelta : MINING_REP;
   if (typeof faction === 'string' && Object.hasOwn(FACTIONS, faction)) {
-    ctx.world.reputation[faction] = (ctx.world.reputation[faction] ?? 0) + MINING_REP;
+    ctx.world.reputation[faction] = (ctx.world.reputation[faction] ?? 0) + delta;
   }
   rewardJobContacts(ctx, job);
   const employerName = factionDisplayName(faction);
-  return employerName ? ` ${employerName} standing +${MINING_REP}.` : '';
+  return employerName ? ` ${employerName} standing +${delta}.` : '';
 }
 function tickDeliveryJobs(ctx, ui, render) {
   const jobs = ctx.world.jobs;
@@ -5868,10 +5882,10 @@ function tickDeliveryJobs(ctx, ui, render) {
       job.state = 'failed';
       const pay = Number.isFinite(job.payQuoted)
         ? clampJobPay(job.payQuoted)
-        : clampJobPay(jobPayFor(ctx, origin, explorePayBase()));
+        : clampJobPay(jobPayFor(ctx, origin, surveyPayBase()));
       noteJobOutcome(ctx, job, 'delivered', pay);
       ctx.world.credits += pay;
-      const repLine = rewardDeliveryStanding(ctx, job, SYSTEMS[origin].faction);
+      const repLine = rewardDeliveryStanding(ctx, job, SYSTEMS[origin].faction, EXPLORE_REP);
       const lmName = exploreSiteName(site);
       const dockName = exploreStationName(origin);
       ctx.emit('commLine', { text: `Survey of ${lmName} filed at ${dockName} — ${pay} UU posted.${repLine}` });
@@ -7425,7 +7439,7 @@ export function initStation(ctx) {
       // Issue #326: the accepted agreement is the same origin quote the card
       // and the API offer displayed; one source of truth, stamped as payQuoted.
       job.payQuoted = peekJobReward(job);
-      job.deadline = ctx.world.time + MINING_DEADLINE;
+      job.deadline = ctx.world.time + EXPLORE_DEADLINE;
     } else if (job.kind === 'espionage') {
       if (job.state !== 'offered') {
         render();
@@ -7714,7 +7728,7 @@ export function initStation(ctx) {
     // Wave 24: the faction's jobs line (same note-line precedent as the market).
     if (currentService?.jobPayMult) h('div', 'screen-note', panel, currentService.line);
     h('div', 'screen-note', panel,
-      `Mining, hunt, passenger, explore, spy, and war credit the dock flag (+${MINING_REP}). Patrol credits ${factionDisplayName('freehold') || 'Freehold'} (+${PATROL_REP}).`);
+      `Mining, hunt, passenger, spy, and war credit the dock flag (+${MINING_REP}); explore surveys credit +${EXPLORE_REP}. Patrol credits ${factionDisplayName('freehold') || 'Freehold'} (+${PATROL_REP}).`);
     syncPirateBounties(ctx, currentId);
     syncMiningJobs(ctx, currentId);
     syncTradeJobs(ctx, currentId);
@@ -9607,7 +9621,7 @@ export function initStation(ctx) {
     if (job.kind === 'explore') {
       const origin = Object.hasOwn(SYSTEMS, job.originSystem) ? job.originSystem : currentId;
       if (job.state === 'accepted' && Number.isFinite(job.payQuoted)) return clampJobPay(job.payQuoted);
-      return clampJobPay(jobPayFor(ctx, origin, explorePayBase()));
+      return clampJobPay(jobPayFor(ctx, origin, surveyPayBase()));
     }
     // Issue #375: a recovery posting quotes the origin dock's hazard-derived
     // pay — the same line the Jobs card prints — and an accepted contract
