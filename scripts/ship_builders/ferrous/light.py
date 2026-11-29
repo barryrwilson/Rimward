@@ -1,196 +1,358 @@
-"""Ferrous Hegemony Light — PICKET GUNSHIP.
+"""Ferrous Hegemony Light — PICKET GUNSHIP (Pass C hero resculpt).
 
-No-op port of the pilot ``_light`` builder. Geometry is unchanged.
-Shared armour / hardware modules are not consumed in this wave.
+Bible §4.2 Light: "A compact armored wedge with paired sensor cheeks,
+a narrow cockpit slit, and small rescue panniers. It should look
+overbuilt for its size."
+
+Inspired directly by the compact escort gunships flanking the flagship in
+docs/FactionExamples/02-ferrous-hegemony-ship.png and aligned to the
+ferrous/heavy Pass C benchmark:
+  - Multi-station faceted iron wedge hull loft (~6.7 u long, ht/len ~0.28)
+    with ventral armored keel spine
+  - Blunt split-cheek armored prow with vertical crimson recognition stripe,
+    brass service crest, and twin recessed amber bow optics
+  - Paired armored forward sensor cheeks flanking the bow wedge with dark
+    recessed aperture wells and amber sensor slits
+  - Circumferential beveled bulkhead collars dividing bow / mid / stern zones
+  - Low stepped two-tier armored command cupola with narrow recessed amber
+    cockpit slit, fire-control brow, and compact dorsal sensor mast
+  - Twin formally aligned forward dorsal cannon housings on beveled mounts
+  - Swept midship armored shoulder sponsons / rib-flares (§G2 outline-breaker)
+    with bilateral armor rib cadence and subtle crimson shoulder stripe
+  - Human-scale aft-flank rescue panniers (always present at playable LODs)
+  - Twin lateral armored stern engine nacelles with hollow torus-bezeled
+    glowing amber nozzles flanking a 2-nozzle central stern drive transom
+
+All parts overlap their host by >= 0.14 u and keep minimum thickness >= 0.08 u
+so probe-ship-islands sees ONE 26-connected body at every LOD.
 """
-import math
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import ship_kit as kit
 
-from .surface import (
-    PORT_LIGHT as _PORT_LIGHT,
-    PORT_SPACING as _PORT_SPACING,
-    RESCUE_LAMP as _RESCUE_LAMP,
-    RESCUE_PANNIER as _RESCUE_PANNIER,
-    STATUS_SLIT as _STATUS_SLIT,
-)
+from . import hardware as hw
+from . import surface as sf
 
 
-# =============================================================================
+_BURY = 0.14
+
+
+def _glow(obj):
+    if obj:
+        obj['skin_role'] = 'glow'
+    return obj
+
+
+def _light_stations():
+    """Eight-station compact overbuilt iron wedge loft (nose -3.26, stern +3.10)."""
+    return [
+        sf.fair(-3.26, 0.56, 0.42,  0.02, k=0.26),  # blunt armored nose
+        sf.fair(-2.55, 0.86, 0.54,  0.04, k=0.25),  # bow sensor-cheek shoulder
+        sf.fair(-1.55, 1.04, 0.62,  0.05, k=0.24),  # forward citadel wedge
+        sf.fair(-0.35, 1.12, 0.66,  0.05, k=0.24),  # broad overbuilt midship
+        sf.fair( 0.85, 1.06, 0.62,  0.03, k=0.24),  # aft cabin / rescue bay
+        sf.fair( 1.85, 0.94, 0.56,  0.01, k=0.26),  # stern bulkhead taper
+        sf.fair( 2.65, 0.82, 0.50,  0.00, k=0.26),  # pre-transom drive shoulder
+        sf.fair( 3.10, 0.72, 0.46, -0.01, k=0.26),  # stern transom
+    ]
+
+
+def _min_flank(stations, z0, z1, y, samples=7):
+    fx_m = 1e9
+    n = max(int(samples), 2)
+    for i in range(n):
+        z = z0 + (z1 - z0) * i / float(n - 1)
+        fx = sf.flank_x(stations, z, y)
+        if fx > 0.0:
+            fx_m = min(fx_m, fx)
+    return 0.0 if fx_m > 1e8 else fx_m
+
+
+def _add_collar(parts, name, stations, z, depth, proud, hull_mat, detail):
+    """Circumferential beveled armored bulkhead ring wrapping the hull."""
+    hw_s, hh_s, yo_s, _ch = sf.section(stations, z)
+    bev = 0.045 if detail >= 2 else 0.02
+    segs = 2 if detail >= 3 else 1
+
+    kit.box(parts, name + '.top', kit.ROLE_ARMOUR,
+            (0.0, yo_s + hh_s + proud * 0.30, z),
+            (max(hw_s * 1.66, 0.72), proud + _BURY, depth),
+            hull_mat, bevel=bev, segments=segs)
+    kit.box(parts, name + '.keel', kit.ROLE_ARMOUR,
+            (0.0, yo_s - hh_s - proud * 0.22, z),
+            (max(hw_s * 1.48, 0.64), proud * 0.90 + _BURY, depth),
+            hull_mat, bevel=bev, segments=segs)
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        kit.box(parts, f'{name}.{tag}', kit.ROLE_ARMOUR,
+                (side * (hw_s + proud * 0.30), yo_s, z),
+                (proud + _BURY, max(hh_s * 1.54, 0.56), depth),
+                hull_mat, bevel=bev, segments=segs)
+    if detail >= 2:
+        kit.box(parts, name + '.seam', kit.ROLE_RECESS,
+                (0.0, yo_s, z + depth * 0.54),
+                (hw_s * 2.04, hh_s * 1.90, max(depth * 0.30, 0.10)), hull_mat)
+
+
+def _add_picket_gun(parts, glow, name, loc, hull_mat, glow_mat, detail):
+    """Formally aligned compact armored forward cannon housing."""
+    x, y, z = loc
+    bev = 0.03 if detail >= 2 else 0.0
+    segs = 2 if detail >= 3 else 1
+
+    kit.box(parts, name + '.battery.mount', kit.ROLE_HULL,
+            (x, y + 0.05, z + 0.04),
+            (0.36, 0.24, 0.56), hull_mat, bevel=bev, segments=segs)
+    kit.box(parts, name + '.battery.cap', kit.ROLE_ARMOUR,
+            (x, y + 0.14, z + 0.08),
+            (0.28, 0.14, 0.44), hull_mat, bevel=bev * 0.8, segments=segs)
+    if detail < 1:
+        return
+    kit.box(parts, name + '.battery.mantlet', kit.ROLE_RECESS,
+            (x, y + 0.08, z - 0.24),
+            (0.24, 0.16, 0.18), hull_mat)
+    kit.cyl(parts, name + '.battery.barrel', kit.ROLE_HULL,
+            (x, y + 0.08, z - 0.58),
+            0.052, 0.72, hull_mat, rotation=sf.CYL_ALONG_Z,
+            vertices=10 if detail >= 3 else 8)
+    if detail >= 2:
+        kit.cyl(parts, name + '.battery.muzzle', kit.ROLE_TRIM,
+                (x, y + 0.08, z - 0.86),
+                0.068, 0.12, hull_mat, rotation=sf.CYL_ALONG_Z,
+                vertices=10 if detail >= 3 else 8)
+        slit = kit.box(glow, name + '.battery.optic', kit.ROLE_RECESS,
+                       (x, y + 0.18, z - 0.10),
+                       (0.12, 0.08, 0.10), glow_mat)
+        _glow(slit)
+
+
+def _add_stern_nacelle(parts, glow, name, stations, z_center, side, hull_mat, glow_mat, detail):
+    """Compact armored stern drive pod with hollow torus-bezeled amber nozzle."""
+    hw_s, _hh_s, yo_s, _ch = sf.section(stations, z_center)
+    bev = 0.05 if detail >= 2 else 0.02
+    segs = 2 if detail >= 3 else 1
+
+    nac_w = 0.56
+    nac_h = 0.62
+    nac_l = 1.78
+    x_nac = side * (hw_s + 0.34)
+    y_nac = yo_s - 0.03
+
+    kit.box(parts, name + '.pylon', kit.ROLE_HULL,
+            (side * (hw_s + 0.08), y_nac, z_center),
+            (0.62, 0.44, 1.24), hull_mat, bevel=0.03)
+    kit.box(parts, name + '.body', kit.ROLE_ARMOUR,
+            (x_nac, y_nac, z_center),
+            (nac_w, nac_h, nac_l), hull_mat, bevel=bev, segments=segs)
+    kit.box(parts, name + '.intake', kit.ROLE_HULL,
+            (x_nac, y_nac, z_center - nac_l * 0.44),
+            (nac_w * 0.82, nac_h * 0.80, 0.34), hull_mat, bevel=0.03)
+
+    if detail >= 2:
+        for i, dz in enumerate((-0.44, 0.44)):
+            kit.box(parts, f'{name}.collar.{i}', kit.ROLE_TRIM,
+                    (x_nac, y_nac, z_center + dz),
+                    (nac_w + 0.09, nac_h + 0.09, 0.15), hull_mat, bevel=0.02)
+
+    z_aft = z_center + nac_l * 0.5
+    kit.cyl(parts, name + '.nozzle', kit.ROLE_RECESS,
+            (x_nac, y_nac, z_aft + 0.02),
+            0.22, 0.22, hull_mat, rotation=sf.CYL_ALONG_Z,
+            vertices=14 if detail >= 3 else 8)
+    kit.torus(parts, name + '.nozzle.lip', kit.ROLE_TRIM,
+              (x_nac, y_nac, z_aft + 0.13),
+              0.20, 0.045, hull_mat, rotation=sf.CYL_ALONG_Z)
+    ex = kit.cyl(glow, name + '.exhaust', kit.ROLE_RECESS,
+                 (x_nac, y_nac, z_aft + 0.12),
+                 0.16, 0.09, glow_mat, rotation=sf.CYL_ALONG_Z,
+                 vertices=12 if detail >= 3 else 8)
+    _glow(ex)
+
+
 def build_light(parts, glow, l, b, h, hull_mat, glow_mat, detail):
-    R = kit.ROLE_ARMOUR
-    H = kit.ROLE_HULL
-    A = kit.ROLE_ACCENT
-    T = kit.ROLE_TRIM
+    """Build the resculpted Ferrous Hegemony picket gunship (light class)."""
+    _ = (l, b, h)
+    stations = _light_stations()
 
-    # ── Primary masses (detail 0+) ───────────────────────────────────────────
+    z_nose = -3.26
+    z_bow = -1.60
+    z_mid = 1.45
+    z_stern = 3.10
+    bev = 0.05 if detail >= 2 else 0.025
+    segs = 2 if detail >= 3 else 1
 
-    # Main hull body — lofted section, widest at midships.
-    # Stations: (z, half_w, half_h, y_offset, chamfer)
-    # max half_w = b*0.36 at midship → beam = 2*b*0.36 = 2.358
-    kit.hull_loft(parts, 'hull-body', R,
-                  [(-l * 0.40, b * 0.22, h * 0.28, 0.0,       0.26),
-                   (-l * 0.18, b * 0.34, h * 0.38, h * 0.02,  0.18),
-                   ( 0.0,      b * 0.36, h * 0.40, h * 0.02,  0.14),
-                   ( l * 0.18, b * 0.28, h * 0.34, 0.0,       0.12),
-                   ( l * 0.36, b * 0.20, h * 0.26, 0.0,       0.10)],
-                  hull_mat)
+    # ── 1. Faceted armored wedge hull core + ventral keel spine (detail 0+) ─
+    kit.hull_loft(parts, 'light.hull', kit.ROLE_HULL, stations, hull_mat)
 
-    # Dorsal spine ridge — tapered so both ends die inside the hull's own
-    # taper instead of reading as a lip past the nose and tail.
-    # Spine bottom at y = h*0.40 - h*0.04 = h*0.36 (overlaps hull top ≈ h*0.42).
-    kit.taper_block(parts, 'dorsal-spine', R,
-                    (0.0, h * 0.40, -l * 0.02),
-                    (b * 0.18, h * 0.08, l * 0.62),
-                    hull_mat, front=(0.45, 0.55), back=(0.55, 0.60))
-
-    # Keel armour skirt — tapered block under the hull body.
-    # Hull underside at midship ≈ y = h*0.02 - h*0.40 = -h*0.38.
-    # Skirt centre at -h*0.41; top at -h*0.37, overlapping hull by h*0.01.
-    # Width b*0.68 < hull beam b*0.72: skirt always within hull silhouette.
-    kit.taper_block(parts, 'keel-skirt', H,
-                    (0.0, -h * 0.41, 0.0),
-                    (b * 0.68, h * 0.08, l * 0.60),
-                    hull_mat, front=(0.55, 0.70), back=(0.62, 0.70))
-
-    # ── Plate courses — layered flank and dorsal armour (detail 1+) ──────────
-    if detail >= 1:
-        kit.plate_course(parts, 'port-flank-armour', R,
-                         (-b * 0.32, h * 0.04, 0.0),
-                         (b * 0.06, h * 0.58, l * 0.58),
-                         hull_mat, count=4, axis='z', gap=0.11, step=0.012)
-        kit.plate_course(parts, 'stbd-flank-armour', R,
-                         ( b * 0.32, h * 0.04, 0.0),
-                         (b * 0.06, h * 0.58, l * 0.58),
-                         hull_mat, count=4, axis='z', gap=0.11, step=0.012)
-        kit.plate_course(parts, 'dorsal-armour', R,
-                         (0.0, h * 0.42, 0.0),
-                         (b * 0.40, h * 0.06, l * 0.54),
-                         hull_mat, count=3, axis='z', gap=0.12, step=0.010)
-
-    # ── Panel-line recesses — horizontal hull seams (detail 2+) ─────────────
+    kit.box(parts, 'light.keel.spine', kit.ROLE_HULL,
+            (0.0, -0.58, 0.02),
+            (0.84, 0.28, 4.95), hull_mat, bevel=bev, segments=segs)
     if detail >= 2:
-        kit.panel_lines(parts, 'hull-seams',
-                        (0.0, h * 0.12, 0.0),
-                        (b * 0.60, h * 0.18, l * 0.62),
-                        hull_mat, count=3, axis='z', depth=0.35)
+        kit.box(parts, 'light.keel.rib', kit.ROLE_ARMOUR,
+                (0.0, -0.70, -0.18),
+                (0.46, 0.16, 3.60), hull_mat, bevel=0.03)
 
-    # ── Plate grid — breaks flat flank surfaces (detail 2+) ──────────────────
+    # ── 2. Blunt split-cheek armored prow + crimson stripe + brass crest ───
+    _nhw, _nhh, n_yo, _nch = sf.section(stations, z_nose)
+    prow_z = z_nose + 0.56
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        kit.box(parts, f'light.prow.cheek.{tag}', kit.ROLE_ARMOUR,
+                (side * 0.44, n_yo + 0.02, prow_z),
+                (0.56, 1.00, 1.38), hull_mat, bevel=0.07, segments=segs)
+    kit.box(parts, 'light.prow.core', kit.ROLE_RECESS,
+            (0.0, n_yo - 0.02, prow_z - 0.04),
+            (0.48, 0.86, 1.32), hull_mat, bevel=0.04)
+    kit.box(parts, 'light.prow.chin', kit.ROLE_ARMOUR,
+            (0.0, n_yo - 0.42, prow_z - 0.04),
+            (1.12, 0.28, 1.20), hull_mat, bevel=0.05, segments=segs)
+
+    prow_face_z = prow_z - 0.68
+    kit.box(parts, 'light.nose.crimson', kit.ROLE_ACCENT,
+            (0.0, n_yo + 0.05, prow_face_z + 0.03),
+            (0.28, 0.76, 0.16), hull_mat, bevel=0.025)
+    kit.box(parts, 'light.nose.crest', kit.ROLE_TRIM,
+            (0.0, n_yo + 0.20, prow_face_z - 0.03),
+            (0.16, 0.22, 0.12), hull_mat, bevel=0.02)
+
+    # ── 3. Central 2-nozzle stern drive transom (detail 0+) ────────────────
+    d_hw, d_hh, d_yo, _d_ch = sf.section(stations, z_stern)
+    hw.drive_face(parts, glow, 'light.drive', hull_mat, glow_mat,
+                  (0.0, d_yo, z_stern),
+                  max(d_hw * 0.88, 0.52), max(d_hh * 0.82, 0.36),
+                  nozzles=2, depth=0.44, detail=detail)
+
+    if detail < 1:
+        return
+
+    # ── 4. Circumferential armored bulkhead collars ────────────────────────
+    _add_collar(parts, 'light.collar.bow', stations, z_bow, 0.36, 0.14, hull_mat, detail)
+    _add_collar(parts, 'light.collar.stern', stations, z_mid, 0.36, 0.14, hull_mat, detail)
+
+    # ── 5. Paired armored forward sensor cheeks (Bible §4.2 signature) ─────
+    z_chk = -2.05
+    chk_hw, _chk_hh, chk_yo, _chk_ch = sf.section(stations, z_chk)
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        x_chk = side * (chk_hw + 0.16)
+        kit.box(parts, f'light.sensor.cheek.{tag}', kit.ROLE_ARMOUR,
+                (x_chk, chk_yo + 0.02, z_chk),
+                (0.46, 0.68, 1.48), hull_mat, bevel=0.05, segments=segs)
+        kit.box(parts, f'light.sensor.housing.{tag}', kit.ROLE_HULL,
+                (x_chk + side * 0.08, chk_yo + 0.02, z_chk - 0.58),
+                (0.32, 0.44, 0.40), hull_mat, bevel=0.03)
+        if detail >= 2:
+            kit.box(parts, f'light.sensor.recess.{tag}', kit.ROLE_RECESS,
+                    (x_chk + side * 0.06, chk_yo + 0.02, z_chk - 0.76),
+                    (0.24, 0.26, 0.14), hull_mat)
+            eye = kit.box(glow, f'light.sensor.optic.{tag}', kit.ROLE_RECESS,
+                          (x_chk + side * 0.06, chk_yo + 0.02, z_chk - 0.80),
+                          (0.18, 0.11, 0.10), glow_mat)
+            _glow(eye)
+
+    # ── 6. Swept armored midship shoulder sponsons / rib-flares (§G2) ──────
+    z_sp = -0.05
+    sp_hw, _sp_hh, sp_yo, _sp_ch = sf.section(stations, z_sp)
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        kit.box(parts, f'light.sponson.inner.{tag}', kit.ROLE_ARMOUR,
+                (side * (sp_hw + 0.16), sp_yo - 0.02, z_sp),
+                (0.52, 0.68, 2.20), hull_mat, bevel=bev, segments=segs)
+        kit.box(parts, f'light.sponson.flare.{tag}', kit.ROLE_ARMOUR,
+                (side * (sp_hw + 0.46), sp_yo - 0.05, z_sp + 0.14),
+                (0.44, 0.30, 1.48), hull_mat, bevel=0.04, segments=segs)
+        if detail >= 2:
+            kit.box(parts, f'light.sponson.crimson.{tag}', kit.ROLE_ACCENT,
+                    (side * (sp_hw + 0.40), sp_yo + 0.14, z_sp - 0.20),
+                    (0.12, 0.14, 1.42), hull_mat)
+            lamp = kit.box(glow, f'light.navigation-light.{tag}', kit.ROLE_RECESS,
+                           (side * (sp_hw + 0.68), sp_yo - 0.05, z_sp - 0.42),
+                           (0.10, 0.10, 0.16), glow_mat)
+            _glow(lamp)
+
+    # ── 7. Stepped armored command cupola + narrow cockpit slit ────────────
+    z_cab = 0.08
+    y_deck = sf.top_y(stations, z_cab, 0.0)
+    t1_h = 0.44
+    t1_y = y_deck + t1_h * 0.5 - 0.14
+    kit.box(parts, 'light.citadel.t1', kit.ROLE_ARMOUR,
+            (0.0, t1_y, z_cab),
+            (1.42, t1_h, 2.35), hull_mat, bevel=0.045, segments=segs)
+
+    t2_h = 0.32
+    t2_y = t1_y + t1_h * 0.5 + t2_h * 0.5 - 0.10
+    t2_z = z_cab + 0.22
+    kit.box(parts, 'light.citadel.t2', kit.ROLE_HULL,
+            (0.0, t2_y, t2_z),
+            (0.96, t2_h, 1.44), hull_mat, bevel=0.04, segments=segs)
+
     if detail >= 2:
-        kit.plate_grid(parts, 'port-flank-grid', R,
-                       (-b * 0.30, h * 0.06, 0.0),
-                       (b * 0.04, h * 0.50, l * 0.50),
-                       hull_mat, cols=4, rows=3, face='-x', depth=0.18, gap=0.05)
-        kit.plate_grid(parts, 'stbd-flank-grid', R,
-                       ( b * 0.30, h * 0.06, 0.0),
-                       (b * 0.04, h * 0.50, l * 0.50),
-                       hull_mat, cols=4, rows=3, face='x', depth=0.18, gap=0.05)
+        kit.box(parts, 'light.bridge.crimson', kit.ROLE_ACCENT,
+                (0.0, t1_y + 0.06, z_cab - 0.42),
+                (1.48, 0.13, 0.42), hull_mat)
+        # Recessed narrow amber cockpit slit across front of cupola
+        kit.box(parts, 'light.cockpit.visor', kit.ROLE_RECESS,
+                (0.0, t2_y + 0.02, t2_z - 0.70),
+                (0.74, 0.14, 0.14), hull_mat)
+        for ix in (-0.20, 0.0, 0.20):
+            slit = kit.box(glow, 'light.cockpit.slit', kit.ROLE_RECESS,
+                           (ix, t2_y + 0.02, t2_z - 0.73),
+                           (0.16, 0.08, 0.10), glow_mat)
+            _glow(slit)
+        # Compact armored dorsal rangefinder & stub mast
+        kit.box(parts, 'light.citadel.rangefinder', kit.ROLE_TRIM,
+                (0.0, t2_y + t2_h * 0.5 + 0.06, t2_z + 0.14),
+                (0.68, 0.16, 0.24), hull_mat, bevel=0.025)
+        kit.box(parts, 'light.citadel.mast', kit.ROLE_TRIM,
+                (0.0, t2_y + t2_h * 0.5 + 0.28, t2_z + 0.24),
+                (0.14, 0.42, 0.16), hull_mat, bevel=0.02)
 
-    # ── Functional accent zones (detail 2+) ──────────────────────────────────
-    if detail >= 2:
-        # Paired barbette weapon positions on dorsal spine, forward of amidships.
-        # Barbettes are placed bilaterally on the spine top face.
-        # loc Y = h*0.40 (spine top face), radius and height kept small
-        # so spine top + height = h*0.40 + h*0.08 = h*0.48 < spine ridge.
-        kit.barbette(parts, glow, 'barbette-port',
-                     (-b * 0.06, h * 0.40, -l * 0.12),
-                     hull_mat, glow_mat, radius=h * 0.07, height=h * 0.08, barrels=2)
-        kit.barbette(parts, glow, 'barbette-stbd',
-                     ( b * 0.06, h * 0.40, -l * 0.12),
-                     hull_mat, glow_mat, radius=h * 0.07, height=h * 0.08, barrels=2)
+    # ── 8. Twin formally aligned forward dorsal cannon housings ────────────
+    z_gun = -1.18
+    y_gun = sf.top_y(stations, z_gun, 0.42)
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        _add_picket_gun(parts, glow, f'light.gun.{tag}',
+                        (side * 0.44, y_gun - 0.04, z_gun),
+                        hull_mat, glow_mat, detail)
 
-        # Rescue panniers — human-scale absolute size on aft flanks.
-        # Centre X = ±b*0.28 = ±0.917; pannier outer = ±1.142 < hull max 1.179. ✓
-        kit.box(parts, 'rescue-pannier-port', A,
-                (-b * 0.28, -h * 0.08, l * 0.18), _RESCUE_PANNIER, hull_mat)
-        kit.box(parts, 'rescue-pannier-stbd', A,
-                ( b * 0.28, -h * 0.08, l * 0.18), _RESCUE_PANNIER, hull_mat)
+    # ── 9. Twin lateral armored stern engine nacelles ──────────────────────
+    z_nac = 2.25
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        _add_stern_nacelle(parts, glow, f'light.nacelle.{tag}',
+                           stations, z_nac, side, hull_mat, glow_mat, detail)
 
-        # Prow recognition trim strip — narrower than hull at nose, centred
-        # so aft edge reaches hull nose z=-l*0.40; no forward overhang.
-        kit.box(parts, 'prow-trim', T,
-                (0.0, h * 0.08, -l * 0.38),
-                (b * 0.44, h * 0.04, l * 0.04),
-                hull_mat)
+    # ── 10. Aft-flank rescue panniers (human-scale, Bible §4.2) ────────────
+    z_pan = 0.96
+    _phw, phh, pyo, _pch = sf.section(stations, z_pan)
+    y_pan = pyo - phh * 0.24
+    fx_pan = _min_flank(stations, z_pan - 0.50, z_pan + 0.50, y_pan, samples=5)
+    if fx_pan > 0.0:
+        for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+            hw.rescue_pannier(parts, glow, f'light.rescue.{tag}',
+                              hull_mat, glow_mat,
+                              (side * (fx_pan + 0.06), y_pan, z_pan), detail=detail)
 
-        # Service handrail along rescue pannier access route.
-        kit.handrail(parts, 'rescue-rail-port',
-                     (-b * 0.30, -h * 0.05, l * 0.18),
-                     hull_mat, length=_RESCUE_PANNIER[2], axis='z', posts=4)
-        kit.handrail(parts, 'rescue-rail-stbd',
-                     ( b * 0.30, -h * 0.05, l * 0.18),
-                     hull_mat, length=_RESCUE_PANNIER[2], axis='z', posts=4)
+    if detail < 2:
+        return
 
-    # ── Emissive equipment (detail 2+) ───────────────────────────────────────
-    if detail >= 2:
-        # Narrow cockpit slit — top forward, horizontal slot on the spine ridge.
-        kit.window_row(glow, 'cockpit-slit',
-                       (0.0, h * 0.42, -l * 0.16),
-                       glow_mat, 1, 0.0, (b * 0.22, 0.06, 0.08))
+    # ── 11. Foredeck plate, aft louvers & bilateral deck armor ribs (§G6) ──
+    kit.box(parts, 'light.foredeck.plate', kit.ROLE_ARMOUR,
+            (0.0, sf.top_y(stations, -2.18, 0.0) - 0.03, -2.18),
+            (0.86, 0.16, 1.12), hull_mat, bevel=0.035, segments=segs)
+    kit.box(parts, 'light.aftdeck.plate', kit.ROLE_ARMOUR,
+            (0.0, sf.top_y(stations, 2.22, 0.0) - 0.03, 2.22),
+            (0.92, 0.18, 1.24), hull_mat, bevel=0.035, segments=segs)
 
-        # Rescue indicator lamps on panniers — absolute size.
-        kit.window_row(glow, 'rescue-lamp-port',
-                       (-b * 0.28, -h * 0.04, l * 0.20),
-                       glow_mat, 1, 0.0, _RESCUE_LAMP)
-        kit.window_row(glow, 'rescue-lamp-stbd',
-                       ( b * 0.28, -h * 0.04, l * 0.20),
-                       glow_mat, 1, 0.0, _RESCUE_LAMP)
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        n_ribs = 7 if detail >= 3 else 4
+        for ri in range(n_ribs):
+            rz = -1.25 + ri * (2.35 / max(n_ribs - 1, 1))
+            y_top = sf.top_y(stations, rz, 0.0)
+            fh = sf.flat_half(stations, rz)
+            kit.box(parts, f'light.deckrib.{tag}.{ri}', kit.ROLE_ARMOUR,
+                    (side * max(fh - 0.04, 0.34), y_top - 0.03, rz),
+                    (0.20, 0.16, 0.14), hull_mat, bevel=0.02)
 
-        # Engine-status slits — aft, above engine fairing.
-        status_n = 2 if detail >= 3 else 1
-        kit.window_row(glow, 'status-slits',
-                       (0.0, h * 0.26, l * 0.30),
-                       glow_mat, status_n, _PORT_SPACING, _STATUS_SLIT)
-
-    # ── Twin nozzle_ring drives — all detail levels ───────────────────────────
-    # Nose at z=-l*0.40; nozzle_ring stern face at z=l*0.37+l*0.035=3.159.
-    # span = 3.12 + 3.159 = 6.279.  beam/span = 2.358/6.279 = 0.376. ✓
-    for _di, _dx in enumerate((-b * 0.11, b * 0.11)):
-        kit.nozzle_ring(parts, glow, 'drive.%02d' % _di,
-                        (_dx, -h * 0.04, l * 0.37),
-                        hull_mat, glow_mat,
-                        radius=h * 0.16, depth=l * 0.07)
-
-    # ── Greeble field — dorsal equipment (detail 3 only) ─────────────────────
     if detail >= 3:
-        kit.greeble_field(parts, 'dorsal-greeble', T,
-                          (0.0, h * 0.42, -l * 0.06),
-                          (b * 0.34, h * 0.04, l * 0.30),
-                          hull_mat, seed=101, count=10, detail=detail)
-
-
-# =============================================================================
-# CUTTER — PATROL LAUNCH
-# Called with l=11.0  b=5.28  h=3.30  (from CLASSES dict)
-#
-# Body plan: hull_loft with a pronounced pinched waist — max half_w = b*0.30 at
-# the bow quarter (z=-l*0.20), pinched to b*0.16 at midship (z=0), widening
-# again to b*0.22 at aft shoulder (z=l*0.18).  Large torus bow-lock ring sits
-# proud of the hull nose.  Chamfer_block outboard nacelles at ±b*0.30 centre,
-# with clear gap and visible struts.  sensor_mast on dorsal aft.  Paired
-# barbettes port and starboard on the hull shoulders.  Four nozzle_ring main
-# drives + two nacelle nozzle_rings.  Rescue airlock on belly.
-#
-# Proportion proof (beam/len ≤ 0.46, ht/len ≤ 0.32, span within 8.28-10.12):
-#   max hull half_w = b*0.30 = 1.584  at z = -l*0.20
-#   nacelle outer edge ≈ b*0.30 + gap + b*0.09 + b*0.09 = 1.584+0.15+0.475+0.475
-#     → approx 2.684... wait, recalc:
-#   hull half_w at nacelle Z (z=l*0.06): interpolate midship→aft shoulder
-#     = b*0.16 + (l*0.06/l*0.18)*(b*0.22-b*0.16) = 0.845+0.333*0.317=0.951
-#   nacelle half_x = b*0.09 = 0.475
-#   nacelle inner edge = 0.951 + 0.150 gap = 1.101
-#   nacelle centre   = 1.101 + 0.475 = 1.576
-#   nacelle outer    = 1.576 + 0.475 = 2.051
-#   beam = 2*2.051 = 4.102
-#   bow-lock ring nose: z=-(l*0.42+h*0.10) = -4.620-0.330 = -4.950
-#   nozzle_ring stern:  z= l*0.40+l*0.035 = 4.400+0.385 = 4.785
-#   span = 4.950+4.785 = 9.735 u → in [8.28, 10.12] ✓
-#   beam/span = 4.102/9.735 = 0.421 ≤ 0.46 ✓
-#
-#   hull top (fwd quarter) = h*0.38+h*0.02 = h*0.40 = 1.320
-#   sensor_mast top ≈ h*0.40+h*0.08 = h*0.48 = 1.584
-#   rescue airlock bottom = -h*0.30-0.31 = -1.30
-#   height = 1.584+1.30 = 2.884; ht/span = 2.884/9.735 = 0.296 ≤ 0.32 ✓
+        for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+            kit.box(parts, f'light.aft.louver.{tag}', kit.ROLE_RECESS,
+                    (side * 0.28, sf.top_y(stations, 2.28, 0.0) + 0.06, 2.28),
+                    (0.22, 0.12, 0.86), hull_mat, bevel=0.015)

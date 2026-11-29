@@ -190,9 +190,11 @@ def rescue_pannier(parts, glow, name, hull_mat, glow_mat, loc, detail=3):
     Detail: 0/1 = housing; 2+ = + rescue lamp.
     """
     sx, sy, sz = sf.RESCUE_PANNIER
+    bev = 0.04 if detail >= 2 else 0.0
+    segs = 2 if detail >= 3 else 1
     objs = []
     body = kit.box(parts, name + '.rescue-pannier', kit.ROLE_ACCENT,
-                   loc, (sx, sy, sz), hull_mat)
+                   loc, (sx, sy, sz), hull_mat, bevel=bev, segments=segs)
     if body:
         objs.append(body)
     if detail < 2:
@@ -258,11 +260,12 @@ def drive_face(parts, glow, name, hull_mat, glow_mat, loc, half_w, half_h,
     if hous:
         objs.append(hous)
     face_z = lz + 0.12
-    span_x = hw * 0.70
-    span_y = hh * 0.70
+    span_x = hw * 0.72
+    span_y = hh * 0.72
     pitch_x = (2.0 * span_x) / cols
     pitch_y = (2.0 * span_y) / rows
-    r = max(0.07, min(pitch_x, pitch_y) * 0.32)
+    r = max(0.08, min(pitch_x, pitch_y) * 0.36)
+    c_verts = 14 if detail >= 3 else 10
     made = 0
     for row in range(rows):
         for col in range(cols):
@@ -270,14 +273,24 @@ def drive_face(parts, glow, name, hull_mat, glow_mat, loc, half_w, half_h,
                 break
             nx = lx - span_x + pitch_x * (col + 0.5)
             ny = ly - span_y + pitch_y * (row + 0.5)
+            # Dark recessed throat buried into transom housing
             th = kit.cyl(parts, '%s.throat.%d' % (name, made),
-                         kit.ROLE_RECESS, (nx, ny, face_z - 0.05), r, 0.14,
-                         hull_mat, rotation=sf.CYL_ALONG_Z, vertices=10)
+                         kit.ROLE_RECESS, (nx, ny, face_z - 0.04), r * 1.04, 0.16,
+                         hull_mat, rotation=sf.CYL_ALONG_Z, vertices=c_verts)
             if th:
                 objs.append(th)
+            # Hollow armored bezel ring framing the glowing nozzle aperture
+            if detail >= 1:
+                bezel = kit.torus(parts, '%s.bezel.%d' % (name, made),
+                                  kit.ROLE_TRIM, (nx, ny, face_z + 0.06),
+                                  r * 0.94, max(r * 0.21, 0.036),
+                                  hull_mat, rotation=sf.CYL_ALONG_Z)
+                if bezel:
+                    objs.append(bezel)
+            # Proud glowing amber exhaust core (never occluded by throat cap)
             disc = kit.cyl(glow, '%s.disc.%d' % (name, made), kit.ROLE_RECESS,
-                           (nx, ny, face_z - 0.10), r * 0.62, 0.05, glow_mat,
-                           rotation=sf.CYL_ALONG_Z, vertices=8)
+                           (nx, ny, face_z + 0.05), r * 0.74, 0.09, glow_mat,
+                           rotation=sf.CYL_ALONG_Z, vertices=max(8, c_verts - 2))
             if disc:
                 objs.append(_glow_tag(disc))
             made += 1

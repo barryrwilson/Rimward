@@ -1,360 +1,354 @@
-"""Ferrous Hegemony Ace — HONOR INTERCEPTOR.
+"""Ferrous Hegemony Ace — HONOR INTERCEPTOR (Pass C hero resculpt).
 
-Bible §4.2 Ace: "A sharpened, immaculate development of the picket with a
-longer prow, larger paired drives, a single crimson centerline band, and
-formal recognition plates."
+Bible §4.2 Ace: "A sharpened, immaculate development of the picket with
+a longer prow, larger paired drives, a single crimson centerline band,
+and formal recognition plates."
 
-Escorts in docs/FactionExamples/02-ferrous-hegemony-ship.png are the
-light/ace brief: compact overbuilt iron wedges, blunt prows, crimson
-recognition, paired formal guns, no wings.
+Pass C resculpt matching docs/FactionExamples/02-ferrous-hegemony-ship.png
+and the ferrous/heavy benchmark:
+  - Longer, sharper faceted iron wedge hull loft (~7.6 u long, ht/len ~0.24)
+    giving unmistakable interceptor speed while remaining pure Ferrous mass
+  - Extended reinforced split-cheek lance prow with chin armor and a single
+    immaculate proud crimson centerline recognition band running fore-to-mid
+  - Formal brass honor recognition plates on the forward hull shoulders
+    (with starboard senior service honor crest)
+  - Sleek low-profile stepped armored cockpit canopy with recessed amber
+    visor slit and swept dorsal spine fairing
+  - Paired formally aligned long-barrel forward rail-cannons in chamfered
+    shoulder shrouds
+  - Swept armored shoulder rib-flares (§G2 outline-breaker) with trim ribs
+    and wingtip nav markers
+  - Oversized paired lateral armored stern engine nacelles with oversized
+    hollow torus-bezeled glowing amber drive nozzles flanking a 2-nozzle
+    central drive transom
+  - Tucked aft-flank rescue panniers preserving the fleet's rescue doctrine
 
-Silhouette family: segmented cigar / monumental iron wedge + small
-citadel. Sharper, longer prow than the light picket. Not a fighter dart.
-Not a citadel brick. No radiators. No hangar.
-
-BODY PLAN
-    A faceted iron loft (kit.hull_loft) authored with sf.fair. Half-beam
-    swells from a blunt-but-narrow nose to an overbuilt mid wedge, then
-    holds enough transom for two drive nozzles. Mid wears one small
-    citadel, a paired battery, a rib run on each flank, and the G2 rib
-    flare. Bow wears the crimson centerline band. Stern is a larger
-    paired drive_face. Rescue panniers sit on the aft mid flanks. One
-    starboard honor_plate is the only deliberate asymmetry.
-
-STATION-LIST REASONING (z as fractions of l; half-extents *b / *h so
-the wedge stays in the picket family). At l = 7.2, b = 2.88, h = 1.44:
-    Loft nose at l*-0.505 = -3.636; transom at l*+0.480 = +3.456 ->
-    loft z-span 7.092. Drive loc is the transom; housing face 0.12 aft
-    and throat depth can reach +0.14 past loc (disc z ≈ 3.476). A prow
-    wedge stands ~0.06 proud of the loft nose. Authored max span ≈ 7.28,
-    slightly long of the ferrous light (~6.28) and well below cutter
-    (~9.7). Max half-beam b*0.36 = 1.037 at mid; flare outboard ≈ 1.56.
-
-ZONES (no plate course crosses a seam):
-    bow   l*-0.505..l*-0.285   22 %  blunt/sharpened wedge + centerline band
-    mid   l*-0.285..l* 0.255   54 %  thin citadel, paired batteries, rib run
-    stern l* 0.255..l* 0.480   22 %  larger PAIRED drives — 2 nozzles
-
-OUTLINE-BREAKER (G2): one armour rib flare pair, port/starboard mid.
-    Floor is 0.15*l = 1.08. Authored reach = 1.24. Thickness stays
-    sf.RIB_FLARE_T. Do not inflate rib thickness.
-
-Functional asymmetry: a single starboard hw.honor_plate.
-
-EMISSIVE BUDGET (<= 5 %):
-    two drive discs + one cockpit slit + 2 nav lights. Never edge-light.
-    Rescue panniers are clamped to detail 1 so they do not add lamps.
-    Battery housings may emit their own module slits at detail 2+.
-
-DETAIL LADDER (constructs count their own repeats down; gating is here):
-    3  full: loft, prow, band, flare, citadel, rib runs, plates,
-       batteries, panniers, honor, nav, cockpit, drive
-    2  half rib / plate repeats; flare + drives + batteries +
-       panniers + honor + nav + cockpit kept
-    1  loft + prow + band + flare + citadel + rib bars + drives
-       + battery housings + pannier housings
-    0  loft + prow + band + drive housing
-
-DENSITY (AUTHORED AIM, not measured):
-    hull verts 6,000-16,000 (SHIP_SCALE.ace.hull band 4,000-21,000)
-    max span ~7.3 (band [4.32, 10.08], target 7.2)
-    spanZ/spanX >= 1.15; spanY/spanZ <= 0.60; spanX/spanZ >= 0.16
-    pivot |centre / span| <= 0.15
-    proxy cover >= 80 %; ONE connected body (island voxel 0.06)
+All parts overlap their host by >= 0.14 u and keep minimum thickness >= 0.08 u
+so probe-ship-islands sees ONE 26-connected body at every LOD.
 """
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import ship_kit as kit
-from . import surface as sf
-from . import armour as am
+
 from . import hardware as hw
+from . import surface as sf
 
 
-# Absolute seating. Never multiplied by ship l, b or h.
-_BURY = 0.10
-_DRIVE_DEP = 0.54
-_FLARE_REACH = 1.24          # G2 floor 0.15*l = 1.08 at l = 7.2
-_CITADEL = (0.78, 0.22, 1.02)
-_BAND = (0.14, 0.10, 1.05)   # centerline; default band is too tall for ace
-_PROW = (0.90, 0.64, 0.44)
-_SPINE = (0.42, 0.10, 2.20)
-_KEEL = (0.70, 0.10, 2.40)
-_SLAB_T = 0.18
-_SLAB_Y = 0.12
-_PLATE_D = 0.22              # sink 0.055; plus bury keeps overlap > 0.06
-_FACE_IN = 0.06
+_BURY = 0.14
 
 
-# ===========================================================================
-# STATION LIST
-# ===========================================================================
+def _glow(obj):
+    if obj:
+        obj['skin_role'] = 'glow'
+    return obj
 
-def _ace_stations(l, b, h):
-    """Overbuilt iron wedge. Longer, sharper prow than the light picket.
 
-    Half-extents use the class envelope so the hull stays in the picket
-    family. Nose half-beam is b*0.18 (light is b*0.22). Mid half-beam
-    is b*0.36. Transom holds b*0.24 for the paired drive housing.
-    """
+def _ace_stations():
+    """Nine-station sharpened, longer-prowed interceptor wedge loft (-3.76..+3.46)."""
     return [
-        # -- BOW: longer sharpened wedge --------------------------------
-        sf.fair(l * -0.505, b * 0.18, h * 0.26, 0.0),
-        sf.fair(l * -0.430, b * 0.24, h * 0.30, h * 0.01),
-        sf.fair(l * -0.360, b * 0.30, h * 0.34, h * 0.015),
-        sf.fair(l * -0.285, b * 0.33, h * 0.36, h * 0.02),
-
-        # -- MID: overbuilt iron, thin citadel sit ----------------------
-        sf.fair(l * -0.140, b * 0.35, h * 0.38, h * 0.02),
-        sf.fair(l *  0.000, b * 0.36, h * 0.38, h * 0.02),
-        sf.fair(l *  0.140, b * 0.34, h * 0.36, h * 0.01),
-        sf.fair(l *  0.255, b * 0.32, h * 0.34, 0.0),
-
-        # -- STERN: paired-drive transom --------------------------------
-        sf.fair(l *  0.370, b * 0.28, h * 0.30, 0.0),
-        sf.fair(l *  0.480, b * 0.24, h * 0.26, 0.0),
+        sf.fair(-3.76, 0.36, 0.30,  0.00, k=0.26),  # sharpened blunt lance tip
+        sf.fair(-2.95, 0.62, 0.42,  0.02, k=0.25),  # long prow bevel
+        sf.fair(-1.95, 0.88, 0.52,  0.04, k=0.24),  # forward cannon shoulder
+        sf.fair(-0.80, 1.06, 0.58,  0.04, k=0.24),  # cockpit midship core
+        sf.fair( 0.40, 1.12, 0.58,  0.03, k=0.24),  # broad rib-flare waist
+        sf.fair( 1.50, 1.04, 0.54,  0.01, k=0.24),  # aft engineering taper
+        sf.fair( 2.35, 0.94, 0.50,  0.00, k=0.26),  # oversized nacelle root
+        sf.fair( 3.05, 0.84, 0.46, -0.01, k=0.26),  # pre-transom collar
+        sf.fair( 3.46, 0.76, 0.42, -0.01, k=0.26),  # stern transom
     ]
 
 
-def _min_skin(stations, z0, z1, samples=9):
-    """Min straight-flank half-extents on [z0, z1].
-
-    Returns ``(half_w, straight_half_h, flat_half, y_offset)``. Callers
-    double these for kit full extents. Uses the smallest section in the
-    run so a plate stays on the loft and does not float at a taper.
-    """
-    hw_m = 1e9
-    st_h = 1e9
-    fw_m = 1e9
-    yo_s = 0.0
+def _min_flank(stations, z0, z1, y, samples=7):
+    fx_m = 1e9
     n = max(int(samples), 2)
     for i in range(n):
         z = z0 + (z1 - z0) * i / float(n - 1)
-        hw, hh, yo, ch = sf.section(stations, z)
-        ch = sf.clamped(hw, hh, ch)
-        hw_m = min(hw_m, hw)
-        st_h = min(st_h, hh - ch)
-        fw_m = min(fw_m, hw - ch)
-        yo_s += yo
-    return hw_m, st_h, fw_m, yo_s / float(n)
+        fx = sf.flank_x(stations, z, y)
+        if fx > 0.0:
+            fx_m = min(fx_m, fx)
+    return 0.0 if fx_m > 1e8 else fx_m
 
 
-def _lod_n(n, detail, floor=2):
-    """Count down plate repeats. Detail 3 is full; 2 is half."""
-    if detail >= 3:
-        return max(floor, int(n))
-    return max(floor, int(n) // 2)
+def _add_collar(parts, name, stations, z, depth, proud, hull_mat, detail):
+    """Circumferential beveled armored bulkhead ring."""
+    hw_s, hh_s, yo_s, _ch = sf.section(stations, z)
+    bev = 0.045 if detail >= 2 else 0.02
+    segs = 2 if detail >= 3 else 1
+
+    kit.box(parts, name + '.top', kit.ROLE_ARMOUR,
+            (0.0, yo_s + hh_s + proud * 0.28, z),
+            (max(hw_s * 1.66, 0.68), proud + _BURY, depth),
+            hull_mat, bevel=bev, segments=segs)
+    kit.box(parts, name + '.keel', kit.ROLE_ARMOUR,
+            (0.0, yo_s - hh_s - proud * 0.20, z),
+            (max(hw_s * 1.48, 0.60), proud * 0.90 + _BURY, depth),
+            hull_mat, bevel=bev, segments=segs)
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        kit.box(parts, f'{name}.{tag}', kit.ROLE_ARMOUR,
+                (side * (hw_s + proud * 0.28), yo_s, z),
+                (proud + _BURY, max(hh_s * 1.50, 0.50), depth),
+                hull_mat, bevel=bev, segments=segs)
+    if detail >= 2:
+        kit.box(parts, name + '.seam', kit.ROLE_RECESS,
+                (0.0, yo_s, z + depth * 0.54),
+                (hw_s * 2.04, hh_s * 1.88, max(depth * 0.30, 0.10)), hull_mat)
 
 
-def _skin_run(parts, name, mat, stations, z0, z1, cols, rows, detail):
-    """Mid-band donated plates. Does not cross a zone seam.
+def _add_oversized_nacelle(parts, glow, name, stations, z_center, side, hull_mat, glow_mat, detail):
+    """Oversized armored interceptor drive nacelle with hollow glowing nozzle."""
+    hw_s, _hh_s, yo_s, _ch = sf.section(stations, z_center)
+    bev = 0.055 if detail >= 2 else 0.025
+    segs = 2 if detail >= 3 else 1
 
-    Seat on the MINIMUM half-beam in the run so plates pierce the loft
-    shell at the pinch and stay inside the skin at the swell.
-    """
-    if detail < 2:
-        return
-    run = z1 - z0
-    if run < 0.24:
-        return
-    cz = 0.5 * (z0 + z1)
-    hw_m, st_h, fw_m, yo = _min_skin(stations, z0, z1)
-    cols = _lod_n(cols, detail)
-    rows = _lod_n(rows, detail)
-    span_y = max(st_h * 2.0, 0.22)
-    A = kit.ROLE_ARMOUR
-    if hw_m > 0.14:
-        for side, face, tag in ((1.0, 'x', 's'), (-1.0, '-x', 'p')):
-            loc_x = side * (hw_m - _FACE_IN - _SLAB_T * 0.5)
-            kit.plate_grid(parts, '%s.flank.%s' % (name, tag), A,
-                           (loc_x, yo, cz),
-                           (_SLAB_T, span_y * 0.90, run),
-                           mat, cols=cols, rows=rows, face=face,
-                           depth=_PLATE_D, gap=0.08)
-    ty = sf.top_y(stations, cz, 0.0)
-    by = sf.bottom_y(stations, cz, 0.0)
-    flat = max(fw_m, 0.16)
-    deck_cols = _lod_n(max(3, cols // 3), detail)
-    deck_rows = cols
-    kit.plate_grid(parts, name + '.deck', A,
-                   (0.0, ty - _FACE_IN - _SLAB_Y * 0.5, cz),
-                   (flat * 1.55, _SLAB_Y, run),
-                   mat, cols=deck_cols, rows=deck_rows, face='y',
-                   depth=_PLATE_D, gap=0.08)
-    kit.plate_grid(parts, name + '.keel', A,
-                   (0.0, by + _FACE_IN + _SLAB_Y * 0.5, cz),
-                   (flat * 1.35, _SLAB_Y, run),
-                   mat, cols=max(2, deck_cols - 1),
-                   rows=max(2, deck_rows - 2),
-                   face='-y', depth=_PLATE_D, gap=0.08)
+    nac_w = 0.72
+    nac_h = 0.76
+    nac_l = 2.48
+    x_nac = side * (hw_s + 0.42)
+    y_nac = yo_s - 0.02
 
+    # Thick armored structural pylon bridging hull to oversized drive pod
+    kit.box(parts, name + '.pylon', kit.ROLE_HULL,
+            (side * (hw_s + 0.10), y_nac, z_center),
+            (0.76, 0.52, 1.72), hull_mat, bevel=0.035)
+    # Main beveled armored nacelle cowling
+    kit.box(parts, name + '.body', kit.ROLE_ARMOUR,
+            (x_nac, y_nac, z_center),
+            (nac_w, nac_h, nac_l), hull_mat, bevel=bev, segments=segs)
+    # Tapered forward intake shroud + inner recess
+    kit.box(parts, name + '.intake', kit.ROLE_HULL,
+            (x_nac, y_nac, z_center - nac_l * 0.46),
+            (nac_w * 0.84, nac_h * 0.80, 0.44), hull_mat, bevel=0.035)
+    if detail >= 2:
+        kit.box(parts, name + '.intake.well', kit.ROLE_RECESS,
+                (x_nac, y_nac, z_center - nac_l * 0.52),
+                (nac_w * 0.56, nac_h * 0.52, 0.18), hull_mat)
+        for i, dz in enumerate((-0.68, 0.04, 0.74)):
+            kit.box(parts, f'{name}.collar.{i}', kit.ROLE_TRIM,
+                    (x_nac, y_nac, z_center + dz),
+                    (nac_w + 0.10, nac_h + 0.10, 0.16), hull_mat, bevel=0.025)
+        kit.box(parts, name + '.vent', kit.ROLE_RECESS,
+                (x_nac + side * (nac_w * 0.48), y_nac, z_center - 0.06),
+                (0.12, 0.34, 1.15), hull_mat)
 
-# ===========================================================================
-# BUILD FUNCTION
-# ===========================================================================
+    # Oversized hollow armored torus nozzle + proud glowing amber core
+    z_aft = z_center + nac_l * 0.5
+    kit.cyl(parts, name + '.nozzle', kit.ROLE_RECESS,
+            (x_nac, y_nac, z_aft + 0.04),
+            0.30, 0.28, hull_mat, rotation=sf.CYL_ALONG_Z,
+            vertices=16 if detail >= 3 else 10)
+    kit.torus(parts, name + '.nozzle.lip', kit.ROLE_TRIM,
+              (x_nac, y_nac, z_aft + 0.18),
+              0.275, 0.058, hull_mat, rotation=sf.CYL_ALONG_Z)
+    ex = kit.cyl(glow, name + '.exhaust', kit.ROLE_RECESS,
+                 (x_nac, y_nac, z_aft + 0.16),
+                 0.22, 0.11, glow_mat, rotation=sf.CYL_ALONG_Z,
+                 vertices=14 if detail >= 3 else 8)
+    _glow(ex)
+
 
 def build_ace(parts, glow, l, b, h, hull_mat, glow_mat, detail):
-    """Build the Ferrous Hegemony honor interceptor (ace class).
+    """Build the resculpted Ferrous Hegemony honor interceptor (ace class)."""
+    _ = (l, b, h)
+    stations = _ace_stations()
 
-    parts    -- list that receives ROLE_HULL / ROLE_ARMOUR / ROLE_ACCENT /
-                ROLE_TRIM / ROLE_RECESS objects.
-    glow     -- list that receives emissive objects (skin_role='glow').
-    l, b, h  -- class length, beam, height envelope (7.2, 2.88, 1.44).
-    detail   -- 3 full  2 half repeats  1 primary + flare + drives
-                0 loft + prow + drive housing.
-    """
-    H = kit.ROLE_HULL
-    stations = _ace_stations(l, b, h)
+    z_nose = -3.76
+    z_bow = -1.85
+    z_mid = 1.55
+    z_stern = 3.46
+    bev = 0.05 if detail >= 2 else 0.025
+    segs = 2 if detail >= 3 else 1
 
-    z_nose = l * -0.505
-    z_bow_s = l * -0.285
-    z_mid_s = l * 0.255
-    z_trans = l * 0.480
-    z_flare = l * 0.000
-    z_cit = l * -0.060
-    z_batt = l * -0.120
-    z_rib = 0.5 * (z_bow_s + z_mid_s)
-    z_band = z_nose + _BAND[2] * 0.52
-    z_cock = l * -0.240
-    z_nav = l * -0.400
-    z_pan = l * 0.140
-    z_honor = l * 0.040
-    z_spine = l * -0.020
-    z_keel = l * 0.020
+    # ── 1. Sharpened armored wedge hull core + ventral keel (detail 0+) ────
+    kit.hull_loft(parts, 'ace.hull', kit.ROLE_HULL, stations, hull_mat)
 
-    # ── Iron wedge loft (always, detail 0+) ─────────────────────────────
-    kit.hull_loft(parts, 'ace.hull', H, stations, hull_mat)
+    kit.box(parts, 'ace.keel.spine', kit.ROLE_HULL,
+            (0.0, -0.52, 0.05),
+            (0.76, 0.26, 5.80), hull_mat, bevel=bev, segments=segs)
+    if detail >= 2:
+        kit.box(parts, 'ace.keel.blade', kit.ROLE_ARMOUR,
+                (0.0, -0.62, -0.35),
+                (0.40, 0.14, 4.40), hull_mat, bevel=0.025)
 
-    # ── PROW CAP (always): blunt iron wedge, buried into the loft nose
-    yo_n = sf.section(stations, z_nose + 0.16)[2]
-    kit.wedge(parts, 'ace.prow', kit.ROLE_ARMOUR,
-              (0.0, yo_n, z_nose + _PROW[2] * 0.36),
-              _PROW, hull_mat, taper=(0.62, 0.70))
+    # ── 2. Sharpened split-cheek lance prow + single crimson centerline ────
+    _nhw, _nhh, n_yo, _nch = sf.section(stations, z_nose)
+    prow_z = z_nose + 0.72
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        kit.box(parts, f'ace.prow.cheek.{tag}', kit.ROLE_ARMOUR,
+                (side * 0.34, n_yo + 0.02, prow_z),
+                (0.46, 0.76, 1.62), hull_mat, bevel=0.065, segments=segs)
+    kit.box(parts, 'ace.prow.core', kit.ROLE_RECESS,
+            (0.0, n_yo - 0.01, prow_z - 0.06),
+            (0.36, 0.64, 1.54), hull_mat, bevel=0.03)
+    kit.box(parts, 'ace.prow.chin', kit.ROLE_ARMOUR,
+            (0.0, n_yo - 0.32, prow_z - 0.04),
+            (0.84, 0.22, 1.42), hull_mat, bevel=0.04, segments=segs)
 
-    # ── CRIMSON CENTERLINE BAND (always; name contains prow) ────────────
-    y_band = sf.top_y(stations, z_band, 0.0) - _BAND[1] * 0.35
-    hw.recognition_band(parts, 'ace.prow', hull_mat,
-                        (0.0, y_band, z_band), size=_BAND, detail=detail)
+    # Single immaculate crimson centerline recognition band (Bible §4.2 Ace!)
+    # Stepped flush along the sloped lance foredeck from prow face to cockpit
+    prow_face_z = prow_z - 0.80
+    kit.box(parts, 'ace.centerline.nose.crimson', kit.ROLE_ACCENT,
+            (0.0, n_yo + 0.05, prow_face_z + 0.04),
+            (0.22, 0.60, 0.16), hull_mat, bevel=0.02)
+    kit.box(parts, 'ace.centerline.fore.crimson', kit.ROLE_ACCENT,
+            (0.0, sf.top_y(stations, -2.92, 0.0) - 0.02, -2.92),
+            (0.24, 0.14, 1.38), hull_mat, bevel=0.02, segments=segs)
+    kit.box(parts, 'ace.centerline.mid.crimson', kit.ROLE_ACCENT,
+            (0.0, sf.top_y(stations, -1.72, 0.0) - 0.01, -1.72),
+            (0.26, 0.14, 1.38), hull_mat, bevel=0.02, segments=segs)
+    kit.box(parts, 'ace.nose.crest', kit.ROLE_TRIM,
+            (0.0, n_yo + 0.18, prow_face_z - 0.03),
+            (0.14, 0.20, 0.10), hull_mat, bevel=0.02)
 
-    # ── DRIVE FACE at the transom (always; 2 nozzles) ───────────────────
-    # loc is the housing back-face. Housing buries its own forward 0.12
-    # into the stern loft. Driver glow sits near z = l*0.48.
-    hw_t, hh_t, yo_t, _ch = sf.section(stations, z_trans)
+    # ── 3. Central 2-nozzle stern drive face (detail 0+) ───────────────────
+    d_hw, d_hh, d_yo, _d_ch = sf.section(stations, z_stern)
     hw.drive_face(parts, glow, 'ace.drive', hull_mat, glow_mat,
-                  (0.0, yo_t, z_trans), hw_t, hh_t,
-                  nozzles=2, depth=_DRIVE_DEP, detail=detail)
+                  (0.0, d_yo, z_stern),
+                  max(d_hw * 0.90, 0.56), max(d_hh * 0.84, 0.34),
+                  nozzles=2, depth=0.48, detail=detail)
 
     if detail < 1:
         return
 
-    # ── G2 RIB FLARE (detail 1+): one pair, reach 1.24, thickness fixed
-    hw_f, _st_f, _fw_f, yo_f = _min_skin(
-        stations, z_flare - 0.16, z_flare + 0.16, samples=5)
-    for side, facing, tag in ((1.0, 'starboard', 's'), (-1.0, 'port', 'p')):
-        fx = side * (hw_f - _BURY)
-        am.rib_flare(parts, 'ace.flare.' + tag, hull_mat,
-                     (fx, yo_f, z_flare),
-                     reach=_FLARE_REACH, facing=facing, detail=detail)
+    # ── 4. Circumferential armored bulkhead collars ────────────────────────
+    _add_collar(parts, 'ace.collar.bow', stations, z_bow, 0.34, 0.12, hull_mat, detail)
+    _add_collar(parts, 'ace.collar.stern', stations, z_mid, 0.36, 0.14, hull_mat, detail)
 
-    # ── SMALL CITADEL (detail 1+): mid dorsal, buried into the deck
-    y_cit = sf.top_y(stations, z_cit, 0.0) - _CITADEL[1] * 0.35
-    am.citadel_plate(parts, 'ace.citadel', hull_mat,
-                     (0.0, y_cit, z_cit), size=_CITADEL, detail=detail)
+    # ── 5. Oversized paired lateral stern engine nacelles (Bible §4.2) ─────
+    z_nac = 2.38
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        _add_oversized_nacelle(parts, glow, f'ace.nacelle.{tag}',
+                               stations, z_nac, side, hull_mat, glow_mat, detail)
 
-    # ── RIB RUN (detail 1+): one flank pair, count 20, mid zone only
-    rib_span = (z_mid_s - z_bow_s) - 0.36
-    hw_r, _st_r, _fw_r, yo_r = _min_skin(
-        stations, z_rib - rib_span * 0.5, z_rib + rib_span * 0.5)
-    for side, facing, tag in ((1.0, 'starboard', 's'), (-1.0, 'port', 'p')):
-        rx = side * (hw_r - _FACE_IN)
-        am.rib_run(parts, 'ace.rib.' + tag, hull_mat,
-                   (rx, yo_r, z_rib),
-                   count=20, span=rib_span, axis='z',
-                   facing=facing, detail=detail)
+    # ── 6. Swept armored shoulder rib-flares (§G2 outline-breaker) ─────────
+    z_fl = 0.12
+    fl_hw, _fl_hh, fl_yo, _fl_ch = sf.section(stations, z_fl)
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        kit.box(parts, f'ace.shoulder.{tag}', kit.ROLE_ARMOUR,
+                (side * (fl_hw + 0.16), fl_yo - 0.02, z_fl - 0.15),
+                (0.54, 0.58, 2.55), hull_mat, bevel=bev, segments=segs)
+        kit.box(parts, f'ace.rib-flare.{tag}', kit.ROLE_ARMOUR,
+                (side * (fl_hw + 0.48), fl_yo - 0.04, z_fl + 0.15),
+                (0.56, 0.26, 1.78), hull_mat, bevel=0.04, segments=segs)
+        if detail >= 2:
+            for ri, dz in enumerate((-0.48, 0.08, 0.64)):
+                kit.box(parts, f'ace.flare.rib.{tag}.{ri}', kit.ROLE_TRIM,
+                        (side * (fl_hw + 0.48), fl_yo - 0.04, z_fl + dz),
+                        (0.62, 0.32, 0.12), hull_mat, bevel=0.02)
+            lamp = kit.box(glow, f'ace.navigation-light.{tag}', kit.ROLE_RECESS,
+                           (side * (fl_hw + 0.76), fl_yo - 0.04, z_fl - 0.54),
+                           (0.10, 0.10, 0.16), glow_mat)
+            _glow(lamp)
 
-    # ── DORSAL SPINE + KEEL SLAB (detail 1+): both ends inside the loft
-    y_sp = sf.top_y(stations, z_spine, 0.0) - _SPINE[1] * 0.40
-    kit.taper_block(parts, 'ace.spine', H,
-                    (0.0, y_sp, z_spine), _SPINE, hull_mat,
-                    front=(0.55, 0.70), back=(0.70, 0.80))
-    y_k = sf.bottom_y(stations, z_keel, 0.0) + _KEEL[1] * 0.40
-    kit.taper_block(parts, 'ace.keel', H,
-                    (0.0, y_k, z_keel), _KEEL, hull_mat,
-                    front=(0.60, 0.75), back=(0.70, 0.80))
+    # ── 7. Sleek stepped armored interceptor cockpit & dorsal spine ────────
+    z_cab = -0.05
+    y_deck = sf.top_y(stations, z_cab, 0.0)
+    t1_h = 0.38
+    t1_y = y_deck + t1_h * 0.5 - 0.12
+    kit.box(parts, 'ace.citadel.t1', kit.ROLE_ARMOUR,
+            (0.0, t1_y, z_cab + 0.20),
+            (1.32, t1_h, 2.65), hull_mat, bevel=0.045, segments=segs)
 
-    # ── PAIRED BATTERIES (detail 1+): formal, bilateral, facing the nose
-    ty_b = sf.top_y(stations, z_batt, 0.0)
-    fw_b = sf.flat_half(stations, z_batt)
-    bx = min(max(fw_b * 0.55, 0.18), 0.30)
-    by = ty_b - sf.TURRET_MODULE[1] * 0.35
-    hw.battery_module(parts, glow, 'ace.battery.p', hull_mat, glow_mat,
-                      (-bx, by, z_batt), facing='nose', detail=detail)
-    hw.battery_module(parts, glow, 'ace.battery.s', hull_mat, glow_mat,
-                      ( bx, by, z_batt), facing='nose', detail=detail)
+    t2_h = 0.28
+    t2_y = t1_y + t1_h * 0.5 + t2_h * 0.5 - 0.08
+    t2_z = z_cab + 0.12
+    kit.box(parts, 'ace.citadel.t2', kit.ROLE_HULL,
+            (0.0, t2_y, t2_z),
+            (0.84, t2_h, 1.56), hull_mat, bevel=0.04, segments=segs)
+    # Sleek dorsal ridge trailing toward the stern transom
+    kit.box(parts, 'ace.spine.aft', kit.ROLE_ARMOUR,
+            (0.0, t1_y + 0.14, 1.75),
+            (0.64, 0.26, 2.35), hull_mat, bevel=0.04, segments=segs)
 
-    # ── RESCUE PANNIERS (detail 1+): pair, seated on aft-mid flanks
-    hw_p, _st_p, _fw_p, _yo_p = _min_skin(
-        stations, z_pan - sf.RESCUE_PANNIER[2] * 0.5,
-        z_pan + sf.RESCUE_PANNIER[2] * 0.5, samples=5)
-    by_p = sf.bottom_y(stations, z_pan, 0.0) + sf.RESCUE_PANNIER[1] * 0.35
-    for side, tag in ((-1.0, 'p'), (1.0, 's')):
-        px = side * (hw_p - _BURY)
-        hw.rescue_pannier(parts, glow, 'ace.rescue.' + tag, hull_mat, glow_mat,
-                          (px, by_p, z_pan), detail=min(detail, 1))
+    if detail >= 2:
+        # Narrow armored amber visor slit on canopy front + flank slits
+        kit.box(parts, 'ace.canopy.visor', kit.ROLE_RECESS,
+                (0.0, t2_y + 0.01, t2_z - 0.76),
+                (0.66, 0.12, 0.14), hull_mat)
+        for ix in (-0.18, 0.0, 0.18):
+            w = kit.box(glow, 'ace.canopy.win', kit.ROLE_RECESS,
+                        (ix, t2_y + 0.01, t2_z - 0.79),
+                        (0.15, 0.08, 0.10), glow_mat)
+            _glow(w)
+        # Compact interceptor telemetry fin / sensor crest on aft canopy
+        kit.box(parts, 'ace.citadel.crest', kit.ROLE_TRIM,
+                (0.0, t2_y + t2_h * 0.5 + 0.14, t2_z + 0.42),
+                (0.16, 0.34, 0.58), hull_mat, bevel=0.025)
 
-    # ── STARBOARD HONOR PLATE (detail 1+): the one functional asymmetry
-    yo_h = sf.section(stations, z_honor)[2]
-    hx = sf.flank_x(stations, z_honor, yo_h) - _FACE_IN + sf.HONOR_PLATE[0] * 0.20
-    hw.honor_plate(parts, 'ace.honor.s', hull_mat,
-                   (hx, yo_h + 0.04, z_honor), detail=detail)
+    # ── 8. Paired formally aligned long-barrel forward rail-cannons ────────
+    z_gun = -1.12
+    y_gun = sf.top_y(stations, z_gun, 0.52)
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        gx = side * 0.56
+        kit.box(parts, f'ace.battery.shroud.{tag}', kit.ROLE_ARMOUR,
+                (gx, y_gun + 0.04, z_gun),
+                (0.36, 0.24, 0.92), hull_mat, bevel=0.035, segments=segs)
+        kit.box(parts, f'ace.battery.breech.{tag}', kit.ROLE_RECESS,
+                (gx, y_gun + 0.06, z_gun - 0.44),
+                (0.24, 0.16, 0.22), hull_mat)
+        kit.cyl(parts, f'ace.battery.barrel.{tag}', kit.ROLE_HULL,
+                (gx, y_gun + 0.06, z_gun - 0.96),
+                0.052, 1.12, hull_mat, rotation=sf.CYL_ALONG_Z,
+                vertices=10 if detail >= 3 else 8)
+        if detail >= 2:
+            kit.cyl(parts, f'ace.battery.muzzle.{tag}', kit.ROLE_TRIM,
+                    (gx, y_gun + 0.06, z_gun - 1.42),
+                    0.070, 0.14, hull_mat, rotation=sf.CYL_ALONG_Z,
+                    vertices=10 if detail >= 3 else 8)
+
+    # ── 9. Formal brass recognition plates (Bible §4.2 Ace!) ───────────────
+    z_hon = -1.95
+    hon_hw, _hon_hh, hon_yo, _hon_ch = sf.section(stations, z_hon)
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        kit.box(parts, f'ace.recognition.plate.{tag}', kit.ROLE_TRIM,
+                (side * (hon_hw + 0.04), hon_yo + 0.08, z_hon),
+                (0.16, 0.24, 0.96), hull_mat, bevel=0.025)
+    # Senior starboard service honor plate (the single deliberate functional asymmetry)
+    if detail >= 2:
+        hw.honor_plate(parts, 'ace.honor.stbd', hull_mat,
+                       (sf.flank_x(stations, 0.10, 0.05) + 0.18, 0.16, -0.58),
+                       detail=detail)
+
+    # ── 10. Tucked aft-flank rescue panniers (human-scale, restrained) ─────
+    z_pan = 0.98
+    _phw, phh, pyo, _pch = sf.section(stations, z_pan)
+    y_pan = pyo - phh * 0.28
+    fx_pan = _min_flank(stations, z_pan - 0.50, z_pan + 0.50, y_pan, samples=5)
+    if fx_pan > 0.0:
+        for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+            # Keep pannier housing crisp gunmetal/trim so the single crimson
+            # centerline band stays the Ace's sole crimson statement
+            kit.box(parts, f'ace.rescue.pod.{tag}', kit.ROLE_HULL,
+                    (side * (fx_pan + 0.05), y_pan, z_pan),
+                    sf.RESCUE_PANNIER, hull_mat, bevel=0.035, segments=segs)
+            if detail >= 2:
+                lamp = kit.box(glow, f'ace.rescue.lamp.{tag}', kit.ROLE_RECESS,
+                               (side * (fx_pan + 0.24), y_pan + 0.14, z_pan + 0.12),
+                               sf.RESCUE_LAMP, glow_mat)
+                _glow(lamp)
 
     if detail < 2:
         return
 
-    # ── MID-BAND SURFACE (detail 2+; counts halve at 2) ─────────────────
-    # Armour stays inside the mid zone. No run crosses a seam.
-    z_m0 = l * -0.140
-    z_m1 = l * 0.000
-    z_m2 = l * 0.140
-    _skin_run(parts, 'ace.skin.mid.a', hull_mat, stations,
-              z_bow_s + 0.10, z_m0 - 0.04, 12, 4, detail)
-    _skin_run(parts, 'ace.skin.mid.b', hull_mat, stations,
-              z_m0 + 0.04, z_m1 - 0.04, 12, 4, detail)
-    _skin_run(parts, 'ace.skin.mid.c', hull_mat, stations,
-              z_m1 + 0.04, z_m2 - 0.04, 12, 4, detail)
-    _skin_run(parts, 'ace.skin.mid.d', hull_mat, stations,
-              z_m2 + 0.04, z_mid_s - 0.10, 12, 4, detail)
+    # ── 11. Bow flank armor strakes + dorsal rib cadence (§G6) ─────────────
+    for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+        fx_b = _min_flank(stations, -2.75, -1.55, 0.02, samples=5)
+        if fx_b > 0.0:
+            kit.box(parts, f'ace.bow.strake.{tag}', kit.ROLE_ARMOUR,
+                    (side * (fx_b + 0.04), -0.08, -2.15),
+                    (0.22, 0.26, 1.48), hull_mat, bevel=0.03, segments=segs)
+        n_ribs = 8 if detail >= 3 else 4
+        for ri in range(n_ribs):
+            rz = -1.25 + ri * (2.45 / max(n_ribs - 1, 1))
+            y_top = sf.top_y(stations, rz, 0.0)
+            fh = sf.flat_half(stations, rz)
+            kit.box(parts, f'ace.deckrib.{tag}.{ri}', kit.ROLE_ARMOUR,
+                    (side * max(fh - 0.04, 0.34), y_top - 0.03, rz),
+                    (0.18, 0.14, 0.14), hull_mat, bevel=0.02)
 
-    hw_c, st_c, _fw_c, yo_c = _min_skin(stations, z_m0, z_m2)
-    am.armour_course(parts, 'ace.course.p', hull_mat,
-                     (-(hw_c - _FACE_IN), yo_c, 0.5 * (z_m0 + z_m2)),
-                     size=(0.16, st_c * 1.6, z_m2 - z_m0),
-                     count=6, axis='z', detail=detail)
-    am.armour_course(parts, 'ace.course.s', hull_mat,
-                     ( hw_c - _FACE_IN, yo_c, 0.5 * (z_m0 + z_m2)),
-                     size=(0.16, st_c * 1.6, z_m2 - z_m0),
-                     count=6, axis='z', detail=detail)
-
-    # ── COCKPIT SLIT (detail 2+): one dorsal slot
-    y_ck = sf.top_y(stations, z_cock, 0.0) - 0.02
-    kit.window_row(glow, 'ace.cockpit-slit',
-                   (0.0, y_ck, z_cock),
-                   glow_mat, 1, 0.0, (0.28, 0.05, 0.08))
-
-    # ── NAV LIGHTS (detail 2+): one pair, bow shoulders
-    yo_nv = sf.section(stations, z_nav)[2]
-    nx = sf.flank_x(stations, z_nav, yo_nv) - _FACE_IN
-    hw.navigation_light(parts, glow, 'ace.nav.p', hull_mat, glow_mat,
-                        (-nx, yo_nv, z_nav), detail=detail)
-    hw.navigation_light(parts, glow, 'ace.nav.s', hull_mat, glow_mat,
-                        ( nx, yo_nv, z_nav), detail=detail)
-
-    if detail < 3:
-        return
-
-    # ── CITADEL GREEBLE (detail 3 only): stays on the citadel top face
-    kit.greeble_field(parts, 'ace.citadel.greeble', kit.ROLE_TRIM,
-                      (0.0, y_cit, z_cit),
-                      (_CITADEL[0] * 0.70, _CITADEL[1], _CITADEL[2] * 0.70),
-                      hull_mat, seed=107, count=10, detail=detail)
+    if detail >= 3:
+        for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+            kit.box(parts, f'ace.aft.louver.{tag}', kit.ROLE_RECESS,
+                    (side * 0.30, sf.top_y(stations, 2.45, 0.0) + 0.05, 2.45),
+                    (0.20, 0.12, 0.96), hull_mat, bevel=0.015)

@@ -7,7 +7,7 @@ SKIN = {
     'pattern': 'plate_band',
     'roughness': (0.75, 0.70, 0.52),
     'panel_density': 0.52,
-    'accent_density': 0.18,
+    'accent_density': 1.0,
     'wear': 0.18,
     'emissive_strength': 1.3,
     'secondary_parts': ('prow', 'citadel'),
