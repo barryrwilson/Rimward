@@ -1,53 +1,23 @@
-"""Gilded Chain shared equipment language.
+"""Gilded Chain shared equipment language — Pass C luxury ceramic & old-gold craft.
 
-Bible section 4.5: immaculate procedure concealing horror. This module is the
-Chain's EQUIPMENT: the smooth quiet tractor apertures, the sealed transfer
-routes, the swept ventral pylons that are the fleet's outline-breaker, the
-observation rotunda, the countable drive nozzles and the flat empty radiator
-vanes. Everything here is sealed, calm and ceremonially composed. Threats stay
-hidden until used. No gore, no spikes, no gaudy gold, no visible mechanism.
+Bible §4.5: immaculate procedure concealing horror. Smooth quiet tractor
+apertures, sealed transfer routes, swept airfoil ventral pylons & dorsal
+fins, ceremonial observation rotunda, hollow torus-bezeled glowing turquoise
+stern drive nozzles, sleek swept stabilizer vanes, ornate gold spire crowns,
+and sculpted curved vault pods.
 
 THE ANCHOR RULE: hardware NEVER queries the hull. Every anchor point,
-half-beam and deck height arrives as an argument that the class file computed
-from surface.py. The only surface import is the shared absolute human module
-constants (PORT_LIGHT, MARKER_LAMP, COLLAR_BORE, the spacings).
-
-Size conventions (verified against the ship_kit.py source):
-    kit.box / kit.plate_grid / kit.panel_lines / kit.greeble_field
-    / kit.plate_course / kit.chamfer_block / kit.taper_block
-    / kit.wedge / kit.hull_loft                     -> FULL extents
-    kit.cyl / kit.torus / kit.strut                 -> real radius / depth
-There is NO half-extent call in the kit: kit.box does ``obj.scale = size/2``
-on Blender's default 2-unit cube, so the passed size IS the world full
-extent. The absolute sf.* constants are FULL sizes and go into kit.box at
-their stated values (axis-swapped where the face demands it, never halved).
-Radius arguments are different: a 0.20-wide pane is a strut of real radius
-0.10. Human module sizes are NEVER multiplied by ship l, b or h: a bigger
-Chain ship carries MORE panes and lamps, never bigger ones.
-
-Connectivity: every construct overlaps its host by at least 0.10 world units
-of solid material, or is joined by a strut whose BOTH endpoints sit inside
-solid bodies. Nothing thinner than 0.07 in every axis. Roots that are handed
-to us inside the hull (ventral_pylon's root) are used as given, never inset
-back out.
-
-Detail ladder: detail 3 = lod0 full, 2 = fewer repeats, 1 = primary form
-only, 0 = coarsest mass. Repeats (ribs, panes, lamps, nozzles, spires) count
-DOWN with detail; at detail 0 only the primary mass survives. kit.cyl
-vertices stay <= 12, kit.sphere segments <= 16.
-
-Gold is a HAIRLINE: kit.ROLE_ACCENT parts are rings, edges and ribs at most
-about 0.03 units thick. Gold never gets a face. Emissive parts go in the
-glow list with obj['skin_role'] = 'glow', are turquoise by role, and stay
-tiny: cold light seen through an aperture, never an edge-lit panel.
+half-beam and deck height arrives as an argument from the class file.
 """
+import math
 import sys
 from pathlib import Path
 
+import bmesh
+import bpy
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import ship_kit as kit
-
-import math
 
 from . import surface as sf
 
@@ -56,6 +26,31 @@ from . import surface as sf
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+def _bl(x, y, z):
+    """Ship-space (x, y, z) -> Blender-space (x, -z, y)."""
+    return (x, -z, y)
+
+
+def _bm_finish(bm, name, role, mat, parts, loc=(0.0, 0.0, 0.0)):
+    """Finalise a bmesh into a linked scene object at ship-space loc."""
+    if len(bm.faces) == 0:
+        bm.free()
+        return None
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.normal_update()
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = _bl(*loc)
+    bpy.context.collection.objects.link(obj)
+    obj.data.materials.append(mat)
+    obj['skin_role'] = role
+    parts.append(obj)
+    return obj
+
+
 def _glow_tag(obj):
     """Force an object's skin_role to 'glow' (turquoise by role)."""
     if obj:
@@ -63,15 +58,16 @@ def _glow_tag(obj):
     return obj
 
 
-def _face_frame(parts, name, mat, center, half_u, half_v, axis, thick=0.02):
-    """One hairline gold rectangle on a face plane.
+def _cyl_v(detail, hi=18, mid=14, lo=10):
+    if detail >= 3:
+        return hi
+    if detail == 2:
+        return mid
+    return lo
 
-    center -- ship-space face centre; axis -- 'x', 'y' or 'z', the face normal.
-    half_u / half_v -- half-extents of the rectangle in the two in-plane axes.
-    Emitted as four kit.strut segments of radius ``thick`` that share
-    endpoints, so the frame is one connected chain. Connectivity: the caller
-    seats the frame half-buried in the face it trims.
-    """
+
+def _face_frame(parts, name, mat, center, half_u, half_v, axis, thick=0.02):
+    """One hairline gold rectangle on a face plane."""
     cx, cy, cz = center
     if axis == 'x':
         pts = [(cx, cy - half_v, cz - half_u), (cx, cy - half_v, cz + half_u),
@@ -85,7 +81,7 @@ def _face_frame(parts, name, mat, center, half_u, half_v, axis, thick=0.02):
     objs = []
     for i in range(4):
         seg = kit.strut(parts, '%s.edge.%d' % (name, i), kit.ROLE_ACCENT,
-                        pts[i], pts[(i + 1) % 4], mat, thick, vertices=6)
+                        pts[i], pts[(i + 1) % 4], mat, thick, vertices=8)
         if seg:
             objs.append(seg)
     return objs
@@ -100,134 +96,166 @@ def _outward(loc, axis):
     return 1.0
 
 
+def _torus_mesh(parts, name, role, loc, major, minor, mat, rotation=(0, 0, 0),
+                major_seg=20, minor_seg=8):
+    """Smooth custom torus helper for Pass C bezels & hollow nozzle rims."""
+    bpy.ops.mesh.primitive_torus_add(
+        major_radius=major,
+        minor_radius=minor,
+        major_segments=major_seg,
+        minor_segments=minor_seg,
+        location=_bl(*loc),
+        rotation=rotation,
+    )
+    obj = bpy.context.object
+    obj.name = name
+    obj.data.materials.append(mat)
+    obj['skin_role'] = role
+    parts.append(obj)
+    return obj
+
+
 # ===========================================================================
-# 1.  TRACTOR LENS
+# 1.  TRACTOR LENS — precision smooth aperture (flank, prow, or ventral pod)
 # ===========================================================================
 def tractor_lens(parts, glow, name, hull_mat, glow_mat, loc, radius,
                  detail=3, face='x'):
-    """Smooth flush tractor aperture: ceramic bezel, sunk lens, gold ring, pupil.
+    """Smooth flush/stepped tractor aperture: ceramic collar, gold bezel,
+    recessed dark dish, and glowing cold-turquoise precision optic pupil.
 
-    Charter line: "smooth quiet tractor apertures" -- a sealed, controlled
-    eye, not a mechanism. No pipes, no greeble, no visible workings.
-
-    Sizes: all kit.cyl / kit.torus here take REAL radius and depth. ``radius``
-    is the real bezel radius. Connectivity: the bezel drum is sunk so half its
-    depth lies inboard of the surface plane the caller anchored ``loc`` on;
-    that is >= 0.10 world units of solid overlap for any sane bezel depth.
-
-    Detail ladder: 3/2 = bezel + dish + gold ring + pupil; 1 = bezel + pupil;
-    0 = bezel only.
+    Supports face='x' (flank), face='z' (prow/stern), and face='y' (ventral).
     """
     lx, ly, lz = loc
     out = _outward(loc, face)
-    rot = sf.CYL_ALONG_X if face == 'x' else sf.CYL_ALONG_Z
-    idx = 0 if face == 'x' else 2
-    depth = max(0.24, radius * 0.5)
+    if face == 'x':
+        rot = sf.CYL_ALONG_X
+        idx = 0
+    elif face == 'y':
+        rot = (0.0, 0.0, 0.0)
+        idx = 1
+    else:
+        rot = sf.CYL_ALONG_Z
+        idx = 2
+    depth = max(0.26, radius * 0.60)
+    verts = _cyl_v(detail, 18, 14, 10)
 
     def _at(off):
-        # offset measured outward from the anchor plane
         p = [lx, ly, lz]
         p[idx] += out * off
         return tuple(p)
 
     objs = []
-    # Ceramic bezel drum: centre half a depth inboard of the surface -> buried.
-    bez = kit.cyl(parts, name + '.bezel', kit.ROLE_HULL, _at(-depth * 0.5 + 0.06),
-                  radius, depth, hull_mat, rotation=rot, vertices=12)
+    # Smooth ceramic bezel drum, half-depth buried inboard of the anchor plane.
+    bez = kit.cyl(parts, name + '.bezel', kit.ROLE_HULL,
+                  _at(-depth * 0.5 + 0.07),
+                  radius, depth, hull_mat, rotation=rot, vertices=verts)
     if bez:
         objs.append(bez)
+
     if detail >= 1:
-        # Sunk lens dish: a dark recess disc set just inboard of the bezel face.
-        dish = kit.cyl(parts, name + '.dish', kit.ROLE_RECESS, _at(0.02),
-                       radius * 0.72, 0.06, hull_mat, rotation=rot, vertices=12)
+        # Stepped recessed dark optic dish (stops well inside bezel lip)
+        dish = kit.cyl(parts, name + '.dish', kit.ROLE_RECESS, _at(0.022),
+                       radius * 0.78, 0.055, hull_mat, rotation=rot,
+                       vertices=verts)
         if dish:
             objs.append(dish)
-        # ONE small turquoise pupil, deep in the dish.
-        pup = kit.cyl(glow, name + '.pupil', kit.ROLE_RECESS, _at(0.028),
-                      max(0.045, radius * 0.22), 0.04, glow_mat,
-                      rotation=rot, vertices=8)
+        # Exposed cold-turquoise optic pupil proud of the dark dish face
+        pup_r = max(0.045, radius * 0.30)
+        pup = kit.cyl(glow, name + '.pupil', kit.ROLE_RECESS, _at(0.048),
+                      pup_r, 0.045, glow_mat, rotation=rot,
+                      vertices=max(8, verts - 4))
         if pup:
             objs.append(_glow_tag(pup))
+
     if detail >= 2:
-        # Hairline gold ring flush with the surface, buried into the bezel.
-        ring = kit.torus(parts, name + '.ring', kit.ROLE_ACCENT, _at(0.05),
-                         radius * 0.86, 0.018, hull_mat, rotation=rot)
+        # Gleaming sculpted old-gold outer bezel torus
+        ring = _torus_mesh(parts, name + '.ring', kit.ROLE_ACCENT, _at(0.068),
+                           radius * 0.88, max(0.020, radius * 0.09), hull_mat,
+                           rotation=rot,
+                           major_seg=20 if detail >= 3 else 14,
+                           minor_seg=8 if detail >= 3 else 6)
         if ring:
             objs.append(ring)
+        # Fine glowing turquoise inner aperture ring around the pupil
+        if detail >= 3 and radius >= 0.14:
+            gring = _torus_mesh(glow, name + '.glowring', kit.ROLE_RECESS,
+                                _at(0.052), radius * 0.58,
+                                max(0.014, radius * 0.05), glow_mat,
+                                rotation=rot, major_seg=16, minor_seg=6)
+            if gring:
+                objs.append(_glow_tag(gring))
     return objs
 
 
 # ===========================================================================
-# 2.  CAPTURE COLLAR
+# 2.  CAPTURE COLLAR — precision ventral docking / acquisition collar
 # ===========================================================================
 def capture_collar(parts, glow, name, hull_mat, glow_mat, loc, bore=None,
                    ribs=8, detail=3):
-    """Ventral capture collar at the fleet bore, mating face pointing -y.
-
-    Charter line: "sealed transfer routes" -- one quiet collar at ONE fleet
-    diameter (surface.COLLAR_BORE when ``bore`` is None), the same on every
-    Chain hull, so any two ships in the fleet can mate.
-
-    Sizes: kit.cyl / kit.torus take real radius; the bore default is the
-    absolute fleet constant, never scaled. Connectivity: the barrel drum is
-    raised into the keel so its upper 0.12 sits inside the hull the caller
-    anchored ``loc`` on. Ribs sit ON the four flat cardinal faces of the
-    barrel, inside each face's straight span -- never by even angular sweep,
-    which would land them on the rounded crown where the barrel has fallen
-    away.
-
-    Detail ladder: 3/2 = barrel + bore disc + gold ring + ribs + status slit;
-    1 = barrel + bore disc; 0 = barrel only.
-    """
+    """Ventral capture collar at the fleet bore, mating face pointing -y."""
     if bore is None:
         bore = sf.COLLAR_BORE
     lx, ly, lz = loc
-    r_bar = bore + 0.14
-    depth = 0.34
+    r_bar = bore + 0.16
+    depth = 0.38
+    verts = _cyl_v(detail, 20, 14, 10)
     objs = []
-    # Ceramic barrel, axis along ship y; centre raised so the top buries 0.12.
+
+    # Smooth ceramic barrel raised into keel so upper 0.14+ buries cleanly.
     bar = kit.cyl(parts, name + '.barrel', kit.ROLE_HULL,
-                  (lx, ly + depth * 0.5 - 0.12, lz), r_bar, depth, hull_mat,
-                  vertices=12)
+                  (lx, ly + depth * 0.5 - 0.16, lz), r_bar, depth, hull_mat,
+                  vertices=verts)
     if bar:
         objs.append(bar)
+
     if detail >= 1:
-        # Bore opening: a recess disc flush with the -y mating face.
+        # Stepped ceramic shroud flange near the hull root
+        flange = kit.cyl(parts, name + '.flange', kit.ROLE_HULL,
+                         (lx, ly + depth * 0.5 - 0.06, lz),
+                         r_bar * 1.10, depth * 0.42, hull_mat, vertices=verts)
+        if flange:
+            objs.append(flange)
+        # Recessed dark bore interior
         bd = kit.cyl(parts, name + '.bore', kit.ROLE_RECESS,
-                     (lx, ly - 0.115, lz), bore, 0.05, hull_mat, vertices=12)
+                     (lx, ly - 0.145, lz), bore * 0.94, 0.06, hull_mat,
+                     vertices=verts)
         if bd:
             objs.append(bd)
+
     if detail >= 2:
-        # Hairline gold ring around the bore on the mating face.
-        ring = kit.torus(parts, name + '.ring', kit.ROLE_ACCENT,
-                         (lx, ly - 0.10, lz), bore + 0.03, 0.018, hull_mat)
+        # Gleaming sculpted old-gold mating torus framing the bore mouth
+        ring = _torus_mesh(parts, name + '.ring', kit.ROLE_ACCENT,
+                           (lx, ly - 0.165, lz), bore + 0.04, 0.036, hull_mat,
+                           major_seg=20 if detail >= 3 else 14,
+                           minor_seg=8 if detail >= 3 else 6)
         if ring:
             objs.append(ring)
-        # Ribs on the four cardinal flat faces of the barrel wall.
-        per_face = max(1, ribs // 4)
+        # Subtle glowing turquoise docking alignment ring inside the open bore
+        glow_ring = _torus_mesh(glow, name + '.boreglow', kit.ROLE_RECESS,
+                                (lx, ly - 0.172, lz), bore * 0.72, 0.022,
+                                glow_mat,
+                                major_seg=18 if detail >= 3 else 12,
+                                minor_seg=6)
+        if glow_ring:
+            objs.append(_glow_tag(glow_ring))
+        # Sculpted gold flutes around the barrel wall
+        n_ribs = max(4, ribs if detail >= 3 else ribs // 2)
         half_h = depth * 0.5 - 0.06
-        for f in range(4):
-            base_ang = f * math.pi * 0.5
-            for r in range(per_face):
-                if per_face == 1:
-                    ang = base_ang
-                else:
-                    ang = base_ang + (r / (per_face - 1.0) - 0.5) * 0.5
-                rx = lx + (r_bar - 0.01) * math.cos(ang)
-                rz = lz + (r_bar - 0.01) * math.sin(ang)
-                rib = kit.strut(parts, '%s.rib.%d.%d' % (name, f, r),
-                                kit.ROLE_ACCENT,
-                                (rx, ly - half_h + 0.12, rz),
-                                (rx, ly + half_h + 0.12, rz),
-                                hull_mat, 0.016, vertices=6)
-                if rib:
-                    objs.append(rib)
-        # One status slit beside the bore, recessed into the barrel wall.
-        # Full extents, axis-swapped for the radial wall face; centre set so
-        # the slit's outer face sits 0.01 below the barrel surface.
+        for i in range(n_ribs):
+            ang = 2.0 * math.pi * i / float(n_ribs)
+            rx = lx + (r_bar - 0.008) * math.cos(ang)
+            rz = lz + (r_bar - 0.008) * math.sin(ang)
+            rib = kit.strut(parts, '%s.rib.%02d' % (name, i),
+                            kit.ROLE_ACCENT,
+                            (rx, ly - half_h + 0.05, rz),
+                            (rx, ly + half_h + 0.08, rz),
+                            hull_mat, 0.022, vertices=6)
+            if rib:
+                objs.append(rib)
+        # Recessed turquoise status slit on the barrel side
         slit = sf.STATUS_SLIT
         sl = kit.box(glow, name + '.slit', kit.ROLE_RECESS,
-                     (lx + r_bar - 0.03, ly, lz),
+                     (lx + r_bar - 0.02, ly - 0.02, lz),
                      (slit[2], slit[1], slit[0]), glow_mat)
         if sl:
             objs.append(_glow_tag(sl))
@@ -235,70 +263,55 @@ def capture_collar(parts, glow, name, hull_mat, glow_mat, loc, bore=None,
 
 
 # ===========================================================================
-# 3.  TRANSFER CHAMBER
+# 3.  TRANSFER CHAMBER — beveled sealed ceramic salon / transfer blister
 # ===========================================================================
 def transfer_chamber(parts, glow, name, hull_mat, glow_mat, loc, size,
                      detail=3, face='x'):
-    """A SEALED transfer chamber: fair ceramic block, flush hatch, gold frame.
-
-    Charter line: "sealed transfer routes" -- nothing about this chamber is
-    open. The hatch is a flush recess with a hairline gold frame and one
-    status slit; the door never gapes.
-
-    Sizes: ``size`` is FULL extents for kit.chamfer_block. The hatch uses the
-    absolute sf.TRANSFER_HATCH door size at full extent, axis-swapped for the
-    face. Connectivity:
-    the caller seats ``loc`` so the block's inboard half is inside the hull;
-    the hatch recess is half-buried in the block's own face.
-
-    Detail ladder: 3/2 = block + hatch + frame + slit; 1 = block + hatch;
-    0 = block only.
+    """A SEALED beveled transfer chamber: sculpted ceramic fairing, flush
+    recessed hatch, gleaming old-gold door frame, and recessed status slit.
     """
     lx, ly, lz = loc
     sx, sy, sz = size
     out = _outward(loc, face)
+    bev = min(0.04, min(sx, sy, sz) * 0.10) if detail >= 2 else 0.0
     objs = []
+
     blk = kit.chamfer_block(parts, name + '.block', kit.ROLE_HULL, loc, size,
-                            hull_mat, chamfer=min(sx, sy, sz) * 0.12)
+                            hull_mat, chamfer=min(sx, sy, sz) * 0.16,
+                            bevel=bev)
     if blk:
         objs.append(blk)
+
     if detail >= 1:
-        # Full absolute door size; hw_d / hh_d stay as HALF figures because
-        # the gold frame below is strut endpoints (coordinates, not extents).
         hatch = sf.TRANSFER_HATCH
         hw_d, hh_d, rec = hatch[0] * 0.5, hatch[1] * 0.5, hatch[2]
         if face == 'x':
-            fx = lx + out * (sx * 0.5 - rec * 0.5 + 0.01)
+            fx = lx + out * (sx * 0.5 - rec * 0.5 + 0.012)
             hloc = (fx, ly, lz)
             hsize = (rec, hatch[1], hatch[0])
-            frame_c = (lx + out * (sx * 0.5 + 0.005), ly, lz)
-            fu, fv = hw_d + 0.03, hh_d + 0.03
+            frame_c = (lx + out * (sx * 0.5 + 0.008), ly, lz)
+            fu, fv = hw_d + 0.032, hh_d + 0.032
         else:
-            fz = lz + out * (sz * 0.5 - rec * 0.5 + 0.01)
+            fz = lz + out * (sz * 0.5 - rec * 0.5 + 0.012)
             hloc = (lx, ly, fz)
             hsize = (hatch[0], hatch[1], rec)
-            frame_c = (lx, ly, lz + out * (sz * 0.5 + 0.005))
-            fu, fv = hw_d + 0.03, hh_d + 0.03
+            frame_c = (lx, ly, lz + out * (sz * 0.5 + 0.008))
+            fu, fv = hw_d + 0.032, hh_d + 0.032
         ht = kit.box(parts, name + '.hatch', kit.ROLE_RECESS, hloc, hsize,
-                     hull_mat)
+                     hull_mat, bevel=0.008 if detail >= 3 else 0.0, segments=1)
         if ht:
             objs.append(ht)
+
     if detail >= 2:
         objs.extend(_face_frame(parts, name + '.frame', hull_mat, frame_c,
-                                fu, fv, face, thick=0.018))
+                                fu, fv, face, thick=0.022))
         slit = sf.STATUS_SLIT
-        # The slit sits below the door, but a chamber shorter than about 0.81
-        # full height has no room there and the slit would hang off the block
-        # face. Clamp the drop to the block's own half-height, so the slit is
-        # always ON the face it reads from. The slit SIZE stays absolute: it is
-        # a human module, and a chamber too small to carry one is an authoring
-        # error the render must show, not one the construct hides.
         drop = min(hh_d + 0.12, sy * 0.5 - slit[1] * 0.5 - 0.02)
         if face == 'x':
-            sloc = (lx + out * (sx * 0.5 - 0.02), ly - drop, lz)
+            sloc = (lx + out * (sx * 0.5 - 0.015), ly - drop, lz)
             ssize = (slit[2], slit[1], slit[0])
         else:
-            sloc = (lx, ly - drop, lz + out * (sz * 0.5 - 0.02))
+            sloc = (lx, ly - drop, lz + out * (sz * 0.5 - 0.015))
             ssize = (slit[0], slit[1], slit[2])
         sl = kit.box(glow, name + '.slit', kit.ROLE_RECESS, sloc, ssize,
                      glow_mat)
@@ -308,185 +321,293 @@ def transfer_chamber(parts, glow, name, hull_mat, glow_mat, loc, size,
 
 
 # ===========================================================================
-# 4.  OBSERVATION ROTUNDA
+# 4.  OBSERVATION ROTUNDA — sleek ceremonial cupola & colonnade gallery
 # ===========================================================================
 def observation_rotunda(parts, glow, name, hull_mat, glow_mat, loc, radius,
-                        height, detail=3):
-    """The frigate's unnervingly calm gallery: drum, gold base ring, lit band.
-
-    Charter line: "cold turquoise gallery light" -- a low ceramic drum whose
-    lit panes are RECESSED 0.10 into the drum wall, so the light is seen
-    inside the body, never a strip laid on the surface. Panes are the
-    absolute sf.PORT_LIGHT module at sf.PORT_SPACING pitch: a larger rotunda
-    gets MORE panes, never bigger ones.
-
-    Sizes: kit.cyl / kit.sphere take real radius; panes are radial struts of
-    real radius PORT_LIGHT[0] * 0.5 and depth PORT_LIGHT[2]. Connectivity:
-    the drum's lower 0.12 sits inside the deck the caller anchored ``loc``
-    on; every pane strut's inboard end is inside the drum wall.
-
-    Detail ladder: pane count = circumference // PORT_SPACING at detail 3,
-    two-thirds at detail 2, four at detail 1, none at detail 0 (drum + cap
-    only). Gold base ring at detail >= 2.
+                        height, detail=3, tail_len=0.0):
+    """Ceremonial observation cupola: terraced ceramic plinth, recessed
+    colonnade gallery with old-gold mullions & turquoise panes, sculpted
+    gold cornice rings, smooth lacquered ceramic dome, and optional aft
+    streamlined fairing tail.
     """
     lx, ly, lz = loc
+    verts = _cyl_v(detail, 24, 16, 12)
     objs = []
-    drum = kit.cyl(parts, name + '.drum', kit.ROLE_HULL,
-                   (lx, ly + height * 0.5 - 0.12, lz), radius, height,
-                   hull_mat, vertices=12)
+
+    # Stepped ceramic plinth deeply buried into the dorsal carapace
+    plinth_h = max(0.18, height * 0.36)
+    plinth = kit.cyl(parts, name + '.plinth', kit.ROLE_HULL,
+                     (lx, ly + plinth_h * 0.5 - 0.14, lz),
+                     radius * 1.12, plinth_h + 0.10, hull_mat, vertices=verts)
+    if plinth:
+        objs.append(plinth)
+
+    # Recessed dark gallery core drum
+    drum = kit.cyl(parts, name + '.drum', kit.ROLE_RECESS,
+                   (lx, ly + height * 0.5 - 0.10, lz),
+                   radius * 0.90, height, hull_mat, vertices=verts)
     if drum:
         objs.append(drum)
+
+    # Smooth lacquered ceramic dome cap (overhangs gallery as a sleek eaves hood)
+    dome_y = ly + height - 0.12
     cap = kit.sphere(parts, name + '.cap', kit.ROLE_HULL,
-                     (lx, ly + height - 0.12, lz),
-                     (radius, radius * 0.45, radius), hull_mat, segments=12)
+                     (lx, dome_y, lz),
+                     (radius * 1.04, max(radius * 0.42, height * 0.48), radius * 1.04),
+                     hull_mat, segments=20 if detail >= 3 else 14)
     if cap:
         objs.append(cap)
+
+    # Optional streamlined teardrop fairing flowing aft into the dorsal spine
+    if tail_len > 0.1 and detail >= 1:
+        bm = bmesh.new()
+        n_s = 5
+        rings = []
+        for si in range(n_s):
+            t = si / float(n_s - 1)
+            z = lz + t * tail_len
+            rw = radius * 0.85 * ((1.0 - t) ** 0.85)
+            rh = max(0.08, height * 0.88 * ((1.0 - t) ** 0.95))
+            if rw < 0.06:
+                rw = 0.06
+            pts = sf.carapace_ring(rw, rh, ly + rh * 0.35 - 0.16, n_ring=12,
+                                   px=0.82, bx=1.0)
+            rings.append([bm.verts.new(_bl(lx + px, py, z)) for (px, py) in pts])
+        for ri in range(len(rings) - 1):
+            r0, r1 = rings[ri], rings[ri + 1]
+            for k in range(12):
+                kn = (k + 1) % 12
+                bm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+        bm.faces.new(rings[0][::-1])
+        bm.faces.new(rings[-1])
+        tail = _bm_finish(bm, name + '.tail', kit.ROLE_HULL, hull_mat, parts)
+        if tail:
+            objs.append(tail)
+
     if detail >= 2:
-        ring = kit.torus(parts, name + '.ring', kit.ROLE_ACCENT,
-                         (lx, ly - 0.06, lz), radius + 0.02, 0.02, hull_mat)
-        if ring:
-            objs.append(ring)
+        # Gleaming old-gold base ring & upper eaves cornice ring
+        m_seg = 24 if detail >= 3 else 16
+        r_base = _torus_mesh(parts, name + '.ring.base', kit.ROLE_ACCENT,
+                             (lx, ly + plinth_h * 0.55 - 0.08, lz),
+                             radius * 1.06, max(0.022, radius * 0.036),
+                             hull_mat, major_seg=m_seg, minor_seg=8)
+        r_top = _torus_mesh(parts, name + '.ring.top', kit.ROLE_ACCENT,
+                            (lx, dome_y - 0.02, lz),
+                            radius * 1.02, max(0.020, radius * 0.032),
+                            hull_mat, major_seg=m_seg, minor_seg=8)
+        objs.extend([o for o in (r_base, r_top) if o])
+
     if detail >= 1:
         circ = 2.0 * math.pi * radius
-        n = max(4, int(circ / sf.PORT_SPACING))
+        n = max(6, int(circ / sf.PORT_SPACING))
         if detail == 1:
-            n = 4
+            n = 6
         elif detail == 2:
-            n = max(4, (n * 2) // 3)
-        pr = sf.PORT_LIGHT[0] * 0.5
-        pd = sf.PORT_LIGHT[2]
-        band_y = ly + height * 0.55 - 0.12
-        r_out = radius - 0.10          # recessed 0.10 into the wall
+            n = max(6, (n * 2) // 3)
+        band_y = ly + height * 0.56 - 0.08
+        pane_h = min(sf.PORT_LIGHT[1], height * 0.42)
+        # Exposed recessed turquoise panes sitting cleanly on the dark drum wall
+        # (inside the outer overhang of cap & gold cornice rings!)
+        r_pane = radius * 0.91
         for i in range(n):
-            ang = 2.0 * math.pi * i / n
+            ang = 2.0 * math.pi * i / float(n)
             dx, dz = math.cos(ang), math.sin(ang)
-            a = (lx + dx * (r_out - pd), band_y, lz + dz * (r_out - pd))
-            b = (lx + dx * r_out, band_y, lz + dz * r_out)
+            a = (lx + dx * (r_pane - 0.06), band_y, lz + dz * (r_pane - 0.06))
+            b = (lx + dx * (r_pane + 0.015), band_y, lz + dz * (r_pane + 0.015))
             pane = kit.strut(glow, '%s.pane.%02d' % (name, i),
-                             kit.ROLE_RECESS, a, b, glow_mat, pr, vertices=8)
+                             kit.ROLE_RECESS, a, b, glow_mat,
+                             max(0.042, pane_h * 0.45), vertices=8)
             if pane:
                 objs.append(_glow_tag(pane))
+            # Sculpted vertical old-gold colonnade mullions between panes
+            if detail >= 2:
+                mang = ang + math.pi / float(n)
+                mx = lx + math.cos(mang) * (radius * 0.98)
+                mz = lz + math.sin(mang) * (radius * 0.98)
+                mul = kit.strut(parts, '%s.mull.%02d' % (name, i),
+                                kit.ROLE_ACCENT,
+                                (mx, ly + plinth_h * 0.4 - 0.06, mz),
+                                (mx, dome_y + 0.02, mz),
+                                hull_mat, max(0.018, radius * 0.026), vertices=6)
+                if mul:
+                    objs.append(mul)
     return objs
 
 
 # ===========================================================================
-# 5.  VENTRAL PYLON
+# 5.  VENTRAL PYLON — sculpted swept airfoil blade (fleet outline-breaker)
 # ===========================================================================
 def ventral_pylon(parts, glow, name, hull_mat, glow_mat, root, tip, chord,
                   thick, detail=3, glow_edge=True):
-    """THE OUTLINE-BREAKER: a swept ventral fin from root (in-hull) to tip.
+    """THE OUTLINE-BREAKER: a sleek swept airfoil/diamond-section ventral fin.
 
-    Charter line: the swept ventral pylon set, >= 15 % of hull length by the
-    caller's sizing. Flat, calm, no greeble -- a blade, not a machine. The
-    blade is a hull_loft whose side profile is the swept quadrilateral
-    between the root chord and the tip chord (tip chord ~ 40 % of root):
-    each loft station's vertical span is the slice between the leading-edge
-    line and the trailing-edge line at that z.
-
-    ``root`` is GIVEN INSIDE THE HULL and is used as given -- never inset
-    back out; that burial is the connectivity. ``thick`` is the real blade
-    thickness in x (clamped to >= 0.07 so the probe always sees the blade).
-
-    CENTRELINE LOCK: kit.hull_loft stations carry no x term and the loft
-    object is built at the origin, so the blade is a CENTRELINE loft that is
-    repositioned in X afterwards via ``blade.location.x = xmid`` (Blender X
-    IS ship X in the kit mapping, the transform is never applied, and both
-    centre_parts and the exporter read it through matrix_world). Do not
-    remove that line: without it every pylon in the set renders stacked at
-    x = 0 and the gold edge / tip glow float beside a blade that is not
-    there.
-
-    Detail ladder: 3/2 = blade + hairline gold leading edge + (glow_edge)
-    turquoise tip line; 1 = blade + gold edge; 0 = blade only.
+    Built directly in bmesh with a sharp leading edge, smooth thick spine,
+    and fine tapered trailing edge — zero flat boxy slab sections.
     """
     rx, ry, rz = root
     tx, ty, tz = tip
-    ct = chord * 0.40
-    hw = max(thick, 0.07) * 0.5
-    xmid = (rx + tx) * 0.5
+    ct = chord * 0.38
+    hw_root = max(thick, 0.08) * 0.5
+    hw_tip = max(0.036, hw_root * 0.48)
 
-    le_root_z, le_tip_z = rz - chord * 0.5, tz - ct * 0.5
-    te_root_z, te_tip_z = rz + chord * 0.5, tz + ct * 0.5
+    le_r, te_r = rz - chord * 0.5, rz + chord * 0.5
+    le_t, te_t = tz - ct * 0.5, tz + ct * 0.5
 
-    def _line(z, z_tip, z_root):
-        if abs(z_root - z_tip) < 1e-6:
-            t = 0.0
-        else:
-            t = (z - z_tip) / (z_root - z_tip)
-        t = max(0.0, min(1.0, t))
-        return ty + t * (ry - ty)
+    n_span = 5 if detail >= 3 else (4 if detail == 2 else 3)
+    bm = bmesh.new()
+    rings = []
+    for i in range(n_span):
+        t = i / float(n_span - 1)
+        # Smooth organic sweep curve
+        ts = t ** 1.15
+        cx = rx + (tx - rx) * t
+        cy = ry + (ty - ry) * t
+        z_le = le_r + (le_t - le_r) * ts
+        z_te = te_r + (te_t - te_r) * (t ** 0.92)
+        c_loc = max(0.10, z_te - z_le)
+        hw = hw_root + (hw_tip - hw_root) * t
+        # 6-point sleek airfoil diamond section along Z at height cy
+        z_f1 = z_le + c_loc * 0.24
+        z_a1 = z_le + c_loc * 0.68
+        pts = [
+            (cx,             cy, z_le),
+            (cx + hw * 0.88, cy, z_f1),
+            (cx + hw * 0.72, cy, z_a1),
+            (cx,             cy, z_te),
+            (cx - hw * 0.72, cy, z_a1),
+            (cx - hw * 0.88, cy, z_f1),
+        ]
+        rings.append([bm.verts.new(_bl(*p)) for p in pts])
 
-    z0 = min(le_root_z, le_tip_z)
-    z1 = max(te_root_z, te_tip_z)
-    n_st = 4 if detail >= 2 else 3
-    stations = []
-    for i in range(n_st):
-        z = z0 + (z1 - z0) * i / (n_st - 1.0)
-        y_le = _line(z, le_tip_z, le_root_z)
-        y_te = _line(z, te_tip_z, te_root_z)
-        y_lo = min(y_le, y_te)
-        y_hi = max(y_le, y_te)
-        if y_hi - y_lo < 0.06:
-            y_hi = y_lo + 0.06
-        hh = (y_hi - y_lo) * 0.5
-        yo = (y_hi + y_lo) * 0.5
-        ch = min(0.02, hh * 0.4, hw * 0.4)
-        stations.append((z, hw, hh, yo, ch))
+    for ri in range(len(rings) - 1):
+        r0, r1 = rings[ri], rings[ri + 1]
+        for k in range(6):
+            kn = (k + 1) % 6
+            bm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+    bm.faces.new(rings[0][::-1])
+    bm.faces.new(rings[-1])
+
     objs = []
-    blade = kit.hull_loft(parts, name + '.blade', kit.ROLE_HULL, stations,
-                          hull_mat)
+    blade = _bm_finish(bm, name + '.blade', kit.ROLE_HULL, hull_mat, parts)
     if blade:
-        # hull_loft builds at the origin with stations centred on x = 0;
-        # shift the whole blade to the fin's real beam position. Blender X
-        # is ship X and the transform is never applied, so this survives
-        # centre_parts and export through matrix_world.
-        blade.location.x = xmid
         objs.append(blade)
+
     if detail >= 1:
-        # Hairline gold leading edge, root LE -> tip LE; both ends inside the
-        # blade's solid cross-section, so the strut is joined at both ends.
-        le = kit.strut(parts, name + '.edge', kit.ROLE_ACCENT,
-                       (xmid, ry - 0.02, le_root_z + 0.02),
-                       (xmid, ty + 0.04, le_tip_z + 0.02),
-                       hull_mat, 0.02, vertices=6)
-        if le:
-            objs.append(le)
+        # Gleaming sculpted old-gold leading-edge spine trim
+        le_pts = []
+        n_g = 5 if detail >= 2 else 2
+        for i in range(n_g):
+            t = i / float(n_g - 1)
+            ts = t ** 1.15
+            cx = rx + (tx - rx) * t
+            cy = ry + (ty - ry) * t
+            z_le = le_r + (le_t - le_r) * ts + 0.025
+            le_pts.append((cx, cy, z_le))
+        for i in range(len(le_pts) - 1):
+            seg = kit.strut(parts, '%s.edge.%d' % (name, i), kit.ROLE_ACCENT,
+                            le_pts[i], le_pts[i + 1], hull_mat,
+                            max(0.020, hw_root * 0.34), vertices=8)
+            if seg:
+                objs.append(seg)
+
     if detail >= 2 and glow_edge:
-        # One thin turquoise line half-buried in the INBOARD face near the
-        # tip. The blade's solid x-span is [xmid - hw, xmid + hw] (after the
-        # location.x offset above); at radius 0.02 and offset hw - 0.015 the
-        # glow's x extent runs 0.035 INTO the blade and stands 0.005 proud.
-        inb = -1.0 if xmid >= 0.0 else 1.0
-        gx = xmid + inb * (hw - 0.015)
-        glen = max(0.10, ct * 0.45)
+        # Thin recessed cold-turquoise tip marker buried into the inboard face
+        inb = -1.0 if tx >= 0.0 else 1.0
+        gx = tx + inb * (hw_tip * 0.75)
+        glen = max(0.10, ct * 0.42)
         gl = kit.strut(glow, name + '.tipglow', kit.ROLE_RECESS,
-                       (gx, ty + 0.06, tz),
-                       (gx, ty + 0.06 + glen, tz),
-                       glow_mat, 0.02, vertices=6)
+                       (gx, ty + 0.06, tz - glen * 0.4),
+                       (gx, ty + 0.06 + abs(ry - ty) * 0.22, tz + glen * 0.3),
+                       glow_mat, 0.020, vertices=6)
         if gl:
             objs.append(_glow_tag(gl))
     return objs
 
 
 # ===========================================================================
-# 6.  DRIVE FACE
+# 5b. DORSAL / PROW KEEL FIN — swept curved centreline fin (concept art!)
+# ===========================================================================
+def dorsal_fin(parts, name, mat, root_z, root_y, tip_z, tip_y,
+               chord, thick=0.14, detail=3, role=None, gold_edge=True):
+    """Swept curved centreline airfoil fin (dorsal tail crest or ventral prow keel).
+
+    Reproduces the iconic swept aft dorsal fin and dramatic ventral serpent-chin
+    prow keel blade from docs/FactionExamples/05-gilded-chain-ship.png.
+    ``root_y`` must sit >= 0.14 inside the hull for clean single-body fusion.
+    """
+    if detail < 1:
+        return []
+    if role is None:
+        role = kit.ROLE_HULL
+    ct = chord * 0.26
+    hw_root = max(thick, 0.08) * 0.5
+    hw_tip = max(0.028, hw_root * 0.36)
+    le_r, te_r = root_z - chord * 0.5, root_z + chord * 0.5
+    le_t, te_t = tip_z - ct * 0.5, tip_z + ct * 0.5
+
+    n_span = 6 if detail >= 3 else (4 if detail == 2 else 3)
+    bm = bmesh.new()
+    rings = []
+    for i in range(n_span):
+        t = i / float(n_span - 1)
+        cy = root_y + (tip_y - root_y) * t
+        # Graceful scimitar/shark-fin sweep curve
+        z_le = le_r + (le_t - le_r) * (t ** 1.25)
+        z_te = te_r + (te_t - te_r) * (t ** 0.78)
+        c_loc = max(0.08, z_te - z_le)
+        hw = hw_root + (hw_tip - hw_root) * (t ** 0.85)
+        z_f1 = z_le + c_loc * 0.28
+        z_a1 = z_le + c_loc * 0.72
+        pts = [
+            (0.0,        cy, z_le),
+            ( hw * 0.90, cy, z_f1),
+            ( hw * 0.65, cy, z_a1),
+            (0.0,        cy, z_te),
+            (-hw * 0.65, cy, z_a1),
+            (-hw * 0.90, cy, z_f1),
+        ]
+        rings.append([bm.verts.new(_bl(*p)) for p in pts])
+
+    for ri in range(len(rings) - 1):
+        r0, r1 = rings[ri], rings[ri + 1]
+        for k in range(6):
+            kn = (k + 1) % 6
+            bm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+    bm.faces.new(rings[0][::-1])
+    bm.faces.new(rings[-1])
+
+    objs = []
+    fin = _bm_finish(bm, name + '.blade', role, mat, parts)
+    if fin:
+        objs.append(fin)
+
+    if gold_edge and detail >= 2:
+        pts = []
+        for i in range(n_span):
+            t = i / float(n_span - 1)
+            cy = root_y + (tip_y - root_y) * t
+            z_le = le_r + (le_t - le_r) * (t ** 1.25) + 0.02
+            pts.append((0.0, cy, z_le))
+        for i in range(len(pts) - 1):
+            seg = kit.strut(parts, '%s.trim.%d' % (name, i), kit.ROLE_ACCENT,
+                            pts[i], pts[i + 1], mat,
+                            max(0.022, hw_root * 0.34), vertices=8)
+            if seg:
+                objs.append(seg)
+    return objs
+
+
+# ===========================================================================
+# 6.  DRIVE FACE — Pass C HOLLOW torus-bezeled glowing turquoise nozzles
 # ===========================================================================
 def drive_face(parts, glow, name, hull_mat, glow_mat, loc, half_w, half_h,
                nozzles=4, depth=0.5, detail=3):
-    """A distinct drive face: fair housing, gold hairline ring, COUNTABLE grid.
+    """Sleek ceramic stern drive housing with HOLLOW torus-bezeled glowing
+    cold-turquoise nozzles — 100% visible from behind, never occluded by
+    solid cylinder caps.
 
-    Charter line: countable nozzle groups (2 / 4 / 6 / 8), each throat a
-    recess with a turquoise disc set DEEP inside it. The throats are laid as
-    a GRID BOUNDED BY the housing's own face half-extents -- never one row
-    along X, which is how a 6-nozzle group once ended up wider than a hull.
-
-    Sizes: kit.chamfer_block takes FULL extents (2 * half_w, 2 * half_h,
-    depth); kit.cyl takes real radius. Connectivity: the housing's forward
-    0.12 is buried in the stern the caller anchored ``loc`` on; every throat
-    and disc is inside the housing.
-
-    Detail ladder: detail >= 2 = full nozzle count + gold ring; detail 1 =
-    half the nozzles (min 2), no ring; detail 0 = housing + 2 throats.
+    loc is the hull transom station; the housing buries cleanly forward into
+    the stern and its hollow torus nozzle mouths extend aft to face +Z.
     """
     lx, ly, lz = loc
     n = nozzles
@@ -500,22 +621,62 @@ def drive_face(parts, glow, name, hull_mat, glow_mat, loc, half_w, half_h,
     else:
         cols = int(math.ceil(math.sqrt(n)))
         rows = int(math.ceil(n / float(cols)))
+
     objs = []
-    # Housing: back face stands at loc z; forward 0.12 buried in the hull.
-    hz = lz - depth * 0.5 + 0.12
-    hous = kit.chamfer_block(parts, name + '.housing', kit.ROLE_HULL,
-                             (lx, ly, hz), (half_w * 2.0, half_h * 2.0, depth),
-                             hull_mat, chamfer=min(half_w, half_h) * 0.25)
+    n_ring = 20 if detail >= 3 else (14 if detail == 2 else 10)
+    # Smooth curved oval ceramic drive cowl matching the carapace stern section
+    z_f = lz - depth + 0.14
+    z_b = lz + 0.14
+    hbm = bmesh.new()
+    h_specs = (
+        (z_f,                  1.02, 1.02),
+        (z_b - depth * 0.18,   1.00, 1.00),
+        (z_b,                  0.94, 0.94),
+    )
+    h_rings = []
+    for pz, fx, fy in h_specs:
+        pts = sf.carapace_ring(half_w * fx, half_h * fy, ly, n_ring=n_ring,
+                               px=0.80, bx=1.08)
+        h_rings.append([hbm.verts.new(_bl(lx + px_, py_, pz)) for (px_, py_) in pts])
+    for ri in range(len(h_rings) - 1):
+        r0, r1 = h_rings[ri], h_rings[ri + 1]
+        for k in range(n_ring):
+            kn = (k + 1) % n_ring
+            hbm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+    hbm.faces.new(h_rings[0][::-1])
+    hbm.faces.new(h_rings[-1])
+    hous = _bm_finish(hbm, name + '.housing', kit.ROLE_HULL, hull_mat, parts)
     if hous:
         objs.append(hous)
-    face_z = lz + 0.12
-    # Nozzle grid, inset to 70 % of the face half-extents so the group is
-    # always bounded by the housing.
-    span_x = half_w * 0.70
-    span_y = half_h * 0.70
-    pitch_x = (2.0 * span_x) / cols
-    pitch_y = (2.0 * span_y) / rows
-    r = max(0.06, min(pitch_x, pitch_y) * 0.32)
+
+    face_z = z_b
+    # Recessed dark curved transom backing plate behind the nozzles
+    if detail >= 1:
+        rbm = bmesh.new()
+        r0_pts = sf.carapace_ring(half_w * 0.86, half_h * 0.84, ly, n_ring=n_ring,
+                                  px=0.80, bx=1.08)
+        rr0 = [rbm.verts.new(_bl(lx + px_, py_, face_z - 0.08)) for (px_, py_) in r0_pts]
+        rr1 = [rbm.verts.new(_bl(lx + px_, py_, face_z + 0.02)) for (px_, py_) in r0_pts]
+        for k in range(n_ring):
+            kn = (k + 1) % n_ring
+            rbm.faces.new((rr0[k], rr0[kn], rr1[kn], rr1[k]))
+        rbm.faces.new(rr0[::-1])
+        rbm.faces.new(rr1)
+        back = _bm_finish(rbm, name + '.recess', kit.ROLE_RECESS, hull_mat, parts)
+        if back:
+            objs.append(back)
+
+    # Countable hollow torus-bezeled nozzles bounded cleanly by oval housing
+    span_x = half_w * 0.62
+    span_y = half_h * 0.56
+    pitch_x = (2.0 * span_x) / float(cols)
+    pitch_y = (2.0 * span_y) / float(rows)
+    r = max(0.072, min(pitch_x, pitch_y) * 0.36)
+    bell_d = max(0.14, min(depth * 0.44, r * 1.15))
+    c_verts = _cyl_v(detail, 18, 14, 10)
+    t_maj = 20 if detail >= 3 else (14 if detail == 2 else 10)
+    t_min = 8 if detail >= 3 else 6
+
     made = 0
     for row in range(rows):
         for col in range(cols):
@@ -523,84 +684,149 @@ def drive_face(parts, glow, name, hull_mat, glow_mat, loc, half_w, half_h,
                 break
             nx = lx - span_x + pitch_x * (col + 0.5)
             ny = ly - span_y + pitch_y * (row + 0.5)
-            th = kit.cyl(parts, '%s.throat.%d' % (name, made),
-                         kit.ROLE_RECESS, (nx, ny, face_z - 0.05), r, 0.14,
-                         hull_mat, rotation=sf.CYL_ALONG_Z, vertices=10)
+
+            # 1. Outer ceramic shroud bell (buried forward into housing)
+            bell_len = bell_d + 0.12
+            bell_z = face_z + bell_d * 0.5 - 0.06
+            bell = kit.cyl(parts, '%s.bell.%d' % (name, made), kit.ROLE_HULL,
+                           (nx, ny, bell_z), r * 1.02, bell_len,
+                           hull_mat, rotation=sf.CYL_ALONG_Z, vertices=c_verts)
+            if bell:
+                objs.append(bell)
+
+            # 2. Recessed dark inner throat (stops well short of the open mouth!)
+            mouth_z = face_z + bell_d
+            throat_d = bell_d * 0.72 + 0.10
+            throat_z = face_z + bell_d * 0.36 - 0.05
+            th = kit.cyl(parts, '%s.throat.%d' % (name, made), kit.ROLE_RECESS,
+                         (nx, ny, throat_z), r * 0.84, throat_d,
+                         hull_mat, rotation=sf.CYL_ALONG_Z, vertices=c_verts)
             if th:
                 objs.append(th)
+
+            # 3. HOLLOW sculpted old-gold torus nozzle lip framing the exhaust mouth
+            lip_minor = max(0.022, r * 0.18)
+            lip = _torus_mesh(parts, '%s.lip.%d' % (name, made),
+                              kit.ROLE_ACCENT,
+                              (nx, ny, mouth_z + lip_minor * 0.25),
+                              r * 0.90, lip_minor, hull_mat,
+                              rotation=sf.CYL_ALONG_Z,
+                              major_seg=t_maj, minor_seg=t_min)
+            if lip:
+                objs.append(lip)
+
+            # 4. EXPOSED glowing cold-turquoise thruster core inside the hollow torus
+            core_d = max(0.065, bell_d * 0.28)
+            core_z = mouth_z + 0.012
             disc = kit.cyl(glow, '%s.disc.%d' % (name, made), kit.ROLE_RECESS,
-                           (nx, ny, face_z - 0.10), r * 0.62, 0.05, glow_mat,
-                           rotation=sf.CYL_ALONG_Z, vertices=8)
+                           (nx, ny, core_z), r * 0.72, core_d, glow_mat,
+                           rotation=sf.CYL_ALONG_Z,
+                           vertices=max(8, c_verts - 4))
             if disc:
                 objs.append(_glow_tag(disc))
+
             made += 1
+
     if detail >= 2:
-        objs.extend(_face_frame(parts, name + '.ring', hull_mat,
-                                (lx, ly, face_z + 0.005),
-                                half_w * 0.92, half_h * 0.92, 'z', thick=0.02))
+        # Smooth curved oval old-gold stern cornice ring conforming to housing
+        rim_bm = bmesh.new()
+        rim_w = max(0.032, min(half_w, half_h) * 0.085)
+        o0_pts = sf.carapace_ring(half_w * 0.96, half_h * 0.95, ly, n_ring=n_ring, px=0.80, bx=1.08)
+        i0_pts = sf.carapace_ring(half_w * 0.85, half_h * 0.83, ly, n_ring=n_ring, px=0.80, bx=1.08)
+        ro0 = [rim_bm.verts.new(_bl(lx + px_, py_, face_z - rim_w)) for (px_, py_) in o0_pts]
+        ro1 = [rim_bm.verts.new(_bl(lx + px_, py_, face_z + rim_w * 0.8)) for (px_, py_) in o0_pts]
+        ri0 = [rim_bm.verts.new(_bl(lx + px_, py_, face_z - rim_w)) for (px_, py_) in i0_pts]
+        ri1 = [rim_bm.verts.new(_bl(lx + px_, py_, face_z + rim_w * 0.8)) for (px_, py_) in i0_pts]
+        for k in range(n_ring):
+            kn = (k + 1) % n_ring
+            rim_bm.faces.new((ro0[k], ro0[kn], ro1[kn], ro1[k]))
+            rim_bm.faces.new((ri0[kn], ri0[k], ri1[k], ri1[kn]))
+            rim_bm.faces.new((ro1[k], ro1[kn], ri1[kn], ri1[k]))
+            rim_bm.faces.new((ri0[k], ri0[kn], ro0[kn], ro0[k]))
+        rim = _bm_finish(rim_bm, name + '.ring', kit.ROLE_ACCENT, hull_mat, parts)
+        if rim:
+            objs.append(rim)
     return objs
 
 
 # ===========================================================================
-# 7.  RADIATOR VANE
+# 7.  RADIATOR VANE — sleek swept airfoil stabilizer / thermal blade
 # ===========================================================================
 def radiator_vane(parts, name, mat, loc, span, chord, thick=0.06, sweep=0.25,
                   detail=3, side=1.0):
-    """A flat swept vane that breaks the outline and CARRIES NO DETAIL.
+    """Slept, clean airfoil stabilizer/radiator wing blade with gold leading edge.
 
-    Charter line: flat radiator panels; the emptiness is what makes the
-    outline read (Donnager fins). One single taper_block blade, role
-    kit.ROLE_ARMOUR, with a hairline gold trailing edge only at detail 3.
-    Nothing else is ever seated on it.
-
-    Sizes: kit.taper_block takes FULL extents (span, thick, chord). ``thick``
-    is clamped to >= 0.07 so the probe always sees the vane. Connectivity:
-    the caller anchors ``loc`` at the hull flank; the vane's inboard 0.10 of
-    span lies inside the hull. ``side`` (+1 / -1) picks starboard / port.
-
-    Detail ladder: 3 = vane + gold edge; 2/1/0 = vane only.
+    Built in bmesh as a smooth tapered swept wing (no blocky rectangular box)
+    matching the sleek swept aft stabilizer wings in 05-gilded-chain-ship.png.
+    Inboard 0.14 of span buries cleanly inside the hull flank.
     """
     lx, ly, lz = loc
-    th = max(thick, 0.07)
-    tip_frac = max(0.30, 1.0 - sweep)
-    # Centre shifted outboard so the inboard 0.10 of span buries in the hull.
-    cx = lx + side * (span * 0.5 - 0.10)
-    vane = kit.taper_block(parts, name + '.vane', kit.ROLE_ARMOUR,
-                           (cx, ly, lz), (span, th, chord), mat,
-                           front=(1.0, 1.0), back=(tip_frac, 1.0))
+    th_root = max(thick, 0.075)
+    th_tip = max(0.036, th_root * 0.45)
+    tip_frac = max(0.28, 1.0 - sweep)
+    sweep_aft = chord * sweep * 0.65
+
+    x_in = lx - side * 0.14
+    x_out = lx + side * max(0.10, span - 0.10)
+    n_s = 4 if detail >= 2 else 2
+
+    bm = bmesh.new()
+    rings = []
+    for i in range(n_s):
+        t = i / float(n_s - 1)
+        x = x_in + (x_out - x_in) * t
+        c_loc = chord * (1.0 + (tip_frac - 1.0) * t)
+        z_le = (lz - chord * 0.5) + sweep_aft * (t ** 1.15)
+        z_te = z_le + c_loc
+        hh = (th_root + (th_tip - th_root) * t) * 0.5
+        z_f1 = z_le + c_loc * 0.25
+        z_a1 = z_le + c_loc * 0.70
+        # 6-point sleek airfoil profile along Z at beam station x
+        pts = [
+            (x, ly,             z_le),
+            (x, ly + hh * 0.90, z_f1),
+            (x, ly + hh * 0.65, z_a1),
+            (x, ly,             z_te),
+            (x, ly - hh * 0.65, z_a1),
+            (x, ly - hh * 0.90, z_f1),
+        ]
+        rings.append([bm.verts.new(_bl(*p)) for p in pts])
+
+    for ri in range(len(rings) - 1):
+        r0, r1 = rings[ri], rings[ri + 1]
+        for k in range(6):
+            kn = (k + 1) % 6
+            bm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+    bm.faces.new(rings[0][::-1])
+    bm.faces.new(rings[-1])
+
     objs = []
+    vane = _bm_finish(bm, name + '.vane', kit.ROLE_HULL, mat, parts)
     if vane:
         objs.append(vane)
-    if detail >= 3:
-        # Hairline gold along the outboard tip edge; both ends buried in the
-        # vane's solid material at the tip station.
-        tx = cx + side * (span * 0.5 - 0.02)
+
+    if detail >= 2:
+        # Gleaming old-gold leading edge along the swept blade
+        le0 = (lx - side * 0.08, ly, lz - chord * 0.5 + 0.02)
+        le1 = (x_out - side * 0.02, ly, lz - chord * 0.5 + sweep_aft + 0.02)
         e = kit.strut(parts, name + '.edge', kit.ROLE_ACCENT,
-                      (tx, ly, lz - chord * 0.5 + 0.02),
-                      (tx, ly, lz + chord * 0.5 * tip_frac - 0.02),
-                      mat, 0.018, vertices=6)
+                      le0, le1, mat, max(0.018, th_root * 0.26), vertices=8)
         if e:
             objs.append(e)
     return objs
 
 
 # ===========================================================================
-# 8.  MAST CLUSTER
+# 8.  MAST CLUSTER — ornate ceremonial old-gold & ceramic dorsal spire crown
 # ===========================================================================
 def mast_cluster(parts, glow, name, hull_mat, glow_mat, loc, height, count=3,
                  detail=3):
-    """A cluster of thin fragile ceramic spires with tiny turquoise tips.
+    """Architectural ceremonial gold & black-ceramic dorsal sensor spire cluster.
 
-    Charter line: thin fragile masts; small spire clusters dorsally, the only
-    vertical accent on an extremely low hull. Spire radius is clamped to
-    >= 0.035 so the probe always sees each spire.
-
-    Sizes: kit.strut real radius; tips are tiny absolute glow caps, never
-    scaled with the ship. Connectivity: every spire root starts 0.10 BELOW
-    the deck anchor ``loc``, so the root is buried in the deck.
-
-    Detail ladder: detail >= 2 = ``count`` spires with tips; detail 1 =
-    half the spires (min 1), tips kept; detail 0 = one spire, no tip.
+    Matches the ornate dorsal golden spire crowns in 05-gilded-chain-ship.png:
+    a low beveled ceramic & gold plinth buried into the dorsal carapace,
+    carrying tiered slender vertical spires with fine gold ring accents and
+    pinpoint turquoise tips.
     """
     lx, ly, lz = loc
     if detail >= 2:
@@ -609,186 +835,254 @@ def mast_cluster(parts, glow, name, hull_mat, glow_mat, loc, height, count=3,
         n = max(1, count // 2)
     else:
         n = 1
-    r = 0.04
     objs = []
+
+    # Low beveled architectural plinth buried 0.14 into the dorsal carapace
+    pw = max(0.22, min(0.65, height * 0.36))
+    pl = max(0.32, min(1.20, height * 0.65))
+    ph = max(0.14, min(0.32, height * 0.26))
+    plinth = kit.box(parts, name + '.plinth', kit.ROLE_HULL,
+                     (lx, ly + ph * 0.35 - 0.10, lz),
+                     (pw, ph + 0.14, pl), hull_mat,
+                     bevel=min(0.025, pw * 0.12) if detail >= 2 else 0.0,
+                     segments=2 if detail >= 3 else 1)
+    if plinth:
+        objs.append(plinth)
+
+    if detail >= 2:
+        # Gold cornice rail crowning the plinth
+        rail = kit.box(parts, name + '.crown', kit.ROLE_ACCENT,
+                       (lx, ly + ph * 0.72 - 0.04, lz),
+                       (pw * 1.06, max(0.045, ph * 0.22), pl * 1.04),
+                       hull_mat, bevel=0.010, segments=1)
+        if rail:
+            objs.append(rail)
+
+    r_main = max(0.036, min(0.06, height * 0.045))
     for i in range(n):
         if n == 1:
-            ox, oz = 0.0, 0.0
+            ox, oz, hf = 0.0, 0.0, 1.0
         else:
-            ang = 2.0 * math.pi * i / n
-            ox = math.cos(ang) * 0.14
-            oz = math.sin(ang) * 0.14
-        lean = 0.06 * height
+            # Ordered ceremonial arrangement along Z with subtle lateral stagger
+            frac = i / float(n - 1) - 0.5
+            oz = frac * (pl * 0.66)
+            ox = (0.0 if i == n // 2 else ((1.0 if i % 2 == 0 else -1.0) * pw * 0.24))
+            # Tallest spire in center, flanking spires gracefully stepped down
+            hf = 1.0 - abs(frac) * 0.65
+        h_i = max(0.16, height * hf)
+        r_i = r_main if hf > 0.85 else max(0.032, r_main * 0.80)
         base = (lx + ox, ly - 0.10, lz + oz)
-        top = (lx + ox * 1.6 + lean, ly + height, lz + oz * 1.6)
-        sp = kit.strut(parts, '%s.spire.%d' % (name, i), kit.ROLE_HULL,
-                       base, top, hull_mat, r, vertices=6)
+        top = (lx + ox, ly + h_i, lz + oz)
+        sp_role = kit.ROLE_ACCENT if (i == n // 2 or detail >= 3) else kit.ROLE_HULL
+        sp = kit.strut(parts, '%s.spire.%d' % (name, i), sp_role,
+                       base, top, hull_mat, r_i, vertices=8 if detail >= 3 else 6)
         if sp:
             objs.append(sp)
+        # Delicate horizontal collar ring midway up the primary spire
+        if detail >= 3 and hf > 0.85 and h_i >= 0.35:
+            col = _torus_mesh(parts, '%s.ring.%d' % (name, i), kit.ROLE_ACCENT,
+                              (lx + ox, ly + h_i * 0.55, lz + oz),
+                              r_i * 1.85, max(0.014, r_i * 0.38), hull_mat,
+                              major_seg=12, minor_seg=6)
+            if col:
+                objs.append(col)
         if detail >= 1:
             tip = kit.sphere(glow, '%s.tip.%d' % (name, i), kit.ROLE_RECESS,
-                             top, (0.035, 0.05, 0.035), glow_mat, segments=8)
+                             top, (0.036, 0.052, 0.036), glow_mat, segments=8)
             if tip:
                 objs.append(_glow_tag(tip))
     return objs
 
 
 # ===========================================================================
-# 9.  MARKER RUN
+# 9.  MARKER RUN — beveled navigation markers at absolute pitch
 # ===========================================================================
 def marker_run(parts, glow, name, hull_mat, glow_mat, z0, z1, y, surf,
                side=1.0, spacing=None, detail=3):
-    """Navigation markers at ABSOLUTE surface.LAMP_SPACING pitch on a flank.
-
-    Charter line: scale from repetition at constant human pitch. Each marker
-    is a small ceramic housing seated on the flank with one sf.MARKER_LAMP
-    glow pane recessed into it. The pitch is the absolute constant, never
-    scaled with the ship: a bigger ship gets MORE lamps.
-
-    ``surf(z)`` returns the half-beam at station z (a surface.py callback);
-    a lamp is SKIPPED where it returns 0.0, so the run self-trims past a
-    taper instead of floating. Sizes: the absolute full-size constants go
-    into kit.box at their stated values. Connectivity:
-    each housing's inboard 0.10 overlaps the flank at surf(z).
-
-    Detail ladder: detail >= 2 = every lamp; detail 1 = every other lamp;
-    detail 0 = no markers (the run is pure detail, no primary mass).
-    """
+    """Navigation markers at ABSOLUTE surface.LAMP_SPACING pitch on a flank."""
     if spacing is None:
         spacing = sf.LAMP_SPACING
     if detail <= 0:
         return []
     step = spacing if detail >= 2 else spacing * 2.0
     lamp = sf.MARKER_LAMP
-    objs = []
+    hbm = bmesh.new()
+    gbm = bmesh.new()
     n = int((z1 - z0) / step)
     for i in range(n + 1):
         z = z0 + step * i
         s = surf(z)
         if s <= 0.0:
             continue
-        # Housing: full extents 0.16 x 0.14 x 0.16; outboard face stands
-        # 0.06 proud of the flank, inboard 0.10 buried in it.
         hx = side * (s - 0.02)
-        hous = kit.box(parts, '%s.housing.%02d' % (name, i), kit.ROLE_HULL,
-                       (hx, y, z), (0.16, 0.14, 0.16), hull_mat)
-        if hous:
-            objs.append(hous)
-        # Pane at full MARKER_LAMP size, recessed 0.02 into the housing's
-        # outboard face: centre = face - 0.02 - half the pane depth.
-        px = side * (s + 0.06 - 0.02 - lamp[2] * 0.5)
-        pane = kit.box(glow, '%s.lamp.%02d' % (name, i), kit.ROLE_RECESS,
-                       (px, y, z),
-                       (lamp[2], lamp[1], lamp[0]),
-                       glow_mat)
-        if pane:
-            objs.append(_glow_tag(pane))
+        px = side * (s + 0.06 - 0.015 - lamp[2] * 0.5)
+        for bm_t, loc_t, sz_t in ((hbm, (hx, y, z), (0.16, 0.14, 0.18)),
+                                  (gbm, (px, y, z), (lamp[2], lamp[1], lamp[0]))):
+            cx, cy, cz = loc_t
+            dx, dy, dz = sz_t[0] * 0.5, sz_t[1] * 0.5, sz_t[2] * 0.5
+            v = [
+                bm_t.verts.new(_bl(cx - dx, cy - dy, cz - dz)),
+                bm_t.verts.new(_bl(cx + dx, cy - dy, cz - dz)),
+                bm_t.verts.new(_bl(cx + dx, cy + dy, cz - dz)),
+                bm_t.verts.new(_bl(cx - dx, cy + dy, cz - dz)),
+                bm_t.verts.new(_bl(cx - dx, cy - dy, cz + dz)),
+                bm_t.verts.new(_bl(cx + dx, cy - dy, cz + dz)),
+                bm_t.verts.new(_bl(cx + dx, cy + dy, cz + dz)),
+                bm_t.verts.new(_bl(cx - dx, cy + dy, cz + dz)),
+            ]
+            bm_t.faces.new((v[0], v[3], v[2], v[1]))
+            bm_t.faces.new((v[4], v[5], v[6], v[7]))
+            bm_t.faces.new((v[0], v[1], v[5], v[4]))
+            bm_t.faces.new((v[2], v[3], v[7], v[6]))
+            bm_t.faces.new((v[0], v[4], v[7], v[3]))
+            bm_t.faces.new((v[1], v[2], v[6], v[5]))
+    objs = []
+    h_obj = _bm_finish(hbm, name + '.housings', kit.ROLE_HULL, hull_mat, parts)
+    g_obj = _bm_finish(gbm, name + '.lamps', 'glow', glow_mat, glow)
+    if h_obj:
+        objs.append(h_obj)
+    if g_obj:
+        objs.append(g_obj)
     return objs
 
 
 # ===========================================================================
-# 10. VAULT BODY
+# 10. VAULT BODY — sleek curved ceremonial sealed vault pod (freighter!)
 # ===========================================================================
 def vault_body(parts, name, mat, loc, size, detail=3):
-    """One sealed vault / gallery body for the freighter: a mass, not a host.
+    """One sculpted curved sealed vault/gallery sarcophagus for the freighter.
 
-    Charter line: sealed and controlled. A fair ceramic volume with a
-    hairline gold seam ring at each end and NOTHING else -- no greeble, no
-    hatches, no machinery.
-
-    Sizes: ``size`` is FULL extents for kit.chamfer_block. Connectivity: the
-    caller overlaps ``loc`` with the spine or cradle the vault rides on by at
-    least 0.10 world units.
-
-    Detail ladder: 3/2 = body + both seam rings; 1/0 = body only.
+    Smooth 16-segment super-ellipse curved hull with tapered rounded ends
+    and gleaming old-gold circumferential collar bands.
     """
+    lx, ly, lz = loc
     sx, sy, sz = size
+    hw, hh, hl = sx * 0.5, sy * 0.5, sz * 0.5
+    n_ring = 16 if detail >= 3 else (12 if detail == 2 else 8)
     objs = []
-    body = kit.chamfer_block(parts, name + '.body', kit.ROLE_HULL, loc, size,
-                             mat, chamfer=min(sx, sy) * 0.18)
+
+    # Tapered 5-station smooth curved vault body
+    st_specs = (
+        (-hl,        0.72, 0.72),
+        (-hl * 0.78, 0.96, 0.96),
+        ( 0.0,       1.00, 1.00),
+        ( hl * 0.78, 0.96, 0.96),
+        ( hl,        0.72, 0.72),
+    )
+    bm = bmesh.new()
+    rings = []
+    for dz, fx, fy in st_specs:
+        pts = sf.carapace_ring(hw * fx, hh * fy, ly, n_ring=n_ring,
+                               px=0.82, bx=0.95)
+        rings.append([bm.verts.new(_bl(lx + px, py, lz + dz)) for (px, py) in pts])
+    for ri in range(len(rings) - 1):
+        r0, r1 = rings[ri], rings[ri + 1]
+        for k in range(n_ring):
+            kn = (k + 1) % n_ring
+            bm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+    bm.faces.new(rings[0][::-1])
+    bm.faces.new(rings[-1])
+    body = _bm_finish(bm, name + '.body', kit.ROLE_HULL, mat, parts)
     if body:
         objs.append(body)
+
+    # Gleaming old-gold circumferential vault collar rings
     if detail >= 2:
-        lx, ly, lz = loc
-        for e in (-1, 1):
-            zc = lz + e * (sz * 0.5 - 0.04)
-            objs.extend(_face_frame(parts, '%s.seam.%s' % (name, 'a' if e < 0 else 'b'),
-                                    mat, (lx, ly, zc),
-                                    sx * 0.5 - 0.06, sy * 0.5 - 0.06, 'z',
-                                    thick=0.018))
+        band_z = (-hl * 0.65, 0.0, hl * 0.65) if detail >= 3 else (-hl * 0.62, hl * 0.62)
+        bw = max(0.08, min(0.24, sz * 0.045))
+        for bi, dz in enumerate(band_z):
+            f_s = 1.0 if abs(dz) < 1e-3 else 0.98
+            rbm = bmesh.new()
+            o0, o1, i0, i1 = [], [], [], []
+            for k in range(n_ring):
+                ang = math.pi * 0.5 - 2.0 * math.pi * k / float(n_ring)
+                ox, oy = sf.carapace_point(hw * f_s + 0.05, hh * f_s + 0.05, ly, ang, px=0.82, bx=0.95)
+                ix, iy = sf.carapace_point(hw * f_s * 0.85, hh * f_s * 0.85, ly, ang, px=0.82, bx=0.95)
+                o0.append(rbm.verts.new(_bl(lx + ox, oy, lz + dz - bw * 0.5)))
+                o1.append(rbm.verts.new(_bl(lx + ox, oy, lz + dz + bw * 0.5)))
+                i0.append(rbm.verts.new(_bl(lx + ix, iy, lz + dz - bw * 0.5)))
+                i1.append(rbm.verts.new(_bl(lx + ix, iy, lz + dz + bw * 0.5)))
+            for k in range(n_ring):
+                kn = (k + 1) % n_ring
+                rbm.faces.new((o0[k], o0[kn], o1[kn], o1[k]))
+                rbm.faces.new((i0[kn], i0[k], i1[k], i1[kn]))
+                rbm.faces.new((i0[k], i0[kn], o0[kn], o0[k]))
+                rbm.faces.new((o1[k], o1[kn], i1[kn], i1[k]))
+            band = _bm_finish(rbm, '%s.band.%d' % (name, bi), kit.ROLE_ACCENT, mat, parts)
+            if band:
+                objs.append(band)
     return objs
 
 
 # ===========================================================================
-# 11. DOCKED LEAF
+# 11. DOCKED LEAF — miniature smooth-carapace Chain leaf craft
 # ===========================================================================
 def docked_leaf(parts, glow, name, hull_mat, glow_mat, loc, length, detail=3):
-    """A miniature Chain leaf craft for a berth or open bay (section G5 cue).
-
-    The same family in miniature: one lofted leaf body with a needle nose,
-    two tiny ventral pylons, one turquoise drive disc. It is sized by its
-    ``length`` argument, so a frigate berth and a freighter bay each get a
-    real scale cue against the parent hull. Kept deliberately cheap: this
-    craft is nested inside a bigger ship's triangle budget.
-
-    Sizes: derived from ``length`` only (the craft's own overall length);
-    loft stations take real half-widths. Connectivity: the CALLER overlaps
-    the body with its cradle by at least 0.10; the pylons bury into the
-    leaf's own belly and the drive disc is buried in the tail.
-
-    CENTRELINE LOCK: like ventral_pylon, the body is a kit.hull_loft built
-    at the origin with stations centred on x = 0, so it is repositioned in
-    X via ``body.location.x = lx`` after creation. Without that line the
-    berthed craft jumps to the ship centreline while its pylons and drive
-    disc stay at the caller's x -- the frigate's hangar and the freighter's
-    bay both break.
-
-    Detail ladder: 3/2 = body + needle + 2 pylons + disc; 1 = body + disc;
-    0 = body only.
-    """
+    """A miniature smooth curved Chain leaf craft for a frigate/freighter berth."""
     lx, ly, lz = loc
-    # 0.30 beam / 0.11 height of its own length: the family ratio a Chain
-    # light-class hull carries. At 0.20 beam the nested craft read as a
-    # splinter in the probe rather than a leaf, and the whole point of a
-    # nested craft is that it is recognisably one of the fleet.
-    hw = length * 0.15
-    hh = length * 0.055
-    cham = min(hw, hh) * 0.6
-    stations = [
-        (lz - length * 0.50, hw * 0.06, hh * 0.06, ly, cham * 0.06),
-        (lz - length * 0.20, hw * 0.85, hh * 0.85, ly, cham),
-        (lz + length * 0.30, hw, hh, ly, cham),
-        (lz + length * 0.50, hw * 0.30, hh * 0.45, ly, cham * 0.4),
+    hw = length * 0.16
+    hh = length * 0.062
+    n_ring = 14 if detail >= 3 else (10 if detail == 2 else 8)
+    st = [
+        (lz - length * 0.50, hw * 0.06, hh * 0.08, ly),
+        (lz - length * 0.25, hw * 0.78, hh * 0.82, ly),
+        (lz + length * 0.05, hw * 1.00, hh * 1.00, ly),
+        (lz + length * 0.32, hw * 0.85, hh * 0.88, ly),
+        (lz + length * 0.50, hw * 0.34, hh * 0.48, ly),
     ]
+    bm = bmesh.new()
+    rings = []
+    for (z, rw, rh, yo) in st:
+        pts = sf.carapace_ring(rw, rh, yo, n_ring=n_ring, px=0.82, bx=1.08)
+        rings.append([bm.verts.new(_bl(lx + px, py, z)) for (px, py) in pts])
+    for ri in range(len(rings) - 1):
+        r0, r1 = rings[ri], rings[ri + 1]
+        for k in range(n_ring):
+            kn = (k + 1) % n_ring
+            bm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+    bm.faces.new(rings[0][::-1])
+    bm.faces.new(rings[-1])
+
     objs = []
-    body = kit.hull_loft(parts, name + '.body', kit.ROLE_HULL, stations,
-                         hull_mat)
+    body = _bm_finish(bm, name + '.body', kit.ROLE_HULL, hull_mat, parts)
     if body:
-        # hull_loft is centreline-locked (stations carry no x term); shift
-        # the whole body to the caller's berth x. Blender X is ship X and
-        # the transform is never applied, so the offset reads through
-        # matrix_world at centre_parts and export time.
-        body.location.x = lx
         objs.append(body)
+
+    if detail >= 2:
+        # Subtle ivory bow cap on the miniature craft
+        cbm = bmesh.new()
+        c_rings = []
+        for (z, rw, rh, yo) in st[:2]:
+            pts = sf.carapace_ring(rw + 0.015, rh + 0.015, yo, n_ring=n_ring, px=0.82, bx=1.08)
+            c_rings.append([cbm.verts.new(_bl(lx + px, py, z)) for (px, py) in pts])
+        for k in range(n_ring):
+            kn = (k + 1) % n_ring
+            cbm.faces.new((c_rings[0][k], c_rings[0][kn], c_rings[1][kn], c_rings[1][k]))
+        cbm.faces.new(c_rings[0][::-1])
+        cbm.faces.new(c_rings[1])
+        cap = _bm_finish(cbm, name + '.nose', kit.ROLE_ARMOUR, hull_mat, parts)
+        if cap:
+            objs.append(cap)
+
     if detail >= 1:
+        # Exposed glowing turquoise stern thruster core
         disc = kit.cyl(glow, name + '.drive', kit.ROLE_RECESS,
-                       (lx, ly, lz + length * 0.485),
-                       max(0.04, hw * 0.22), 0.05, glow_mat,
-                       rotation=sf.CYL_ALONG_Z, vertices=8)
+                       (lx, ly, lz + length * 0.505),
+                       max(0.045, hw * 0.24), 0.055, glow_mat,
+                       rotation=sf.CYL_ALONG_Z, vertices=10)
         if disc:
             objs.append(_glow_tag(disc))
+
     if detail >= 2:
-        # Two tiny ventral pylons, full extents, roots buried in the belly:
-        # the pylon's top sits ``ov`` INSIDE the body (belly at ly - hh).
         for s in (-1, 1):
-            px = lx + s * hw * 0.5
+            px = lx + s * hw * 0.48
             half_h = hh * 0.45
             ov = min(0.06, hh * 0.5)
             py = kit.box(parts, '%s.pylon.%s' % (name, 'p' if s > 0 else 's'),
                          kit.ROLE_HULL,
                          (px, ly - hh - half_h + ov, lz + length * 0.10),
-                         (max(0.07, hw * 0.16), half_h * 2.0, length * 0.12),
-                         hull_mat)
+                         (max(0.07, hw * 0.16), half_h * 2.0, length * 0.14),
+                         hull_mat, bevel=0.010, segments=1)
             if py:
                 objs.append(py)
     return objs
