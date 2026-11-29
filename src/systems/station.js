@@ -115,6 +115,7 @@ import {
   releaseShadowCourier,
   shadowBankReady,
   requestWarReplenish, // issue #367: the war slot refill asks world.js for one bounded replenish pick
+  requestRecoveryReplenish, // issue #370: the recovery board asks world.js for one bounded lane-wreck replenish when dry
 } from '../game/world.js';
 import { requestAutosave, stripControlChars, NAME_MAX } from '../game/save.js';
 import {
@@ -2510,12 +2511,21 @@ function syncPirateBounties(ctx, sysId) {
  */
 function syncRecoveryJob(ctx, sysId) {
   const jobs = ctx.world.jobs;
-  const aftermath = ctx.world.aftermath || [];
+  let aftermath = ctx.world.aftermath || [];
   // Pull offered cards whose wreck is gone or expired.
   for (let i = jobs.length - 1; i >= 0; i--) {
     const j = jobs[i];
     if (j.kind !== 'recovery' || j.state !== 'offered') continue;
     if (!recoveryWreck(ctx, j)) jobs.splice(i, 1);
+  }
+  // Issue #370: if no unclaimed unexpired wreck/derelict exists in sysId,
+  // ask world.js for one bounded lane-wreck replenish when due.
+  const hasCandidate = aftermath.some((a) => a
+    && a.kind === 'wreck' && a.system === sysId && a.expiresAt > ctx.world.time
+    && !jobs.some((j) => j.id === `recovery-${a.id}` && j.state !== 'offered'));
+  if (!hasCandidate) {
+    requestRecoveryReplenish(ctx, sysId);
+    aftermath = ctx.world.aftermath || [];
   }
   // Post for the first in-system wreck with no job yet (one card at a time).
   for (const a of aftermath) {

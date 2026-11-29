@@ -1074,6 +1074,27 @@ export function requestWarReplenish(ctx) {
   return activeWarReplenish ? activeWarReplenish(ctx) : null;
 }
 
+// Issue #370 — recovery-card supply. In the #333 2-hour salvager playtest,
+// 63 Jobs-board snapshots across 120 unpaused minutes in Freehold and Veridian
+// offered 0 recovery cards: live NPC-vs-NPC combat resolves via resolve break
+// (jettison/flee, #146) or disables at 15% hull without sustained overkill,
+// and abstract casualties only fired inside the 1/6 pirateBlockade dynamic
+// event. Inhabited pirate-lane systems (cast.traders > 0 && cast.pirates > 0)
+// now replenish unclaimed lane-wreck aftermath over time when no unexpired
+// unclaimed wreck or derelict already awaits recovery in that bank's system.
+// Deterministic hash jitter (convoyHashUnit) consumes zero Math.random() draws
+// so the boot harness's seeded RNG stream is byte-identical. Session-only
+// cadence and sequence in the world closure: no new persisted field.
+export const RECOVERY_REPLENISH = Object.freeze({
+  interval: 90, // world-seconds between aftermath replenish checks (band-scaled)
+  firstDelay: 45, // first check early in a session
+});
+const recoveryReplenishByCtx = new WeakMap();
+export function requestRecoveryReplenish(ctx, sysId) {
+  const fn = ctx ? recoveryReplenishByCtx.get(ctx) : null;
+  return fn ? fn(ctx, sysId) : null;
+}
+
 const PAD_HOME_EPS = 0.5;
 
 function holdClassFor(rec) {
@@ -2112,45 +2133,63 @@ let debrisMat = null;
 let emberGeo = null;
 const _v1 = new THREE.Vector3();
 
-function makeWreckMesh(ctx, entry) {
-  debrisGeoBox ??= new THREE.BoxGeometry(1, 1, 1);
-  debrisGeoTetra ??= new THREE.TetrahedronGeometry(1, 0);
-  debrisMat ??= new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.95, metalness: 0.35 });
-  emberGeo ??= (() => {
-    const n = 10;
-    const pos = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) {
-      pos[i * 3] = (Math.random() - 0.5) * 6;
-      pos[i * 3 + 1] = (Math.random() - 0.5) * 6;
-      pos[i * 3 + 2] = (Math.random() - 0.5) * 6;
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    return g;
-  })();
+// Issue #370: deterministic hash draw for replenished wreck meshes so
+// replenishment never perturbs the global Math.random stream while player/combat
+// wrecks keep their exact original Math.random draws.
+function wreckMeshUnit(id, salt) {
+  return convoyHashUnit(String(id ?? 'wreck'), salt);
+}
 
-  const group = new THREE.Group();
-  group.position.set(entry.position.x, entry.position.y, entry.position.z);
-  const pieces = 3 + ((Math.random() * 3) | 0); // 3–5 dark hull fragments
-  for (let i = 0; i < pieces; i++) {
-    const m = new THREE.Mesh(Math.random() < 0.5 ? debrisGeoBox : debrisGeoTetra, debrisMat);
-    m.position.set((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 7, (Math.random() - 0.5) * 7);
-    m.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
-    m.scale.setScalar(0.8 + Math.random() * 1.8);
-    group.add(m);
+function makeWreckMesh(ctx, entry) {
+  const replenished = typeof entry?.id === 'string' && entry.id.startsWith('aft-rep-');
+  const savedRandom = Math.random;
+  let hashStep = 0;
+  const wid = String(entry?.id ?? 'wreck');
+  if (replenished) {
+    Math.random = () => wreckMeshUnit(wid, 'rng:' + (hashStep++));
   }
-  const emberMat = new THREE.PointsMaterial({
-    color: 0xff8844,
-    size: 1.6,
-    transparent: true,
-    opacity: 0.7,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const embers = new THREE.Points(emberGeo, emberMat);
-  group.add(embers);
-  ctx.scene.add(group);
-  return { group, emberMat, phase: Math.random() * Math.PI * 2 };
+  try {
+    debrisGeoBox ??= new THREE.BoxGeometry(1, 1, 1);
+    debrisGeoTetra ??= new THREE.TetrahedronGeometry(1, 0);
+    debrisMat ??= new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.95, metalness: 0.35 });
+    emberGeo ??= (() => {
+      const n = 10;
+      const pos = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        pos[i * 3] = (Math.random() - 0.5) * 6;
+        pos[i * 3 + 1] = (Math.random() - 0.5) * 6;
+        pos[i * 3 + 2] = (Math.random() - 0.5) * 6;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      return g;
+    })();
+
+    const group = new THREE.Group();
+    group.position.set(entry.position.x, entry.position.y, entry.position.z);
+    const pieces = 3 + ((Math.random() * 3) | 0); // 3–5 dark hull fragments
+    for (let i = 0; i < pieces; i++) {
+      const m = new THREE.Mesh(Math.random() < 0.5 ? debrisGeoBox : debrisGeoTetra, debrisMat);
+      m.position.set((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 7, (Math.random() - 0.5) * 7);
+      m.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      m.scale.setScalar(0.8 + Math.random() * 1.8);
+      group.add(m);
+    }
+    const emberMat = new THREE.PointsMaterial({
+      color: 0xff8844,
+      size: 1.6,
+      transparent: true,
+      opacity: 0.7,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const embers = new THREE.Points(emberGeo, emberMat);
+    group.add(embers);
+    ctx.scene.add(group);
+    return { group, emberMat, phase: Math.random() * Math.PI * 2 };
+  } finally {
+    if (replenished) Math.random = savedRandom;
+  }
 }
 
 function removeWreckMesh(ctx, id) {
@@ -2269,6 +2308,8 @@ export function initWorld(ctx) {
   let nextMigrationAt = MIGRATION_INTERVAL * (0.5 + Math.random() * 0.5); // first pick ~45–90s in
   let nextReaverAt = REAVER_REPLENISH.firstDelay; // issue #272: first hunt-supply pick
   let nextWarReplenishAt = WAR_REPLENISH.firstDelay; // issue #367: first war-supply pick
+  let recoveryReplenishSeq = 0; // issue #370: session-only deterministic wreck counter
+  const nextRecoveryAtBySystem = new Map(); // sysId -> next due world.time
   let lastBlockadeKillAt = 0;
   // Issue #341 distant-traffic comms: session-only timer/counter in this
   // closure; no ctx field, no record mutation, no persisted state.
@@ -2600,6 +2641,119 @@ export function initWorld(ctx) {
   // Issue #367: expose this closure's replenish pick to station.js's
   // replaceWarJob slot refill (module forwarder above).
   activeWarReplenish = (c) => tickWarReplenish(c);
+
+  // ---------- Issue #370: recovery-card supply — lane wrecks ----------
+
+  /**
+   * True when `sysId` already has an unexpired wreck in ctx.world.aftermath
+   * that is still available for the recovery board to offer (or is already
+   * currently offered on that system's board), OR when an existing recovery
+   * row in `sysId` is currently offered or accepted.
+   */
+  function hasUnclaimedRecoveryWreck(ctx, sysId, now) {
+    const aftermath = ctx.world.aftermath;
+    const jobs = Array.isArray(ctx.world.jobs) ? ctx.world.jobs : [];
+    for (let j = 0; j < jobs.length; j++) {
+      const row = jobs[j];
+      if (!row || row.kind !== 'recovery' || row.originSystem !== sysId) continue;
+      if (row.state === 'offered' || row.state === 'accepted') return true;
+    }
+    if (!Array.isArray(aftermath)) return false;
+    for (let i = 0; i < aftermath.length; i++) {
+      const a = aftermath[i];
+      if (!a || a.kind !== 'wreck' || a.system !== sysId || !(a.expiresAt > now)) continue;
+      const jobId = `recovery-${a.id}`;
+      if (jobs.some((row) => row && row.id === jobId && row.state !== 'offered')) continue;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Stage one deterministic lane-wreck aftermath entry for `sysId` along its
+   * station-to-gate corridor (30–75% of the way from station to gate, with a
+   * bounded lateral/vertical offset). Consumes zero Math.random() draws and
+   * mutates no NPC record or incident ledger, preserving every #74/#375
+   * recovery contract and the boot harness's seeded RNG stream.
+   */
+  function stageReplenishedWreck(ctx, sysId, now) {
+    const def = SYSTEMS[sysId];
+    if (!def || !def.station || !Array.isArray(def.gates) || def.gates.length === 0) return null;
+    recoveryReplenishSeq += 1;
+    const seq = recoveryReplenishSeq;
+    const salt = `${Math.round(now)}:${seq}`;
+    const gateIdx = Math.min(def.gates.length - 1, Math.floor(convoyHashUnit(sysId, 'rgate:' + salt) * def.gates.length));
+    const gp = def.gates[gateIdx]?.position ?? def.gates[0].position;
+    const sp = def.station.position;
+    const t = 0.30 + convoyHashUnit(sysId, 'rt:' + salt) * 0.45;
+    const jx = (convoyHashUnit(sysId, 'rjx:' + salt) - 0.5) * 280;
+    const jy = (convoyHashUnit(sysId, 'rjy:' + salt) - 0.5) * 80;
+    const jz = (convoyHashUnit(sysId, 'rjz:' + salt) - 0.5) * 280;
+    const position = {
+      x: Math.round(sp[0] + (gp[0] - sp[0]) * t + jx),
+      y: Math.round(sp[1] + (gp[1] - sp[1]) * t + jy),
+      z: Math.round(sp[2] + (gp[2] - sp[2]) * t + jz),
+    };
+    const tag = Math.floor(convoyHashUnit(sysId, 'rid:' + salt) * 900000) + 100000;
+    const entry = {
+      id: `aft-rep-${Math.round(now * 10)}-${tag}`,
+      kind: 'wreck',
+      position,
+      system: sysId,
+      createdAt: now,
+      expiresAt: now + WRECK_TTL,
+    };
+    const list = ctx.world.aftermath ?? (ctx.world.aftermath = []);
+    list.push(entry);
+    if (list.length > MAX_AFTERMATH) {
+      const dropped = list.shift();
+      if (dropped) removeWreckMesh(ctx, dropped.id);
+    }
+    return entry;
+  }
+
+  /**
+   * Issue #370: replenish one unclaimed lane-wreck aftermath entry for `sysId`
+   * when that system is an inhabited pirate-lane system, has no unclaimed
+   * unexpired wreck/derelict, and its per-system replenish timer is due
+   * (world.time >= RECOVERY_REPLENISH.firstDelay on first check, then spaced
+   * by RECOVERY_REPLENISH.interval * bandMult * jitter). Invoked on demand by
+   * station.js syncRecoveryJob so recovery cards post only when the Jobs board
+   * is actually inspected/synced and never perturb unrelated flight/soak state.
+   */
+  function replenishRecoveryForSystem(ctx, sysId) {
+    if (!ctx || !ctx.world || typeof sysId !== 'string' || !Object.hasOwn(SYSTEMS, sysId)) return null;
+    const now = ctx.world.time;
+    if (!Number.isFinite(now)) return null;
+    const def = SYSTEMS[sysId];
+    if (!def || def.station == null || !Array.isArray(def.gates) || def.gates.length === 0) return null;
+    const cast = def.cast;
+    const traders = cast && Number.isFinite(cast.traders) ? cast.traders : 0;
+    const pirates = cast && Number.isFinite(cast.pirates) ? cast.pirates : 0;
+    if (traders <= 0 || pirates <= 0) return null;
+    const banks = ctx.world.recordBanks;
+    const hasBank = (banks && Array.isArray(banks[sysId]))
+      || (ctx.world.currentSystem === sysId && Array.isArray(ctx.world.records) && ctx.world.records.length > 0);
+    if (!hasBank) return null;
+    if (hasUnclaimedRecoveryWreck(ctx, sysId, now)) return null;
+    const bandMult = BANDS[def.band ?? 0]?.eventGapMult || 1;
+    let dueAt = nextRecoveryAtBySystem.get(sysId);
+    if (dueAt === undefined) {
+      // First dry board inspection in this system: arm the per-system
+      // replenish timer so the firstdock visit preserves the #74 no-aftermath
+      // onboarding guide and a subsequent check after firstDelay posts work.
+      nextRecoveryAtBySystem.set(sysId, now + RECOVERY_REPLENISH.firstDelay * bandMult);
+      return null;
+    }
+    if (now < dueAt) return null;
+    const entry = stageReplenishedWreck(ctx, sysId, now);
+    if (!entry) return null;
+    const jitterMult = 0.75 + convoyHashUnit(sysId, 'recNext:' + Math.round(now) + ':' + recoveryReplenishSeq) * 0.5;
+    nextRecoveryAtBySystem.set(sysId, now + RECOVERY_REPLENISH.interval * bandMult * jitterMult);
+    return entry;
+  }
+
+  recoveryReplenishByCtx.set(ctx, replenishRecoveryForSystem);
 
   // ---------- Inter-system migration §8.2 ----------
   function pickMigrant(ctx) {
