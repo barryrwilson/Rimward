@@ -265,7 +265,7 @@ def centre_parts(parts):
         obj.location -= shift
 
 
-def join(parts, name, parent):
+def join(parts, name, parent, weighted_normals=False):
     if not parts:
         return None
     bpy.ops.object.select_all(action='DESELECT')
@@ -276,6 +276,14 @@ def join(parts, name, parent):
     merged = bpy.context.object
     merged.name = name
     merged.parent = parent
+    if weighted_normals:
+        bpy.ops.object.select_all(action='DESELECT')
+        merged.select_set(True)
+        bpy.context.view_layer.objects.active = merged
+        bpy.ops.object.shade_smooth_by_angle(angle=math.radians(38.0))
+        wn = merged.modifiers.new('Rimward_WeightedNormal', 'WEIGHTED_NORMAL')
+        wn.keep_sharp = True
+        bpy.ops.object.modifier_apply(modifier=wn.name)
     return merged
 
 
@@ -499,7 +507,7 @@ def build_one(faction, key, lod):
     paint_parts_vc(parts, skin, is_glow=False)
     paint_parts_vc(glow_parts, skin, is_glow=True)
     assign_vc(engine, rgba(skin['emissive']))
-    join(parts, 'RIMWARD_HULL', root)
+    join(parts, 'RIMWARD_HULL', root, weighted_normals=(faction not in ('beautiful', 'unknowables')))
     join(glow_parts, 'RIMWARD_EMISSIVE', root)
     engine.parent = root
     if faction in ('beautiful', 'unknowables'):
