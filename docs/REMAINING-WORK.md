@@ -1,3 +1,35 @@
+## Mercenary patrol-lane re-offering and pirate bounty standing progression — #393
+
+Implemented on `dsh/issue-393-balance-mercenary-patrol-lane-300-uu-5-f`. In the
+#336 2-hour Mercenary playtest (120.03 unpaused minutes across Freehold Landing
+and Veridian Spire), `patrol-lane` completed once at `t = 678.6 s` (+300 UU,
++5 Freehold Compact standing) and stayed permanently hidden in `state === 'done'`
+for the remaining 108.7 unpaused minutes, while all 7 paid `bounty-pirate-*`
+contracts (3,150 UU total) granted 0 faction standing — leaving the Mercenary
+stuck at `5/10 Stranger` with Freehold Compact and `0/10 Stranger` with
+Veridian Combine.
+
+- `src/systems/station.js`:
+  - Adds `reofferPatrolHandles(list)` and re-offers `patrol-lane` (`state:
+    'offered'`, `progress: 0`) on the next dock visit (`dock()`) whenever
+    `patrol-lane` is in `state === 'done'`, and permits direct re-acceptance
+    of a completed `patrol-lane` in `acceptJobDesk`, `acceptJob`, and
+    `uniqueRetry` (matching `ferry-consignment` while preserving the in-flight
+    `done` terminal state for the Agent API outcome ring).
+  - Credits `+2` standing (`MINING_REP`) with the issuing dock's faction
+    (`SYSTEMS[job.system].faction`, falling back to `ctx.world.currentSystem`)
+    via `writeFactionStanding` when a `bounty-pirate-*` contract settles on a
+    witnessed kill or #291 capture, and appends the faction standing credit to
+    the `Bounty confirmed` commLine receipt.
+- `scripts/issue-393-mercenary-standing-test.mjs` (`npm run
+  test:mercenary-standing`, wired into `test:boot`) verifies `patrol-lane`
+  completion (`state: 'done'`), re-offering on the next dock visit (DOM board
+  card and `observe().jobs.offers`), repeat completion to reach `Known`
+  (`>= 10`) Freehold Compact standing, direct `acceptJob('patrol-lane')`
+  re-acceptance, `+2` issuing-faction standing on Freehold and Veridian
+  `bounty-pirate-*` settlements (both kill and capture), and JSON-safe save
+  round-trips.
+
 ## Combat lease alignment dwell across reposition/defense passes against ace targets — #392
 
 Implemented on `dsh/issue-392-combat-agent-api-combat-lease-against-ca`. In the
