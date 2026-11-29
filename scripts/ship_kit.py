@@ -79,13 +79,13 @@ def rng(seed):
 #   6. Returns obj.
 # ---------------------------------------------------------------------------
 
-def box(parts, name, role, loc, size, mat, bevel=0.0):
+def box(parts, name, role, loc, size, mat, bevel=0.0, segments=1):
     """Bevelled rectangular box.
 
     loc  -- ship-space centre (x, y, z)
     size -- ship-space full extents (sx, sy, sz)
     bevel -- edge width in Blender units; 0 skips the modifier (cheapest).
-    Bevel uses 1 segment to keep the triangle budget low.
+    segments -- bevel segment count (1 = chamfer, 2 = smooth specular edge).
     """
     bpy.ops.mesh.primitive_cube_add(location=_bloc(loc))
     obj = bpy.context.object
@@ -93,12 +93,14 @@ def box(parts, name, role, loc, size, mat, bevel=0.0):
     obj.scale = tuple(v / 2.0 for v in _bsize(size))
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     if bevel > 0.0:
-        mod = obj.modifiers.new('Kit_Bevel', 'BEVEL')
-        mod.width = bevel
-        mod.segments = 1
-        mod.limit_method = 'ANGLE'
-        bpy.context.view_layer.objects.active = obj
-        bpy.ops.object.modifier_apply(modifier=mod.name)
+        safe_bevel = min(bevel, min(size) * 0.42)
+        if safe_bevel > 1e-4:
+            mod = obj.modifiers.new('Kit_Bevel', 'BEVEL')
+            mod.width = safe_bevel
+            mod.segments = max(1, int(segments))
+            mod.limit_method = 'ANGLE'
+            bpy.context.view_layer.objects.active = obj
+            bpy.ops.object.modifier_apply(modifier=mod.name)
     obj.data.materials.append(mat)
     obj['skin_role'] = role
     parts.append(obj)
