@@ -442,18 +442,6 @@ def build_heavy(parts, glow, l, b, h, hull_mat, glow_mat, detail):
                   (0.0, d_yo, z_stern),
                   max(d_hw * 0.88, 0.80), max(d_hh * 0.80, 0.58),
                   nozzles=4, depth=0.60, detail=detail)
-    # Recessed glowing amber inner cores on the 4 central drive nozzles
-    if detail >= 1:
-        for sx_d in (-0.42, 0.42):
-            for sy_d in (-0.30, 0.30):
-                kit.torus(parts, 'heavy.drive.ring', kit.ROLE_TRIM,
-                          (sx_d, d_yo + sy_d, z_stern + 0.30),
-                          0.22, 0.045, hull_mat, rotation=sf.CYL_ALONG_Z)
-                core = kit.cyl(glow, 'heavy.drive.core', kit.ROLE_RECESS,
-                               (sx_d, d_yo + sy_d, z_stern + 0.28),
-                               0.17, 0.10, glow_mat, rotation=sf.CYL_ALONG_Z,
-                               vertices=10 if detail >= 3 else 8)
-                _glow(core)
 
     if detail < 1:
         return
