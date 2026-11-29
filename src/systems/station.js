@@ -5421,6 +5421,21 @@ function reofferFerryHandles(posted = null) {
   });
 }
 
+function reofferPatrolHandles(list = null) {
+  applyToJobHandles('patrol-lane', (row) => {
+    row.state = 'offered';
+    row.progress = 0;
+  });
+  if (Array.isArray(list)) {
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id === 'patrol-lane') {
+        list[i].state = 'offered';
+        list[i].progress = 0;
+      }
+    }
+  }
+}
+
 function keepUniqueJobRows(list) {
   if (!Array.isArray(list)) return;
   const ids = ['bounty-ace', 'patrol-lane', 'haul-provisions', 'ferry-consignment'];
@@ -6134,7 +6149,16 @@ function tickDeliveryJobs(ctx, ui, render) {
         if (acceptedHuntClaimsName(ctx, job.target) || huntPaidNames.has(job.target)) continue;
         const bountyPay = jobPay(ctx, job.reward);
         ctx.world.credits += bountyPay;
-        completeJob(ctx, job, `Bounty confirmed: ${job.target} — ${bountyPay} UU posted.`);
+        // Issue #393: a settled pirate bounty credits the issuing dock's
+        // faction standing (+MINING_REP), matching hunt contracts.
+        const bountySys = typeof job.system === 'string' && Object.hasOwn(SYSTEMS, job.system)
+          ? job.system : ctx.world.currentSystem;
+        const bountyFac = typeof bountySys === 'string' && Object.hasOwn(SYSTEMS, bountySys)
+          ? SYSTEMS[bountySys].faction : null;
+        writeFactionStanding(ctx, bountyFac, MINING_REP);
+        const bountyFacName = factionDisplayName(bountyFac);
+        const repLine = bountyFacName ? ` ${bountyFacName} standing +${MINING_REP}.` : '';
+        completeJob(ctx, job, `Bounty confirmed: ${job.target} — ${bountyPay} UU posted.${repLine}`);
         settled = true;
       }
     } else if (job.kind === 'haul' && ctx.flags.docked) {
@@ -7656,6 +7680,19 @@ export function initStation(ctx) {
       const copy = chainCardCopy(parsed.employerKey, parsed.step);
       job.title = copy.title;
       job.detail = copy.detail;
+    } else if (job.kind === 'patrol') {
+      // Issue #393: a completed patrol contract re-offers with a fresh tally.
+      if (job.id === 'patrol-lane' && job.state === 'done') {
+        reofferPatrolHandles(list);
+      }
+      if (job.state !== 'offered') {
+        ui.notice = job.state === 'accepted'
+          ? 'That patrol is already underway — finish the lane first.'
+          : 'That posting is no longer open.';
+        render();
+        return;
+      }
+      job.progress = 0;
     }
     const haulQuote = job.kind === 'haul' ? peekJobReward(job) : undefined;
     job.state = 'accepted';
@@ -7676,6 +7713,7 @@ export function initStation(ctx) {
       destSystem: job.destSystem,
       originPrice: job.originPrice,
     };
+    if ('progress' in job) stamped.progress = job.progress;
     if ('payQuoted' in job) stamped.payQuoted = job.payQuoted;
     patchJob(job.id, stamped);
     ui.notice = `Accepted: ${job.title}`;
@@ -8038,7 +8076,7 @@ export function initStation(ctx) {
       // Issue 206: only the consignment ferry re-offers after it is paid. The
       // retired haul never draws an Accept button again (the board does not
       // list it at all, so this is belt-and-braces behind `boardJobs`).
-      const uniqueRetry = job.state === 'done' && job.id === 'ferry-consignment';
+      const uniqueRetry = job.state === 'done' && (job.id === 'ferry-consignment' || job.id === 'patrol-lane');
       if (job.state === 'offered' || uniqueRetry) {
         btn(card, `Accept (${i + 1})`, () => acceptJob(job));
         if (job.kind === 'mining' || job.kind === 'trade' || job.kind === 'hunt'
@@ -9356,6 +9394,12 @@ export function initStation(ctx) {
         ui.notice = claimedDockNotice(claimed);
       }
     } catch { /* the berth never fails on the ledger */ }
+    // Issue #393: a finished patrol contract re-offers on the next dock visit
+    // so a multi-hour mercenary career can keep patrolling the lanes.
+    const donePatrol = persistJobById(ctx.world.jobs, 'patrol-lane');
+    if (donePatrol && donePatrol.state === 'done') {
+      reofferPatrolHandles(ctx.world.jobs);
+    }
     ctx.emit('docked');
     render();
   }
@@ -10213,12 +10257,13 @@ export function initStation(ctx) {
     const list = ctx.world && Array.isArray(ctx.world.jobs) ? ctx.world.jobs : null;
     if (typeof job.id === 'string' && list) {
       const live = list.find((j) => j && j.id === job.id);
-      // The unique ferry explicitly permits a completed return-leg reoffer.
+      // The unique ferry and patrol explicitly permit a completed reoffer.
       const returnFerry = live?.id === 'ferry-consignment' && live.state === 'done';
+      const returnPatrol = live?.id === 'patrol-lane' && live.state === 'done';
       // These owners already refuse duplicate parties/consignments before any
       // mutation, and explain the existing obligation in the visible notice.
       const duplicateAboard = live?.state === 'accepted' && ['ferry', 'passenger'].includes(live.kind);
-      if (live && (returnFerry || duplicateAboard || (live.state === 'offered' && boardJobs(ctx, currentId).includes(live)))) {
+      if (live && (returnFerry || returnPatrol || duplicateAboard || (live.state === 'offered' && boardJobs(ctx, currentId).includes(live)))) {
         ui.notice = '';
         return deskResult(acceptJob(live) === true);
       }
