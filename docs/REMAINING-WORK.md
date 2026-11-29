@@ -1,3 +1,39 @@
+## Combat lease alignment dwell across reposition/defense passes against ace targets — #392
+
+Implemented on `dsh/issue-392-combat-agent-api-combat-lease-against-ca`. In the
+#336 2-hour Mercenary playtest (285 engaged observations / ~855 sim seconds on
+a starter `light` hull against `Carver Illyx`, `classKey: 'ace'`, `bounty-ace`),
+`fireBlocked` remained `'alignment'` on 86.0% of observations (245/285) and
+`fireHeld` was true on only 4.6% (13/285), timing out all 7 sustained bouts
+with Illyx at `hull: 1.0, screen: 1.0`. Because the starter `light` hull's turn
+cap (`TURN_MAX.light = 0.85` rad/s, `TURN_MIN_RADIUS.light = 90` u) trails the
+`ace` hull's (`1.05` rad/s, `70` u) in a 240–400 u helix, lead error stays
+around 0.35–0.42 rad (outside the strict 0.20 rad cone) while `bearing[2]` sits
+in `-0.95..-0.99` (inside the documented `z <= -0.7` cone). Closing after
+`ALIGN_CLOSE_DWELL` (2 s) triggered `closePass` -> `phase('reposition')` or
+incoming shots triggered `defense.phase = 'evading'` every ~5–6 s, entering the
+`else` branch of `combatTick` and resetting `c.alignSince = null` before
+`now - c.alignSince` ever reached `ALIGN_FIRE_DWELL` (8 s).
+
+- `src/game/agent-combat.js` (`combatTick`):
+  - Preserves accumulated `c.alignSince` across transient `reposition` and
+    `defense` blocks (including defensive target-hull clearance during a close
+    pass) and across frames firing under the `ALIGN_FIRE_DWELL` (`z <= -0.7`)
+    fallback cone, while still resetting `c.alignSince = null` on non-defensive
+    world obstructions (`obstructed`), target leaving weapon reach (`range`),
+    or weapon loss (`weapon`).
+  - Bounds the `ALIGN_CLOSE_DWELL` (`2 s <= dwell < ALIGN_FIRE_DWELL`) 0.9
+    throttle boost to the pre-fire standoff window so that once the `z <= -0.7`
+    cone opens, ordinary distance/aim throttle modulation controls turn radius.
+- `scripts/issue-392-ace-alignment-dwell-test.mjs`
+  (`npm run test:ace-alignment-dwell`, wired into `test:boot`) verifies that
+  periodic `reposition` and `defense` transitions before 8 s do not wipe
+  `c.alignSince`, that world obstructions and `range` blocks still reset
+  `c.alignSince`, and that in live 3D flight + physics + NPC AI + combat
+  integration a starter `light` hull under `setCombatIntent` lands sustained
+  volleys and repeated hits on `Carver Illyx` across pass/reposition/defense
+  cycles and finishes the hull-1 kill (`target-destroyed`).
+
 ## Yielded pirate bounty targets preserve player authorship across despawn and escape restore — #391
 
 Implemented on `dsh/issue-391-mercenary-bounty-yielded-pirate-bounty-t`. In the
