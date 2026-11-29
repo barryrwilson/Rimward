@@ -127,7 +127,7 @@ void main() {
   vec3 n = normalize(normalMatrix * normal);
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   vec3 v = normalize(-mv.xyz);
-  float facing = abs(dot(n, v));
+  float facing = max(abs(dot(n, v)), 0.001);
   vFade = color.r * pow(facing, EDGE_POWER);
   gl_Position = projectionMatrix * mv;
 }

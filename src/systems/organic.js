@@ -186,14 +186,31 @@ export function makeOrganicVeinTexture({ seed = 1337, colors, count = 42 } = {})
 
 /** Additive radial-gradient sprite texture (glow halos, chandelier buds). */
 export function makeOrganicGlowTexture(inner, outer) {
+  const size = 128;
   const c = document.createElement('canvas');
-  c.width = c.height = 64;
+  c.width = c.height = size;
   const g = c.getContext('2d');
-  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, inner);
-  grad.addColorStop(1, outer);
+  const half = size / 2;
+  const grad = g.createRadialGradient(half, half, 0, half, half, half);
+  const m = typeof inner === 'string' && inner.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+  if (m) {
+    const r = Number(m[1]), gr = Number(m[2]), b = Number(m[3]);
+    const a = m[4] !== undefined ? Number(m[4]) : 1;
+    const stop = (t, f) => grad.addColorStop(t, `rgba(${r},${gr},${b},${(a * f).toFixed(4)})`);
+    stop(0.0, 1.0);
+    stop(0.18, 0.58);
+    stop(0.38, 0.22);
+    stop(0.62, 0.06);
+    stop(0.82, 0.012);
+    stop(0.95, 0.0);
+    stop(1.0, 0.0);
+  } else {
+    grad.addColorStop(0, inner);
+    grad.addColorStop(0.95, outer);
+    grad.addColorStop(1, outer);
+  }
   g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
+  g.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;

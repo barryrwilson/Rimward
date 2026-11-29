@@ -18,6 +18,7 @@ import { initSong } from './systems/song.js';
 import { initModelsBrowser } from './systems/modelsbrowser.js';
 import { configureShipAssets } from './systems/ship-assets.js';
 import { applyShipLighting, applyShipToneMapping } from './systems/ship-lighting.js';
+import { createPostFx } from './systems/postfx.js';
 
 // Input + simulation systems
 import { initControls, agentControlClear, clearPhysicalFire } from './systems/controls.js';
@@ -80,11 +81,12 @@ applyShipLighting(renderer, scene);
 const camera = new THREE.PerspectiveCamera(
   70,
   window.innerWidth / window.innerHeight,
-  0.1,
+  0.5,
   20000,
 );
 
 const ctx = createCtx({ scene, camera, renderer });
+const postfx = createPostFx(renderer, scene, camera);
 ctx.systems = SYSTEMS; // star system definitions (state.js), read-only
 window.__ctx = ctx; // debug/test handle (read-only inspection + harness drives)
 
@@ -168,6 +170,7 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  postfx.setSize(window.innerWidth, window.innerHeight);
 });
 
 const clock = new THREE.Clock();
@@ -198,10 +201,10 @@ renderer.setAnimationLoop(() => {
   ctx.events = [];             // fresh queue for this frame
   if (ctx.perf) {
     ctx.perf.beginRender();
-    renderer.render(scene, camera);
+    postfx.render();
     ctx.perf.endRender();
   } else {
-    renderer.render(scene, camera);
+    postfx.render();
   }
 });
 

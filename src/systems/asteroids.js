@@ -1972,6 +1972,7 @@ export function initAsteroids(ctx) {
     if (!farLayer) return;
     ctx.scene.remove(farLayer.points);
     farLayer.geometry.dispose();
+    farLayer.material.map?.dispose?.();
     farLayer.material.dispose();
     farLayer = null;
   }
@@ -2019,9 +2020,22 @@ export function initAsteroids(ctx) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      const speckCanvas = document.createElement('canvas');
+      speckCanvas.width = speckCanvas.height = 32;
+      const sg = speckCanvas.getContext('2d');
+      const sgrad = sg.createRadialGradient(16, 16, 0, 16, 16, 16);
+      sgrad.addColorStop(0.0, 'rgba(255,255,255,1)');
+      sgrad.addColorStop(0.45, 'rgba(255,255,255,0.85)');
+      sgrad.addColorStop(0.82, 'rgba(255,255,255,0.18)');
+      sgrad.addColorStop(1.0, 'rgba(255,255,255,0)');
+      sg.fillStyle = sgrad;
+      sg.fillRect(0, 0, 32, 32);
+      const speckTex = new THREE.CanvasTexture(speckCanvas);
+      speckTex.colorSpace = THREE.SRGBColorSpace;
       const material = new THREE.PointsMaterial({
-        size: 2.6,
+        size: 3.4,
         sizeAttenuation: true,
+        map: speckTex,
         vertexColors: true,
         transparent: true,
         opacity: 0.85,

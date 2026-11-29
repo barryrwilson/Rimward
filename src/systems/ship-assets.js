@@ -10,6 +10,8 @@ import {
   classCruise,
 } from '../game/living-cadence.js';
 import { gaitFor } from '../game/living-gait.js';
+import { styleFor } from '../game/faction-style.js';
+import { withoutGlobalRandom } from '../game/random-scope.js';
 import { attachThruster, updateThruster, releaseThruster } from './thruster-fx.js';
 
 export { SWIM_IDLE_HZ, SWIM_CRUISE_HZ };
@@ -47,8 +49,61 @@ export const NPC_SHIP_ASSETS = Object.freeze(Object.fromEntries(
 
 let assetFileReader = null;
 const glowGeometry = new THREE.SphereGeometry(1, 12, 8);
+const flareMaterials = new Map();
 let renderer = null;
 let ktx2Loader = null;
+
+// Soft Fresnel-faded additive flare for mechanical drive cores (RIMWARD_ENGINE_GLOW).
+// A flat-colored MeshBasicMaterial sphere against black space reads as a solid
+// hard-edged ball; weighting by |n·v|^2.4 melts the silhouette smoothly into
+// space and lifts the center toward incandescent white-hot. Shared per faction.
+const FLARE_VERTEX = /* glsl */ `
+varying float vFacing;
+void main() {
+  vec3 n = normalize(normalMatrix * normal);
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vec3 v = normalize(-mv.xyz);
+  vFacing = abs(dot(n, v));
+  gl_Position = projectionMatrix * mv;
+}
+`;
+const FLARE_FRAGMENT = /* glsl */ `
+uniform vec3 uColor;
+varying float vFacing;
+void main() {
+  float f = max(vFacing, 0.001);
+  float halo = pow(f, 2.4);
+  float hot = pow(f, 5.0);
+  vec3 col = mix(uColor, vec3(1.0), hot * 0.72) * (halo * 1.85);
+  gl_FragColor = vec4(col, 1.0);
+  #include <colorspace_fragment>
+}
+`;
+
+function engineFlareMaterial(faction) {
+  let mat = flareMaterials.get(faction);
+  if (!mat) {
+    // Scene/material construction calls THREE.MathUtils.generateUUID() (which
+    // reads Math.random). Scope it so the seeded world/boot RNG stream stays
+    // byte-identical regardless of when a faction's flare is first cached.
+    withoutGlobalRandom(() => {
+      const st = styleFor(faction);
+      mat = new THREE.ShaderMaterial({
+        name: `RIMWARD_ENGINE_FLARE:${faction}`,
+        vertexShader: FLARE_VERTEX,
+        fragmentShader: FLARE_FRAGMENT,
+        uniforms: {
+          uColor: { value: new THREE.Color(st.glow) },
+        },
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      flareMaterials.set(faction, mat);
+    });
+  }
+  return mat;
+}
 
 // Beautiful NPC GPU swim. Matches player idle→cruise Hz (ship.js) without a
 // CPU vertex loop. Per-instance uniform objects: shared module uniforms would
@@ -175,6 +230,121 @@ function ensureLoader() {
   return new GLTFLoader().setKTX2Loader(ktx2Loader).setMeshoptDecoder(MeshoptDecoder);
 }
 
+// Per-faction physical hull PBR profiles calibrated for the 360-degree HDR
+// space-studio PMREM. The baked KTX2 ORM maps are legacy-capped at plastic
+// metalness (<0.27) and matte roughness (~0.65) from before an environment map
+// existed; the hull PBR hook remaps those texture channels into real metallic
+// and ceramic ranges while adding subtle tri-planar plate seams & brushed grain.
+const HULL_PBR_PROFILES = Object.freeze({
+  ferrous:      { metalMin: 0.56, metalMax: 0.86, roughMin: 0.28, roughMax: 0.54, clearcoat: 0.16, clearcoatRough: 0.34, grain: 0.055 },
+  gilded:       { metalMin: 0.46, metalMax: 0.84, roughMin: 0.16, roughMax: 0.36, clearcoat: 0.62, clearcoatRough: 0.16, grain: 0.03 },
+  veridian:     { metalMin: 0.50, metalMax: 0.80, roughMin: 0.24, roughMax: 0.44, clearcoat: 0.30, clearcoatRough: 0.24, grain: 0.035 },
+  redledger:    { metalMin: 0.52, metalMax: 0.82, roughMin: 0.32, roughMax: 0.60, clearcoat: 0.12, clearcoatRough: 0.44, grain: 0.065 },
+  freehold:     { metalMin: 0.34, metalMax: 0.68, roughMin: 0.34, roughMax: 0.62, clearcoat: 0.10, clearcoatRough: 0.46, grain: 0.06 },
+  assembly:     { metalMin: 0.36, metalMax: 0.72, roughMin: 0.28, roughMax: 0.52, clearcoat: 0.22, clearcoatRough: 0.28, grain: 0.048 },
+  congregation: { metalMin: 0.44, metalMax: 0.78, roughMin: 0.24, roughMax: 0.46, clearcoat: 0.36, clearcoatRough: 0.22, grain: 0.04 },
+  lamplighter:  { metalMin: 0.46, metalMax: 0.78, roughMin: 0.34, roughMax: 0.58, clearcoat: 0.12, clearcoatRough: 0.40, grain: 0.06 },
+  independent:  { metalMin: 0.38, metalMax: 0.70, roughMin: 0.34, roughMax: 0.60, clearcoat: 0.14, clearcoatRough: 0.40, grain: 0.055 },
+  hollow:       { metalMin: 0.40, metalMax: 0.72, roughMin: 0.32, roughMax: 0.58, clearcoat: 0.16, clearcoatRough: 0.38, grain: 0.05 },
+  unknowables:  { metalMin: 0.55, metalMax: 0.85, roughMin: 0.20, roughMax: 0.40, clearcoat: 0.45, clearcoatRough: 0.18, grain: 0.025 },
+});
+
+const HULL_PBR_PROGRAM_KEY = 'rimward-hull-pbr-microdetail-v1';
+
+function applyHullPbrEnhancement(material, faction) {
+  const prof = Object.hasOwn(HULL_PBR_PROFILES, faction)
+    ? HULL_PBR_PROFILES[faction]
+    : HULL_PBR_PROFILES.independent;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uHullMetalRange = { value: new THREE.Vector2(prof.metalMin, prof.metalMax) };
+    shader.uniforms.uHullRoughRange = { value: new THREE.Vector2(prof.roughMin, prof.roughMax) };
+    shader.uniforms.uHullGrain = { value: prof.grain };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vHullObjPos;\nvarying vec3 vHullObjNorm;',
+      )
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvHullObjPos = position;\nvHullObjNorm = normalize(normal);',
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform vec2 uHullMetalRange;
+uniform vec2 uHullRoughRange;
+uniform float uHullGrain;
+varying vec3 vHullObjPos;
+varying vec3 vHullObjNorm;
+
+float rwHash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+vec2 rwPanelDetail(vec2 uv) {
+  // Subtle multi-plate hull panel grid + per-panel tone & brushed-metal grain.
+  vec2 cell = floor(uv * 1.15);
+  vec2 f = fract(uv * 1.15);
+  float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+  float seam = 1.0 - smoothstep(0.012, 0.034, edge);
+  float plateTone = (rwHash21(cell) - 0.5) * 2.0;
+  float brush = (rwHash21(floor(vec2(uv.x * 26.0, uv.y * 5.0))) - 0.5) * 2.0;
+  return vec2(seam, plateTone * 0.65 + brush * 0.35);
+}
+vec2 rwTriplanarHull(vec3 p, vec3 n) {
+  vec3 a = abs(n);
+  vec3 a2 = a * a;
+  vec3 w = a2 * a2 * a2;
+  w /= max(w.x + w.y + w.z, 1e-4);
+  vec2 dx = rwPanelDetail(p.zy);
+  vec2 dy = rwPanelDetail(p.xz);
+  vec2 dz = rwPanelDetail(p.xy);
+  return dx * w.x + dy * w.y + dz * w.z;
+}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec2 rwHullDet = rwTriplanarHull(vHullObjPos, normalize(vHullObjNorm));
+        float rwSeam = rwHullDet.x;
+        float rwVar = rwHullDet.y;
+        diffuseColor.rgb *= (1.0 + rwVar * uHullGrain - rwSeam * 0.14);`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        {
+          // Remap legacy matte ORM roughness (~0.45..0.80) into real metallic/ceramic range.
+          float normR = clamp((roughnessFactor - 0.42) / 0.38, 0.0, 1.0);
+          float baseR = mix(uHullRoughRange.x, uHullRoughRange.y, normR);
+          #if defined(USE_COLOR) || defined(USE_COLOR_ALPHA)
+            float vcLuma = dot(vColor.rgb, vec3(0.299, 0.587, 0.114));
+            // Dark recessed parts read rougher/grittier; bright armor/trim stays crisper.
+            baseR += (1.0 - smoothstep(0.08, 0.45, vcLuma)) * 0.16;
+          #endif
+          roughnessFactor = clamp(baseR - rwVar * (uHullGrain * 1.1) + rwSeam * 0.18, 0.12, 0.92);
+        }`,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+        {
+          // Remap legacy low ORM metalness (~0.04..0.28) into faction metalness range.
+          float normM = clamp((metalnessFactor - 0.04) / 0.24, 0.0, 1.0);
+          float baseM = mix(uHullMetalRange.x, uHullMetalRange.y, normM);
+          #if defined(USE_COLOR) || defined(USE_COLOR_ALPHA)
+            float vcLumaM = dot(vColor.rgb, vec3(0.299, 0.587, 0.114));
+            baseM *= mix(0.68, 1.0, smoothstep(0.06, 0.35, vcLumaM));
+          #endif
+          metalnessFactor = clamp(baseM * (1.0 - rwSeam * 0.45), 0.05, 0.95);
+        }`,
+      );
+  };
+  material.customProgramCacheKey = () => HULL_PBR_PROGRAM_KEY;
+}
+
 function texture(path, color) {
   if (assetFileReader) return Promise.resolve(null);
   return ktx2Loader.loadAsync(path).then((value) => {
@@ -183,6 +353,11 @@ function texture(path, color) {
     // https://threejs.org/docs/pages/MeshStandardMaterial.html
     value.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     value.flipY = false;
+    value.wrapS = THREE.RepeatWrapping;
+    value.wrapT = THREE.RepeatWrapping;
+    if (renderer?.capabilities?.getMaxAnisotropy) {
+      value.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    }
     return value;
   });
 }
@@ -205,6 +380,9 @@ function loadMaterials(faction, role, classKey) {
     materialPromises.set(key, maps.then(([map, normalMap, ormMap, emissiveMap]) => {
       // Match the approved review's soft tissue finish. Do not multiply its
       // baked pigment by the old striped atlas or add full-body vein emission.
+      const prof = Object.hasOwn(HULL_PBR_PROFILES, resolvedFaction)
+        ? HULL_PBR_PROFILES[resolvedFaction]
+        : HULL_PBR_PROFILES.independent;
       const hull = tissue ? new THREE.MeshPhysicalMaterial({
         name: `RIMWARD_HULL:${key}`,
         color: 0xffffff,
@@ -218,21 +396,25 @@ function loadMaterials(faction, role, classKey) {
         // Cathedral's bell must reveal its sanctuary without alpha sorting.
         transmission: membrane ? 0.32 : 0,
         thickness: membrane ? 0.3 : 0,
-      }) : new THREE.MeshStandardMaterial({
+      }) : new THREE.MeshPhysicalMaterial({
         name: `RIMWARD_HULL:${key}`,
         map,
         normalMap,
+        normalScale: new THREE.Vector2(1.35, 1.35),
         roughnessMap: ormMap,
         metalnessMap: ormMap,
         roughness: 1,
         metalness: 1,
+        clearcoat: prof.clearcoat,
+        clearcoatRoughness: prof.clearcoatRough,
         color: 0xffffff,
       });
+      if (!tissue) applyHullPbrEnhancement(hull, resolvedFaction);
       const emissive = new THREE.MeshStandardMaterial({
         name: `RIMWARD_EMISSIVE:${key}`,
         emissive: 0xffffff,
         emissiveMap,
-        emissiveIntensity: tissue ? 1.1 : 1.5,
+        emissiveIntensity: tissue ? 1.85 : 2.8,
         roughness: tissue ? 0.46 : 0.42,
         metalness: tissue ? 0.06 : 0.15,
       });
@@ -240,6 +422,7 @@ function loadMaterials(faction, role, classKey) {
         name: `RIMWARD_FIELD:${key}`,
         color: 0xffffff,
         map: emissiveMap,
+        transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
@@ -461,12 +644,23 @@ export function buildShipAsset(classKey, faction, role = 'trader') {
   glow.name = 'engine-effect';
   let bead = engine;
   if (engine) {
-    // The drive flare is additive light, not an opaque bead. RIMWARD_FIELD is the
-    // additive slot; the opaque emissive material rendered it as a solid pearl.
-    engine.material = engine.geometry?.attributes.color ? boundMaterials.fieldVC : boundMaterials.field;
+    // Beautiful Ones swim organically with no propulsion nozzle or glow pod;
+    // keep the node in the glow group for contract parity, hidden from render.
+    if (resolvedFaction === 'beautiful') {
+      engine.material = engine.geometry?.attributes.color ? boundMaterials.fieldVC : boundMaterials.field;
+      engine.visible = false;
+    } else if (resolvedFaction === 'unknowables') {
+      engine.material = engine.geometry?.attributes.color ? boundMaterials.fieldVC : boundMaterials.field;
+    } else {
+      engine.material = engineFlareMaterial(resolvedFaction);
+    }
     glow.add(engine);
   } else {
-    bead = new THREE.Mesh(glowGeometry, boundMaterials.field);
+    bead = new THREE.Mesh(
+      glowGeometry,
+      resolvedFaction === 'unknowables' ? boundMaterials.field : engineFlareMaterial(resolvedFaction),
+    );
+    if (resolvedFaction === 'beautiful') bead.visible = false;
     glow.add(bead);
   }
   root.add(glow);

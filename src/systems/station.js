@@ -403,14 +403,33 @@ function schemeFor(def) {
 
 /** Additive radial-gradient sprite texture (glow halos, beacon). */
 function makeGlowTexture(inner, outer) {
+  const size = 128;
   const c = document.createElement('canvas');
-  c.width = c.height = 64;
+  c.width = c.height = size;
   const g = c.getContext('2d');
-  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, inner);
-  grad.addColorStop(1, outer);
+  const half = size / 2;
+  const grad = g.createRadialGradient(half, half, 0, half, half, half);
+  // Smooth Gaussian-like falloff reaching zero before the quad edge eliminates
+  // the circular Mach-band cutoff disc produced by a 2-stop linear gradient.
+  const m = typeof inner === 'string' && inner.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+  if (m) {
+    const r = Number(m[1]), gr = Number(m[2]), b = Number(m[3]);
+    const a = m[4] !== undefined ? Number(m[4]) : 1;
+    const stop = (t, f) => grad.addColorStop(t, `rgba(${r},${gr},${b},${(a * f).toFixed(4)})`);
+    stop(0.0, 1.0);
+    stop(0.16, 0.58);
+    stop(0.36, 0.24);
+    stop(0.58, 0.07);
+    stop(0.78, 0.015);
+    stop(0.94, 0.0);
+    stop(1.0, 0.0);
+  } else {
+    grad.addColorStop(0, inner);
+    grad.addColorStop(0.94, outer);
+    grad.addColorStop(1, outer);
+  }
   g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
+  g.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -514,14 +533,14 @@ function buildPlaceholderStation(ctx, systemId, def) {
   // Approach beacon glow + halo (additive sprites, pulsed in update).
   const glowMat = new THREE.SpriteMaterial({
     map: makeGlowTexture(scheme.glowInner, scheme.glowOuter),
-    blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.35,
+    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.35,
   });
   const glow = new THREE.Sprite(glowMat);
   glow.scale.setScalar(150);
   group.add(glow);
   const beaconGlowMat = new THREE.SpriteMaterial({
     map: makeGlowTexture(scheme.beaconGlowInner, scheme.beaconGlowOuter),
-    blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.8,
+    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.8,
   });
   const beaconGlow = new THREE.Sprite(beaconGlowMat);
   beaconGlow.scale.setScalar(30);
@@ -559,14 +578,14 @@ function stationRecord(ctx, kit, ringGroup, beaconY) {
   group.add(beacon);
   const glowMat = new THREE.SpriteMaterial({
     map: makeGlowTexture(scheme.glowInner, scheme.glowOuter),
-    blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.35,
+    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.35,
   });
   const glow = new THREE.Sprite(glowMat);
   glow.scale.setScalar(150);
   group.add(glow);
   const beaconGlowMat = new THREE.SpriteMaterial({
     map: makeGlowTexture(scheme.beaconGlowInner, scheme.beaconGlowOuter),
-    blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.8,
+    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.8,
   });
   const beaconGlow = new THREE.Sprite(beaconGlowMat);
   beaconGlow.scale.setScalar(30);
