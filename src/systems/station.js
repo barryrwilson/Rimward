@@ -2525,6 +2525,36 @@ function pirateBountyId(name) {
  * (cap PIRATE_BOUNTY_CAP). Offered cards for quarries already dead or
  * captured are pulled. Claims follow the same witness rule as the ace (§8.7).
  */
+/**
+ * Issue #394: has a pirate record already been captured, or already surrendered
+ * / yielded (either on a live instantiated hull or in its retained escape
+ * snapshot)? Captured or yielded pirates are ineligible for fresh Hunt or
+ * Bounty contract postings.
+ */
+function isRecordSurrenderedOrYielded(rec, ctx) {
+  if (!rec) return true;
+  if (rec.state === 'dead' || rec.state === 'captured' || rec.state === 'derelict') return true;
+  const esc = rec.escape;
+  if (esc && typeof esc === 'object') {
+    if (esc.cond?.flags?.surrendered === true) return true;
+    if (esc.condition?.surrendered === true) return true;
+    if (esc.peace?.surrenderDone === true) return true;
+  }
+  const ships = ctx?.ships;
+  if (Array.isArray(ships)) {
+    for (let i = 0; i < ships.length; i++) {
+      const s = ships[i];
+      if (!s) continue;
+      if (s.record === rec || (typeof rec.id === 'string' && rec.id && (s.id === rec.id || s.record?.id === rec.id))) {
+        if (s.state?.surrendered === true || s.ai?.surrenderDone === true || s.ai?.capturedDone === true) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 function syncPirateBounties(ctx, sysId) {
   const jobs = ctx.world.jobs;
   const recs = ctx.world.records || [];
@@ -2532,9 +2562,11 @@ function syncPirateBounties(ctx, sysId) {
     const j = jobs[i];
     if (j.kind !== 'bounty' || !j.id.startsWith('bounty-pirate-') || j.state !== 'offered') continue;
     let live = false;
-    for (const r of recs) {
-      if (r.role === 'pirate' && pirateBountyId(r.name) === j.id
-        && r.state !== 'dead' && r.state !== 'captured') { live = true; break; }
+    if (!acceptedHuntClaimsName(ctx, j.target)) {
+      for (const r of recs) {
+        if (r.role === 'pirate' && pirateBountyId(r.name) === j.id
+          && !isRecordSurrenderedOrYielded(r, ctx)) { live = true; break; }
+      }
     }
     if (!live) jobs.splice(i, 1);
   }
@@ -2547,7 +2579,8 @@ function syncPirateBounties(ctx, sysId) {
   for (const r of recs) {
     if (posted >= PIRATE_BOUNTY_CAP) break;
     if (r.system !== sysId || r.role !== 'pirate' || !(r.bounty > 0)) continue;
-    if (r.state === 'dead' || r.state === 'captured') continue;
+    if (isRecordSurrenderedOrYielded(r, ctx)) continue;
+    if (acceptedHuntClaimsName(ctx, r.name)) continue;
     const id = pirateBountyId(r.name);
     if (jobs.some((j) => j.id === id)) continue;
     jobs.push({
@@ -3121,11 +3154,11 @@ function huntCardName(ctx, job) {
   return name;
 }
 
-function isEligibleHuntQuarry(rec, origin, boundIds) {
+function isEligibleHuntQuarry(rec, origin, boundIds, ctx) {
   if (!rec || rec.role !== 'pirate') return false;
   if (rec.classKey === 'ace' || rec.role === 'ace') return false;
   if (rec.system !== origin) return false;
-  if (rec.state === 'dead' || rec.state === 'captured') return false;
+  if (isRecordSurrenderedOrYielded(rec, ctx)) return false;
   if (typeof rec.id !== 'string' || !HUNT_RECORD_ID.test(rec.id)) return false;
   const name = huntDisplayName(rec.name);
   if (!name) return false;
@@ -3135,22 +3168,37 @@ function isEligibleHuntQuarry(rec, origin, boundIds) {
   return true;
 }
 
-function huntBoundRecordIds(jobs, origin, skipJob) {
+function huntBoundRecordIds(jobs, origin, skipJob, bank) {
   const bound = new Set();
   for (let i = 0; i < jobs.length; i++) {
     const j = jobs[i];
-    if (j === skipJob) continue;
-    if (j.kind !== 'hunt' || j.originSystem !== origin) continue;
-    if (j.state !== 'offered' && j.state !== 'accepted') continue;
-    if (typeof j.recordId === 'string' && j.recordId) bound.add(j.recordId);
+    if (j === skipJob || !j) continue;
+    if (j.kind === 'hunt' && j.originSystem === origin) {
+      if (j.state !== 'offered' && j.state !== 'accepted') continue;
+      if (typeof j.recordId === 'string' && j.recordId) bound.add(j.recordId);
+      continue;
+    }
+    // Issue #394: a pirate record already bound to an ACCEPTED pirate bounty is
+    // excluded from fresh hunt postings so the board does not repost a kill-only
+    // hunt on a target the player is actively hunting/capturing on a bounty.
+    if (j.kind === 'bounty' && j.state === 'accepted'
+      && typeof j.id === 'string' && j.id.startsWith('bounty-pirate-')
+      && Array.isArray(bank)) {
+      for (let k = 0; k < bank.length; k++) {
+        const r = bank[k];
+        if (r && r.role === 'pirate' && r.name === j.target && typeof r.id === 'string' && r.id) {
+          bound.add(r.id);
+        }
+      }
+    }
   }
   return bound;
 }
 
-function pickHuntQuarry(bank, origin, boundIds) {
+function pickHuntQuarry(bank, origin, boundIds, ctx) {
   if (!Array.isArray(bank)) return null;
   for (let i = 0; i < bank.length; i++) {
-    if (isEligibleHuntQuarry(bank[i], origin, boundIds)) return bank[i];
+    if (isEligibleHuntQuarry(bank[i], origin, boundIds, ctx)) return bank[i];
   }
   return null;
 }
@@ -3491,9 +3539,9 @@ function huntQuarryEscapedSystem(ctx, job, origin) {
   return false;
 }
 
-function huntQuarryGone(rec, origin) {
+function huntQuarryGone(rec, origin, ctx) {
   if (!rec) return true;
-  if (rec.state === 'dead' || rec.state === 'captured') return true;
+  if (isRecordSurrenderedOrYielded(rec, ctx)) return true;
   if (rec.role !== 'pirate' || rec.system !== origin) return true;
   if (rec.role === 'ace' || rec.classKey === 'ace') return true;
   return false;
@@ -3504,17 +3552,19 @@ function syncHuntJobs(ctx, sysId) {
   const jobs = ctx.world.jobs;
   if (!Array.isArray(jobs)) return;
   const bank = huntBank(ctx, sysId);
+  const bound = huntBoundRecordIds(jobs, sysId, null, bank);
   for (let i = jobs.length - 1; i >= 0; i--) {
     const j = jobs[i];
     if (j.kind !== 'hunt' || j.originSystem !== sysId || j.state !== 'offered') continue;
     const rec = resolveHuntRecord(ctx, j);
-    if (!rec || huntQuarryGone(rec, sysId) || !isEligibleHuntQuarry(rec, sysId, null)) {
+    const otherBound = huntBoundRecordIds(jobs, sysId, j, bank);
+    if (!rec || huntQuarryGone(rec, sysId, ctx) || !isEligibleHuntQuarry(rec, sysId, otherBound, ctx)) {
       jobs.splice(i, 1);
     }
   }
   const used = new Set();
   let count = 0;
-  const bound = huntBoundRecordIds(jobs, sysId, null);
+  const activeBound = huntBoundRecordIds(jobs, sysId, null, bank);
   for (let i = 0; i < jobs.length; i++) {
     const j = jobs[i];
     if (j.kind !== 'hunt' || j.originSystem !== sysId) continue;
@@ -3523,14 +3573,14 @@ function syncHuntJobs(ctx, sysId) {
     if (j.slot === 0 || j.slot === 1) used.add(j.slot);
   }
   while (count < HUNT_SLOTS_PER_SYSTEM) {
-    const rec = pickHuntQuarry(bank, sysId, bound);
+    const rec = pickHuntQuarry(bank, sysId, activeBound, ctx);
     if (!rec) break;
     const slot = used.has(0) ? 1 : 0;
     const job = makeHuntJob(ctx, sysId, slot, rec);
     if (!job) break;
     jobs.push(job);
     used.add(slot);
-    bound.add(rec.id);
+    activeBound.add(rec.id);
     count += 1;
   }
 }
@@ -3555,9 +3605,9 @@ function huntBoardHasWork(ctx, sysId) {
   }
   const bank = huntBank(ctx, sysId);
   if (!Array.isArray(bank)) return false;
-  const bound = huntBoundRecordIds(Array.isArray(jobs) ? jobs : [], sysId, null);
+  const bound = huntBoundRecordIds(Array.isArray(jobs) ? jobs : [], sysId, null, bank);
   for (const rec of bank) {
-    if (isEligibleHuntQuarry(rec, sysId, bound)) return true;
+    if (isEligibleHuntQuarry(rec, sysId, bound, ctx)) return true;
   }
   return false;
 }
@@ -3567,8 +3617,9 @@ function replaceHuntJob(ctx, job) {
   if (slot == null) return;
   const jobs = ctx.world.jobs;
   const origin = job.originSystem;
-  const bound = huntBoundRecordIds(jobs, origin, null);
-  const rec = pickHuntQuarry(huntBank(ctx, origin), origin, bound);
+  const bank = huntBank(ctx, origin);
+  const bound = huntBoundRecordIds(jobs, origin, null, bank);
+  const rec = pickHuntQuarry(bank, origin, bound, ctx);
   if (!rec) return;
   const next = makeHuntJob(ctx, origin, slot, rec);
   if (next) jobs.push(next);
@@ -5635,7 +5686,7 @@ function tickDeliveryJobs(ctx, ui, render) {
           job.state = 'failed';
           replaceHuntJob(ctx, job);
           boardDirty = true;
-        } else if (huntBank(ctx, origin) && huntQuarryGone(rec, origin)) {
+        } else if (huntBank(ctx, origin) && huntQuarryGone(rec, origin, ctx)) {
           job.state = 'failed';
           replaceHuntJob(ctx, job);
           boardDirty = true;
@@ -6146,7 +6197,11 @@ function tickDeliveryJobs(ctx, ui, render) {
           return i.outcome === 'captured' || i.outcome === 'capture';
         });
         if (!claimed && !captured) continue;
-        if (acceptedHuntClaimsName(ctx, job.target) || huntPaidNames.has(job.target)) continue;
+        // Issue #394: on a kill, an accepted hunt claims the kill payout first
+        // (and silences the bounty). On a capture (#291), a kill-only hunt
+        // cannot pay, so the accepted pirate bounty settles the capture and
+        // any duplicate hunt row on that target fails/replaces cleanly.
+        if (huntPaidNames.has(job.target) || (!captured && acceptedHuntClaimsName(ctx, job.target))) continue;
         const bountyPay = jobPay(ctx, job.reward);
         ctx.world.credits += bountyPay;
         // Issue #393: a settled pirate bounty credits the issuing dock's
@@ -6159,6 +6214,16 @@ function tickDeliveryJobs(ctx, ui, render) {
         const bountyFacName = factionDisplayName(bountyFac);
         const repLine = bountyFacName ? ` ${bountyFacName} standing +${MINING_REP}.` : '';
         completeJob(ctx, job, `Bounty confirmed: ${job.target} — ${bountyPay} UU posted.${repLine}`);
+        for (let k = jobs.length - 1; k >= 0; k--) {
+          const hj = jobs[k];
+          if (!hj || hj.kind !== 'hunt') continue;
+          if (hj.state !== 'offered' && hj.state !== 'accepted') continue;
+          const hrec = resolveHuntRecord(ctx, hj);
+          if ((hrec && hrec.name === job.target) || hj.target === job.target) {
+            hj.state = 'failed';
+            replaceHuntJob(ctx, hj);
+          }
+        }
         settled = true;
       }
     } else if (job.kind === 'haul' && ctx.flags.docked) {
@@ -7389,7 +7454,9 @@ export function initStation(ctx) {
         return;
       }
       const rec = resolveHuntRecord(ctx, job);
-      if (!rec || !isEligibleHuntQuarry(rec, job.originSystem, null)) {
+      const bank = huntBank(ctx, job.originSystem);
+      const bound = huntBoundRecordIds(Array.isArray(list) ? list : [], job.originSystem, job, bank);
+      if (!rec || !isEligibleHuntQuarry(rec, job.originSystem, bound, ctx)) {
         ui.notice = 'That quarry is no longer on the board.';
         render();
         return;
@@ -7696,6 +7763,31 @@ export function initStation(ctx) {
     }
     const haulQuote = job.kind === 'haul' ? peekJobReward(job) : undefined;
     job.state = 'accepted';
+    // Issue #394: accepting a pirate bounty withdraws any offered hunt on the
+    // same pirate record (refilling the hunt slot with an unbound quarry), and
+    // accepting a hunt withdraws any offered pirate bounty on that pirate.
+    if (Array.isArray(list)) {
+      if (job.kind === 'bounty' && typeof job.id === 'string' && job.id.startsWith('bounty-pirate-')) {
+        for (let k = list.length - 1; k >= 0; k--) {
+          const hj = list[k];
+          if (!hj || hj.kind !== 'hunt' || hj.state !== 'offered') continue;
+          const hrec = resolveHuntRecord(ctx, hj);
+          if ((hrec && hrec.name === job.target) || hj.target === job.target) {
+            hj.state = 'failed';
+            replaceHuntJob(ctx, hj);
+          }
+        }
+      } else if (job.kind === 'hunt') {
+        const hrec = resolveHuntRecord(ctx, job);
+        const tName = (hrec && hrec.name) || job.target;
+        for (let k = list.length - 1; k >= 0; k--) {
+          const bj = list[k];
+          if (!bj || bj.kind !== 'bounty' || bj.state !== 'offered') continue;
+          if (typeof bj.id !== 'string' || !bj.id.startsWith('bounty-pirate-')) continue;
+          if (bj.target === tName) list.splice(k, 1);
+        }
+      }
+    }
     if (job.kind === 'recovery') tickRecovery(ctx);
     if (job.kind === 'haul') {
       // Cross-system contract: stamp where (and at what price) it was taken.

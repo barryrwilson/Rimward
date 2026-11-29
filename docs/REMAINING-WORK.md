@@ -1,3 +1,35 @@
+## Prevent overlapping Hunt/Bounty contracts and captured/yielded pirate hunt postings — #394
+
+Implemented on `dsh/issue-394-mercenary-missions-synchuntjobs-and-sync`. In the
+#336 2-hour Mercenary playtest, `syncPirateBounties` and `syncHuntJobs`
+simultaneously posted `bounty-pirate-*` ("kill or capture") and `hunt-*` ("kill
+only") cards on the same pirate records, trapping `tryCaptureYieldedTarget` when
+both were accepted, and replenished pirates that had already surrendered/yielded
+under an escape plan remained eligible for fresh contract postings.
+
+- `src/systems/station.js`:
+  - Adds `isRecordSurrenderedOrYielded(rec, ctx)` checking `rec.state`
+    (`'dead' | 'captured' | 'derelict'`), retained escape snapshots
+    (`rec.escape.cond.flags.surrendered`, `rec.escape.condition.surrendered`,
+    `rec.escape.peace.surrenderDone`), and live hulls (`ship.state.surrendered`,
+    `ship.ai.surrenderDone`, `ship.ai.capturedDone`), and gates
+    `isEligibleHuntQuarry`, `pickHuntQuarry`, `huntQuarryGone`, `syncHuntJobs`,
+    and `syncPirateBounties` so captured or yielded pirates are never selected
+    for fresh postings and any offered cards on them are pulled on board sync.
+  - Excludes pirate records bound to an accepted `bounty-pirate-*` contract from
+    `huntBoundRecordIds` / `syncHuntJobs` (and vice versa in
+    `syncPirateBounties`), withdraws any offered sibling `hunt-*` or
+    `bounty-pirate-*` card when the other is accepted, and cleans up any sibling
+    hunt rows when a pirate bounty settles on a capture.
+- `src/systems/npc.js` (`tryCaptureYieldedTarget`): honors an accepted
+  `bounty-pirate-*` contract on the target reaver even if a duplicate `hunt-*`
+  row is also accepted, while keeping the #265/#282 kill-only veto for pure
+  accepted hunt contracts.
+- `scripts/issue-394-hunt-bounty-overlap-test.mjs`
+  (`npm run test:hunt-bounty-overlap`, wired into `test:boot`) verifies
+  captured/yielded quarry exclusion, sibling withdrawal on accept, capture
+  settlement with duplicate hunt rows, and pure-hunt kill-only veto preservation.
+
 ## Mercenary patrol-lane re-offering and pirate bounty standing progression — #393
 
 Implemented on `dsh/issue-393-balance-mercenary-patrol-lane-300-uu-5-f`. In the
