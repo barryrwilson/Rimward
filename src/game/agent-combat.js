@@ -327,7 +327,8 @@ export function combatTick(ctx, lease) {
   // alignment blocking, spend the thrust that raises the turn rate and
   // closes inside the envelope instead of orbiting at the floor.
   if (attacking && !hardPass && c.alignSince !== null
-      && now - c.alignSince >= ALIGN_CLOSE_DWELL && a.dist > minimum * 1.5) {
+      && now - c.alignSince >= ALIGN_CLOSE_DWELL && now - c.alignSince < ALIGN_FIRE_DWELL
+      && a.dist > minimum * 1.5) {
     lease.throttle = 0.9;
   }
   if (attacking && aimError > 0.5) {
@@ -393,11 +394,16 @@ export function combatTick(ctx, lease) {
       : a.dist > w.range * 0.95 ? 'range'
       : ctx.player.overheated || ctx.player.heat + w.heatPerShot > HEAT.max - 8 ? 'heat'
       : alignBlock ? 'alignment' : '';
-    c.alignSince = c.fireBlocked === 'alignment' ? (c.alignSince ?? now) : null;
+    if (c.fireBlocked === 'alignment') c.alignSince ??= now;
+    else if (c.fireBlocked === 'range' || c.fireBlocked === 'weapon') c.alignSince = null;
     lease.fire = c.fireBlocked === '';
-  } else {
-    // Blocked by the phase machine, an obstruction or the defense — the
-    // alignment dwell restarts when fire is considered again.
+  } else if (c.fireBlocked !== 'reposition' && c.fireBlocked !== 'defense'
+      && !(c.fireBlocked === 'obstructed' && defensive)) {
+    // Blocked by a non-defensive world obstruction or non-attack phase — the
+    // alignment dwell restarts when fire is considered again. Transient
+    // reposition/defense maneuvers (including defensive hull clearance during
+    // an evade episode, issue #392) preserve accumulated dwell so periodic
+    // passes cannot prevent ALIGN_FIRE_DWELL.
     c.alignSince = null;
   }
   return '';
