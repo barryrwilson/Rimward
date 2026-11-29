@@ -1,765 +1,446 @@
-"""Freehold Compact - FREIGHTER, the travelling neighbourhood.
+"""Freehold Compact — FREIGHTER, the mobile homestead (Pass C overhaul).
 
-Bible §4.3: "mobile homestead: a huge slow carrier with habitation drums,
-greenhouse galleries, water tanks, workshops, family craft docks, and cargo
-pods on a structural spine.  It is a travelling neighbourhood and must berth
-outside."
+Bible §4.3: "a huge slow carrier with habitation drums, greenhouse galleries,
+water tanks, workshops, family craft docks, and cargo pods on a structural
+spine. It is a traveling neighborhood and must berth outside. Warm window
+repetition is the primary scale cue."
 
-Three zones with real seams between them (SpaceShipIdeas/synthesis/20 rule 1):
-  bow  22 % command block: bow docking collar, sensor mast, rescue hatch,
-        one open family-craft dock bay with a small craft modelled inside
-        (§21 G5).  The bow block encloses the forward spine so the barn-red
-        keel is only visible where it is not clad by the block.
-  mid  51 % the homestead: two large habitation drums centred on the spine
-        Z axis; their hub cylinders protrude at each drum face and the
-        eight face-spokes read as spin-section at any viewing angle (§20
-        rule 7, item 8).  A dorsal greenhouse barrel runs the length of the
-        mid zone with ROOF_PANE galleries.  Two ranks of water tanks are
-        slung under the keel.  A workshop block with surface greeble gear.
-        Cargo pods in a ranked pair per flank.  One open cargo bay with a
-        container inside (§21 G5).  Supply lockers and donated plate courses
-        spread across both flanks at constant pitch.
-  stern 27 % an OPEN SOUND FRAME of four longitudinal spars, two rectangular
-        hoops and crossed yard bracing — genuinely EMPTY (§21 G2), the
-        Freehold thumbnail signature.  Then a solid drive block with eight
-        nozzle rings in a 4 × 2 countable grid behind a wide annular drive
-        shield (the NASA nuclear-shuttle read), and flat empty radiator panels
-        breaking the outline port and starboard (§21 G3).
-
-The truss gap spans 7 % of hull length; that emptiness is the one mark that
-distinguishes a Freehold hull from every closed-shell faction at thumbnail size.
-
-Measured (target for scripts/measure-ships.mjs):
-  span  ≈ 77 m  (Z-axis dominant; bow collar to nozzle tip)
-  spanX ≈ 14 m  (hab drums, CYL_ALONG_Z, ±7.14 m radius from Z axis)
-  spanY ≈ 14 m  (same drums; greenhouse does not exceed drum radius)
-  spanZ / spanX = 5.5 ≥ 1.05 ✓
-  spanY / spanZ = 0.18 ≤ 0.62 ✓
-  spanX / spanZ = 0.18 ≥ 0.16 ✓
-  proxyCover ≥ 80 %: all geometry within drum_r = 7.14 m of the Z axis;
-    radiator outer edges at 6.55 m, pod outer edges ≤ 6.89 m, both inside.
-
-Measured (node scripts/measure-ships.mjs freehold, l = 85.0):
-  verts 78 868, span 76.6 in the freighter band [66.00, 109.20]
-  spanZ/spanX 4.26, spanY/spanZ 0.19, spanX/spanZ 0.23
-  proxyCover 100 %, fit w 24 % / h 24 % / l 34 %
-  lod0 40 048 triangles (cap 60 000); lod1, lod2 and lod3 clear their
-  24 000 / 8 000 / 4 000 caps under scripts/validate-ship-assets.mjs, and the
-  ship is one 26-connected body under probe-ship-islands.mjs.
-  The window ranks are the density: 80 drum z-positions × 2 drums × 11 strips,
-  110 greenhouse rows × 5 panes, ≈ 88 spine-flank z-positions per side, all at
-  the fleet PORT_SPACING pitch — more windows, never bigger windows.
-  Below detail 2 the drum spokes halve to four per face and the water-tank rank
-  drops to the two original pairs; that is what keeps lod2 inside 8 000
-  triangles, which it exceeded (8 576) before the cut.
-
-Connectivity — all lamps, ports, and the docked craft are now surface-seated:
-  rescue hatch: loc x = bow_hw − AIRLOCK[0]×0.5 so collar overlaps bow block ≥ 0.08 m
-  bow-cabin-wins: z = bow_front + PORT_LIGHT[2]×0.5 (forward face flush with bow) ✓
-  flood-workshop: y = ws_y + ws_h×0.5 (on workshop top face, not 1 m above it) ✓
-  spine markers: upper bound = truss_z0 so no marker enters the drive block interior ✓
+Pass C overhaul focus:
+  - Completely eliminates all bow/stern/workshop white-grey deck speckles
+    (zero kit.greeble_field, zero flat kit.plate_grid) and replaces them with
+    sculpted architectural roof structures: panoramic raked bow greenhouse
+    bridge, comms dish mast, workshop gantry skylights, and smooth drive
+    coolant headers.
+  - Smooth high-segment habitation drums (24 sides at LOD0) banded by beveled
+    structural ring flanges (barn red + faded blue + weathered cream), hub
+    docking collars, radial spokes, and orderly recessed warm residential
+    window galleries at constant human PORT_SPACING pitch.
+  - Smooth dorsal arch-ribbed barrel greenhouse gallery spanning across the
+    homestead spine between the drums with warm skylight rows.
+  - Replaces lumpy low-poly water spheres with smooth pressurized cylindrical
+    water cisterns with domed ends & barn-red strapping bands slung in twin
+    ventral ranks under the keel.
+  - Sculpted bow command tug with panoramic greenhouse bridge, bow docking
+    collar, port family-craft dock bay (with mini runabout inside), starboard
+    rescue airlock, ranked three-tone cargo pods, open midship cargo bay, and
+    clamp-on supply lockers.
+  - Exposed open sound frame + smooth annular drive radiation shield + broad
+    swept flat radiators + 8 hollow torus-bezeled glowing amber drives (4x2).
+  - Strict LOD budget discipline: clears validate-ship-assets caps across
+    lod0 (<=60k), lod1 (<=24k), lod2 (<=8k), and lod3 (<=4k).
 """
-
 import math
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import ship_kit as kit
+
+from . import hardware as hw
 from . import surface as sf
 
 
-# =============================================================================
-# FREIGHTER SPINE STATIONS
-# The spine is the structural keel that the neighbourhood was built onto.
-# It is narrower than the hab drums so the drum silhouette dominates from
-# ahead or astern.  It widens only in the homestead mid-zone and tapers to a
-# small cross-section at the aft transom where the open truss begins.
-# Called with l=85.0 b=46.75 h=25.5 (from CLASSES).
-# =============================================================================
-
-def _freighter_stations(l, b, h):
-    """16 stations for the freighter spine keel, -l*0.44 to l*0.26."""
-    sw = b * 0.055   # 2.57 m half-width at normal sections
-    mw = b * 0.080   # 3.74 m half-width in the homestead zone
-    sh = h * 0.075   # 1.91 m half-height at normal sections
-    mh = h * 0.105   # 2.68 m half-height in the homestead zone
+def _freighter_stations():
+    """Sixteen-station structural homestead spine keel (-37.4 to +22.1)."""
     return [
-        sf.fair(-l * 0.44, sw * 0.28, sh * 0.32, 0.0),   # bow tip (sharp)
-        sf.fair(-l * 0.40, sw * 0.58, sh * 0.52, 0.0),
-        sf.fair(-l * 0.35, sw * 0.82, sh * 0.77, 0.0),
-        sf.fair(-l * 0.28, sw,         sh,         0.0),   # bow / mid seam
-        sf.fair(-l * 0.22, mw * 0.90,  mh * 0.88,  0.0),
-        sf.fair(-l * 0.15, mw,          mh,          0.0),  # fwd drum station
-        sf.fair(-l * 0.08, mw * 1.04,  mh * 1.04,  0.0),
-        sf.fair(-l * 0.01, mw * 1.06,  mh * 1.06,  0.0),  # midship maximum
-        sf.fair( l * 0.06, mw * 1.04,  mh * 1.04,  0.0),
-        sf.fair( l * 0.12, mw,          mh,          0.0),  # aft drum station
-        sf.fair( l * 0.17, sw,          sh,          0.0),  # homestead aft
-        sf.fair( l * 0.20, sw * 0.92,  sh * 0.90,  0.0),
-        sf.fair( l * 0.22, sw * 0.85,  sh * 0.82,  0.0),
-        sf.fair( l * 0.24, sw * 0.78,  sh * 0.74,  0.0),
-        sf.fair( l * 0.25, sw * 0.72,  sh * 0.66,  0.0),
-        sf.fair( l * 0.26, sw * 0.65,  sh * 0.58,  0.0),  # spine aft transom
+        sf.fair(-37.4, 0.85, 0.72, 0.0, k=0.34),   # bow spine nose
+        sf.fair(-34.0, 1.60, 1.16, 0.0, k=0.34),   # inside bow tug
+        sf.fair(-29.8, 2.25, 1.58, 0.0, k=0.34),   # bow command footing
+        sf.fair(-23.8, 2.68, 1.92, 0.0, k=0.34),   # bow / homestead seam
+        sf.fair(-18.7, 3.40, 2.38, 0.0, k=0.34),   # workshop zone
+        sf.fair(-12.8, 3.74, 2.68, 0.0, k=0.34),   # fwd drum hub station
+        sf.fair( -6.8, 3.92, 2.80, 0.0, k=0.34),   # inter-drum homestead
+        sf.fair( -0.8, 3.98, 2.84, 0.0, k=0.34),   # midship maximum
+        sf.fair(  5.1, 3.90, 2.78, 0.0, k=0.34),   # aft drum hub station
+        sf.fair( 10.2, 3.68, 2.62, 0.0, k=0.34),   # aft cargo bay
+        sf.fair( 14.5, 2.82, 2.02, 0.0, k=0.34),   # homestead aft taper
+        sf.fair( 17.5, 2.48, 1.80, 0.0, k=0.34),   # aft spine
+        sf.fair( 19.8, 2.15, 1.56, 0.0, k=0.34),   # truss approach
+        sf.fair( 22.1, 1.82, 1.32, 0.0, k=0.34),   # spine transom bulkhead
     ]
 
 
-# =============================================================================
-# FREIGHTER — TRAVELLING NEIGHBOURHOOD
-# =============================================================================
-
 def build_freighter(parts, glow, l, b, h, hull_mat, glow_mat, detail):
-    H = kit.ROLE_HULL
-    D = kit.ROLE_ARMOUR   # donated section / cream plate
-    A = kit.ROLE_ACCENT   # replaced panel / clamped-on part  (sparse)
-    T = kit.ROLE_TRIM
+    """Build the Pass C Freehold Compact Mobile Homestead Freighter."""
+    _ = (l, b, h)
+    H = kit.ROLE_HULL     # barn red structural spine & ring bands
+    D = kit.ROLE_ARMOUR   # weathered cream drums, greenhouse, bow cladding
+    A = kit.ROLE_ACCENT   # faded slate blue community ring & cargo pods
+    T = kit.ROLE_TRIM     # bare structural alloy / hubs / spokes / truss
+    segs = 2 if detail >= 3 else 1
+    bev = 0.14 if detail >= 2 else 0.06
+    drum_v = 24 if detail >= 3 else (18 if detail == 2 else (14 if detail == 1 else 12))
 
-    st = _freighter_stations(l, b, h)
+    st = _freighter_stations()
 
-    # ── Zone boundary anchors ─────────────────────────────────────────────────
-    # The truss gap begins where the spine aft transom ends (truss_z0) and runs
-    # to the drive block front face (truss_z1).  Gap = 5.5 m = 7 % of hull.
-    truss_z0 = l * 0.260   # = 22.1 m (spine transom, homestead aft face)
-    truss_z1 = l * 0.325   # = 27.6 m (drive block front face)
+    # ── Shared dimensional anchors ───────────────────────────────────────────
+    truss_z0 = 22.1
+    truss_z1 = 27.6
+    drive_z = 32.5
+    drive_len = 9.8
+    drive_hw = 3.85
+    drive_hh = 3.65
 
-    # Spar corner positions must be inside the spine cross-section at truss_z0 so
-    # the probe sees endpoints embedded in the spine volume.  At z = l*0.252:
-    #   hw ≈ 1.81 m, hh ≈ 1.23 m, chamfer ≈ 0.47 m — (1.22, 1.07) is inside.
-    frame_x = b * 0.026    # 1.22 m
-    frame_y = h * 0.042    # 1.07 m
+    drum_r = 7.20
+    drum_depth = 7.60
+    drum_hub_r = 1.15
+    drum_zs = (-11.6, 4.2)
 
-    # ── Drive block — own local anchors (separated by the truss) ─────────────
-    drive_z    = l * 0.380   # centre z  = 32.3 m
-    drive_len  = l * 0.110   # 9.35 m axial length
-    drive_cy   = 0.0
-    drive_hw   = b * 0.080   # 3.74 m half-width → outer nozzle col at 2.67 m ✓
-    drive_hh   = h * 0.145   # 3.70 m half-height → nozzle rows at ±1.32 m ✓
-    drive_ch   = h * 0.060   # chamfer
-    drive_top  = drive_cy + drive_hh
-    drive_face = drive_z + drive_len * 0.5   # = 36.98 m, nozzle mount face
+    bow_hw = 3.05
+    bow_hh = 2.65
+    bow_z = -30.5
+    bow_len = 14.4
+    bow_cy = 0.22
+    bow_front = bow_z - bow_len * 0.5   # -37.7
 
-    # 4 × 2 nozzle grid: columns at ±nozzle_dx and ±3·nozzle_dx (both < drive_hw)
-    nozzle_dx  = drive_hw / 4.2    # 0.89 m; outer col at 2.67 m < 3.74 m ✓
-    nozzle_dy  = drive_hh / 2.8    # 1.32 m
-    nozzle_r   = h * 0.042         # 1.07 m nozzle radius
-    nozzle_dep = l * 0.025         # 2.13 m ring depth
+    # ── 1. Primary spine keel & habitation drums (all detail levels) ─────────
+    kit.hull_loft(parts, 'freighter.spine', H, st, hull_mat)
 
-    # ── Hab drums — CYL_ALONG_Z (barrel sections centred on the spine Z axis) ─
-    # drum_r > spine max half-width (3.96 m) so each drum encloses the spine.
-    # From ahead/astern the drum reads as the dominant cross-section — the
-    # spin-section cue (§20 rule 7, item 8).
-    drum_r     = h * 0.280   # 7.14 m radius
-    drum_depth = l * 0.085   # 7.23 m barrel length
-    drum_hub_r = h * 0.038   # 0.97 m hub radius
-    drum_zs    = (-l * 0.135, l * 0.045)   # fwd drum at -11.5 m, aft at +3.8 m
-
-    # ── Greenhouse barrel — dorsal, CYL_ALONG_Z ──────────────────────────────
-    gh_r     = h * 0.110   # 2.81 m radius; underside overlaps spine top
-    gh_depth = l * 0.220   # 18.7 m (spans across both drums in z)
-    gh_z     = -l * 0.060  # centre z = -5.1 m
-
-    # ── Cargo pods — three ranked pairs (port and stbd) in the mid zone ───────
-    # Pod centre offset = spine_hw + pod_r * 0.75, so the pod cylinder always
-    # overlaps the spine by 0.25 × pod_r — connectivity holds at every LOD.
-    pod_r     = h * 0.043   # 1.10 m radius
-    pod_depth = l * 0.075   # 6.38 m
-    pod_zs    = (-l * 0.120, -l * 0.060, l * 0.060, l * 0.140, l * 0.200)   # -10.2, -5.1, +5.1, +11.9, +17.0 m
-
-    # ── Bow command block ─────────────────────────────────────────────────────
-    # Encloses the forward spine (bow block wider than spine in that z range).
-    bow_hw   = b * 0.060    # 2.81 m half-width
-    bow_hh   = h * 0.095    # 2.42 m half-height
-    bow_z    = -l * 0.360   # centre z = -30.6 m
-    bow_len  = l * 0.170    # 14.45 m → front at -37.83 m, aft at -23.38 m
-    bow_cy   = bow_hh * 0.08   # 0.19 m upward trim
-    bow_front = bow_z - bow_len * 0.5   # = -37.83 m
-
-    # Fleet-standard docking collar at the bow block front face.
-    collar_r = h * 0.070    # 1.79 m major radius
-
-    # ── Radiators — flat empty panels port and stbd of drive block ────────────
-    # Outer edge at drive_hw + rad_hw = 3.74 + 2.81 = 6.55 m < drum_r = 7.14 m.
-    # Every vertex is within the capsule proxy radius (drum_r).
-    rad_hw = b * 0.060   # 2.81 m
-    rad_t  = h * 0.014   # 0.36 m thickness
-
-    # ── Supply lockers ────────────────────────────────────────────────────────
-    locker_gap = h * 0.030   # 0.77 m stand-off from spine flank
-    locker_cy  = -h * 0.015  # near spine mid-height
-    locker_zs  = (-l * 0.140, -l * 0.010, l * 0.110)
-
-    # ── Plate courses (4 positions per flank) ────────────────────────────────
-    plate_zs = [-l * 0.180 + i * (l * 0.090) for i in range(4)]
-
-    # ──────────────────────────────────────────────────────────────────────────
-    # PRIMARY MASSES  (all detail levels — lod0 target ≈ 3 400 tris)
-    # ──────────────────────────────────────────────────────────────────────────
-
-    # Spine keel — the structural backbone.  16 stations; narrower than the
-    # drums so the drum profile is the dominant cross-section from bow or stern.
-    kit.hull_loft(parts, 'spine-keel', H, st, hull_mat)
-
-    # Two habitation drums, each enclosing the spine.
-    # Hub depth = drum_depth + l*0.012 so the hub collar protrudes at each face,
-    # making the hub ring visible against the drum barrel from any angle.
+    # Two grand spin-habitation drums enclosing the spine
     for di, dz in enumerate(drum_zs):
-        kit.cyl(parts, 'hab-drum.%02d' % di, D,
-                (0.0, 0.0, dz),
-                drum_r, drum_depth, hull_mat,
-                rotation=sf.CYL_ALONG_Z, vertices=16)
-        kit.cyl(parts, 'hab-drum-hub.%02d' % di, T,
-                (0.0, 0.0, dz),
-                drum_hub_r, drum_depth + l * 0.012, hull_mat,
-                rotation=sf.CYL_ALONG_Z, vertices=12)
+        kit.cyl(parts, 'freighter.hab-drum.%02d' % di, D,
+                (0.0, 0.0, dz), drum_r, drum_depth, hull_mat,
+                rotation=sf.CYL_ALONG_Z, vertices=drum_v)
+        # Hub cylinder protruding cleanly at both drum faces
+        kit.cyl(parts, 'freighter.drum-hub.%02d' % di, T,
+                (0.0, 0.0, dz), drum_hub_r, drum_depth + 1.10, hull_mat,
+                rotation=sf.CYL_ALONG_Z, vertices=14 if detail >= 2 else 10)
 
-    # Drive block — the second solid volume.
-    kit.chamfer_block(parts, 'drive-block', H,
-                      (0.0, drive_cy, drive_z),
-                      (drive_hw * 2.0, drive_hh * 2.0, drive_len),
-                      hull_mat, chamfer=drive_ch, bevel=h * 0.012)
+        # Circumferential structural ring bands wrapping each drum (red + blue
+        # community bands break up the giant cream cylinders cleanly!)
+        if detail >= 1:
+            for r_off, r_w, r_role, r_tag in (
+                (-drum_depth * 0.42, 0.65, H, 'fwd'),
+                ( 0.0,               0.82, A if di == 0 else H, 'mid'),
+                ( drum_depth * 0.42, 0.65, H if di == 0 else A, 'aft'),
+            ):
+                kit.cyl(parts, 'freighter.drum-ring.%02d.%s' % (di, r_tag),
+                        r_role, (0.0, 0.0, dz + r_off),
+                        drum_r * 1.032, r_w, hull_mat,
+                        rotation=sf.CYL_ALONG_Z, vertices=drum_v)
 
-    # Drive shield — wide annular torus at the drive block's forward face.
-    # Placed so its aft half overlaps the drive block (connectivity).
-    # Reads as the thermal/radiation shield of the NASA nuclear-shuttle layout.
-    kit.torus(parts, 'drive-shield', D,
-              (0.0, drive_cy, truss_z1),
-              drive_hh * 1.10, l * 0.016,
-              hull_mat, rotation=sf.CYL_ALONG_Z)
+        # Radial face spokes + toroidal hub docking collars
+        if detail >= 1:
+            n_spokes = 8 if detail >= 2 else 4
+            sp_v = 8 if detail >= 3 else 6
+            for f_sgn, ftag in ((-1.0, 'fwd'), (1.0, 'aft')):
+                fz = dz + f_sgn * (drum_depth * 0.5)
+                if detail >= 2:
+                    kit.torus(parts, 'freighter.drum-collar.%02d.%s' % (di, ftag),
+                              T, (0.0, 0.0, fz),
+                              drum_hub_r * 1.24, 0.28, hull_mat,
+                              rotation=sf.CYL_ALONG_Z)
+                for si in range(n_spokes):
+                    ang = 2.0 * math.pi * si / float(n_spokes)
+                    ca, sa = math.cos(ang), math.sin(ang)
+                    kit.strut(parts, 'freighter.drum-spoke.%02d.%s.%02d' % (di, ftag, si),
+                              T,
+                              (drum_hub_r * 0.85 * ca, drum_hub_r * 0.85 * sa, fz),
+                              (drum_r * 0.98 * ca, drum_r * 0.98 * sa, fz),
+                              hull_mat, radius=0.28, vertices=sp_v)
 
-    # Eight nozzles in a 4 × 2 grid — every nozzle a distinct countable unit.
-    # Columns at ±nozzle_dx and ±3·nozzle_dx; rows at ±nozzle_dy.
-    for row, dy in enumerate((-nozzle_dy, nozzle_dy)):
-        for col, dx in enumerate((-3.0 * nozzle_dx, -nozzle_dx,
-                                   nozzle_dx,  3.0 * nozzle_dx)):
-            kit.nozzle_ring(parts, glow,
-                            'drive-nozzle.r%dc%d' % (row, col),
-                            (dx, drive_cy + dy, drive_face),
-                            hull_mat, glow_mat,
-                            radius=nozzle_r, depth=nozzle_dep)
-
-    # Radiator panels: flat, EMPTY slabs that break the drive-block outline.
-    # No detail is ever added to them — thermal truth, not surface decoration
-    # (§20 rule 2, §21 G3).
-    for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-        kit.taper_block(parts, 'radiator-%s' % side, D,
-                        (sign * (drive_hw + rad_hw * 0.88),
-                         drive_cy, drive_z - l * 0.018),
-                        (rad_hw * 2.0, rad_t * 2.0, drive_len * 1.12),
-                        hull_mat,
-                        front=(0.50, 0.28), back=(1.0, 0.78),
-                        bevel=h * 0.004)
-
-    # Bow command block — encloses the forward spine (bow block is wider than
-    # the spine at every bow-zone z section, so they share volume and are one
-    # connected component without extra struts).
-    kit.chamfer_block(parts, 'bow-block', H,
+    # ── 2. Sculpted Bow Command Tug, Greenhouse Bridge & Collar (detail 0+) ──
+    kit.chamfer_block(parts, 'freighter.bow-tug', H,
                       (0.0, bow_cy, bow_z),
                       (bow_hw * 2.0, bow_hh * 2.0, bow_len),
-                      hull_mat, chamfer=bow_hh * 0.28, bevel=h * 0.008)
+                      hull_mat, chamfer=bow_hh * 0.28, bevel=bev)
 
-    # Fleet-standard docking collar: centre at the bow block front face.
-    # Aft half of the torus overlaps the bow block for connectivity.
-    kit.torus(parts, 'bow-docking-collar', D,
-              (0.0, bow_cy, bow_front),
-              collar_r, l * 0.010,
-              hull_mat, rotation=sf.CYL_ALONG_Z)
-
-    # Cargo pods — three pairs in the mid zone.
-    # Each pod centre is placed at spine_hw + pod_r * 0.75 so the pod cylinder
-    # overlaps the spine by 0.25 × pod_r at every z: connectivity without struts.
-    for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-        for pi, pz in enumerate(pod_zs):
-            sx  = sf.flank_x(st, pz, 0.0)
-            pcx = sign * (sx + pod_r * 0.75)
-            kit.cyl(parts, 'cargo-pod-%s.%02d' % (side, pi), D,
-                    (pcx, 0.0, pz),
-                    pod_r, pod_depth, hull_mat,
-                    rotation=sf.CYL_ALONG_Z, vertices=12)
-
-    # Open truss gap — the Freehold thumbnail signature (§21 G2).
-    # Four longitudinal spars; each end embeds in its respective solid volume
-    # (spine or drive block) by l*0.008 so the probe sees one component.
-    # The gap between them is left EMPTY: no tanks, no struts, no fill.
-    for xi, yi, fname in ((-1, -1, 'll'), (1, -1, 'lr'),
-                          (-1,  1, 'ul'), (1,  1, 'ur')):
-        kit.strut(parts, 'truss-spar-%s' % fname, T,
-                  (xi * frame_x, yi * frame_y, truss_z0 - l * 0.008),
-                  (xi * frame_x, yi * frame_y, truss_z1 + l * 0.008),
-                  hull_mat, radius=h * 0.030)
-
-    # Two rectangular hoops in the gap.  Each hoop endpoint falls on a spar axis,
-    # so the hoop overlaps the spar cylinder — connected indirectly to both spine
-    # and drive block through the spars.
-    for hi, hz in enumerate((truss_z0 + l * 0.024, truss_z0 + l * 0.050)):
-        kit.strut(parts, 'truss-hoop-top.%02d' % hi, T,
-                  (-frame_x, frame_y, hz), (frame_x, frame_y, hz),
-                  hull_mat, radius=h * 0.022)
-        kit.strut(parts, 'truss-hoop-bot.%02d' % hi, T,
-                  (-frame_x, -frame_y, hz), (frame_x, -frame_y, hz),
-                  hull_mat, radius=h * 0.022)
-        kit.strut(parts, 'truss-hoop-port.%02d' % hi, T,
-                  (-frame_x, -frame_y, hz), (-frame_x, frame_y, hz),
-                  hull_mat, radius=h * 0.022)
-        kit.strut(parts, 'truss-hoop-stbd.%02d' % hi, T,
-                  (frame_x, -frame_y, hz), (frame_x, frame_y, hz),
-                  hull_mat, radius=h * 0.022)
-
-    # Crossed yard bracing — opposite diagonals, yard work not factory symmetry.
-    kit.strut(parts, 'truss-brace-port', T,
-              (-frame_x, -frame_y, truss_z0), (-frame_x, frame_y, truss_z1),
-              hull_mat, radius=h * 0.018)
-    kit.strut(parts, 'truss-brace-stbd', T,
-              (frame_x,  frame_y, truss_z0),  (frame_x, -frame_y, truss_z1),
-              hull_mat, radius=h * 0.018)
-
-    # ──────────────────────────────────────────────────────────────────────────
-    # SECONDARY MASSES, BAY CONTENTS, PLATE COURSES  (detail 1+)
-    # lod1 target ≈ 6 700 tris (adds ≈ 3 300 to lod0)
-    # ──────────────────────────────────────────────────────────────────────────
+    # Fleet-standard heavy exterior docking collar at bow front
     if detail >= 1:
+        kit.torus(parts, 'freighter.bow-collar', D,
+                  (0.0, bow_cy, bow_front - 0.10),
+                  1.82, 0.42, hull_mat, rotation=sf.CYL_ALONG_Z)
+    else:
+        kit.cyl(parts, 'freighter.bow-collar', D,
+                (0.0, bow_cy, bow_front - 0.10),
+                2.05, 0.68, hull_mat, rotation=sf.CYL_ALONG_Z, vertices=12)
+    if detail >= 1:
+        for si, (sx, sy) in enumerate(((-0.70, -0.60), (0.70, -0.60),
+                                       (-0.70,  0.60), (0.70,  0.60))):
+            kit.strut(parts, 'freighter.bow-collar-stay.%d' % si, T,
+                      (1.82 * sx, bow_cy + 1.82 * sy, bow_front + 0.45),
+                      (1.82 * sx, bow_cy + 1.82 * sy, bow_front - 0.10),
+                      hull_mat, radius=0.16, vertices=8)
 
-        # ── Drum face spokes ──────────────────────────────────────────────────
-        # Eight radial spokes per drum face (two faces per drum) from the hub
-        # surface to the drum inner rim.  The hub protrudes beyond each drum
-        # face so at face_z the hub IS present; the spoke endpoints overlap both
-        # the hub cylinder and the drum end cap.
-        # Spoke count halves below detail 2: at LOD2 the spin section still has
-        # to read as hub-and-spokes, but 32 eight-sided struts alone cost ~1,000
-        # triangles against an 8,000 cap for the whole ship.
-        spoke_r = h * 0.016
-        n_spokes = 8 if detail >= 2 else 4
-        for di, dz in enumerate(drum_zs):
-            for face_sign in (-1.0, 1.0):
-                face_z = dz + face_sign * drum_depth * 0.5
-                for si in range(n_spokes):
-                    angle = 2.0 * math.pi * si / n_spokes
-                    ca, sa = math.cos(angle), math.sin(angle)
-                    kit.strut(parts,
-                               'drum-spoke.%02d.f%d.s%02d' % (
-                                   di, int(face_sign > 0), si),
-                               T,
-                               (drum_hub_r * ca, drum_hub_r * sa, face_z),
-                               (drum_r      * ca, drum_r      * sa, face_z),
-                               hull_mat, radius=spoke_r)
+        # Heavy lower bow push-bumper & twin corner headlights
+        hw.bow_bumper(parts, glow, 'freighter.bow-bumper',
+                      bow_z=bow_front, bow_y=bow_cy,
+                      half_w=bow_hw * 0.88, half_h=bow_hh * 0.92,
+                      hull_mat=hull_mat, glow_mat=glow_mat, detail=detail,
+                      tube_r=0.18, lamps=True)
 
-        # ── Greenhouse barrel ─────────────────────────────────────────────────
-        # Dorsal CYL_ALONG_Z barrel on the spine roof; spans across both drums
-        # in z.  gh_cy places the underside into the spine top by 0.28 × gh_r.
-        gh_spine_top = sf.top_y(st, gh_z, 0.0)
-        gh_cy        = gh_spine_top + gh_r * 0.72
-        kit.cyl(parts, 'greenhouse-barrel', D,
-                (0.0, gh_cy, gh_z),
-                gh_r, gh_depth, hull_mat,
-                rotation=sf.CYL_ALONG_Z, vertices=16)
-
-        # ── Water tanks ───────────────────────────────────────────────────────
-        # Six port/stbd pairs slung below the spine keel.  Each sphere centre is
-        # 0.8 × tank_r below the keel bottom so the top 0.2 × tank_r overlaps
-        # the spine — connectivity without extra struts.
-        tank_r = h * 0.080
-        _tank_zs = (
-            -l * 0.160,   # -13.6 m  (inside fwd drum z range, on spine)
-            -l * 0.100,   # -8.5 m   (original fwd pair)
-            -l * 0.040,   # -3.4 m   (between drums, fully visible below spine)
-             l * 0.030,   # +2.6 m   (original aft pair)
-             l * 0.090,   # +7.7 m   (clear of aft drum)
-             l * 0.160,   # +13.6 m  (mid homestead aft)
-        )
-        # Below detail 2 only the two original pairs are carried: a rank of six
-        # 12-segment spheres per side costs ~1,600 triangles at LOD2.
-        tank_zs_lod = _tank_zs if detail >= 2 else (-l * 0.100, l * 0.030)
+        # Three-tone beveled cheek cladding on the bow command tug
         for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-            for ti, tz in enumerate(tank_zs_lod):
-                spine_bot = sf.bottom_y(st, tz, 0.0)
-                tank_cy   = spine_bot - tank_r * 0.80
-                # tank top at spine_bot + 0.20*tank_r — overlaps spine ✓
-                kit.sphere(parts, 'water-tank-%s.%02d' % (side, ti), D,
-                           (sign * b * 0.028, tank_cy, tz),
-                           (tank_r, tank_r, tank_r * 1.25), hull_mat,
-                           segments=12)
+            kit.box(parts, 'freighter.bow-clad-fwd.%s' % side, D,
+                    (sign * (bow_hw + 0.06), bow_cy + 0.10, bow_z - 2.60),
+                    (0.46, bow_hh * 1.18, 6.20), hull_mat,
+                    bevel=bev * 0.8, segments=segs)
+            kit.box(parts, 'freighter.bow-clad-aft.%s' % side,
+                    A if side == 'stbd' else D,
+                    (sign * (bow_hw + 0.06), bow_cy + 0.10, bow_z + 3.40),
+                    (0.46, bow_hh * 1.12, 4.80), hull_mat,
+                    bevel=bev * 0.8, segments=segs)
 
-        # ── Workshop block ────────────────────────────────────────────────────
-        # Donated armour block on the spine roof in the mid zone.
-        # Its base overlaps the spine top by 0.20 × ws_h.
-        ws_z  = -l * 0.210
-        ws_hw = b * 0.065
-        ws_h  = h * 0.100
-        ws_len = l * 0.070
-        ws_y  = sf.top_y(st, ws_z, 0.0) - ws_h * 0.20
-        kit.chamfer_block(parts, 'workshop-block', D,
-                          (0.0, ws_y, ws_z),
+        # Beveled bow landing skid
+        kit.taper_block(parts, 'freighter.keel-skid', D,
+                        (0.0, -2.42, -28.0), (3.20, 0.72, 13.5),
+                        hull_mat, front=(0.48, 0.44), back=(0.72, 0.56),
+                        bevel=0.08)
+
+    # Panoramic raked Freehold bridge greenhouse atop bow tug (NO deck speckles!)
+    bow_top = bow_cy + bow_hh
+    hw.greenhouse_canopy(parts, glow, 'freighter.bow-bridge',
+                         (0.0, bow_top - 0.14, bow_z - 2.20),
+                         width=4.10, height=1.85, length=4.80,
+                         hull_mat=hull_mat, glow_mat=glow_mat, detail=detail,
+                         rake=0.45, mullions=6,
+                         roof_role=D, sill_role=H, side_glass=True)
+
+    # Tall parabolic comms dish mast aft of bow bridge
+    hw.comms_dish_mast(parts, glow, 'freighter.bow-comms',
+                       (0.0, bow_top - 0.06, bow_z + 3.20),
+                       height=3.40, radius=0.22,
+                       hull_mat=hull_mat, glow_mat=glow_mat, detail=detail)
+
+    # ── 3. Dorsal arch-ribbed greenhouse gallery & midship workshop ──────────
+    gh_z = -3.70
+    gh_r = 2.75
+    gh_len = 19.6
+    gh_y = sf.top_y(st, gh_z, 0.0) + gh_r * 0.66
+    if detail >= 1:
+        hw.barrel_greenhouse(parts, glow, 'freighter.greenhouse',
+                             (0.0, gh_y, gh_z),
+                             radius=gh_r, length=gh_len,
+                             hull_mat=hull_mat, glow_mat=glow_mat,
+                             detail=detail, ribs=7,
+                             role=D, rib_role=H, skylight_rows=3)
+
+        # Midship community workshop deckhouse forward of fwd drum
+        ws_z = -18.8
+        ws_hw = 3.15
+        ws_h = 2.45
+        ws_len = 5.60
+        ws_y = sf.top_y(st, ws_z, 0.0) - 0.30
+        kit.chamfer_block(parts, 'freighter.workshop', D,
+                          (0.0, ws_y + ws_h * 0.5, ws_z),
                           (ws_hw * 2.0, ws_h, ws_len),
-                          hull_mat, chamfer=ws_h * 0.22, bevel=h * 0.007)
+                          hull_mat, chamfer=0.52, bevel=bev)
+        if detail >= 2:
+            # Architectural roof gantry ribs & clerestory skylight (NO speckles!)
+            for ri, rz_o in enumerate((-2.0, 0.0, 2.0)):
+                kit.chamfer_block(parts, 'freighter.ws-rib.%d' % ri, T,
+                                  (0.0, ws_y + ws_h * 0.5 + 0.12, ws_z + rz_o),
+                                  (ws_hw * 2.08, ws_h * 1.06, 0.34),
+                                  hull_mat, chamfer=0.54, bevel=0.05)
+            kit.box(parts, 'freighter.ws-clerestory', H,
+                    (0.0, ws_y + ws_h + 0.34, ws_z),
+                    (ws_hw * 0.92, 0.68, ws_len * 0.72),
+                    hull_mat, bevel=0.06, segments=segs)
+            for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
+                hw.recessed_window_bank(
+                    parts, glow, 'freighter.ws-win.%s' % side,
+                    (sign * (ws_hw + 0.02), ws_y + ws_h * 0.52, ws_z),
+                    count=8, spacing=sf.PORT_SPACING * 1.4,
+                    face='x' if sign > 0 else '-x',
+                    hull_mat=hull_mat, glow_mat=glow_mat,
+                    detail=detail, pane_w=0.26, pane_h=0.18)
 
-        # ── Keel skid ─────────────────────────────────────────────────────────
-        # The freighter sets down at homesteads.  Shoe tapers at both ends.
-        skid_zs  = (-l * 0.390, -l * 0.300, -l * 0.220)
-        skid_h   = h * 0.055
-        skid_bot = min(sf.bottom_y(st, z, 0.0) for z in skid_zs)
-        kit.taper_block(parts, 'keel-skid', D,
-                        (0.0, skid_bot + skid_h * 0.35, -l * 0.305),
-                        (b * 0.075, skid_h, l * 0.170),
-                        hull_mat, front=(0.45, 0.40), back=(0.70, 0.55),
-                        bevel=h * 0.006)
-
-        # ── Spine plate courses ───────────────────────────────────────────────
-        # Four donated armour plates per flank in the mid zone service band.
-        # Each plate is seated at its own station so it tracks the hull line.
-        plate_h  = h * 0.150
-        plate_t  = b * 0.024
-        plate_cy = sf.top_y(st, 0.0, 0.0) - plate_h * 0.50
+    # ── 4. Smooth pressurized ventral water tanks & ranked cargo pods ────────
+    # Water cisterns: smooth cylinders with domed ends & barn-red straps
+    # (replaces lumpy 12-segment spheres!)
+    tank_zs_all = (-15.2, -5.8, -1.6, 11.2)
+    tank_zs = tank_zs_all if detail >= 2 else ((-5.8, 11.2) if detail == 1 else (-3.6,))
+    for ti, tz in enumerate(tank_zs):
+        s_bot = sf.bottom_y(st, tz, 0.0)
         for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-            for pli, plz in enumerate(plate_zs):
-                fx = sf.flank_x(st, plz, plate_cy)
-                kit.box(parts, 'spine-plate-%s.%02d' % (side, pli), D,
-                        (sign * (fx + plate_t * 0.30), plate_cy, plz),
-                        (plate_t,
-                         plate_h * (1.0 - 0.04 * (pli % 2)),
-                         l * 0.088),
-                        hull_mat, bevel=h * 0.007)
+            hw.underslung_tank(parts, 'freighter.water-tank.%s.%02d' % (side, ti),
+                               (sign * 1.65, s_bot - 1.38, tz),
+                               radius=1.55, length=4.60,
+                               hull_mat=hull_mat, detail=detail,
+                               tank_role=D, strap_role=H, straps=2)
 
-        # ── Family-craft dock bay with small craft inside (§21 G5) ───────────
-        # Recessed into the port flank of the bow block.
-        dock_z   = -l * 0.370
-        dock_hw  = bow_hw * 0.68
-        dock_hh  = bow_hh * 0.55
-        dock_len = bow_len * 0.38
-        bay_cx   = -(bow_hw - dock_hw * 0.18)
-        kit.box(parts, 'craft-dock-bay', kit.ROLE_RECESS,
+    # Ranked cargo pods along both flanks of the homestead spine (three-tone!)
+    pod_r = 1.26
+    pod_len = 6.20
+    pod_zs = (-19.2, -4.4, 11.6, 17.6)
+    pod_v = 16 if detail >= 3 else (12 if detail == 2 else 10)
+    for pi, pz in enumerate(pod_zs):
+        if detail == 0 and pi in (0, 3):
+            continue
+        sx = sf.flank_x(st, pz, 0.0)
+        for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
+            pcx = sign * (sx + pod_r * 0.85)
+            prole = A if (pi + (0 if sign < 0 else 1)) % 3 == 1 else D
+            kit.cyl(parts, 'freighter.cargo-pod.%s.%02d' % (side, pi), prole,
+                    (pcx, 0.0, pz), pod_r, pod_len, hull_mat,
+                    rotation=sf.CYL_ALONG_Z, vertices=pod_v)
+            if detail >= 1:
+                # Structural strapping rings & twin mounting cross-beams
+                for si, sz_o in enumerate((-pod_len * 0.30, pod_len * 0.30)):
+                    kit.cyl(parts, 'freighter.pod-band.%s.%02d.%d' % (side, pi, si),
+                            H, (pcx, 0.0, pz + sz_o),
+                            pod_r * 1.07, 0.36, hull_mat,
+                            rotation=sf.CYL_ALONG_Z, vertices=pod_v)
+                    kit.strut(parts, 'freighter.pod-strut.%s.%02d.%d' % (side, pi, si),
+                              T,
+                              (sign * (sx - 0.30), 0.0, pz + sz_o),
+                              (pcx, 0.0, pz + sz_o),
+                              hull_mat, radius=0.32, vertices=8)
+
+    # ── 5. Family-craft dock bay, open cargo bay & spine fittings (detail 1+)
+    if detail >= 1:
+        # Family-craft dock bay recessed into port flank of bow tug (§21 G5)
+        dock_z = -31.8
+        dock_hw = 1.65
+        dock_hh = 1.45
+        dock_len = 4.90
+        bay_cx = -(bow_hw - 0.35)
+        kit.box(parts, 'freighter.craft-dock.well', kit.ROLE_RECESS,
                 (bay_cx, bow_cy, dock_z),
-                (dock_hw * 2.0, dock_hh * 2.0, dock_len),
-                hull_mat)
-        # Small craft: a wedge that reads as a launch, overlapping the bay floor.
-        kit.wedge(parts, 'craft-dock-smallcraft', D,
-                  (bay_cx + dock_hw * 0.12, bow_cy, dock_z),
-                  (dock_hw * 0.62, dock_hh * 0.58, dock_len * 0.68),
-                  hull_mat, taper=(0.28, 0.48), bevel=h * 0.004)
+                (dock_hw * 1.6, dock_hh * 1.8, dock_len), hull_mat)
+        # Beveled gantry rim around dock bay
+        kit.box(parts, 'freighter.craft-dock.lip-top', T,
+                (-(bow_hw + 0.08), bow_cy + dock_hh * 0.92, dock_z),
+                (0.55, 0.34, dock_len + 0.50), hull_mat, bevel=0.05, segments=segs)
+        kit.box(parts, 'freighter.craft-dock.lip-bot', T,
+                (-(bow_hw + 0.08), bow_cy - dock_hh * 0.92, dock_z),
+                (0.55, 0.34, dock_len + 0.50), hull_mat, bevel=0.05, segments=segs)
+        # Sculpted family runabout nested inside the dock bay
+        kit.chamfer_block(parts, 'freighter.craft-dock.runabout', D,
+                          (bay_cx - 0.30, bow_cy - 0.20, dock_z),
+                          (1.20, 0.82, 3.10), hull_mat,
+                          chamfer=0.22, bevel=0.04)
+        if detail >= 2:
+            rw = kit.box(glow, 'freighter.craft-dock.runabout-win', kit.ROLE_RECESS,
+                         (bay_cx - 0.82, bow_cy + 0.02, dock_z - 0.65),
+                         (0.18, 0.24, 0.68), glow_mat)
+            hw.glow_tag(rw)
 
-        # ── Open cargo bay with container inside (§21 G5) ────────────────────
-        # Recessed into the spine roof in the aft mid zone.
-        cargo_z   = l * 0.085
-        cargo_hw  = b * 0.055
-        cargo_hh  = h * 0.110
-        cargo_len = l * 0.075
-        sp_top    = sf.top_y(st, cargo_z, 0.0)
-        kit.box(parts, 'cargo-bay-recess', kit.ROLE_RECESS,
-                (0.0, sp_top - cargo_hh * 0.28, cargo_z),
-                (cargo_hw * 2.0, cargo_hh, cargo_len),
-                hull_mat)
-        kit.box(parts, 'cargo-container', D,
-                (0.0, sp_top - cargo_hh * 0.55, cargo_z),
-                (cargo_hw * 1.28, cargo_hh * 0.62, cargo_len * 0.78),
-                hull_mat, bevel=h * 0.006)
+        # Open midship cargo bay on spine roof aft of aft drum (§21 G5)
+        cb_z = 11.4
+        cb_hw = 2.45
+        cb_h = 1.65
+        cb_len = 5.40
+        sp_top = sf.top_y(st, cb_z, 0.0)
+        kit.box(parts, 'freighter.cargo-bay.well', kit.ROLE_RECESS,
+                (0.0, sp_top + 0.15, cb_z),
+                (cb_hw * 2.0, cb_h, cb_len), hull_mat)
+        for ci, (cx_o, crole) in enumerate(((-0.92, D), (0.92, A))):
+            kit.box(parts, 'freighter.cargo-bay.box.%d' % ci, crole,
+                    (cx_o, sp_top + 0.42, cb_z),
+                    (1.55, 1.32, 4.10), hull_mat, bevel=0.08, segments=segs)
 
-        # ── Pod struts ────────────────────────────────────────────────────────
-        # Visible mounting hardware.  Each strut starts inside the spine and
-        # ends inside the pod volume (at pod_inner + pod_r * 0.60 ✓).
-        for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-            for pi, pz in enumerate(pod_zs):
-                sx  = sf.flank_x(st, pz, 0.0)
-                pcx = sign * (sx + pod_r * 0.75)
-                pod_inner_x = sign * (abs(pcx) - pod_r)
-                for si, sz_off in enumerate((-pod_depth * 0.26, pod_depth * 0.26)):
-                    kit.strut(parts,
-                               'pod-strut-%s.%02d.%d' % (side, pi, si), T,
-                               (sign * (sx - h * 0.020), 0.0, pz + sz_off),
-                               (sign * (abs(pod_inner_x) + pod_r * 0.60),
-                                0.0, pz + sz_off),
-                               hull_mat, radius=h * 0.018)
+        # Structural zone bulkhead collars along the spine
+        for cname, cz, crole in (
+            ('bow-mid', -23.4, T),
+            ('mid-aft',  14.8, T),
+        ):
+            hw.bulkhead_collar(parts, 'freighter.collar.%s' % cname, st, cz,
+                               depth=0.68, proud=0.26, hull_mat=hull_mat,
+                               detail=detail, role=crole)
 
-        # ── Supply lockers ────────────────────────────────────────────────────
-        # Absolute SUPPLY_LOCKER boxes clamped to the spine flanks.  Each locker
-        # stands off the spine on two struts; the gap is a shadow line that reads
-        # as hardware, not paint.
-        for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-            for li, lz in enumerate(locker_zs):
-                flank_x = sf.flank_x(st, lz, locker_cy)
-                loc_x   = sign * (flank_x + locker_gap
-                                  + sf.SUPPLY_LOCKER[0] * 0.5)
-                kit.chamfer_block(parts,
-                                   'supply-locker-%s.%02d' % (side, li), A,
-                                   (loc_x, locker_cy, lz),
-                                   sf.SUPPLY_LOCKER, hull_mat,
-                                   chamfer=0.12, bevel=0.028)
-                for ci, cz_off in ((0, -0.30), (1, 0.30)):
-                    cz = lz + cz_off
-                    kit.strut(parts,
-                               'locker-clamp-%s.%02d.%d' % (side, li, ci), T,
-                               (sign * (sf.flank_x(st, cz, locker_cy) - h * 0.012),
-                                locker_cy, cz),
-                               (loc_x - sign * sf.SUPPLY_LOCKER[0] * 0.5,
-                                locker_cy, cz),
-                               hull_mat, radius=h * 0.012)
-
-        # ── Handrails along the spine roof ────────────────────────────────────
-        # Mid-zone catwalk rail (existing central pair), plus bow-zone and
-        # aft-homestead pairs for the full neighbourhood access route.
-        _rail_specs = [
-            (-l * 0.080, l * 0.180, 6),   # mid catwalk (original)
-            (-l * 0.310, l * 0.120, 5),   # bow access ramp
-            ( l * 0.170, l * 0.080, 4),   # aft homestead stub
-            ( l * 0.065, l * 0.100, 5),   # aft drum approach
-        ]
-        for rail_z, rail_len, n_posts in _rail_specs:
-            for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-                rail_x = sf.flat_half(st, rail_z) * 0.82
-                kit.handrail(parts, 'spine-rail-%s.%d' % (side, int(abs(rail_z * 10))),
-                             (sign * rail_x,
-                              sf.top_y(st, rail_z, sign * rail_x) - h * 0.004,
-                              rail_z),
-                             hull_mat, length=rail_len, axis='z', posts=n_posts)
-
-    # ──────────────────────────────────────────────────────────────────────────
-    # SEAMS AND SERVICE EQUIPMENT  (detail 2+)
-    # lod2 target ≈ 7 600 tris (adds ≈ 900 to lod1)
-    # ──────────────────────────────────────────────────────────────────────────
+    # ── 6. Human-scale lockers, rescue hatch, rails & warm windows (detail 2+)
     if detail >= 2:
+        # Starboard rescue airlock on bow tug
+        kit.rescue_hatch(parts, glow, 'freighter.bow-rescue-hatch',
+                         (bow_hw - sf.AIRLOCK[0] * 0.45, bow_cy, bow_z - 2.40),
+                         hull_mat, glow_mat, sf.AIRLOCK, face='x')
 
-        # Zone seam ring at the bow / mid junction
-        seam_z = -l * 0.280
-        kit.panel_lines(parts, 'seam-bow-mid',
-                        (0.0, 0.0, seam_z),
-                        (sf.flank_x(st, seam_z, 0.0) * 2.0,
-                         h * 0.075 * 2.0, l * 0.022),
-                        hull_mat, count=1, axis='z', depth=0.30)
-
-        # Zone seam ring at the mid / truss junction (spine aft transom)
-        seam_z2 = l * 0.260
-        kit.panel_lines(parts, 'seam-mid-truss',
-                        (0.0, 0.0, seam_z2),
-                        (sf.flank_x(st, seam_z2, 0.0) * 2.0,
-                         h * 0.075 * 2.0, l * 0.020),
-                        hull_mat, count=1, axis='z', depth=0.30)
-
-        # Sensor mast on the bow block roof
-        mast_base_y = bow_cy + bow_hh + h * 0.004
-        kit.sensor_mast(parts, glow, 'bow-sensor-mast',
-                        (0.0, mast_base_y, bow_z + bow_len * 0.18),
-                        hull_mat, glow_mat,
-                        height=h * 0.130, radius=h * 0.018)
-
-        # Rescue hatch on the starboard flank of the bow block.
-        # loc x = bow_hw − AIRLOCK[0]×0.5 places the bounding-volume +x face at
-        # bow_hw; the collar's inner face then sinks in by c_sink = cd×0.20 ≈ 0.08 m,
-        # so it overlaps the bow block by 0.08 m — connectivity ✓ (was bow_hw, no overlap)
-        kit.rescue_hatch(parts, glow, 'bow-rescue-hatch',
-                         (bow_hw - sf.AIRLOCK[0] * 0.5, bow_cy, bow_z - bow_len * 0.12),
-                         hull_mat, glow_mat,
-                         size=(sf.AIRLOCK[0], sf.AIRLOCK[1], sf.AIRLOCK[2]),
-                         face='x')
-
-        # Work floodlights on the workshop forward and aft faces.
-        # ws_top_y = ws_y + ws_h*0.5 = workshop block top face.
-        # OLD formula (sf.top_y + 0.80*ws_h + FLOOD_LAMP[1]) placed floods
-        # ≈ 1.0 m ABOVE the workshop top → floating group.  Now seated on
-        # workshop top; outer face 0.06 m above block ✓.
-        ws_top_y = ws_y + ws_h * 0.5
-        kit.window_row(glow, 'flood-workshop-fwd',
-                       (0.0, ws_top_y, ws_z - l * 0.036),
-                       glow_mat, 2, sf.PORT_SPACING * 1.60, sf.FLOOD_LAMP)
-        kit.window_row(glow, 'flood-workshop-aft',
-                       (0.0, ws_top_y, ws_z + l * 0.036),
-                       glow_mat, 2, sf.PORT_SPACING * 1.60, sf.FLOOD_LAMP)
-
-        # Navigation marker lamps at ≈ 8 m pitch along the spine flanks.
-        # Half the positions at detail == 2; all at detail >= 3 (§20 rule 4).
-        all_marker_zs = []
-        mz = -l * 0.370
-        while mz <= l * 0.420:
-            all_marker_zs.append(mz)
-            mz += 8.0
-        if detail == 2:
-            all_marker_zs = all_marker_zs[::2]
-        for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-            for mki, mkz in enumerate(all_marker_zs):
-                if mkz < -l * 0.43 or mkz > truss_z0:
-                    # truss_z0 = l*0.26 = 22.1 m.  Markers only on the spine;
-                    # z = 32.55 (drive block interior) excluded — floated
-                    # inside the drive block with no surface voxels nearby ✓.
-                    continue
-                mk_x = sf.flank_x(st, mkz, -h * 0.008)
-                kit.window_row(glow, 'marker-%s.%03d' % (side, mki),
-                               (sign * mk_x, -h * 0.008, mkz),
-                               glow_mat, 1, 0.0, sf.MARKER_LAMP)
-
-        # Drive-status readout slits on the drive block roof
-        n_status = 4 if detail >= 3 else 2
-        kit.window_row(glow, 'drive-status',
-                       (0.0,
-                        drive_top + sf.STATUS_SLIT[1] * 0.5,
-                        drive_z - drive_len * 0.18),
-                       glow_mat, n_status, sf.PORT_SPACING * 1.20, sf.STATUS_SLIT)
-
-        # Fleet-standard docking collar tori at drum hub face positions.
-        # Each torus centre is placed at the drum face (hub surface); its aft half
-        # overlaps the hub cylinder by minor_r so the collar reads attached ✓.
-        # collar_r = fleet diameter used on the bow (consistent read fleet-wide).
-        for di, dz in enumerate(drum_zs):
-            for face_sign, fname in ((-1.0, 'fwd'), (1.0, 'aft')):
-                face_z = dz + face_sign * drum_depth * 0.5
-                kit.torus(parts, 'drum-collar.%02d.%s' % (di, fname), T,
-                          (0.0, 0.0, face_z),
-                          drum_hub_r * 1.25, l * 0.010,
-                          hull_mat, rotation=sf.CYL_ALONG_Z)
-
-        # Module face seams: one ring per drum face, two per drum.
-        # Seats at zero y so each strip spans the full hub-plus-drum cross section.
-        for di, dz in enumerate(drum_zs):
-            for face_sign, fname in ((-1.0, 'fwd'), (1.0, 'aft')):
-                sface_z = dz + face_sign * (drum_depth * 0.5 + l * 0.005)
-                kit.panel_lines(parts, 'drum-face-seam.%02d.%s' % (di, fname),
-                                (0.0, 0.0, sface_z),
-                                (drum_r * 2.0, drum_r * 2.0, l * 0.018),
-                                hull_mat, count=1, axis='z', depth=0.30)
-
-        # Greenhouse spine seams: ring just INSIDE each end of the greenhouse
-        # barrel. An offset past the end face leaves the ring in open air — that
-        # is what the island probe found at z = +4.76 — so the offset is pulled
-        # l*0.004 inboard of the barrel end and the ring cuts the barrel skin.
-        for gi, gz_off in ((0, -(gh_depth * 0.5 - l * 0.004)),
-                           (1,  (gh_depth * 0.5 - l * 0.004))):
-            gh_sz = gh_z + gz_off
-            kit.panel_lines(parts, 'gh-seam.%02d' % gi,
-                            (0.0, sf.top_y(st, gh_z, 0.0) + gh_r * 0.72, gh_sz),
-                            (gh_r * 2.0, gh_r * 2.0, l * 0.018),
-                            hull_mat, count=1, axis='z', depth=0.25)
-
-    # ──────────────────────────────────────────────────────────────────────────
-    # WARM WINDOWS  (detail 2+)
-    # Drum surface windows at PORT_SPACING pitch are the primary scale cue for
-    # the whole ship (§20 rule 4, §21 G4).  A bigger ship carries MORE windows,
-    # never bigger windows — the constant pitch is what reads as neighbourhood.
-    # ──────────────────────────────────────────────────────────────────────────
-    if detail >= 2:
-        n_drum_z   = 80 if detail >= 3 else 12   # z-positions per drum barrel
-        n_top_wins = 5  if detail >= 3 else 3    # ROOF_PANE count per top strip
-        # 80 pos × 2 drums × 11 strips (top×5 + stbd×1 + port×1 + 4 diag×1) = 1760 boxes
-        # 12 pos × 2 drums × 5 strips  (top×3 + stbd×1 + port×1)            =  120 boxes (lod1)
-
-        # Longitudinal window positions spaced evenly across the drum depth.
-        drum_z_half = drum_depth * 0.5 - sf.PORT_SPACING * 0.5
-        drum_z_offsets = [
-            -drum_z_half + k * (drum_depth - sf.PORT_SPACING)
-            / max(n_drum_z - 1, 1)
-            for k in range(n_drum_z)
-        ]
-
-        # Diagonal drum-radius components for the 45° strips (unit circle × drum_r).
-        _drum_diag = drum_r * 0.7071   # drum_r × sin(45°) = drum_r × cos(45°)
-
-        for di, dz in enumerate(drum_zs):
-            for zk, dz_off in enumerate(drum_z_offsets):
-                wz = dz + dz_off
-                # Roof-pane strip across the drum top (y = +drum_r) — n_top_wins ROOF_PANE
-                kit.window_row(glow, 'drum-top.%02d.%03d' % (di, zk),
-                               (0.0, drum_r, wz),
-                               glow_mat, n_top_wins, sf.PORT_SPACING, sf.ROOF_PANE)
-                # Cabin windows at the starboard and port equators (x = ±drum_r)
-                kit.window_row(glow, 'drum-stbd.%02d.%03d' % (di, zk),
-                               (drum_r, 0.0, wz),
-                               glow_mat, 1, 0.0, sf.FLANK_PORT)
-                kit.window_row(glow, 'drum-port.%02d.%03d' % (di, zk),
-                               (-drum_r, 0.0, wz),
-                               glow_mat, 1, 0.0, sf.FLANK_PORT)
-                # Four diagonal bands at 45°, 135°, 225°, 315° — warm window
-                # repetition at constant PORT_SPACING pitch (§20 rule 4, §21 G4).
-                # _drum_diag = drum_r × cos(45°) = drum_r × 0.7071; positions lie
-                # exactly on the drum cylinder surface, inner faces 0.03 m inside ✓.
-                if detail >= 3:
-                    kit.window_row(glow, 'drum-urstbd.%02d.%03d' % (di, zk),
-                                   (_drum_diag, _drum_diag, wz),
-                                   glow_mat, 1, 0.0, sf.FLANK_PORT)
-                    kit.window_row(glow, 'drum-urport.%02d.%03d' % (di, zk),
-                                   (-_drum_diag, _drum_diag, wz),
-                                   glow_mat, 1, 0.0, sf.FLANK_PORT)
-                    kit.window_row(glow, 'drum-lrstbd.%02d.%03d' % (di, zk),
-                                   (_drum_diag, -_drum_diag, wz),
-                                   glow_mat, 1, 0.0, sf.FLANK_PORT)
-                    kit.window_row(glow, 'drum-lrport.%02d.%03d' % (di, zk),
-                                   (-_drum_diag, -_drum_diag, wz),
-                                   glow_mat, 1, 0.0, sf.FLANK_PORT)
-
-        # Greenhouse ROOF_PANE rows along the barrel crest at PORT_SPACING pitch.
-        # 110 rows × 5 panes = 550 boxes (lod0);  24 × 3 = 72 boxes (lod1).
-        n_gh_rows  = 110 if detail >= 3 else 24
-        n_gh_panes = 5   if detail >= 3 else 3
-        gh_spine_top2 = sf.top_y(st, gh_z, 0.0)
-        gh_cy2        = gh_spine_top2 + gh_r * 0.72
-        gh_pane_y     = gh_cy2 + gh_r - sf.ROOF_PANE[1] * 0.5
-        for zi in range(n_gh_rows):
-            gz = (gh_z - gh_depth * 0.5 + 0.20
-                  + zi * (gh_depth - 0.40) / max(n_gh_rows - 1, 1))
-            kit.window_row(glow, 'greenhouse-pane.%03d' % zi,
-                           (0.0, gh_pane_y, gz),
-                           glow_mat, n_gh_panes, sf.PORT_SPACING, sf.ROOF_PANE)
-
-        # Bow block cabin windows on the forward face.
-        # z = bow_front + PORT_LIGHT[2]*0.5: forward face of each box is flush
-        # with bow block front face (bow_front); inner face 0.06 m inside block ✓.
-        # OLD z = bow_front − l*0.002 placed windows 0.17 m AHEAD of block → float.
-        n_bow = 6 if detail >= 3 else 2
-        kit.window_row(glow, 'bow-cabin-wins',
-                       (0.0,
-                        bow_cy + sf.PORT_LIGHT[1] * 0.5,
-                        bow_front + sf.PORT_LIGHT[2] * 0.5),
-                       glow_mat, n_bow, sf.PORT_SPACING, sf.PORT_LIGHT)
-
-        # Spine flank FLANK_PORT windows in the homestead mid zone.
-        # Placed at PORT_SPACING pitch along z from the bow/mid seam to the
-        # truss.  Drum z-ranges are skipped: drum windows cover those bands.
-        # Outer face flush with spine flank (centre at flank_x − FLANK_PORT[0]×0.5);
-        # inner face overlaps hull by FLANK_PORT[0] = 0.06 m → connectivity ✓.
-        if detail >= 3:
-            _fwd_drum_zlo = drum_zs[0] - drum_depth * 0.5 - sf.PORT_SPACING
-            _fwd_drum_zhi = drum_zs[0] + drum_depth * 0.5 + sf.PORT_SPACING
-            _aft_drum_zlo = drum_zs[1] - drum_depth * 0.5 - sf.PORT_SPACING
-            _aft_drum_zhi = drum_zs[1] + drum_depth * 0.5 + sf.PORT_SPACING
-            _sf_z0 = -l * 0.275 + sf.PORT_SPACING
-            _sf_z1 = truss_z0 - sf.PORT_SPACING
-            _n_sf  = int((_sf_z1 - _sf_z0) / sf.PORT_SPACING) + 1
+        # Clamp-on beveled supply lockers along spine flanks
+        for li, lz in enumerate((-20.4, -1.6, 15.6)):
             for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
-                for wi in range(_n_sf):
-                    sfwz = _sf_z0 + wi * sf.PORT_SPACING
-                    if _fwd_drum_zlo < sfwz < _fwd_drum_zhi:
-                        continue
-                    if _aft_drum_zlo < sfwz < _aft_drum_zhi:
-                        continue
-                    sfwx = sf.flank_x(st, sfwz, 0.0)
-                    if sfwx <= 0.0:
-                        continue
-                    kit.window_row(glow, 'spine-flank-%s.%03d' % (side, wi),
-                                   (sign * (sfwx - sf.FLANK_PORT[0] * 0.5),
-                                    0.0, sfwz),
-                                   glow_mat, 1, 0.0, sf.FLANK_PORT)
+                fx = sf.flank_x(st, lz, -0.35)
+                lx = sign * (fx + 0.35 + sf.SUPPLY_LOCKER[0] * 0.5)
+                hw.supply_locker(parts, 'freighter.locker.%s.%02d' % (side, li),
+                                 (lx, -0.35, lz), sign, fx,
+                                 hull_mat, detail, role=A if li % 2 == 0 else D)
 
-    # ──────────────────────────────────────────────────────────────────────────
-    # GREEBLE FIELDS AND PLATE GRID  (detail 3 only)
-    # ──────────────────────────────────────────────────────────────────────────
-    if detail >= 3:
-        # Workshop roof: service valves and conduit boxes
-        kit.greeble_field(parts, 'workshop-gear', T,
-                          (0.0,
-                           ws_y + ws_h * 0.5 - h * 0.014,
-                           ws_z),
-                          (ws_hw * 1.60, h * 0.028, ws_len * 0.80),
-                          hull_mat, seed=401, count=12, detail=detail)
-        # Drive block roof: instrumentation pods and coolant valves
-        kit.greeble_field(parts, 'drive-roof-gear', T,
-                          (0.0,
-                           drive_top - h * 0.014,
-                           drive_z),
-                          (drive_hw * 1.40, h * 0.028, drive_len * 0.60),
-                          hull_mat, seed=403, count=10, detail=detail)
-        # Bow block roof: communications and sensor gear
-        kit.greeble_field(parts, 'bow-roof-gear', T,
-                          (0.0,
-                           bow_cy + bow_hh - h * 0.012,
-                           bow_z + bow_len * 0.10),
-                          (bow_hw * 1.40, h * 0.024, bow_len * 0.30),
-                          hull_mat, seed=407, count=8, detail=detail)
-        # Workshop starboard face plating grid (4 cols × 3 rows).
-        # Seated on the +x face; depth 0.25 = sinks 25 % into face ✓.
-        kit.plate_grid(parts, 'ws-face-plates', T,
-                       (0.0, ws_y, ws_z),
-                       (ws_hw * 2.0, ws_h, ws_len),
-                       hull_mat, cols=4, rows=3, face='x', depth=0.20)
+        # Spine catwalk handrails
+        for rz, rlen, np in ((-25.8, 4.2, 4), (16.4, 5.2, 5)):
+            for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
+                rx = sf.flat_half(st, rz) * 0.80
+                kit.handrail(parts, 'freighter.rail.%s.%d' % (side, abs(int(rz))),
+                             (sign * rx, sf.top_y(st, rz, rx) - 0.08, rz),
+                             hull_mat, length=rlen, axis='z', posts=np)
+
+        # ── Orderly Repeated Warm Residential Drum Window Galleries ──────────
+        # Primary Freighter scale cue: human-scale windows at constant pitch
+        # organized in clean longitudinal deck galleries around each drum!
+        n_angles = 8 if detail >= 3 else 6
+        n_z_bay = 6 if detail >= 3 else 3
+        for di, dz in enumerate(drum_zs):
+            # Two axial bays per drum (fore & aft of center structural ring)
+            for bi, bz_ctr in enumerate((dz - drum_depth * 0.21,
+                                         dz + drum_depth * 0.21)):
+                bay_span = drum_depth * 0.28
+                for ai in range(n_angles):
+                    ang = 2.0 * math.pi * ai / float(n_angles)
+                    ca, sa = math.cos(ang), math.sin(ang)
+                    # Skip top angle where dorsal greenhouse barrel cuts drum
+                    if sa > 0.82:
+                        continue
+                    wx = (drum_r - 0.04) * ca
+                    wy = (drum_r - 0.04) * sa
+                    # Dark recessed gallery track running along the bay
+                    t_sx = 0.26 if abs(ca) >= abs(sa) else 0.42
+                    t_sy = 0.42 if abs(ca) >= abs(sa) else 0.26
+                    kit.box(parts, 'freighter.drum-gal.%d.%d.%d' % (di, bi, ai),
+                            kit.ROLE_RECESS, (wx, wy, bz_ctr),
+                            (t_sx, t_sy, bay_span + 0.18), hull_mat)
+                    # Individual human-scale glowing residential panes
+                    px_s = 0.14 if abs(ca) >= abs(sa) else 0.24
+                    py_s = 0.24 if abs(ca) >= abs(sa) else 0.14
+                    for zi in range(n_z_bay):
+                        frac = -0.5 + zi / float(max(n_z_bay - 1, 1)) if n_z_bay > 1 else 0.0
+                        wz = bz_ctr + frac * bay_span
+                        p = kit.box(glow,
+                                    'freighter.drum-win.%d.%d.%d.%d' % (di, bi, ai, zi),
+                                    kit.ROLE_RECESS,
+                                    ((drum_r + 0.04) * ca, (drum_r + 0.04) * sa, wz),
+                                    (px_s, py_s, 0.20), glow_mat)
+                        hw.glow_tag(p)
+
+        # Spine flank residential window banks (between drums & forward/aft)
+        for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
+            for wi, wz in enumerate((-26.2, -3.6, 15.2)):
+                fx = sf.flank_x(st, wz, 0.45)
+                if fx > 1.0:
+                    hw.recessed_window_bank(
+                        parts, glow, 'freighter.spine-win.%s.%d' % (side, wi),
+                        (sign * (fx + 0.02), 0.45, wz),
+                        count=8 if detail >= 3 else 4,
+                        spacing=sf.PORT_SPACING * 1.45,
+                        face='x' if sign > 0 else '-x',
+                        hull_mat=hull_mat, glow_mat=glow_mat,
+                        detail=detail, pane_w=0.22, pane_h=0.16)
+
+        # Navigation marker beacons along the spine
+        for sign, side in ((-1.0, 'port'), (1.0, 'stbd')):
+            for mz, mtag in ((-34.8, 'bow'), (-19.2, 'fwd'), (16.8, 'aft')):
+                my = 0.25 if mz > -28 else bow_cy
+                mx = (bow_hw if mz < -24 else sf.flank_x(st, mz, my)) + 0.14
+                kit.box(parts, 'freighter.nav-well.%s.%s' % (mtag, side),
+                        kit.ROLE_RECESS,
+                        (sign * (mx - 0.08), my, mz),
+                        (0.24, 0.24, 0.26), hull_mat)
+                nl = kit.box(glow, 'freighter.navigation-light.%s.%s' % (mtag, side),
+                             kit.ROLE_RECESS,
+                             (sign * mx, my, mz), (0.14, 0.14, 0.12), glow_mat)
+                hw.glow_tag(nl)
+
+    # ── 7. Open sound frame, radiation shield & 8 hollow glowing stern drives ─
+    hw.sound_frame(parts, 'freighter.frame',
+                   z0=truss_z0, z1=truss_z1,
+                   frame_x=1.28, frame_y=1.02, center_y=0.0,
+                   spar_r=0.34, hull_mat=hull_mat, detail=detail,
+                   hoops=2, asym_brace=True, tank_r=0.0)
+
+    # Stern drive block with annular radiation shield, broad swept flat
+    # radiators & 8 hollow torus-bezeled glowing amber nozzles (4x2)
+    hw.drive_block(parts, glow, 'freighter.drive',
+                   loc=(0.0, 0.0, drive_z),
+                   half_w=drive_hw, half_h=drive_hh, length=drive_len,
+                   nozzles=8, hull_mat=hull_mat, glow_mat=glow_mat,
+                   detail=detail,
+                   rad_span=2.85, rad_len=10.8, rad_t=0.40,
+                   shield_r=4.15, accent_patch=True)
