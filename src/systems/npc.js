@@ -2011,9 +2011,22 @@ export function tryCaptureYieldedTarget(ctx) {
   if ((live.role ?? rec.role) !== 'pirate') return false;
   const jobs = ctx.world.jobs;
   if (Array.isArray(jobs)) {
-    for (let i = 0; i < jobs.length; i++) {
-      const j = jobs[i];
-      if (j && j.kind === 'hunt' && j.state === 'accepted' && j.recordId === rec.id) return false;
+    // Issue #394: if the player holds an accepted pirate bounty on this reaver,
+    // honor the bounty's "confirmation of the kill or capture" terms even if a
+    // duplicate hunt row is also accepted. A pure accepted hunt (with no
+    // accepted pirate bounty on this reaver) still keeps the #265/#282 kill-only
+    // veto.
+    const hasAcceptedPirateBounty = jobs.some((j) => j
+      && j.kind === 'bounty'
+      && j.state === 'accepted'
+      && typeof j.id === 'string'
+      && j.id.startsWith('bounty-pirate-')
+      && j.target === rec.name);
+    if (!hasAcceptedPirateBounty) {
+      for (let i = 0; i < jobs.length; i++) {
+        const j = jobs[i];
+        if (j && j.kind === 'hunt' && j.state === 'accepted' && j.recordId === rec.id) return false;
+      }
     }
   }
   ai.capturedDone = true;
