@@ -5,6 +5,9 @@ import { applyAbominationStanding } from './hangar.js';
 /** Owner kill standing integer. Not persisted. */
 export const KILL_STANDING_DELTA = -5;
 
+/** Non-lethal piracy extortion standing integer (demandRansom / demandCargo). Not persisted. */
+export const EXTORTION_STANDING_DELTA = -3;
+
 /** Destroy-Abomination Beautiful bonus. Skip when victim faction is already beautiful. */
 export const ABOMINATION_DESTROY_BEAUTIFUL_DELTA = 5;
 
@@ -169,6 +172,55 @@ export function applyPlayerKillStanding(ctx, ship) {
   if (victimGrafted(ship)) {
     applyBeautifulAbominationBonus(bag, faction);
   }
+  applyAbominationStanding(ctx);
+  emitStandingLine(ctx, faction);
+  return { ok: true, faction };
+}
+
+/**
+ * Issue #382: non-lethal piracy extortion (demandRansom / demandCargo) against
+ * a civilian/patrol hull. Uses the same victim role and faction eligibility
+ * rules as applyPlayerKillStanding (skipping pirates, aces, independent, and
+ * reserved keys).
+ */
+export function applyExtortionStanding(ctx, ship) {
+  if (typeof EXTORTION_STANDING_DELTA !== 'number'
+    || !Number.isFinite(EXTORTION_STANDING_DELTA)
+    || EXTORTION_STANDING_DELTA === 0) {
+    return { ok: false, reason: 'no-delta' };
+  }
+  const st = ship && ship.state;
+  if (!st || typeof st !== 'object' || Array.isArray(st)) {
+    return { ok: false, reason: 'skip' };
+  }
+  if (Object.hasOwn(st, 'destroyed') && st.destroyed === true) {
+    return { ok: false, reason: 'skip' };
+  }
+  if (skipHuntVictim(ship)) {
+    return { ok: false, reason: 'skip' };
+  }
+  const role = victimRole(ship);
+  if (!PIRACY_ROLES.has(role)) {
+    return { ok: false, reason: 'skip' };
+  }
+  const faction = victimFaction(ship);
+  if (!faction) {
+    return { ok: false, reason: 'skip' };
+  }
+  const world = ctx && ctx.world;
+  if (!world) {
+    return { ok: false, reason: 'skip' };
+  }
+  let bag = world.reputation;
+  if (bag == null || typeof bag !== 'object' || Array.isArray(bag)) {
+    bag = {};
+    world.reputation = bag;
+  }
+  if (!canWriteRep(bag, faction)) {
+    return { ok: false, reason: 'skip' };
+  }
+  const cur = standingRead(bag, faction);
+  bag[faction] = cur + EXTORTION_STANDING_DELTA;
   applyAbominationStanding(ctx);
   emitStandingLine(ctx, faction);
   return { ok: true, faction };

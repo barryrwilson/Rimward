@@ -310,18 +310,64 @@ function crowdJitter(v, amount, sysId, role, slot, salt) {
   return v;
 }
 
+// Issue #381: weight freighter bulk cargo so mundane staples (provisions,
+// refinedMetals, rawOre) make up ~95% of freighter commodity slots and rare
+// livingRock makes up ~5% (matching Band 0–2 asteroid field weight in state.js)
+// in 1–2 unit specimen lots rather than 3–12 unit bulk loads. Quartiles 0..2
+// of the [0, 1) draw stay on the three mundane staples; quartile 3 [0.75, 1.0)
+// splits into provisions [0.75, 0.85), rawOre [0.85, 0.95), and livingRock
+// [0.95, 1.0), preserving the exact 4-quartile collision loop and Math.random
+// draw count of traderCargo().
+const STAPLE_BULK_KEYS = ['provisions', 'refinedMetals', 'rawOre'];
+
+function freighterCommodityFromRoll(r) {
+  if (r < 0.25) return 'provisions';
+  if (r < 0.50) return 'refinedMetals';
+  if (r < 0.75) return 'rawOre';
+  if (r < 0.85) return 'provisions';
+  if (r < 0.95) return 'rawOre';
+  return 'livingRock';
+}
+
+function resolveFreighterCommodity(r, usedKeys) {
+  const key = freighterCommodityFromRoll(r);
+  if (!usedKeys.has(key)) return key;
+  const start = Math.max(0, STAPLE_BULK_KEYS.indexOf(key));
+  for (let k = 1; k <= STAPLE_BULK_KEYS.length; k++) {
+    const alt = STAPLE_BULK_KEYS[(start + k) % STAPLE_BULK_KEYS.length];
+    if (!usedKeys.has(alt)) return alt;
+  }
+  return key;
+}
+
+function freighterUnitsFromRoll(key, uRoll) {
+  return key === 'livingRock'
+    ? 1 + ((uRoll * 2) | 0)
+    : 3 + ((uRoll * 10) | 0);
+}
+
 /** Deterministic 1-2 commodity manifest, mirroring traderCargo without draws. */
 function crowdCargo(sysId, slot) {
   const n = 1 + ((crowdUnit(sysId, 'trader', slot, 'cargoN') * 2) | 0);
   const manifest = [];
-  const used = new Set();
+  const usedIdx = new Set();
+  const usedKeys = new Set();
   for (let i = 0; i < n; i++) {
-    let idx = (crowdUnit(sysId, 'trader', slot, 'cargoKey:' + i) * LEGAL_KEYS.length) | 0;
+    const r = crowdUnit(sysId, 'trader', slot, 'cargoKey:' + i);
+    let idx = (r * LEGAL_KEYS.length) | 0;
     let guard = 0;
-    while (used.has(LEGAL_KEYS[idx]) && guard++ < LEGAL_KEYS.length) idx = (idx + 1) % LEGAL_KEYS.length;
-    const key = LEGAL_KEYS[idx];
-    used.add(key);
-    manifest.push({ commodity: key, units: 3 + ((crowdUnit(sysId, 'trader', slot, 'cargoUnits:' + i) * 10) | 0) });
+    let collided = false;
+    while (usedIdx.has(idx) && guard++ < LEGAL_KEYS.length) {
+      idx = (idx + 1) % LEGAL_KEYS.length;
+      collided = true;
+    }
+    usedIdx.add(idx);
+    const sub = r * LEGAL_KEYS.length - Math.floor(r * LEGAL_KEYS.length);
+    const effRoll = collided ? (idx + sub) / LEGAL_KEYS.length : r;
+    const key = resolveFreighterCommodity(effRoll, usedKeys);
+    usedKeys.add(key);
+    const uRoll = crowdUnit(sysId, 'trader', slot, 'cargoUnits:' + i);
+    manifest.push({ commodity: key, units: freighterUnitsFromRoll(key, uRoll) });
   }
   return manifest;
 }
@@ -442,12 +488,19 @@ function makeRecord(ctx, { name, classKey, faction, role, route, cargo, bounty =
 function traderCargo() {
   const n = 1 + ((Math.random() * 2) | 0); // 1–2 commodity kinds
   const manifest = [];
-  const used = new Set();
+  const usedIdx = new Set();
+  const usedKeys = new Set();
   for (let i = 0; i < n; i++) {
-    let key = LEGAL_KEYS[(Math.random() * LEGAL_KEYS.length) | 0];
-    while (used.has(key)) key = LEGAL_KEYS[(Math.random() * LEGAL_KEYS.length) | 0];
-    used.add(key);
-    manifest.push({ commodity: key, units: 3 + ((Math.random() * 10) | 0) });
+    let r = Math.random();
+    let idx = (r * LEGAL_KEYS.length) | 0;
+    while (usedIdx.has(idx)) {
+      r = Math.random();
+      idx = (r * LEGAL_KEYS.length) | 0;
+    }
+    usedIdx.add(idx);
+    const key = resolveFreighterCommodity(r, usedKeys);
+    usedKeys.add(key);
+    manifest.push({ commodity: key, units: freighterUnitsFromRoll(key, Math.random()) });
   }
   return manifest;
 }
@@ -714,26 +767,39 @@ function rebuildTransitRegistry(ctx) {
 }
 
 /**
- * Issue #68: is a bearer of `name` still flying BECAUSE IT FLED — in this
- * bank, mid-crossing, or in another system's bank? Dead and captured records
- * do not count, and neither does any other surrender alternative: a ransomed
- * or jettisoning ace keeps the pre-existing successor semantics exactly.
- * Only flight — the outcome this issue made survivable — stands a pending
- * timer down. Bounded scan over already-generated banks, run only when a
- * lineage timer comes due.
+ * Issue #68 / #380: is a bearer of `name` still flying BECAUSE IT FLED — in
+ * this bank, mid-crossing, or in another system's bank? Dead, captured and
+ * crew-gone derelict records do not count. Every surrender outcome where the
+ * bearer survives and flees ('flee', 'ransom', 'jettison') stands a pending
+ * successor timer down so a second living bearer of the same name is never
+ * spawned while the original is still flying. Bounded scan over live records
+ * and already-generated banks, run only when a lineage timer comes due.
  */
+const SURVIVED_BY_FLIGHT_OUTCOMES = new Set(['flee', 'ransom', 'jettison']);
 function livingFledBearerExists(ctx, name) {
+  if (!ctx?.world || typeof name !== 'string') return false;
+  const escapedAndAlive = (rec) => {
+    if (!rec || rec.name !== name) return false;
+    if (rec.state === 'dead' || rec.state === 'captured' || rec.state === 'derelict') return false;
+    if (rec.survivedByFlight === true) return true;
+    if (typeof rec.escapedFrom === 'string' && rec.escapedFrom.length > 0) return true;
+    if (rec.escapeTransit === true) return true;
+    if (readEscape(rec) !== null) return true;
+    return false;
+  };
+  if (Array.isArray(ctx.world.records)) {
+    for (let i = 0; i < ctx.world.records.length; i++) {
+      if (escapedAndAlive(ctx.world.records[i])) return true;
+    }
+  }
   const banks = ctx.world.recordBanks;
-  if (!banks || typeof banks !== 'object' || typeof name !== 'string') return false;
+  if (!banks || typeof banks !== 'object') return false;
   for (const sysId in banks) {
     if (!Object.hasOwn(banks, sysId)) continue;
     const bank = banks[sysId];
     if (!Array.isArray(bank)) continue;
     for (let i = 0; i < bank.length; i++) {
-      const rec = bank[i];
-      if (!rec || rec.name !== name) continue;
-      if (rec.state === 'dead' || rec.state === 'captured') continue;
-      if (rec.survivedByFlight === true) return true;
+      if (escapedAndAlive(bank[i])) return true;
     }
   }
   return false;
@@ -3040,14 +3106,15 @@ export function initWorld(ctx) {
           rivalry.defeats++;
           rivalry.lastOutcome = outcome; // 'flee' | 'jettison' | 'ransom' | ...
           fireMilestone(ctx, 'firstAceDefeated', `${ctx.world.shipName ?? 'your ship'} — your name in the dark now.`);
-          // Issue #68: a bearer that BROKE OFF and is still flying is a
+          // Issue #68 / #380: a bearer that BROKE OFF or surrendered non-lethally
+          // via ransom/jettison and is still flying (enterEscapeFlee) is a
           // witnessed defeat — counted above, rematch ladder untouched — but
-          // it is not a death. Flight alone must not schedule a successor,
-          // break a line, or tell an ending story about a hull the player can
-          // still chase through a gate. Every other surrender alternative
-          // (ransom, jettison, capture, cut engines) keeps its old bookkeeping.
-          const survivedByFlight = outcome === 'flee'
-            && rec.state !== 'dead' && rec.state !== 'captured';
+          // it is not a death. Flight must not schedule a successor, break a
+          // line, or tell an ending story about a hull the player can still
+          // chase through a gate. Terminal surrenders (captured, crewPods/derelict)
+          // still schedule the successor or break the line.
+          const survivedByFlight = SURVIVED_BY_FLIGHT_OUTCOMES.has(outcome)
+            && rec.state !== 'dead' && rec.state !== 'captured' && rec.state !== 'derelict';
           // Durable and JSON-plain: the pending-timer guard below (and after a
           // reload) has to know this bearer is alive because it RAN, not
           // because some other yield left it breathing.

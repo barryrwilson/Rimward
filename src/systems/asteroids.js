@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { WEAPONS, SYSTEMS, ORE_TYPES, COMMODITIES, ASTEROID_RESPAWN, pickOreType, pickRespawnOreType, oreKeysForBand, miningLaserFor } from '../game/state.js';
+import { WEAPONS, SYSTEMS, ORE_TYPES, COMMODITIES, ASTEROID_RESPAWN, MINING_FALLBACK, pickOreType, pickRespawnOreType, oreKeysForBand, miningLaserFor } from '../game/state.js';
+import { acceptedMiningOreKeys } from '../game/mining-ore-keys.js';
 import { spawnPod } from '../game/pods.js';
 import { PHY } from '../game/physics.js';
 import { cylinderOverlap, torusOverlap } from '../game/collision.js';
@@ -1821,6 +1822,8 @@ export function initAsteroids(ctx) {
     rock.extract = 0;
     rock.heat = 0;
     rock.hitThisFrame = false;
+    rock.playerHitThisFrame = false;
+    rock.hitLaserTier = 1;
     rock.heatedThisFrame = false;
     rock.hitPoint = null;
     rock.depleted = false;
@@ -2215,6 +2218,8 @@ export function initAsteroids(ctx) {
         extract: 0, // fractional extraction accumulator
         depleted: false,
         hitThisFrame: false,
+        playerHitThisFrame: false,
+        hitLaserTier: 1,
         heatedThisFrame: false,
         hitPoint: null, // last mineHit point (borrowed ref, cloned on pod spawn)
         baseColor,
@@ -2637,12 +2642,18 @@ export function initAsteroids(ctx) {
       dirtyBundles.length = 0;
 
       // --- Mining: consume combat's 'mineHit' beam contacts (§6.3) ---
+      let anyPlayerHit = false;
       for (let e = 0; e < ctx.lastEvents.length; e++) {
         const ev = ctx.lastEvents[e];
         if (ev.type === 'mineHit') {
           const rock = rocks[ev.asteroidId];
           if (rock && !rock.depleted) {
             rock.hitThisFrame = true;
+            if (ev.actor === 'player') {
+              rock.playerHitThisFrame = true;
+              rock.hitLaserTier = Number.isInteger(ev.laserTier) ? ev.laserTier : 1;
+              anyPlayerHit = true;
+            }
             // The installed head's raw rate (wave 51 contract); fall back to
             // the stock Mk I numbers when the event predates the field.
             rock.rawRate = ev.extractPerSec ?? WEAPONS.mining.extractPerSec;
@@ -2650,11 +2661,14 @@ export function initAsteroids(ctx) {
           }
         }
       }
+      const contractedOres = anyPlayerHit ? acceptedMiningOreKeys(ctx) : null;
       const yieldUnits = ctx.world.activeEvent?.kind === 'strikeRush' ? 2 : 1; // strike-rush hook
       for (let i = 0; i < n; i++) {
         const rock = rocks[i];
         if (!rock.hitThisFrame) continue;
+        const playerCut = rock.playerHitThisFrame === true;
         rock.hitThisFrame = false;
+        rock.playerHitThisFrame = false;
         // Heat glow (§13.1): the rock warms toward its spark tint while cut.
         rock.heat = Math.min(1, rock.heat + dt * 2.5);
         rock.heatedThisFrame = true;
@@ -2668,9 +2682,14 @@ export function initAsteroids(ctx) {
         }
         // Hard rock resists: effective rate = head rate / extractResist.
         rock.extract += (rock.rawRate / ORE_TYPES[rock.oreKey].extractResist) * dt;
+        const rawDepleteStep = playerCut && rock.oreKey === 'rawOre'
+          && rock.hitLaserTier <= MINING_FALLBACK.stockMaxLaserTier
+          && !(contractedOres && contractedOres.has('rawOre'))
+          ? MINING_FALLBACK.uncontractedRawOreDeplete
+          : 1;
         while (rock.extract >= 1 && rock.ore > 0) {
           rock.extract -= 1;
-          rock.ore -= 1;
+          rock.ore = Math.max(0, rock.ore - rawDepleteStep);
           list[i].ore = rock.ore;
           writeFieldOre(builtSys, i, rock.ore, rock.seedOre);
           // Pod spawns at the beam contact point (or near the rock).

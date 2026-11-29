@@ -109,8 +109,8 @@ ctx.world.mystery ??= { found: [], visited: [], charted: [] };
 if (!Array.isArray(ctx.world.mystery.visited)) ctx.world.mystery.visited = [];
 
 // A. Docked Freehold offer: API reward, card line and origin quote agree at
-// the pre-epic 420; the persisted raw reward stays 300.
-check('docked Freehold offer: API reward === card line === origin jobPayFor(420)', () => {
+// the pre-epic 180 (issue #377 explorer-tuned surveyPayBase); the persisted raw reward stays 300.
+check('docked Freehold offer: API reward === card line === origin jobPayFor(180)', () => {
   dock('freehold');
   openBoard();
   tick(40, 'fresh board');
@@ -120,8 +120,8 @@ check('docked Freehold offer: API reward === card line === origin jobPayFor(420)
   assert.equal(job.state, 'offered');
   assert.equal(job.slot, 0);
   assert.equal(job.reward, 300, 'raw persisted reward stays RECOVERY_REWARD');
-  const quote = expectedOriginPay(ctx, 'freehold', 420);
-  assert.equal(quote, 420, 'the baseline origin quote is 420');
+  const quote = expectedOriginPay(ctx, 'freehold', 180);
+  assert.equal(quote, 180, 'the baseline origin quote is 180');
   const offer = apiOffers()[0];
   assert.ok(offer, 'the API offers block lists the card');
   assert.equal(offer.id, job.id);
@@ -135,11 +135,11 @@ check('docked Freehold offer: API reward === card line === origin jobPayFor(420)
 });
 
 // B. Live quote, not frozen: the epic stage moves both the card and the API
-// offer to 483 without re-accepting or changing the persisted raw reward.
-check('epic stage 2 moves the offered card and API quote to the live 483', () => {
+// offer to 207 without re-accepting or changing the persisted raw reward.
+check('epic stage 2 moves the offered card and API quote to the live 207', () => {
   ctx.world.epics.freehold = 2;
-  const quote = expectedOriginPay(ctx, 'freehold', 420);
-  assert.equal(quote, 483, 'Freehold epic stage 2 quotes 483');
+  const quote = expectedOriginPay(ctx, 'freehold', 180);
+  assert.equal(quote, 207, 'Freehold epic stage 2 quotes 207');
   openBoard(); // deliberate board visit re-renders the live quote
   const job = exploreLive('freehold')[0];
   assert.equal(job.reward, 300);
@@ -157,24 +157,24 @@ check('restore-shaped JSON offered row still yields the live quote', () => {
   const job = exploreLive('freehold')[0];
   assert.equal(job.reward, 300);
   openBoard();
-  const quote = expectedOriginPay(ctx, 'freehold', 420);
+  const quote = expectedOriginPay(ctx, 'freehold', 180);
   assert.equal(apiOffers()[0].reward, quote);
   assert.equal(cardReward(job).pay, quote);
 });
 
 // D. Acceptance stamps the displayed quote as payQuoted; the success notice is
 // the desk's own line.
-check('accept stamps the displayed 483 quote as payQuoted', () => {
+check('accept stamps the displayed 207 quote as payQuoted', () => {
   const job = exploreLive('freehold')[0];
   const receipt = act('acceptJob', { id: job.id });
   assert.equal(receipt.ok, true, JSON.stringify(receipt));
   assert.equal(receipt.notice, `Accepted: ${job.title}`);
   assert.equal(job.state, 'accepted');
-  assert.equal(job.payQuoted, 483);
+  assert.equal(job.payQuoted, 207);
   assert.equal(job.reward, 300, 'accepting never rewrites the raw reward');
   const saved = snapshot(ctx).world.jobs.find((j) => j.id === job.id);
   assert.equal(saved.reward, 300);
-  assert.equal(saved.payQuoted, 483);
+  assert.equal(saved.payQuoted, 207);
   assert.equal(snapshot(ctx).v, 2, 'the save envelope is v2 after issue #340 (v1 is still accepted on load)');
   assert.equal(observe().v, 2, 'the agent API version stays 2');
 });
@@ -186,18 +186,18 @@ check('active row reward === payQuoted === card line, stable across drift', () =
   const job = exploreLive('freehold').find((j) => j.state === 'accepted');
   const active = apiActive().find((j) => j.id === job.id);
   assert.ok(active);
-  assert.equal(active.reward, 483);
-  assert.equal(active.payQuoted, 483);
-  assert.equal(cardReward(job).pay, 483);
+  assert.equal(active.reward, 207);
+  assert.equal(active.payQuoted, 207);
+  assert.equal(cardReward(job).pay, 207);
   // Drift the live quote inputs: epic recorded stage falls and prices move.
   ctx.world.epics.freehold = 0;
   ctx.world.prices.provisions += 137;
   openBoard();
   const drifted = apiActive().find((j) => j.id === job.id);
-  assert.equal(drifted.reward, 483);
-  assert.equal(drifted.payQuoted, 483);
-  assert.equal(cardReward(job).pay, 483);
-  assert.equal(job.payQuoted, 483);
+  assert.equal(drifted.reward, 207);
+  assert.equal(drifted.payQuoted, 207);
+  assert.equal(cardReward(job).pay, 207);
+  assert.equal(job.payQuoted, 207);
 });
 
 // F. Restore-shaped accepted row still reports the stamped agreement.
@@ -206,9 +206,9 @@ check('restore-shaped JSON accepted row still yields payQuoted', () => {
   const job = ctx.world.jobs.find((j) => j.kind === 'explore' && j.state === 'accepted');
   openBoard();
   const active = apiActive().find((j) => j.id === job.id);
-  assert.equal(active.reward, 483);
-  assert.equal(active.payQuoted, 483);
-  assert.equal(cardReward(job).pay, 483);
+  assert.equal(active.reward, 207);
+  assert.equal(active.payQuoted, 207);
+  assert.equal(cardReward(job).pay, 207);
 });
 
 // G. Filing pays the stamped agreement exactly once, then retires the
@@ -216,7 +216,7 @@ check('restore-shaped JSON accepted row still yields payQuoted', () => {
 check('filing pays payQuoted exactly once', () => {
   const job = ctx.world.jobs.find((j) => j.kind === 'explore' && j.state === 'accepted');
   const quote = job.payQuoted;
-  assert.equal(quote, 483);
+  assert.equal(quote, 207);
   ctx.world.mystery.visited.push('fh_shepherd'); // fixture: the flight that witnesses the site
   const credits = ctx.world.credits;
   // The delivery tick runs every 0.5 s of sim time; collect the frame events.

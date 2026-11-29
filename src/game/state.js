@@ -740,6 +740,23 @@ export function oreKeysForBand(band) {
 // rock of ANOTHER ore kind seeds the same slot delaySeconds + [0, spreadSeconds)
 // of world time later. Animation lengths are the break-up collapse, the shard
 // burst, and the grow-in (reducedMotion snaps all three).
+// Issue #372: uncontracted stock-head fallback mining vs contracted / upgraded
+// mining. In the #333 salvager playtest at Veridian Spire (field.oreMult 1.5),
+// one uncontracted automine pass on rock id 89 (seeded 18 rawOre) with the
+// free stock Mk I laser yielded 18 pods (plus 2 nearby pods = 20 rawOre) and
+// sold for 2,120 UU (106 UU/unit), 5-7x career job pay (~300-450 UU). When the
+// player cuts hardness-1 rawOre with the stock Mk I laser (laserTier <= 1) and
+// holds no accepted rawOre mining contract in the current system, each
+// extracted pod drains uncontractedRawOreDeplete (4) units of rock ore capacity
+// (clamped to remaining rock.ore), yielding ceil(seedOre / 4) pods per rock
+// (2-5 pods at Veridian = 212-530 UU, 1-3 pods at Freehold = 133-399 UU). An
+// accepted rawOre mining contract, an upgraded cutting head (Mk II+,
+// laserTier > stockMaxLaserTier), or any exotic / livingRock ore drains 1:1.
+export const MINING_FALLBACK = Object.freeze({
+  uncontractedRawOreDeplete: 4,
+  stockMaxLaserTier: 1,
+});
+
 export const ASTEROID_RESPAWN = Object.freeze({
   delaySeconds: 180,
   spreadSeconds: 120,
