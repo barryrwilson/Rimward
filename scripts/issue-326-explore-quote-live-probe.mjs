@@ -69,12 +69,12 @@ await runLive('explore-quote', async ({ c, result, act, observe, wait, checkpoin
   const initial = exploreOffers(o);
   assert.equal(initial.length, 1, 'Freehold posts one survey card: ' + JSON.stringify(o.jobs.offers));
   assert.equal(initial[0].originSystem, 'freehold');
-  assert.equal(initial[0].reward, 420, 'the offered API reward is the origin quote 420');
+  assert.equal(initial[0].reward, 180, 'the offered API reward is the origin quote 180');
   const offerTitle = initial[0].title;
   const offerLine = await cardLine(offerTitle);
   const offerCardPay = payOf(offerLine);
   assert.equal(offerCardPay, initial[0].reward, 'card and API offer quote agree');
-  assert.equal(offerCardPay, 420, 'pre-epic Freehold quote is 420');
+  assert.equal(offerCardPay, 180, 'pre-epic Freehold quote is 180');
   const rawOffer = (await rawJobs()).find((j) => j.id === initial[0].id);
   assert.equal(rawOffer.reward, 300, 'the raw persisted reward stays 300');
   result.offer = { offer: initial[0], line: offerLine, cardPay: offerCardPay, rawReward: rawOffer.reward };
@@ -89,15 +89,15 @@ await runLive('explore-quote', async ({ c, result, act, observe, wait, checkpoin
   const active = activeExplore(o);
   assert.equal(active.length, 1, 'the accepted survey is observable in flight');
   assert.equal(active[0].state, 'accepted');
-  assert.equal(active[0].payQuoted, 420, 'the accepted contract keeps the 420 agreement');
-  assert.equal(active[0].reward, 420, 'the active API reward reports payQuoted');
+  assert.equal(active[0].payQuoted, 180, 'the accepted contract keeps the 180 agreement');
+  assert.equal(active[0].reward, 180, 'the active API reward reports payQuoted');
   const acceptedLine = await cardLine(offerTitle);
   const acceptedCardPay = payOf(acceptedLine);
   assert.equal(acceptedCardPay, active[0].payQuoted, 'the accepted card prints payQuoted');
   assert.equal(acceptedCardPay, active[0].reward, 'accepted card and API active row agree');
   const rawAccepted = (await rawJobs()).find((j) => j.id === initial[0].id);
   assert.equal(rawAccepted.reward, 300, 'accepting never rewrites the raw reward');
-  assert.equal(rawAccepted.payQuoted, 420, 'the stamped agreement is the persisted payQuoted');
+  assert.equal(rawAccepted.payQuoted, 180, 'the stamped agreement is the persisted payQuoted');
   result.accepted = { active: active[0], line: acceptedLine, cardPay: acceptedCardPay, rawReward: rawAccepted.reward, rawPayQuoted: rawAccepted.payQuoted };
   await checkpoint('02-accepted-quote-parity');
 
