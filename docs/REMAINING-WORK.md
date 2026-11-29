@@ -1,3 +1,44 @@
+## Yielded pirate bounty targets preserve player authorship across despawn and escape restore — #391
+
+Implemented on `dsh/issue-391-mercenary-bounty-yielded-pirate-bounty-t`. In the
+#336 2-hour Mercenary playtest, 12 `act('hail')` capture probes across 5
+player-broken pirate bounty quarries (`Red Marlow`, `Sable Ilex`, `Hollow Quill`,
+`Bracken-12`, and `Ash Oath`) that had yielded to the player, fled or crossed a
+gate, and later re-instantiated inside 600 u all published `surrendered: true`
+and `hail.state: 'yielded'` ("They have yielded. Hail to take their surrender."),
+yet refused capture because `captureCondition` / `applyPeace` never snapshotted
+or restored player yield authorship (`ai.lastAttacker` reset to `null` in
+`makeAi`).
+
+- `src/game/npc-escape.js` (`captureCondition`, `applyPeace`, `cleanPeace`):
+  - Snapshots `peace.playerSurrendered` (strict boolean inside `rec.escape.peace`,
+    with no new top-level persistent record fields) whenever a surrendered hull
+    carries player yield authorship (`ai.playerSurrendered === true` or
+    `ai.lastAttacker === 'player'`), and preserves an existing `true` across
+    later syncs after re-instantiation while keeping NPC-caused (`'world'`)
+    yields `false`.
+  - Restores `ai.playerSurrendered` in `applyPeace` and sanitizes
+    `peace.playerSurrendered` as a strict boolean in `cleanPeace`.
+- `src/systems/npc.js` (`makeAi`, `surrenderCauserOf`, `tryCaptureYieldedTarget`,
+  `capitulate`) and `src/systems/hail.js` (`resolveIntent` for `demandCargo` and
+  `demandRansom`):
+  - Stamps `ai.playerSurrendered` at event time when a hull yields via
+    `capitulate()`, `demandCargo`, or `demandRansom` (including player-initiated
+    `#122` terms hails where `ai.termsAt` establishes authorship without a gun
+    hit).
+  - `surrenderCauserOf(live)` checks `ai.playerSurrendered === true` on a
+    surrendered hull when session-only `lastAttacker` / `termsAt` have been
+    cleared by despawn or gate crossing, allowing `tryCaptureYieldedTarget`
+    (`#291`) to capture re-instantiated player-yielded pirate bounty quarries
+    while continuing to refuse NPC-caused (`'world'`) yields.
+- `scripts/issue-391-yielded-bounty-restore-test.mjs`
+  (`npm run test:yielded-bounty-restore`, wired into `test:boot`) verifies the
+  `rec.escape.peace.playerSurrendered` snapshot/restore/sanitize contract,
+  `capitulate()` + despawn + re-instantiation hail capture and bounty
+  settlement, `#122` terms + `demandRansom` + gate crossing + re-instantiation
+  `act('hail')` capture, and refusal of NPC-broken (`'world'`) yields after
+  re-instantiation.
+
 ## Renewable salvager recovery-card supply across pirate-lane systems — #370
 
 Implemented on `dsh/issue-370-balance-salvager-recovery-card-supply-dr`. In the

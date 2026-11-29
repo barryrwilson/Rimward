@@ -353,6 +353,7 @@ function makeAi(ctx, record, startPos) {
     recognitionSent: false, // ace recognition/rematch line fires once per instance
     hailed: false,
     surrenderDone: false,
+    playerSurrendered: false, // issue #391: player yield authorship preserved across escape restore
     demandSent: false, // wave 30: one demand hail per instantiation (reset never)
     demanding: false, // demand card open: hold position, weapons cold
     demandOutcome: null, // paid|bluffed|refused|failed|expired|docked|jumped|voided
@@ -1873,6 +1874,11 @@ export function surrenderCauserOf(live) {
   const attacker = lastAttackerOf(live);
   if (attacker === 'player') return 'player';
   if (playerTermsClaim(live, attacker)) return 'player';
+  const ai = live && live.ai;
+  const st = live && live.state;
+  if (ai && ai.playerSurrendered === true && ((st && st.surrendered === true) || ai.surrenderDone === true)) {
+    return 'player';
+  }
   return 'world';
 }
 
@@ -2018,6 +2024,7 @@ export function tryCaptureYieldedTarget(ctx) {
   ai.intent = false;
   ai.phase = null;
   ai.surrenderDone = true;
+  ai.playerSurrendered = true;
   st.surrendered = true;
   _fwd.copy(NEG_Z).applyQuaternion(live.object.quaternion);
   ai.driftVel.copy(_fwd).multiplyScalar(3);
@@ -2596,6 +2603,7 @@ function capitulate(ctx, live) {
   // cargo or starts a flee that would move the trail. The yield is
   // unconditional; the causer only decides whether anyone is owed for it.
   const causer = surrenderCauserOf(live);
+  ai.playerSurrendered = causer === 'player';
 
   // §7.5: critical hull → crew pods; intact cargo → jettison; pirates/aces run.
   let outcome;
