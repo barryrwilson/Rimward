@@ -726,6 +726,19 @@ export function captureCondition(plan, state, ai, now, object) {
     }
     peace.demandOutcome = DEMAND_OUTCOMES.has(ai.demandOutcome) ? ai.demandOutcome : null;
     peace.calmUntil = fin(ai.calmUntil) ? ai.calmUntil : 0;
+    // Issue #391: preserve player surrender authorship across despawn, shelter,
+    // gate crossing and save/restore so a re-instantiated yielded quarry can
+    // still be captured via hail (#291). An NPC-caused yield ('world') leaves
+    // playerSurrendered false so it continues to refuse player capture.
+    if (cond.flags.surrendered === true || peace.surrenderDone === true) {
+      if (ai.playerSurrendered === true || ai.lastAttacker === 'player') {
+        peace.playerSurrendered = true;
+      } else if (peace.playerSurrendered !== true) {
+        peace.playerSurrendered = false;
+      }
+    } else {
+      peace.playerSurrendered = false;
+    }
     // WHO the runner is fleeing. The live handle is session-only, so what
     // persists is the pursuer's own record id and the last position actually
     // observed — enough to re-find the same hull, or to keep running from
@@ -811,6 +824,9 @@ export function applyPeace(plan, ai) {
     }
     ai.demandOutcome = DEMAND_OUTCOMES.has(peace.demandOutcome) ? peace.demandOutcome : null;
     if (fin(peace.calmUntil)) ai.calmUntil = peace.calmUntil;
+    if (peace.playerSurrendered !== undefined) {
+      ai.playerSurrendered = peace.playerSurrendered === true;
+    }
   }
   // The open card and the target reference are session objects: a restored
   // plan re-enters the world stood down, never mid-parley.
@@ -1128,6 +1144,9 @@ function cleanPeace(raw) {
   }
   peace.demandOutcome = DEMAND_OUTCOMES.has(raw.demandOutcome) ? raw.demandOutcome : null;
   peace.calmUntil = fin(raw.calmUntil) ? Math.max(0, raw.calmUntil) : 0;
+  if (Object.hasOwn(raw, 'playerSurrendered')) {
+    peace.playerSurrendered = raw.playerSurrendered === true;
+  }
   return peace;
 }
 

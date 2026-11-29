@@ -820,6 +820,8 @@ export function initHail(ctx) {
           ctx2.emit('commLine', { text: 'Cargo loose.', from: st.name });
         } else {
           st.surrendered = true;
+          ai.surrenderDone = true;
+          ai.playerSurrendered = true;
           ai.target = null;
           bumpFear(ctx2, ECON.fear.capitulation);
           // Issue #68: the shared plan sets flee, picks a real refuge and
@@ -837,6 +839,8 @@ export function initHail(ctx) {
       case 'demandRansom': {
         ctx2.world.credits += h.ransom;
         st.surrendered = true;
+        ai.surrenderDone = true;
+        ai.playerSurrendered = true;
         ai.target = null;
         bumpFear(ctx2, ECON.fear.ransom);
         enterEscapeFlee(ctx2, live, 'player'); // issue #68: shared refuge + trail
