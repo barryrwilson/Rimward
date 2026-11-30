@@ -201,15 +201,16 @@ const check = (name, fn) => {
     mkRec('near', 500),
     mkRec('live', 2700, { live: true }),
     mkRec('dead', 2800, { state: 'dead' }),
+    mkRec('docked', 2900, { state: 'docked' }),
   ];
   const inst = initFarTraffic(ctx);
   const mesh = ctx.scene.children.find((o) => o.name === 'far-traffic-impostors');
-  check('impostor: one instanced layer', () => assert.ok(mesh && mesh.isInstancedMesh));
+  check('impostor: one Points drive-light layer (zero polygon meshes)', () => assert.ok(mesh && mesh.isPoints));
   check('impostor: no new ctx field', () => assert.deepEqual(Object.keys(ctx).filter((k) => !ctxKeysBefore.has(k)), []));
-  check('impostor: capacity 150-300', () => assert.ok(mesh.count >= 150 && mesh.count <= 300));
-  check('impostor: cheap proxy (<=200 tris)', () => {
-    const tris = mesh.geometry.index ? mesh.geometry.index.count / 3 : 0;
-    assert.ok(tris > 0 && tris <= 200);
+  check('impostor: capacity 150-300', () => assert.ok(mesh.userData.capacity >= 150 && mesh.userData.capacity <= 300));
+  check('impostor: zero polygon triangles (soft radial glow Points)', () => {
+    assert.equal(mesh.userData.proxyTriangles, 0);
+    assert.ok(mesh.material.isPointsMaterial && mesh.material.map);
   });
   check('impostor: handoff helper pins the Phase-2 2500 boundary', () => {
     const rec = { state: 'enroute' };
@@ -219,24 +220,23 @@ const check = (name, fn) => {
     assert.equal(shouldShowImpostor(rec, 2500), false);
     assert.equal(shouldShowImpostor(rec, 2500.01), true);
     assert.equal(shouldShowImpostor({ state: 'enroute', live: true }, 2500.01), false);
+    assert.equal(shouldShowImpostor({ state: 'docked' }, 2500.01), false);
     assert.equal(shouldShowImpostor({ state: 'dead' }, 2500.01), false);
   });
-  check('impostor: visible set excludes near/live/dead', () => {
+  check('impostor: visible set excludes near/live/dead/docked', () => {
     assert.equal(mesh.userData.visibleCount, 1);
     assert.deepEqual(mesh.userData.visibleRecordIds, ['far']);
     assert.equal(mesh.userData.instanceRecordIds[0], 'far');
     assert.equal(mesh.userData.instanceRecordIds[1], null);
   });
-  check('impostor: hidden slots are zero-scaled', () => {
-    const m = new THREE.Matrix4();
-    mesh.getMatrixAt(1, m);
-    assert.equal(m.elements[0], 0);
-    assert.equal(m.elements[5], 0);
-    assert.equal(m.elements[10], 0);
+  check('impostor: hidden slots are zeroed black (invisible under additive blending)', () => {
+    const c = mesh.geometry.attributes.color.array;
+    assert.equal(c[3], 0);
+    assert.equal(c[4], 0);
+    assert.equal(c[5], 0);
   });
-  check('impostor: per-instance faction colour', () => {
-    assert.ok(mesh.instanceColor);
-    const c = mesh.instanceColor.array;
+  check('impostor: per-point faction glow colour', () => {
+    const c = mesh.geometry.attributes.color.array;
     assert.ok(c[0] + c[1] + c[2] > 0);
   });
   check('impostor: 1 Hz cadence', () => {
