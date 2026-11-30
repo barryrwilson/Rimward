@@ -9,14 +9,14 @@
 SKIN = {
     'id': 'unknowables',
 
-    # Sparse dark field-matter — the void the lace sits in.
-    'base': '#1e2024',
+    # Sparse dark field-matter — deep obsidian void the lace sits in.
+    'base': '#12121a',
 
-    # Dark glossy cell body — pearls of matter on the centreline.
-    'panel': '#272436',
+    # Dark glossy cell body — obsidian-indigo pearls of matter on the centreline.
+    'panel': '#171526',
 
-    # White-gold — sync motes only.
-    'accent': '#EEE0A8',
+    # Crisp white-gold — sync motes only.
+    'accent': '#FFF0B5',
 
     # Electric cyan — filaments aft, loops, lensing arcs, travel tip.
     'emissive': '#81DDF2',
@@ -25,8 +25,9 @@ SKIN = {
     'pattern': 'ordered_field',
 
     # Roughness per channel: (base, panel, accent).
-    # Field-matter and cells are glossy; white-gold motes are smoother still.
-    'roughness': (0.14, 0.12, 0.10),
+    # Obsidian cells and white-gold motes are mirror-glossy so HDR PMREM
+    # reflections separate them sharply from the additive field.
+    'roughness': (0.10, 0.08, 0.06),
 
     # Panel density: cells are sparse knots, not a plated hull.
     'panel_density': 0.18,
