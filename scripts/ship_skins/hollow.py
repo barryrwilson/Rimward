@@ -40,8 +40,9 @@ SKIN = {
     # Operational wear — sealed and maintained; not pristine but not neglected.
     'wear': 0.30,
 
-    # Lantern output — dim and buried; deliberate concealment aesthetic.
-    'emissive_strength': 0.7,
+    # Lantern & recessed hollow drive glow — restrained dim mauve; clearly
+    # visible inside deep hollow bells and recessed wells without advertising.
+    'emissive_strength': 1.15,
 
     # Parts receiving panel (dusk-mauve) color — ROLE_ARMOUR wrap-panel
     # plates that drape the watch-hull flanks. Keep the wrap-panel matcher.
