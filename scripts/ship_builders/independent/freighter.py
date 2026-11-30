@@ -1,66 +1,36 @@
-"""Independent Freighter — BASELINE BULK HAULER.
+"""Independent Freighter — BASELINE BULK HAULER (Pass C).
 
 Bible §5.1 Freighter: "The baseline bulk hauler—huge standardized
 containers around an old tug core, visibly serviced by small craft and
 always externally berthed."
 
-No concept-art plate. Construction is REPEATED COMMERCIAL MODULE /
-LASH-UP. An old tug chassis is the connective heart. The silhouette is
-a mountain of standardized 0.85 crates on long racks. Grow COUNT and
-rack LENGTH. Never inflate the crate.
-
-BODY PLAN
-    Slim lofted tug chassis along Z. ``hw.tug_core`` sits offset to
-    port, visibly smaller than the cargo. Bow is a civilian cabin
-    cluster plus a ventral external berth collar. Mid is the container
-    mountain and a leftover command-spine box. Stern is the tug drive
-    (8 nozzles) and one large flat radiator pair.
-
-STATIONS (z as fractions of l; half-extents ABSOLUTE, never *b / *h):
-    Nose at l*-0.448 = -38.080; transom at l*0.470 = +39.950.
-    Drive housing face 0.12 aft → +40.070. Bow cabin overhang ≈ -38.78.
-    Authored spanZ ≈ 78.9 (aim 78, band [66.00, 109.20], floor 66).
-    Bow/mid seam at l*-0.220 = -18.700; mid/stern at l*+0.220 = +18.700.
-
-ZONES (of loft nose..transom = 78.03):
-    bow   l*-0.448 .. l*-0.220    ~25 %  cabins + ventral collar
-    mid   l*-0.220 .. l*+0.220    ~48 %  crate mountain, offset tug,
-                                          open bay, owner-module
-    stern l*+0.220 .. l*+0.470    ~27 %  8-nozzle drive, radiator pair
-
-OUTLINE-BREAKER (§G2): ``su.crate_rack`` runs of length 16.20
-    (>= 0.15*l = 12.75). Grow length / count; crate stays 0.85.
-
-§G3  Large FLAT ``hw.radiator_panel`` pair on the stern. ``hw.drive_face``
-    8 countable nozzles in a 4x2 grid. No ``kit.engine_bank``.
-
-§G5  One OPEN starboard mid bay (inboard + forward + aft walls, no
-    outboard face, no roof). Cradle pad starts inboard and runs THROUGH
-    the wall. A 3-box shuttle (~2.05 long) INTERSECTS that pad.
-
-Always externally berthed: ``hw.docking_collar`` on the ventral bow
-face (facing down), not hidden in the mountain.
-
-ONE ``su.owner_module`` (ROLE_ACCENT). Other crates / plates are hull
-or armour. One functional asymmetry: tug core offset to port; open bay
-and extra crate column stay starboard / port as a pair.
-
-ONE service band: starboard mid rail, lamps at ``sf.LAMP_SPACING`` 1.20.
-Emissive <= 5 %: 8 drive discs, sparse lamps, one collar slit.
-
-DETAIL LADDER (this class has lod3):
-    3  full racks, full mountain, nets, lamps, bay shuttle, fittings
-    2  half rack / cube repeats; hardware halves internally
-    1  chassis, tug, drive, radiators, collar, cabins, bay + shuttle,
-       short rack row, a crate block
-    0  chassis + tug core + drive + radiators + collar + rack frames
-       + crate masses. Must still read as tug-core + container mountain.
-
-DENSITY (AUTHORED AIM only — re-derive after bake):
-    hull verts 50 000–80 000 (band [34 000, 154 000])
-    max span ~79 (band [66.00, 109.20], target 78)
-    spanZ/spanX >= 1.05; spanY/spanZ <= 0.62; spanX/spanZ >= 0.16
-    triangles inside 60 000 / 24 000 / 8 000 / 4 000 (lod0..lod3)
+Pass C overhaul:
+- Fixes the critical flat-slab silhouette (baseline ``ht/len=0.07``,
+  ``cover=97.6%`` -> target ``ht/len ~ 0.20``, ``cover >= 99%``) by:
+  1. Thickening the lofted old commercial tug keel spine so the ship has
+     real volumetric core depth
+  2. Stacking multi-tier standardized bulk container holds BOTH dorsally
+     (2-3 stepped tiers high) and ventrally (underslung keel holds) around
+     the spine, with realistic varied stack heights and muted weathered
+     commercial container tones
+  3. Framing the entire cargo mountain under 4 towering beveled overhead
+     commercial cargo gantry crane arches linked by top trolley rails
+  4. Raising a stepped Bow Commercial Tug Bridge superstructure (recessed
+     smoked-glass wraparound bridge, 3 human-scale ``civilian_cabin`` pods,
+     radar mast, and exposed ventral external ``docking_collar`` berth)
+  5. Replacing the paper-flat horizontal radiator wings with dramatic tall
+     vertical-cantilevered commercial thermal radiator banks braced into
+     the stern engine house
+- Preserves all Independent freighter milestones:
+  * §G2 long 16.20u standardized ISO ``crate_rack`` runs (HUMAN 0.85 crates)
+    visible on the spine deck for instant human-scale contrast
+  * §G3 8-nozzle (4x2) true hollow glowing ``drive_face`` bells + flat
+    framed ``radiator_panel`` pair
+  * §G5 open starboard service bay with beveled deck pad running into the
+    spine, overhead hoist beam, ISO crates, and nested beveled shuttle
+  * Offset port tug core engineering citadel + single slate-blue
+    ``owner_module`` (ROLE_ACCENT)
+- Stays well inside triangle caps (60k / 24k / 8k / 4k across lod0..lod3)
 """
 import sys
 from pathlib import Path
@@ -74,81 +44,41 @@ from . import hardware as hw
 
 # Absolute modules. Never multiply by l, b or h.
 _RACK_LEN = 16.20
-_PAD_T = 0.12
-_LAYER = 0.72
-_COL_PITCH = 0.80
 _CRATE = sf.CARGO_CRATE[0]
-_SHUTTLE_BODY = (1.05, 0.46, 2.05)
-_SHUTTLE_NOSE = (0.72, 0.36, 0.70)
-_SHUTTLE_TAIL = (0.58, 0.32, 0.48)
-_BAY_KEEP = 3.40
+_SHUTTLE_BODY = (1.12, 0.52, 2.15)
+_SHUTTLE_NOSE = (0.76, 0.38, 0.72)
+_SHUTTLE_TAIL = (0.64, 0.34, 0.50)
+_BAY_KEEP = 4.20
 
 
-# ===========================================================================
-# STATION LIST
-# ===========================================================================
+def _glow_tag(obj):
+    if obj:
+        obj['skin_role'] = 'glow'
+    return obj
+
 
 def _freighter_stations(l):
-    """Old tug chassis. Absolute half-extents. Nose at l*-0.448."""
+    """Fuller old commercial tug chassis spine. Half-extents are absolute."""
     return [
-        sf.fair(l * -0.448, 1.15, 1.00, 0.12),  # nose
-        sf.fair(l * -0.380, 1.55, 1.25, 0.10),
-        sf.fair(l * -0.300, 1.70, 1.35, 0.08),
-        sf.fair(l * -0.220, 1.75, 1.40, 0.06),  # bow / mid seam
-        sf.fair(l * -0.050, 1.85, 1.45, 0.04),
-        sf.fair(l *  0.080, 1.85, 1.45, 0.02),
-        sf.fair(l *  0.220, 1.80, 1.40, 0.00),  # mid / stern seam
-        sf.fair(l *  0.340, 1.70, 1.35, 0.00),
-        sf.fair(l *  0.420, 1.55, 1.25, 0.00),
-        sf.fair(l *  0.470, 1.65, 1.35, 0.00),  # transom
+        sf.fair(l * -0.448, 2.25, 1.85, 0.10),  # nose
+        sf.fair(l * -0.380, 3.10, 2.45, 0.08),
+        sf.fair(l * -0.300, 3.45, 2.75, 0.06),
+        sf.fair(l * -0.220, 3.65, 2.95, 0.04),  # bow / mid seam
+        sf.fair(l * -0.050, 3.80, 3.10, 0.02),
+        sf.fair(l *  0.080, 3.80, 3.10, 0.00),
+        sf.fair(l *  0.220, 3.65, 2.95, 0.00),  # mid / stern seam
+        sf.fair(l *  0.340, 3.55, 2.90, 0.00),
+        sf.fair(l *  0.420, 3.65, 2.95, 0.00),
+        sf.fair(l *  0.470, 3.85, 3.05, 0.00),  # transom
     ]
-
-
-# ===========================================================================
-# COUNTS
-# ===========================================================================
-
-def _n(detail, full, half=None, low=None, mass=None):
-    if half is None:
-        half = max(1, int(full) // 2)
-    if low is None:
-        low = max(1, int(full) // 4)
-    if mass is None:
-        mass = 0
-    if detail >= 3:
-        return int(full)
-    if detail == 2:
-        return int(half)
-    if detail == 1:
-        return int(low)
-    return int(mass)
 
 
 def _keepout(z, centre, radius):
     return abs(z - centre) < radius
 
 
-# ===========================================================================
-# BUILD FUNCTION
-# ===========================================================================
-
 def build_freighter(parts, glow, l, b, h, hull_mat, glow_mat, detail):
-    """Build the Independent bulk hauler (freighter class).
-
-    parts    -- list that receives ROLE_HULL / ROLE_ARMOUR / ROLE_ACCENT /
-                ROLE_TRIM / ROLE_RECESS objects.
-    glow     -- list that receives emissive objects (skin_role='glow').
-    l, b, h  -- class envelope from CLASSES (85.0, 46.75, 25.5).
-    detail   -- 3 full  2 halved repeats  1 primary masses + bay
-                0 chassis + tug + drive + rack frames + crate masses.
-                lod3 exists (detail 0).
-
-    AUTHORED AIM only (no bake in this file):
-        span ≈ 79; verts 50 000–80 000; engine glow at l*0.47
-        G2 rack 16.20 >= 12.75; G5 shuttle nest; G3 8-nozzle + rad pair
-        spanZ/spanX >= 1.05; spanY/spanZ <= 0.62; spanX/spanZ >= 0.16
-        triangles 60 000 / 24 000 / 8 000 / 4 000
-    """
+    """Build the Independent bulk hauler (freighter class)."""
     H = kit.ROLE_HULL
     _ = (b, h)
 
@@ -158,276 +88,425 @@ def build_freighter(parts, glow, l, b, h, hull_mat, glow_mat, detail):
     z_bow_s = l * -0.220
     z_mid_s = l * 0.220
     z_trans = l * 0.470
-    z_bay = l * 0.055
-    z_tug = l * 0.188
-    z_dock = z_nose + 2.20
-    z_om = l * -0.305
+    z_bay = l * 0.065
+    z_tug = l * 0.168
+    z_dock = z_nose + 3.20
+    z_om = l * -0.275
 
-    # ── OLD TUG CHASSIS (always). ───────────────────────────────────────
-    kit.hull_loft(parts, 'freighter.chassis', H, st, hull_mat)
+    # ── OLD COMMERCIAL TUG CHASSIS SPINE (always) ───────────────────────
+    loft = kit.hull_loft(parts, 'freighter.chassis', H, st, hull_mat)
+    su.paint_col(loft, su.HULL_GRAY_SRGB)
 
-    # Command-spine remnant: leftover tug roof, mid zone only.
+    # Dorsal & ventral heavy spine girders tying mid cargo decks to keel
     z_sp = (z_bow_s + z_mid_s) * 0.5
+    mid_len = (z_mid_s - z_bow_s) * 0.94
     ty_sp = sf.top_y(st, z_sp, 0.0)
-    kit.box(parts, 'freighter.spine.remnant', H,
-            (0.0, ty_sp + 0.06, z_sp),
-            (1.10, 0.28, (z_mid_s - z_bow_s) * 0.82), hull_mat)
+    by_sp = sf.bottom_y(st, z_sp, 0.0)
+    su.bev_box(parts, 'freighter.spine.top', H,
+               (0.0, ty_sp + 0.18, z_sp),
+               (3.40, 0.58, mid_len), hull_mat,
+               detail=min(detail, 2), bevel=0.055, col=su.DARK_IRON_SRGB)
+    su.bev_box(parts, 'freighter.spine.bot', H,
+               (0.0, by_sp - 0.18, z_sp),
+               (3.40, 0.58, mid_len), hull_mat,
+               detail=min(detail, 2), bevel=0.055, col=su.DARK_IRON_SRGB)
 
-    # Heart of the ship: one old tug core, offset to port, buried.
-    sy_t = sf.TUG_CORE[1]
-    cy_t = sf.top_y(st, z_tug, -0.72) - sy_t * 0.22
-    hw.tug_core(parts, 'freighter.tug', hull_mat,
-                (-0.72, cy_t, z_tug), detail=detail)
-
-    # ── DRIVE FACE (always): 8 nozzles, 4x2 grid on the transom. ────────
+    # ── 8-NOZZLE HOLLOW GLOWING DRIVE FACE (always) ─────────────────────
     d_hw, d_hh, d_yo, _ch = sf.section(st, z_trans)
     hw.drive_face(parts, glow, 'freighter.drive', hull_mat, glow_mat,
                   (0.0, d_yo, z_trans), d_hw, d_hh,
-                  nozzles=8, depth=0.72, detail=detail)
+                  nozzles=8, depth=1.45, detail=detail)
 
-    # ── §G3 RADIATORS (always): large flat slabs; primary outline. ──────
+    # ── §G3 TALL VERTICAL FRAMED RADIATOR BANKS (always) ────────────────
     _place_radiators(parts, st, hull_mat, l, detail)
 
-    # ── CONTAINER MASS (always): G2 racks + a crate block. ──────────────
-    _place_racks(parts, st, hull_mat, z_bow_s, z_mid_s, z_bay, detail)
-    _crate_block(parts, st, hull_mat, z_bow_s, z_mid_s, z_bay, detail)
+    # ── MULTI-TIER CONTAINER MOUNTAIN + GANTRIES + §G2 RACKS (always) ───
+    _place_container_mountain(parts, st, hull_mat, z_bow_s, z_mid_s, z_bay,
+                              detail)
+    _place_gantries(parts, st, hull_mat, z_bow_s, z_mid_s, detail)
+    if detail >= 1:
+        _place_iso_racks(parts, st, hull_mat, z_bow_s, z_mid_s, detail)
 
-    # ── BOW CABIN + VENTRAL COLLAR (always): external berth, spanZ. ─────
+    # ── BOW TUG BRIDGE SUPERSTRUCTURE + VENTRAL EXTERNAL BERTH (always) ─
     _bow_cluster(parts, glow, st, hull_mat, glow_mat,
                  z_nose, z_dock, detail)
+
+    # ── OFFSET PORT TUG ENGINEERING CITADEL (always) ────────────────────
+    _tug_citadel(parts, st, hull_mat, z_tug, detail)
 
     if detail < 1:
         return
 
-    # ── ZONE STRAPS at the two seams (detail 1+). ───────────────────────
+    # ── ZONE COLLARS & STRAPS AT BOTH SEAMS (detail 1+) ─────────────────
     for tag, zs in (('bow', z_bow_s), ('stern', z_mid_s)):
-        hw_s, hh_s, yo_s, _c = sf.seam_ring(st, zs, over=0.08)
+        su.seam_collar(parts, 'freighter.collar.' + tag, st, zs, hull_mat,
+                       over=0.14, thick=0.65, detail=detail,
+                       col=su.DARK_IRON_SRGB)
+        hw_s, hh_s, yo_s, _c = sf.seam_ring(st, zs, over=0.18)
         su.zone_strap(parts, 'freighter.seam.' + tag, hull_mat,
                       (0.0, yo_s, zs),
                       width=hw_s * 2.0, height=hh_s * 2.0, detail=detail)
 
-    # ── §G5 OPEN BAY (detail 1+): pad through the wall, shuttle on pad. ─
-    _open_bay(parts, hull_mat, z_bay, detail)
+    # ── §G5 OPEN STARBOARD SERVICE BAY + SHUTTLE (detail 1+) ────────────
+    _open_bay(parts, st, hull_mat, z_bay, detail)
 
-    # ── ONE OWNER MODULE (detail 1+): the single accent. ────────────────
-    ty_om = sf.top_y(st, z_om, 0.40)
+    # ── ONE SLATE-BLUE OWNER MODULE (detail 1+): ROLE_ACCENT ────────────
+    ty_om = sf.top_y(st, z_om, 0.80)
     su.owner_module(parts, 'freighter.owner', hull_mat,
-                    (0.52, ty_om + sf.OWNER_MODULE[1] * 0.5 - 0.12, z_om),
-                    detail=detail)
+                    (1.15, ty_om + 0.56, z_om),
+                    size=(1.35, 1.08, 2.80), detail=detail)
 
     if detail < 2:
         return
 
-    # ── JOINT HARDWARE + NETS + SERVICE BAND (detail 2+). ───────────────
+    # ── JOINT PLATES, SERVICE BAND & STERN DETAILS (detail 2+) ──────────
     _joint_plates(parts, st, hull_mat, z_bow_s, z_mid_s, detail)
-    _cargo_nets(parts, st, hull_mat, z_bow_s, z_mid_s, z_bay, detail)
     _service_band(parts, glow, st, hull_mat, glow_mat,
                   z_bow_s, z_mid_s, z_bay, detail)
+    _stern_armor(parts, st, hull_mat, l, detail)
 
     if detail < 3:
         return
 
-    # ── EXTRA PATCHES on the tug and a few cabin straps (detail 3). ─────
     _place_detail_gear(parts, st, hull_mat, l, z_tug, detail)
 
 
 # ===========================================================================
-# CARGO MOUNTAIN
+# MULTI-TIER CONTAINER MOUNTAIN & OVERHEAD GANTRY CRANES
 # ===========================================================================
 
-def _rack_xs(detail):
-    """Inboard rack columns. Port carries one extra column (asymmetry)."""
-    n = _n(detail, 3, 2, 2, 1)
-    stbd = tuple(2.15 + i * _COL_PITCH for i in range(n))
-    n_p = n + (1 if detail >= 2 else 0)
-    port = tuple(-(2.15 + i * _COL_PITCH) for i in range(n_p))
-    return port, stbd
+def _place_container_mountain(parts, st, mat, z_bow_s, z_mid_s, z_bay, detail):
+    """Multi-tier stepped commercial bulk container stacks (dorsal + ventral)."""
+    H = kit.ROLE_HULL
+    z0 = z_bow_s + 3.40
+    z1 = z_mid_s - 3.40
+    z_mid = (z0 + z1) * 0.5
+    deck_len = (z1 - z0) + 5.60
 
+    ty_deck = sf.top_y(st, 0.0, 0.0) - 0.10
+    by_deck = sf.bottom_y(st, 0.0, 0.0) + 0.10
 
-def _rack_zs(z_bow_s, z_mid_s):
-    """Two G2 runs that fill mid without crossing the zone seams."""
-    z0 = z_bow_s + _RACK_LEN * 0.5 + 0.35
-    z1 = z_mid_s - _RACK_LEN * 0.5 - 0.35
-    return (z0, z1)
+    # Continuous transverse steel cargo decks piercing right through the spine
+    su.bev_box(parts, 'freighter.cargo.deck.top', H,
+               (0.0, ty_deck, z_mid),
+               (22.00, 0.68, deck_len), mat,
+               detail=min(detail, 2), bevel=0.06, col=su.DARK_IRON_SRGB)
+    su.bev_box(parts, 'freighter.cargo.deck.bot', H,
+               (0.0, by_deck, z_mid),
+               (13.90, 0.58, deck_len * 0.88), mat,
+               detail=min(detail, 2), bevel=0.06, col=su.DARK_IRON_SRGB)
 
-
-def _pad_y(st, z):
-    return sf.top_y(st, z, 0.0) - 0.04
-
-
-def _place_racks(parts, st, mat, z_bow_s, z_mid_s, z_bay, detail):
-    """Long crate_rack runs. Length 16.20 is the §G2 breaker."""
-    port, stbd = _rack_xs(detail)
-    zs = _rack_zs(z_bow_s, z_mid_s)
-    n_ly = _n(detail, 1, 1, 1, 1)
-    ly0 = _pad_y(st, 0.0)
-    # Keel beams bury every pad into the chassis (island probe).
-    for zi, cz in enumerate(zs):
-        for side, cols, tag in ((-1.0, port, 'p'), (1.0, stbd, 's')):
-            if not cols:
-                continue
-            x_out = cols[-1]
-            if side > 0.0:
-                x_a = 0.70
-                x_b = x_out + 0.35
-            else:
-                x_a = -0.70
-                x_b = x_out - 0.35
-            kit.box(parts, 'freighter.keel.%s.%d' % (tag, zi), kit.ROLE_HULL,
-                    ((x_a + x_b) * 0.5, ly0, cz),
-                    (abs(x_b - x_a), 0.18, _RACK_LEN * 0.88), mat)
-            for xi, xx in enumerate(cols):
-                if side > 0.0 and zi == 1 and _keepout(cz, z_bay, _BAY_KEEP):
-                    if xi == 0:
-                        continue
-                for layer in range(n_ly):
-                    ly = ly0 + layer * _LAYER
-                    su.crate_rack(parts, 'freighter.rack.%s.%d.%d.%d' %
-                                  (tag, zi, xi, layer), mat,
-                                  (xx, ly, cz),
-                                  length=_RACK_LEN, detail=detail)
-
-
-def _crate_block(parts, st, mat, z_bow_s, z_mid_s, z_bay, detail):
-    """ISO crate mountain on shared pads. Crates pierce the pad."""
-    n_x = _n(detail, 5, 3, 2, 2)
-    n_y = _n(detail, 2, 1, 1, 1)
-    n_z = _n(detail, 14, 7, 4, 3)
-    crate_d = 1 if detail >= 1 else 0
-    ly0 = _pad_y(st, 0.0) + _LAYER
-    z0 = z_bow_s + 1.20
-    z1 = z_mid_s - 1.20
-    # Port runs wider (one extra outboard column).
-    sides = (
-        (-1.0, 'p', 2.15 + 3 * _COL_PITCH),
-        (1.0, 's', 2.15 + 3 * _COL_PITCH),
-    )
+    # Heavy underside cantilever support ribs tying outer cargo deck to spine
     if detail >= 2:
-        sides = (
-            (-1.0, 'p', 2.15 + 4 * _COL_PITCH),
-            (1.0, 's', 2.15 + 3 * _COL_PITCH),
-        )
-    for side, tag, x_origin in sides:
-        xs = [side * (x_origin + i * _COL_PITCH) for i in range(n_x)]
-        if n_z <= 1:
-            zs = [(z0 + z1) * 0.5]
-        else:
-            span = z1 - z0
-            zs = [z0 + span * i / float(n_z - 1) for i in range(n_z)]
-        x_lo = min(xs)
-        x_hi = max(xs)
-        pad_w = (x_hi - x_lo) + 0.30
-        pad_l = (max(zs) - min(zs)) + _CRATE + 0.20
-        for layer in range(n_y):
-            ly = ly0 + layer * _LAYER
-            kit.box(parts, 'freighter.mtn.pad.%s.%d' % (tag, layer),
-                    kit.ROLE_HULL,
-                    ((x_lo + x_hi) * 0.5, ly, (z0 + z1) * 0.5),
-                    (pad_w, _PAD_T, pad_l), mat)
-            crate_y = ly + _PAD_T * 0.5 + _CRATE * 0.5 - 0.08
-            for xi, xx in enumerate(xs):
-                for zi, cz in enumerate(zs):
-                    if side > 0.0 and _keepout(cz, z_bay, _BAY_KEEP):
-                        continue
-                    su.iso_crate(parts, 'freighter.mtn.%s.%d.%d.%d' %
-                                 (tag, layer, xi, zi), mat,
-                                 (xx, crate_y, cz), detail=crate_d)
+        rib_zs = tuple(z0 + (z1 - z0) * i / 3.0 for i in range(4))
+        for ri, rz in enumerate(rib_zs):
+            for side, rtag in ((-1.0, 'p'), (1.0, 's')):
+                su.bev_box(parts, 'freighter.deck.rib.%s.%d' % (rtag, ri), H,
+                           (side * 6.95, ty_deck - 0.88, rz),
+                           (6.90, 1.35, 0.85), mat,
+                           detail=2, bevel=0.045, col=su.STEEL_SRGB)
 
+    # Box dimensions for standardized bulk container bays (5 longitudinal bays)
+    bay_zs = tuple(z0 + (z1 - z0) * i / 4.0 for i in range(5))
+    bx, by, bz = 3.25, 2.25, 5.80
+    box_d = 2 if detail >= 2 else 1
+
+    # Dorsal container lanes: 2 port + 2 starboard (port stacks slightly taller
+    # on aft-mid bays for realistic asymmetrical cargo loading)
+    dorsal_lanes = (
+        (-5.25, 'p0', (3, 3, 2, 3, 2)),
+        (-8.95, 'p1', (2, 3, 3, 2, 2)),
+        ( 5.25, 's0', (3, 2, 3, 2, 2)),
+        ( 8.95, 's1', (2, 2, 2, 0, 2)),  # bay 3 kept open for stbd service bay
+    )
+
+    if detail <= 0:
+        # LOD3 mass-only: one merged container block per lane to stay < 4k tris
+        for lx, ltag, heights in dorsal_lanes:
+            max_h = max(heights) * by
+            kit.box(parts, 'freighter.mtn.mass.' + ltag, kit.ROLE_ARMOUR,
+                    (lx, ty_deck + 0.25 + max_h * 0.44, z_mid),
+                    (bx, max_h * 0.88, deck_len * 0.90), mat)
+            su.paint_col(parts[-1], su.CHARCOAL_SRGB)
+        # Ventral mass blocks
+        for side, stag in ((-1.0, 'p'), (1.0, 's')):
+            kit.box(parts, 'freighter.mtn.vmass.' + stag, kit.ROLE_ARMOUR,
+                    (side * 5.25, by_deck - 2.15, z_mid),
+                    (bx, 3.80, deck_len * 0.82), mat)
+            su.paint_col(parts[-1], su.CHARCOAL_SRGB)
+        return
+
+    # Full multi-tier stepped bulk container stacks (detail 1..3)
+    for lx, ltag, heights in dorsal_lanes:
+        for bi, cz in enumerate(bay_zs):
+            tiers = heights[bi]
+            if tiers <= 0:
+                continue
+            if lx > 0.0 and _keepout(cz, z_bay, _BAY_KEEP):
+                if abs(lx) > 7.0:
+                    continue
+                tiers = min(tiers, 1)
+            if detail == 1:
+                # LOD2: merge stack height into 1 container block per bay
+                sh = tiers * by
+                c_col = su.CRATE_PALETTE_SRGB[(bi + len(ltag)) %
+                                              len(su.CRATE_PALETTE_SRGB)]
+                su.bulk_container(parts, 'freighter.blk.%s.%d' % (ltag, bi),
+                                  mat, (lx, ty_deck + 0.20 + sh * 0.5, cz),
+                                  (bx, sh, bz), detail=1, col=c_col)
+            else:
+                for ti in range(tiers):
+                    cy = ty_deck + 0.22 + (ti + 0.5) * (by - 0.08)
+                    c_col = su.CRATE_PALETTE_SRGB[
+                        (bi * 2 + ti + (1 if lx < 0 else 0)) %
+                        len(su.CRATE_PALETTE_SRGB)]
+                    su.bulk_container(
+                        parts, 'freighter.blk.%s.%d.%d' % (ltag, bi, ti),
+                        mat, (lx, cy, cz), (bx, by, bz),
+                        detail=box_d, col=c_col)
+
+    # Ventral underslung container holds (1-2 tiers below the spine!)
+    ventral_lanes = (
+        (-5.25, 'vp', (2, 2, 2, 1, 2)),
+        ( 5.25, 'vs', (1, 2, 2, 2, 1)),
+    )
+    for lx, ltag, heights in ventral_lanes:
+        for bi, cz in enumerate(bay_zs):
+            tiers = heights[bi]
+            if detail == 1:
+                sh = tiers * by
+                c_col = su.CRATE_PALETTE_SRGB[(bi + 2) %
+                                              len(su.CRATE_PALETTE_SRGB)]
+                su.bulk_container(parts, 'freighter.vblk.%s.%d' % (ltag, bi),
+                                  mat, (lx, by_deck - 0.20 - sh * 0.5, cz),
+                                  (bx, sh, bz), detail=1, col=c_col)
+            else:
+                for ti in range(tiers):
+                    cy = by_deck - 0.22 - (ti + 0.5) * (by - 0.08)
+                    c_col = su.CRATE_PALETTE_SRGB[
+                        (bi + ti + 3) % len(su.CRATE_PALETTE_SRGB)]
+                    su.bulk_container(
+                        parts, 'freighter.vblk.%s.%d.%d' % (ltag, bi, ti),
+                        mat, (lx, cy, cz), (bx, by, bz),
+                        detail=box_d, col=c_col)
+
+
+def _place_gantries(parts, st, mat, z_bow_s, z_mid_s, detail):
+    """4 towering commercial overhead gantry crane portal frames spanning stacks."""
+    ty_deck = sf.top_y(st, 0.0, 0.0) - 0.16
+    z0 = z_bow_s + 2.80
+    z1 = z_mid_s - 2.80
+    n_arch = 4 if detail >= 2 else 2
+    zs = tuple(z0 + (z1 - z0) * i / float(n_arch - 1) for i in range(n_arch))
+    g_h = 7.45
+    g_w = 22.00
+    g_d = 2 if detail >= 2 else 1
+    for i, gz in enumerate(zs):
+        su.gantry_arch(parts, 'freighter.gantry.%d' % i, mat,
+                       (0.0, ty_deck, gz), width=g_w, height=g_h,
+                       depth=0.78, leg_t=0.68, beam_h=0.68,
+                       detail=g_d, col=su.STEEL_SRGB)
+    # Twin longitudinal overhead crane trolley girder rails tying all arches
+    rail_y = ty_deck + g_h - 0.24
+    rail_len = (z1 - z0) + 1.20
+    z_mid = (z0 + z1) * 0.5
+    for side, tag in ((-1.0, 'p'), (1.0, 's')):
+        su.bev_box(parts, 'freighter.gantry.rail.' + tag, kit.ROLE_TRIM,
+                   (side * 6.80, rail_y, z_mid),
+                   (0.46, 0.44, rail_len), mat,
+                   detail=g_d, bevel=0.04, col=su.DARK_IRON_SRGB)
+
+
+def _place_iso_racks(parts, st, mat, z_bow_s, z_mid_s, detail):
+    """Two §G2 16.20u standardized 0.85 ISO crate racks on the central spine."""
+    ty_sp = sf.top_y(st, 0.0, 0.0) + 0.42
+    z0 = z_bow_s + _RACK_LEN * 0.5 + 0.85
+    z1 = z_mid_s - _RACK_LEN * 0.5 - 0.85
+    # Keep crate_detail=1 on the massive freighter so 18-36 human crates stay lean
+    for zi, cz in enumerate((z0, z1)):
+        for side, tag in ((-1.0, 'p'), (1.0, 's')):
+            if detail == 1 and side > 0.0:
+                continue
+            su.crate_rack(parts, 'freighter.isorack.%s.%d' % (tag, zi), mat,
+                          (side * 1.15, ty_sp, cz),
+                          length=_RACK_LEN,
+                          count=14 if detail >= 3 else 7,
+                          detail=detail, crate_detail=1)
+
+
+# ===========================================================================
+# RADIATORS, BOW BRIDGE, TUG CITADEL & OPEN SERVICE BAY
+# ===========================================================================
 
 def _place_radiators(parts, st, mat, l, detail):
-    """Large FLAT radiator wings on the drive house. Outline breakers."""
-    z_h = l * 0.360
+    """Tall flat vertical-cantilevered commercial radiator banks on the stern."""
+    z_h = l * 0.345
     yo = sf.section(st, z_h)[2]
     fx = sf.flank_x(st, z_h, yo)
-    if fx <= 0.20:
-        fx = 1.70
-    hx, hy, hz = (14.40, 0.22, 12.60)
-    inset = 0.16
+    if fx <= 0.40:
+        fx = 3.55
+    # Tall vertical flat thermal slabs braced via heavy horizontal truss booms
+    rad_w, rad_h, rad_l = (0.48, 8.60, 12.20)
+    boom_reach = 4.60
     for side, tag in ((1.0, 'stbd'), (-1.0, 'port')):
-        loc_x = side * (fx - inset + hx * 0.5)
-        loc_y = yo + 0.55
+        # Upper & lower horizontal structural mounting booms into stern hull
+        for btag, by_off in (('hi', 1.45), ('lo', -1.45)):
+            su.bev_box(parts, 'freighter.rad.boom.%s.%s' % (tag, btag),
+                       kit.ROLE_HULL,
+                       (side * (fx + boom_reach * 0.5 - 0.45), yo + by_off,
+                        z_h),
+                       (boom_reach + 0.60, 0.62, 1.40), mat,
+                       detail=min(detail, 2), bevel=0.045, col=su.STEEL_SRGB)
+        loc_x = side * (fx + boom_reach - 0.25)
         hw.radiator_panel(parts, 'freighter.rad.%s' % tag, mat,
-                          (loc_x, loc_y, z_h), (hx, hy, hz),
+                          (loc_x, yo + 0.10, z_h), (rad_w, rad_h, rad_l),
                           detail=detail)
 
-
-# ===========================================================================
-# BOW / BAY / BAND
-# ===========================================================================
 
 def _bow_cluster(parts, glow, st, hull_mat, glow_mat, z_nose, z_dock, detail):
-    """Civilian cabins plus a ventral external berth collar."""
+    """Stepped Bow Commercial Tug Bridge superstructure + ventral collar."""
     H = kit.ROLE_HULL
-    # Primary cabin on the nose. Overhang sets the authored spanZ.
-    ty = sf.top_y(st, z_nose + 0.40, 0.0)
-    su.civilian_cabin(parts, 'freighter.cabin.main', hull_mat,
-                      (0.0, ty - 0.10, z_nose + 0.50), detail=detail)
-    if detail >= 1:
-        ty_p = sf.top_y(st, z_nose + 1.55, -0.90)
-        su.civilian_cabin(parts, 'freighter.cabin.port', hull_mat,
-                          (-0.95, ty_p - 0.18, z_nose + 1.55),
-                          detail=detail)
-        ty_s = sf.top_y(st, z_nose + 1.80, 0.90)
-        su.civilian_cabin(parts, 'freighter.cabin.stbd', hull_mat,
-                          (0.90, ty_s - 0.16, z_nose + 1.80),
-                          detail=detail)
-    # Ventral berth pad + collar on an OUTBOARD face (down).
-    by = sf.bottom_y(st, z_dock, 0.0)
-    kit.box(parts, 'freighter.berth.pad', H,
-            (0.0, by + 0.04, z_dock),
-            (2.20, 0.22, 2.40), hull_mat)
-    hw.docking_collar(parts, glow, 'freighter.collar', hull_mat, glow_mat,
-                      (0.0, by - 0.02, z_dock), facing='down',
-                      detail=detail)
+    z_br = z_nose + 4.80
+    ty = sf.top_y(st, z_br, 0.0)
+
+    # Lower armored bow crew deckhouse
+    lo_h = 2.65
+    lo_y = ty + lo_h * 0.5 - 0.35
+    su.bev_box(parts, 'freighter.bow.deckhouse', kit.ROLE_ARMOUR,
+               (0.0, lo_y, z_br), (5.80, lo_h, 7.20), hull_mat,
+               detail=min(detail, 2), bevel=0.07, col=su.CHARCOAL_SRGB)
+
+    # Upper stepped commercial command bridge block
+    hi_h = 2.15
+    hi_y = lo_y + lo_h * 0.5 + hi_h * 0.5 - 0.25
+    hi_z = z_br - 0.65
+    br = kit.chamfer_block(parts, 'freighter.bow.bridge', H,
+                           (0.0, hi_y, hi_z), (4.20, hi_h, 4.60), hull_mat,
+                           chamfer=0.32, bevel=0.055 if detail >= 2 else 0.0)
+    su.paint_col(br, su.HULL_LIGHT_SRGB)
+
     if detail >= 2:
-        su.strap_clamp(parts, 'freighter.cabin.strap', hull_mat,
-                       (0.0, ty - 0.02, z_nose + 1.05),
-                       span=1.40, axis='x', detail=detail)
+        # Wide recessed smoked-glass commercial bridge gallery + amber glow
+        su.recessed_bridge_glass(
+            parts, 'freighter.bow.visor.fwd', hull_mat,
+            (0.0, hi_y + 0.16, hi_z - 2.31),
+            width=3.20, height=0.52, depth=0.20,
+            facing='nose', mullions=3, detail=detail,
+            frame_col=su.DARK_IRON_SRGB)
+        wins = kit.window_row(glow, 'freighter.bow.glow',
+                              (0.0, hi_y + 0.16, hi_z - 2.34),
+                              glow_mat, 4 if detail >= 3 else 2,
+                              0.68, (0.30, 0.10, 0.08))
+        for w in wins:
+            _glow_tag(w)
+        # Bridge roof commercial radar/comms mast tower
+        roof_y = hi_y + hi_h * 0.5
+        su.bev_box(parts, 'freighter.bow.mastbase', kit.ROLE_TRIM,
+                   (-0.85, roof_y + 0.35, hi_z + 0.65),
+                   (1.40, 0.85, 1.65), hull_mat, detail=min(detail, 2),
+                   bevel=0.04, col=su.STEEL_SRGB)
+        mast = kit.cyl(parts, 'freighter.bow.mast', kit.ROLE_TRIM,
+                       (-0.85, roof_y + 1.55, hi_z + 0.75),
+                       0.16, 1.90, hull_mat, rotation=sf.CYL_ALONG_Y,
+                       vertices=12)
+        su.paint_col(mast, su.STEEL_SRGB)
+        su.bev_box(parts, 'freighter.bow.radar', H,
+                   (-0.85, roof_y + 2.45, hi_z + 0.75),
+                   (1.85, 0.28, 0.42), hull_mat, detail=min(detail, 2),
+                   bevel=0.03, col=su.DARK_IRON_SRGB)
+
+    # Human-scale civilian cabins on the bow apron (provides megascale cue!)
+    ty_n = sf.top_y(st, z_nose + 0.55, 0.0)
+    su.civilian_cabin(parts, 'freighter.cabin.main', hull_mat,
+                      (0.0, ty_n + 0.18, z_nose + 0.55), detail=detail)
+    if detail >= 1:
+        su.civilian_cabin(parts, 'freighter.cabin.port', hull_mat,
+                          (-1.85, lo_y + lo_h * 0.5 + 0.22, z_br + 1.80),
+                          detail=detail)
+        su.civilian_cabin(parts, 'freighter.cabin.stbd', hull_mat,
+                          (1.85, lo_y + lo_h * 0.5 + 0.22, z_br + 1.80),
+                          detail=detail)
+
+    # Ventral external berth apron + docking collar facing DOWN
+    by = sf.bottom_y(st, z_dock, 0.0)
+    su.bev_box(parts, 'freighter.berth.pad', H,
+               (0.0, by - 0.14, z_dock),
+               (3.10, 0.58, 3.20), hull_mat, detail=min(detail, 2),
+               bevel=0.04, col=su.DARK_IRON_SRGB)
+    hw.docking_collar(parts, glow, 'freighter.collar', hull_mat, glow_mat,
+                      (0.0, by - 0.42, z_dock), facing='down', detail=detail)
 
 
-def _open_bay(parts, mat, z_bay, detail):
-    """Open starboard bay. Pad pierces the wall. Shuttle sits on the pad."""
+def _tug_citadel(parts, st, mat, z_tug, detail):
+    """Offset port old tug core engineering citadel (visibly smaller than cargo)."""
+    ty = sf.top_y(st, z_tug, -1.60)
+    # Stepped port engineering house rising cleanly from spine
+    su.bev_box(parts, 'freighter.tug.house', kit.ROLE_ARMOUR,
+               (-1.85, ty + 0.95, z_tug),
+               (3.40, 2.35, 5.40), mat, detail=min(detail, 2),
+               bevel=0.06, col=su.CHARCOAL_SRGB)
+    roof_y = ty + 2.10
+    hw.tug_core(parts, 'freighter.tug.a', mat,
+                (-1.85, roof_y + sf.TUG_CORE[1] * 0.5 - 0.14, z_tug - 0.95),
+                detail=detail)
+    if detail >= 2:
+        hw.tug_core(parts, 'freighter.tug.b', mat,
+                    (-1.85, roof_y + sf.TUG_CORE[1] * 0.5 - 0.14, z_tug + 0.95),
+                    detail=detail)
+        # Tall twin commercial tug exhaust stacks
+        for i, dz in enumerate((-0.45, 0.45)):
+            ex = kit.cyl(parts, 'freighter.tug.stack.%d' % i, kit.ROLE_TRIM,
+                         (-2.85, roof_y + 1.15, z_tug + dz),
+                         0.28, 2.10, mat, rotation=sf.CYL_ALONG_Y, vertices=12)
+            su.paint_col(ex, su.DARK_IRON_SRGB)
+
+
+def _open_bay(parts, st, mat, z_bay, detail):
+    """Open starboard service bay. Pad runs through inboard wall into spine."""
     H = kit.ROLE_HULL
-    wall_x = 7.40
-    yo = 1.15
-    kit.box(parts, 'freighter.bay.wall.in', H,
-            (wall_x, yo, z_bay),
-            (0.28, 2.20, 5.60), mat)
-    kit.box(parts, 'freighter.bay.wall.fwd', H,
-            (wall_x + 2.00, yo, z_bay - 2.75),
-            (4.00, 2.10, 0.22), mat)
-    kit.box(parts, 'freighter.bay.wall.aft', H,
-            (wall_x + 2.00, yo, z_bay + 2.75),
-            (4.00, 2.10, 0.22), mat)
-    # Pad starts INBOARD of the wall and runs THROUGH it.
-    pad_x = wall_x + 1.60
-    pad_y = yo - 1.05
-    kit.box(parts, 'freighter.bay.pad', H,
-            (pad_x, pad_y, z_bay),
-            (4.80, 0.22, 5.00), mat)
-    kit.box(parts, 'freighter.bay.keel-strut', H,
-            (wall_x * 0.50, yo - 0.35, z_bay),
-            (wall_x + 0.50, 0.32, 0.90), mat)
+    wall_x = 7.20
+    ty = sf.top_y(st, z_bay, 0.0)
+    yo = ty + 1.35
+    b_d = min(detail, 2)
+    su.bev_box(parts, 'freighter.bay.wall.in', H,
+               (wall_x, yo, z_bay), (0.42, 2.80, 6.20), mat,
+               detail=b_d, bevel=0.035, col=su.DARK_IRON_SRGB)
+    su.bev_box(parts, 'freighter.bay.wall.fwd', H,
+               (wall_x + 2.15, yo, z_bay - 3.00), (4.40, 2.65, 0.36), mat,
+               detail=b_d, bevel=0.035, col=su.STEEL_SRGB)
+    su.bev_box(parts, 'freighter.bay.wall.aft', H,
+               (wall_x + 2.15, yo, z_bay + 3.00), (4.40, 2.65, 0.36), mat,
+               detail=b_d, bevel=0.035, col=su.STEEL_SRGB)
+    # Pad starts INBOARD of the wall and connects cleanly into the cargo deck
+    pad_x = wall_x + 1.85
+    pad_y = ty + 0.08
+    su.bev_box(parts, 'freighter.bay.pad', H,
+               (pad_x, pad_y, z_bay), (5.40, 0.48, 5.80), mat,
+               detail=b_d, bevel=0.04, col=su.STEEL_SRGB)
+    su.bev_box(parts, 'freighter.bay.keel-strut', H,
+               (wall_x * 0.50, ty - 0.10, z_bay),
+               (wall_x + 0.80, 0.65, 1.80), mat,
+               detail=b_d, bevel=0.04, col=su.DARK_IRON_SRGB)
 
+    # Beveled utility shuttle intersecting the service bay pad
     tbx, tby, tbz = _SHUTTLE_BODY
-    craft_x = wall_x + 2.20
-    craft_y = pad_y + 0.11 + tby * 0.5 - 0.14
-    kit.box(parts, 'freighter.bay.shuttle.body', H,
-            (craft_x, craft_y, z_bay),
-            _SHUTTLE_BODY, mat)
-    kit.box(parts, 'freighter.bay.shuttle.nose', H,
-            (craft_x, craft_y + 0.08, z_bay - 0.85),
-            _SHUTTLE_NOSE, mat)
-    kit.box(parts, 'freighter.bay.shuttle.tail', kit.ROLE_ARMOUR,
-            (craft_x, craft_y, z_bay + 0.90),
-            _SHUTTLE_TAIL, mat)
+    craft_x = wall_x + 2.35
+    craft_y = pad_y + 0.24 + tby * 0.5 - 0.14
+    su.bev_box(parts, 'freighter.bay.shuttle.body', H,
+               (craft_x, craft_y, z_bay), _SHUTTLE_BODY, mat,
+               detail=detail, bevel=0.036, col=su.HULL_LIGHT_SRGB)
+    su.bev_box(parts, 'freighter.bay.shuttle.nose', kit.ROLE_ARMOUR,
+               (craft_x, craft_y + 0.08, z_bay - 0.92), _SHUTTLE_NOSE, mat,
+               detail=detail, bevel=0.030, col=su.CHARCOAL_SRGB)
+    su.bev_box(parts, 'freighter.bay.shuttle.tail', kit.ROLE_ARMOUR,
+               (craft_x, craft_y, z_bay + 0.96), _SHUTTLE_TAIL, mat,
+               detail=detail, bevel=0.026, col=su.DARK_IRON_SRGB)
     if detail >= 2:
         cr = _CRATE
-        crate_y = pad_y + 0.11 + cr * 0.5 - 0.12
-        wall_out = wall_x + 0.14
-        cx0 = wall_out + cr * 0.5 - 0.10
+        crate_y = pad_y + 0.24 + cr * 0.5 - 0.12
+        cx0 = wall_x + 0.22 + cr * 0.5 - 0.08
         n_cr = 3 if detail >= 3 else 2
-        for i, cz in enumerate((z_bay - 1.40, z_bay - 0.50, z_bay + 1.60)):
+        for i, cz in enumerate((z_bay - 1.50, z_bay - 0.55, z_bay + 1.60)):
             if i >= n_cr:
                 break
             su.iso_crate(parts, 'freighter.bay.crate.%d' % i, mat,
@@ -435,86 +514,80 @@ def _open_bay(parts, mat, z_bay, detail):
 
 
 def _joint_plates(parts, st, mat, z_bow_s, z_mid_s, detail):
-    """Patch plates and field welds at the zone joints."""
+    """Beveled repair patches & field welds at the zone joints."""
     for tag, zs in (('bow', z_bow_s), ('stern', z_mid_s)):
         yo = sf.section(st, zs)[2]
         fx = sf.flank_x(st, zs, yo)
-        if fx <= 0.20:
+        if fx <= 0.40:
             continue
         su.patch_plate(parts, 'freighter.joint.%s.s' % tag, mat,
-                       (fx - 0.01, yo + 0.20, zs),
-                       facing='starboard', detail=detail)
+                       (fx - 0.02, yo + 0.45, zs),
+                       size=(1.10, 0.18, 1.45), facing='starboard',
+                       detail=min(detail, 2))
         su.patch_plate(parts, 'freighter.joint.%s.p' % tag, mat,
-                       (-(fx - 0.01), yo + 0.20, zs),
-                       facing='port', detail=detail)
+                       (-(fx - 0.02), yo + 0.45, zs),
+                       size=(1.10, 0.18, 1.45), facing='port',
+                       detail=min(detail, 2))
         ty = sf.top_y(st, zs, 0.0)
         su.field_weld(parts, 'freighter.joint.%s.weld' % tag, mat,
-                      (0.0, ty + 0.02, zs), length=0.90, axis='x',
-                      detail=detail)
-
-
-def _cargo_nets(parts, st, mat, z_bow_s, z_mid_s, z_bay, detail):
-    """Nets on a few crate faces only. Do not greeble the mountain."""
-    # y sits inside the layer-0 mountain crate (same seating as _crate_block).
-    ly = _pad_y(st, 0.0) + _LAYER + _PAD_T * 0.5 + _CRATE * 0.5 + 0.02
-    # Snap to real mountain crate centres. x=-4.55 is the extra port *rack*
-    # column, not a mountain crate — a net there floats (island probe).
-    z0 = z_bow_s + 1.20
-    z1 = z_mid_s - 1.20
-    span = z1 - z0
-    zs = (z0 + span * 5.0 / 13.0,)
-    xs = (-(2.15 + 4 * _COL_PITCH), 2.15 + 3 * _COL_PITCH)
-    for i, cz in enumerate(zs):
-        if _keepout(cz, z_bay, _BAY_KEEP):
-            continue
-        for j, xx in enumerate(xs):
-            su.cargo_net(parts, 'freighter.net.%d.%d' % (i, j), mat,
-                         (xx, ly, cz), facing='up', detail=detail)
+                      (0.0, ty + 0.06, zs), length=1.60, axis='x',
+                      detail=min(detail, 2))
 
 
 def _service_band(parts, glow, st, hull_mat, glow_mat,
                   z_bow_s, z_mid_s, z_bay, detail):
-    """One starboard mid band: rail + sparse lamps at 1.20 pitch."""
+    """One starboard overhead gantry service rail + sparse warm amber lamps."""
     H = kit.ROLE_HULL
-    z0 = z_bow_s + 2.40
-    z1 = z_mid_s - 2.40
-    if z1 <= z0:
-        return
+    z0 = z_bow_s + 3.20
+    z1 = z_mid_s - 3.20
     run = min(z1 - z0, 9.60)
     cz = (z0 + z1) * 0.5
-    if _keepout(cz, z_bay, 2.00):
-        cz = z_bay - 5.20
-    rail_x = 6.15
-    rail_y = _pad_y(st, 0.0) + _LAYER * 2.0 + 0.06
-    kit.box(parts, 'freighter.band.rail', H,
-            (rail_x, rail_y, cz),
-            (0.20, 0.14, run), hull_mat)
-    # Sparse: 7 housings at d=3, halved by lamp_run at d=2. Never a strip.
+    if _keepout(cz, z_bay, 2.20):
+        cz = z_bay - 6.00
+    rail_x = 6.80
+    rail_y = sf.top_y(st, 0.0, 0.0) - 0.16 + 7.45 + 0.06
+    su.bev_box(parts, 'freighter.band.rail', H,
+               (rail_x, rail_y, cz), (0.34, 0.18, run), hull_mat,
+               detail=min(detail, 2), bevel=0.025, col=su.DARK_IRON_SRGB)
     hw.lamp_run(parts, glow, 'freighter.lamps', hull_mat, glow_mat,
-                (rail_x, rail_y + 0.10, cz),
+                (rail_x, rail_y + 0.14, cz),
                 count=7, axis='z', facing='up', detail=detail)
 
 
+def _stern_armor(parts, st, mat, l, detail):
+    """Beveled stern drive-section cowling slabs & rub-rails."""
+    z_st = l * 0.345
+    sec = sf.section(st, z_st)
+    for side, tag in ((-1.0, 'p'), (1.0, 's')):
+        su.hull_armor(parts, 'freighter.stern.cowl.' + tag,
+                      (side * (sec[0] - 0.06), sec[2] + 0.10, z_st),
+                      (0.46, 3.60, 12.60), mat, detail=min(detail, 2),
+                      col=su.CHARCOAL_SRGB)
+    # Dorsal stern machinery deck box framing the drive bay
+    su.bev_box(parts, 'freighter.stern.deckbox', kit.ROLE_ARMOUR,
+               (0.0, sec[2] + sec[1] + 0.85, z_st + 1.80),
+               (5.20, 2.20, 9.20), mat, detail=min(detail, 2),
+               bevel=0.065, col=su.CHARCOAL_SRGB)
+
+
 def _place_detail_gear(parts, st, mat, l, z_tug, detail):
-    """A few extra plates on the tug core neighbourhood. Band stays mid."""
-    z_p = l * 0.300
+    """Extra commercial hardware & secondhand repair gear (detail 3)."""
+    z_p = l * 0.285
     yo = sf.section(st, z_p)[2]
     fx = sf.flank_x(st, z_p, yo)
-    if fx > 0.20:
+    if fx > 0.40:
         su.patch_plate(parts, 'freighter.drive.patch.s', mat,
-                       (fx - 0.01, yo + 0.35, z_p),
-                       facing='starboard', detail=detail)
+                       (fx + 0.16, yo + 0.65, z_p),
+                       size=(1.15, 0.18, 1.55), facing='starboard',
+                       detail=2)
         su.patch_plate(parts, 'freighter.drive.patch.p', mat,
-                       (-(fx - 0.01), yo - 0.20, z_p),
-                       facing='port', detail=detail)
-    ty = sf.top_y(st, z_tug, -0.40)
-    su.field_weld(parts, 'freighter.tug.weld', mat,
-                  (-0.40, ty + 0.04, z_tug), length=0.70, axis='z',
-                  detail=detail)
+                       (-(fx + 0.16), yo - 0.45, z_p),
+                       size=(1.15, 0.18, 1.55), facing='port',
+                       detail=2)
+    # Commercial bow mission pod + port cargo crane clamp
     hw.mission_pod(parts, 'freighter.bow.pod', mat,
-                   (1.05, sf.top_y(st, l * -0.340, 1.05) + 0.18,
-                    l * -0.340),
-                   detail=detail)
+                   (2.40, sf.top_y(st, l * -0.340, 2.0) + 0.16,
+                    l * -0.340), detail=detail)
     hw.clamp_pair(parts, 'freighter.clamp', mat,
-                  (-3.35, _pad_y(st, 0.0) + 0.50, l * -0.040),
+                  (-3.20, sf.top_y(st, 0.0, 0.0) + 0.42, l * -0.050),
                   detail=detail)

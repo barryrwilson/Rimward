@@ -1,73 +1,20 @@
-"""Independent Cutter — SALVAGE TUG / SMUGGLER ESCORT.
+"""Independent Cutter — SALVAGE TUG / SMUGGLER ESCORT (Pass C).
 
 Bible §5.1: "Escort, smuggler, or salvage tug with clamps and modular
-mission pods." There is no concept-art plate. This file sculpts a
-commercial chassis with a crate rack, tug jaws, and bolted surplus. It
-does not copy a Lamplighter gate-arm fork or a Red Ledger salvage boom.
+mission pods."
 
-Construction logic is REPEATED COMMERCIAL MODULE / LASH-UP. A bigger
-Independent ship carries MORE crates / MORE pods, never bigger ISO cubes.
-HUMAN.crateS stays 0.85. This class refuses closed ornamental shells,
-grown bodies, field lace, ritual cans, radial fans, captured Banner
-parts, homestead trusses, and gate-arm forks.
-
-The silhouette is a SPINE-AND-PODS work tug: civilian cabin at the bow,
-crate rack as the mid outline-breaker, old tug core and a four-nozzle
-drive at the stern. Length leads beam.
-
-BODY PLAN
-    Chamfered civilian loft (absolute half-extents, never class beam as
-    a drum radius) from loft bow to transom. Bow face carries
-    ``hw.docking_collar`` (facing nose) plus ``su.civilian_cabin``.
-    ``hw.clamp_pair`` yoke buries into that bow; the jaws hang as tug
-    clamps, not a long fork. Mid band is ``su.crate_rack`` grown along
-    Z, one ``su.owner_module`` (the one accent), one or two
-    ``hw.mission_pod``, and ``su.zone_strap`` at both zone seams. One
-    extra starboard mission pod is the functional asymmetry. Optional
-    ``su.cargo_net`` sits on a crate top, never on a hull query. Stern
-    is ``hw.tug_core`` plus ``hw.drive_face`` with 4 nozzles. One
-    service band (mid rack + nav lamps). Calm skins on bow and stern.
-
-STATIONS (z as fractions of l; half-extents are ABSOLUTE chassis
-radii, never a fraction of the class beam 5.28):
-    Loft bow at l*-0.508 = -5.588. Transom at l*+0.470 = +5.170 so the
-    driver engine glow at l*0.47 sits on the drive face. Drive discs
-    stand 0.12 aft of the transom (z ≈ +5.290). Clamp pads reach
-    ≈ -5.72. Max core half-beam is 1.12; pods carry the outline out
-    to ~1.35.
-
-ZONES (no plate or strap run crosses a zone seam):
-    bow   l*-0.508 .. l*-0.248   ~26 %  cabin, collar, clamp yoke
-    mid   l*-0.248 .. l* 0.210   ~46 %  crate rack, pods, owner, lamps
-    stern l* 0.210 .. l* 0.482   ~27 %  tug core, drive house
-
-OUTLINE-BREAKER (G2): ``su.crate_rack`` along Z. Authored length
-    3.10 ≥ 0.15*l = 1.65 (28.2 % of 11). Grow with ``length=``. NEVER
-    inflate the 0.85 crate.
-
-EMISSIVE BUDGET (≤ 5 % of hull area, warm amber only):
-    four drive discs; collar status slit; 2–4 nav-lamp irises at
-    ``sf.LAMP_SPACING`` 1.20. AUTHORED AIM: glow face area ≈ 0.20
-    against a hull area ≈ 55–80 (≈ 0.3 %).
-
-DETAIL LADDER (constructs count their own repeats down; gating is here):
-    3  full: every construct below
-    2  all constructs; plate / lamp / pod counts halve
-    1  loft + cabin + collar + clamp + rack + tug + drive
-    0  loft + drive
-
-DENSITY (AUTHORED AIM only — re-derive from measure-ships after bake):
-    hull verts 8 000–28 000 (SHIP_SCALE.cutter.hull band 6 000–47 000)
-    prefer ~11 000–18 000
-    max span 10.6–11.4 (band [6.60, 15.40], target 11.0)
-    len/beam ≥ 1.15; ht/len ≤ 0.60; beam/len ≥ 0.16
-
-Extent budget (absolute ship-space, l=11.0  b=5.28  h=3.30):
-    z  min ≈ -5.72 (clamp pad)     max ≈ +5.29 (drive discs)  spanZ ≈ 11.01
-    x  min ≈ -1.20 (port pod)      max ≈ +1.36 (owner box)    spanX ≈  2.56
-    y  min ≈ -0.68 (keel / jaws)   max ≈ +1.48 (crate top)    spanY ≈  2.16
-    spanZ/spanX ≈ 4.30 ≥ 1.15; spanY/spanZ ≈ 0.20 ≤ 0.60;
-    spanX/spanZ ≈ 0.23 ≥ 0.16.
+Pass C overhaul:
+- Enriched salvage-tug bow: stepped commercial bridge plinth + beveled
+  ``civilian_cabin`` with recessed smoked-glass visor, fleet ``docking_collar``
+  with radial clamp dogs, hydraulic ``clamp_pair`` salvage jaws, and twin
+  beveled bow push-bumper knees
+- Mid outline-breaker: standardized 3.10u ISO ``crate_rack`` (HUMAN 0.85
+  crates) framed by twin beveled overhead salvage hoist gantry hoops,
+  starboard slate-blue ``owner_module``, and asymmetric ``mission_pod`` pods
+- Stern: elevated beveled ``tug_core`` deckhouse with twin exhaust stacks,
+  stern drive shoulder shrouds, and 4 true hollow glowing thruster bells
+- Clean beveled commercial hull armor courses and chine rub-rails replacing
+  flat un-beveled plate grids
 """
 import sys
 from pathlib import Path
@@ -84,32 +31,25 @@ _RACK_LEN = 3.10
 _BURY = 0.10
 
 
-# ===========================================================================
-# STATION LIST
-# ===========================================================================
-
 def _cutter_stations(l, b, h):
-    """Blocky civilian chassis. Half-extents are absolute, not class beam.
-
-    ``b`` and ``h`` name the driver envelope (5.28, 3.30). They do not
-    scale the core. z tracks class length so the loft fills the cutter
-    run under the cabin and onto the drive face. y_offset 0.0
-    throughout: the tug sits on its centreline.
-
-    Loft bow at l*-0.508; transom at l*+0.470. Bow/mid seam at l*-0.248;
-    mid/stern seam at l*+0.210.
-    """
+    """Blocky civilian salvage-tug chassis. Half-extents are absolute."""
     _ = (b, h)
     return [
-        sf.fair(l * -0.508, 0.88, 0.52, 0.0),
-        sf.fair(l * -0.400, 1.00, 0.56, 0.0),
-        sf.fair(l * -0.248, 1.10, 0.60, 0.0),
-        sf.fair(l * -0.060, 1.12, 0.62, 0.0),
-        sf.fair(l * 0.080, 1.10, 0.60, 0.0),
-        sf.fair(l * 0.210, 1.04, 0.56, 0.0),
-        sf.fair(l * 0.360, 0.90, 0.50, 0.0),
-        sf.fair(l * 0.470, 0.76, 0.42, 0.0),
+        sf.fair(l * -0.495, 0.92, 0.56, 0.0),
+        sf.fair(l * -0.390, 1.06, 0.62, 0.0),
+        sf.fair(l * -0.245, 1.16, 0.66, 0.0),
+        sf.fair(l * -0.060, 1.18, 0.68, 0.0),
+        sf.fair(l *  0.080, 1.16, 0.66, 0.0),
+        sf.fair(l *  0.210, 1.10, 0.62, 0.0),
+        sf.fair(l *  0.360, 0.98, 0.56, 0.0),
+        sf.fair(l *  0.470, 0.86, 0.50, 0.0),
     ]
+
+
+def _glow_tag(obj):
+    if obj:
+        obj['skin_role'] = 'glow'
+    return obj
 
 
 def _rack_count(length):
@@ -117,9 +57,8 @@ def _rack_count(length):
 
 
 def _rack_crate_zs(length, count, lz):
-    """Crate centres matching surplus.crate_rack so a net can sit on one."""
     crate = sf.CARGO_CRATE[0]
-    end_t = 0.12
+    end_t = 0.14
     usable = max(float(length) - end_t * 1.2, crate)
     n = max(1, int(count))
     if n == 1:
@@ -130,94 +69,75 @@ def _rack_crate_zs(length, count, lz):
     return [z0 + span * i / float(n - 1) for i in range(n)]
 
 
-def _min_mid_section(stations, z0, z1):
-    """Narrowest half-extents on a mid run so a plate grid stays in-hull."""
-    hw_m = 1e9
-    hh_m = 1e9
-    yo = 0.0
-    for i in range(5):
-        z = z0 + (z1 - z0) * i / 4.0
-        hw, hh, yoi, _ch = sf.section(stations, z)
-        if hw < hw_m:
-            hw_m = hw
-            yo = yoi
-        if hh < hh_m:
-            hh_m = hh
-    return hw_m, hh_m, yo
-
-
-# ===========================================================================
-# BUILD FUNCTION
-# ===========================================================================
-
 def build_cutter(parts, glow, l, b, h, hull_mat, glow_mat, detail):
-    """Build the Independent salvage tug (cutter class).
-
-    parts    -- list that receives ROLE_HULL / ROLE_ARMOUR / ROLE_RECESS /
-                ROLE_TRIM / ROLE_ACCENT objects.
-    glow     -- list that receives emissive objects (skin_role='glow').
-    l, b, h  -- class length, beam, height from the driver (11.0, 5.28, 3.30).
-    detail   -- 3 full  2 halved counts, all equipment kept
-                1 loft + cabin + collar + clamp + rack + tug + drive
-                0 loft + drive.
-
-    AUTHORED AIM (re-derive from measure-ships after bake):
-        detail 3  8 000–28 000 hull verts (prefer 11 000–18 000)
-        max span 10.6–11.4, len/beam ≥ 1.15, ht/len ≤ 0.60, beam/len ≥ 0.16
-        inside SHIP_SCALE.cutter.hull band 6 000–47 000
-    """
+    """Build the Independent salvage tug (cutter class)."""
     H = kit.ROLE_HULL
-    A = kit.ROLE_ARMOUR
-
     stations = _cutter_stations(l, b, h)
 
-    z_loft0 = l * -0.508
-    z_bow_s = l * -0.248
+    z_loft0 = l * -0.495
+    z_bow_s = l * -0.245
     z_mid_s = l * 0.210
     z_stern = l * 0.470
 
     # ── Primary civilian loft (always) ───────────────────────────────────
-    kit.hull_loft(parts, 'cutter.hull', H, stations, hull_mat)
+    loft = kit.hull_loft(parts, 'cutter.hull', H, stations, hull_mat)
+    su.paint_col(loft, su.HULL_GRAY_SRGB)
 
-    # ── DRIVE FACE — transom, 4 countable nozzles (always) ───────────────
-    # loc is the transom plane; the construct buries 0.12 of the housing.
+    # ── DRIVE FACE — transom, 4 true hollow glowing nozzles (always) ─────
     sec_t = sf.section(stations, z_stern)
     hw.drive_face(parts, glow, 'cutter.drive', hull_mat, glow_mat,
                   (0.0, sec_t[2], z_stern),
-                  min(sec_t[0], 0.68), min(sec_t[1], 0.40),
-                  nozzles=4, depth=0.50, detail=detail)
+                  min(sec_t[0] + 0.02, 0.86), min(sec_t[1] + 0.04, 0.52),
+                  nozzles=4, depth=0.56, detail=detail)
 
     if detail < 1:
         return
 
-    # ── CIVILIAN CABIN — bow mass, buried into the loft (detail 1+) ──────
-    z_cab = z_loft0 + sf.CIVILIAN_CABIN[2] * 0.5 - _BURY
+    # ── BOW BRIDGE PLINTH + CIVILIAN CABIN (detail 1+) ───────────────────
+    z_cab = z_loft0 + sf.CIVILIAN_CABIN[2] * 0.5 + 0.36
     if z_cab < z_bow_s:
         ty_cab = sf.top_y(stations, z_cab)
-        y_cab = ty_cab - _BURY + sf.CIVILIAN_CABIN[1] * 0.5
+        # Stepped commercial wheelhouse plinth raising the tug bridge profile
+        pl_h = 0.36
+        su.bev_box(parts, 'cutter.cabin.plinth', kit.ROLE_ARMOUR,
+                   (0.0, ty_cab + pl_h * 0.5 - 0.12, z_cab + 0.12),
+                   (1.52, pl_h, 1.92), hull_mat,
+                   detail=detail, bevel=0.036, col=su.CHARCOAL_SRGB)
+        y_cab = ty_cab + pl_h - 0.18 + sf.CIVILIAN_CABIN[1] * 0.5
         su.civilian_cabin(parts, 'cutter.cabin', hull_mat,
                           (0.0, y_cab, z_cab), detail=detail)
+        if detail >= 2:
+            # Subtle warm interior bridge lights inside the recessed windshield
+            wins = kit.window_row(glow, 'cutter.cabin.glow',
+                                  (0.0, y_cab + 0.08,
+                                   z_cab - sf.CIVILIAN_CABIN[2] * 0.5 - 0.015),
+                                  glow_mat, 2 if detail >= 3 else 1,
+                                  sf.PORT_SPACING, (0.16, 0.075, 0.07))
+            for w in wins:
+                _glow_tag(w)
 
-    # ── FLEET COLLAR — bow face, facing the nose (detail 1+) ─────────────
-    # Mating plane at the loft bow. Barrel buries ≥ 0.12 into the core.
+    # ── FLEET COLLAR + BOW PUSH-BUMPERS (detail 1+) ──────────────────────
     sec_b = sf.section(stations, z_loft0)
     hw.docking_collar(parts, glow, 'cutter.collar', hull_mat, glow_mat,
-                      (0.0, sec_b[2], z_loft0),
+                      (0.0, sec_b[2] + 0.04, z_loft0),
                       facing='nose', detail=detail)
+    # Heavy tug bow push-bumper knees flanking the docking collar
+    for side, tag in ((-1.0, 'p'), (1.0, 's')):
+        su.bev_box(parts, 'cutter.bumper.' + tag, kit.ROLE_ARMOUR,
+                   (side * 0.84, sec_b[2] - 0.02, z_loft0 + 0.22),
+                   (0.32, 0.72, 0.78), hull_mat,
+                   detail=detail, bevel=0.036, col=su.DARK_IRON_SRGB)
 
-    # ── TUG CLAMP PAIR — yoke buried in the bow (detail 1+) ──────────────
-    # Short container jaws. Not a gate-arm fork. Yoke aft face sits
-    # ≥ 0.08 inside the loft.
-    z_cl = z_loft0 + 0.02
-    y_cl = sf.bottom_y(stations, z_cl) + 0.22
+    # ── TUG CLAMP PAIR — hydraulic bow salvage jaws (detail 1+) ──────────
+    z_cl = z_loft0 + 0.06
+    y_cl = sf.bottom_y(stations, z_cl) + 0.16
     hw.clamp_pair(parts, 'cutter.clamp', hull_mat,
                   (0.0, y_cl, z_cl),
-                  span=sf.CARGO_CRATE[0], detail=detail)
+                  span=sf.CARGO_CRATE[0] + 0.10, detail=detail)
 
-    # ── CRATE RACK — §G2 outline-breaker, mid band (detail 1+) ───────────
-    # length 3.10 ≥ 1.65. Crate size stays 0.85. Pad buries ≥ 0.08 in deck.
+    # ── CRATE RACK — §G2 outline-breaker + SALVAGE HOIST ARCH (1+) ───────
     z_rk = (z_bow_s + z_mid_s) * 0.5
-    pad_t = max(sf.RACK_PAD_T, 0.08)
+    pad_t = max(sf.RACK_PAD_T, 0.10)
     ty_rk = sf.top_y(stations, z_rk)
     y_rk = ty_rk - _BURY + pad_t * 0.5
     rack_n = _rack_count(_RACK_LEN)
@@ -225,84 +145,96 @@ def build_cutter(parts, glow, l, b, h, hull_mat, glow_mat, detail):
                   (0.0, y_rk, z_rk),
                   length=_RACK_LEN, count=rack_n, detail=detail)
 
-    # ── TUG CORE — stern engineering block (detail 1+) ───────────────────
-    # Whole block stays aft of the mid/stern seam. Forward face buries
-    # into the stern loft, not across the zone strap.
-    z_tg = z_mid_s + _BURY + sf.TUG_CORE[2] * 0.5
-    sec_g = sf.section(stations, z_tg)
-    hw.tug_core(parts, 'cutter.tug', hull_mat,
-                (0.0, sec_g[2], z_tg), detail=detail)
+    # Twin overhead commercial hoist gantry arches spanning the crate rack
+    for i, dz in enumerate((-0.95, 0.95)):
+        su.gantry_arch(parts, 'cutter.hoist.%d' % i, hull_mat,
+                       (0.0, ty_rk - 0.12, z_rk + dz),
+                       width=1.72, height=1.36, depth=0.22,
+                       leg_t=0.18, beam_h=0.20, detail=detail,
+                       col=su.STEEL_SRGB)
+    # Longitudinal hoist trolley beam tying the two arches together
+    su.bev_box(parts, 'cutter.hoist.rail', kit.ROLE_TRIM,
+               (0.0, ty_rk + 1.18, z_rk),
+               (0.24, 0.18, 2.20), hull_mat,
+               detail=detail, bevel=0.022, col=su.DARK_IRON_SRGB)
 
-    # ── PORT MISSION POD — class identity, mid band (detail 1+) ──────────
-    z_pod0 = l * -0.110
+    # ── ELEVATED STERN TUG CORE DECKHOUSE (detail 1+) ────────────────────
+    z_tg = z_mid_s + _BURY + sf.TUG_CORE[2] * 0.5 + 0.25
+    ty_tg = sf.top_y(stations, z_tg)
+    # Raised machinery plinth + tug_core
+    su.bev_box(parts, 'cutter.tug.plinth', kit.ROLE_ARMOUR,
+               (0.0, ty_tg - 0.08, z_tg),
+               (1.56, 0.34, 1.88), hull_mat,
+               detail=detail, bevel=0.032, col=su.CHARCOAL_SRGB)
+    hw.tug_core(parts, 'cutter.tug', hull_mat,
+                (0.0, ty_tg + sf.TUG_CORE[1] * 0.5 - 0.06, z_tg),
+                detail=detail)
+
+    # ── PORT MISSION POD — mid band (detail 1+) ──────────────────────────
+    z_pod0 = l * -0.105
     px = sf.MISSION_POD[0]
     if z_bow_s < z_pod0 < z_mid_s:
         y_p0 = sf.section(stations, z_pod0)[2] + 0.02
         fx_p0 = sf.flank_x(stations, z_pod0, y_p0)
         if fx_p0 > 0.16:
             hw.mission_pod(parts, 'cutter.pod.port', hull_mat,
-                           (-(fx_p0 - px * 0.5 + _BURY), y_p0, z_pod0),
+                           (-(fx_p0 + px * 0.5 - 0.16), y_p0, z_pod0),
                            detail=detail)
 
     if detail < 2:
         return
 
-    # ── ZONE STRAPS — visible joints at both seams (detail 2+) ───────────
+    # ── ZONE COLLARS & STRAPS (detail 2+) ────────────────────────────────
     for tag, zz in (('bow', z_bow_s), ('mid', z_mid_s)):
-        hw2, hh2, yo, _ch = sf.seam_ring(stations, zz, over=0.06)
+        su.seam_collar(parts, 'cutter.collar.' + tag, stations, zz, hull_mat,
+                       over=0.06, thick=0.24, detail=detail,
+                       col=su.DARK_IRON_SRGB)
+        hw2, hh2, yo, _ch = sf.seam_ring(stations, zz, over=0.02)
         su.zone_strap(parts, 'cutter.seam.' + tag, hull_mat,
-                      (0.0, yo, zz),
-                      width=hw2 * 2.0, height=hh2 * 2.0, detail=detail)
+                      (0.0, yo, zz), width=hw2 * 1.88, height=hh2 * 1.86,
+                      detail=detail)
 
-    # ── OWNER MODULE — one accent, starboard mid (detail 2+) ─────────────
-    z_ow = l * 0.050
+    # ── OWNER MODULE — one slate-blue accent, starboard mid (detail 2+) ──
+    z_ow = l * 0.020
     if z_bow_s < z_ow < z_mid_s:
         ox, oy, _oz = sf.OWNER_MODULE
-        y_ow = sf.section(stations, z_ow)[2] + 0.04
+        y_ow = sf.section(stations, z_ow)[2] + 0.06
         fx_ow = sf.flank_x(stations, z_ow, y_ow)
         if fx_ow > 0.20:
-            x_ow = fx_ow - ox * 0.5 + _BURY
+            x_ow = fx_ow + ox * 0.5 - 0.22
             su.owner_module(parts, 'cutter.owner', hull_mat,
                             (x_ow, y_ow, z_ow), detail=detail)
             su.strap_clamp(parts, 'cutter.owner.strap', hull_mat,
-                           (x_ow - ox * 0.25, y_ow + oy * 0.15, z_ow),
-                           span=ox * 0.55, axis='x', detail=detail)
+                           (x_ow - ox * 0.35, y_ow + oy * 0.28, z_ow),
+                           span=ox * 0.62, axis='x', detail=detail)
 
-    # ── EXTRA STARBOARD POD — the one functional asymmetry (detail 2+) ───
-    z_pod1 = l * 0.115
+    # ── EXTRA STARBOARD POD — functional asymmetry (detail 2+) ───────────
+    z_pod1 = l * 0.125
     if z_bow_s < z_pod1 < z_mid_s:
         y_p1 = sf.section(stations, z_pod1)[2] + 0.02
         fx_p1 = sf.flank_x(stations, z_pod1, y_p1)
         if fx_p1 > 0.16:
             hw.mission_pod(parts, 'cutter.pod.stbd', hull_mat,
-                           (fx_p1 - px * 0.5 + _BURY, y_p1, z_pod1),
+                           (fx_p1 + px * 0.5 - 0.16, y_p1, z_pod1),
                            detail=detail)
 
-    # ── CARGO NET — seated on the forward crate top, not a hull query ────
+    # ── CARGO NET — seated on forward crate top ──────────────────────────
     crate = sf.CARGO_CRATE[0]
-    if detail >= 3:
-        n_cr = rack_n
-    elif detail == 2:
-        n_cr = max(1, rack_n // 2)
-    else:
-        n_cr = 1
+    n_cr = rack_n if detail >= 3 else max(1, rack_n // 2)
     crate_zs = _rack_crate_zs(_RACK_LEN, n_cr, z_rk)
     crate_y = y_rk + pad_t * 0.5 + crate * 0.5 - 0.06
-    z_net = crate_zs[0]
     su.cargo_net(parts, 'cutter.net', hull_mat,
-                 (0.0, crate_y + crate * 0.5, z_net),
+                 (0.0, crate_y + crate * 0.5, crate_zs[0]),
                  face=(crate, crate), facing='up', detail=detail)
 
-    # ── SERVICE BAND — nav lamps on the starboard rack rail ──────────────
-    # Two at detail 2, three at detail 3. Housing sits on the rail so a
-    # halved crate count cannot leave a lamp in air.
+    # ── SERVICE BAND — nav lamps along starboard rack rail (LAMP_SPACING) ─
     lamp_n = 3 if detail >= 3 else 2
     lamp_span = sf.LAMP_SPACING * (lamp_n - 1)
-    rail_t = max(sf.RAIL_SECTION, 0.08)
-    rail_h = max(sf.RACK_RAIL_H, 0.16)
-    rail_x = crate * 0.50 - rail_t * 0.35
+    rail_t = max(sf.RAIL_SECTION, 0.085)
+    rail_h = max(sf.RACK_RAIL_H, 0.18)
+    rail_x = crate * 0.50 - rail_t * 0.32
     rail_y = y_rk + pad_t * 0.5 + rail_h * 0.35
-    y_lp = rail_y + rail_h * 0.5 - 0.01
+    y_lp = rail_y + rail_h * 0.5 + 0.01
     for i in range(lamp_n):
         lz = z_rk - lamp_span * 0.5 + i * sf.LAMP_SPACING
         if lz <= z_bow_s or lz >= z_mid_s:
@@ -311,50 +243,51 @@ def build_cutter(parts, glow, l, b, h, hull_mat, glow_mat, detail):
                     hull_mat, glow_mat, (rail_x + 0.06, y_lp, lz),
                     facing='up', detail=detail)
 
-    # ── MID LASH-UP — donated plates on the mid run only (detail 2+) ─────
-    # Bow and stern skins stay calm. No course crosses a zone seam.
-    z_p0 = z_bow_s + 0.10
-    z_p1 = z_mid_s - 0.10
+    # ── BEVELED HULL ARMOR BELTS, RUB-RAILS & STERN SHROUDS (detail 2+) ──
+    z_p0 = z_bow_s + 0.18
+    z_p1 = z_mid_s - 0.18
     z_pmid = 0.5 * (z_p0 + z_p1)
     mid_len = z_p1 - z_p0
-    hw_m, hh_m, yo_m = _min_mid_section(stations, z_p0, z_p1)
-    cols = 14 if detail >= 3 else 7
-    rows = 5 if detail >= 3 else 3
-    kit.plate_grid(parts, 'cutter.plates.s', A,
-                   (0.0, yo_m, z_pmid),
-                   (hw_m * 2.0, hh_m * 2.0, mid_len),
-                   hull_mat, cols=cols, rows=rows, face='x', depth=0.10)
-    kit.plate_grid(parts, 'cutter.plates.p', A,
-                   (0.0, yo_m, z_pmid),
-                   (hw_m * 2.0, hh_m * 2.0, mid_len),
-                   hull_mat, cols=cols, rows=rows, face='-x', depth=0.10)
-    deck_cols = 6 if detail >= 3 else 3
-    deck_rows = 12 if detail >= 3 else 6
-    kit.plate_grid(parts, 'cutter.plates.deck', A,
-                   (0.0, yo_m, z_pmid),
-                   (hw_m * 1.70, hh_m * 2.0, mid_len),
-                   hull_mat, cols=deck_cols, rows=deck_rows,
-                   face='y', depth=0.10)
-    keel_cols = 5 if detail >= 3 else 3
-    keel_rows = 10 if detail >= 3 else 5
-    kit.plate_grid(parts, 'cutter.plates.keel', A,
-                   (0.0, yo_m, z_pmid),
-                   (hw_m * 1.50, hh_m * 2.0, mid_len),
-                   hull_mat, cols=keel_cols, rows=keel_rows,
-                   face='-y', depth=0.10)
+    sec_m = sf.section(stations, z_pmid)
+    for side, tag in ((-1.0, 'p'), (1.0, 's')):
+        # Lower & upper beveled rub-strake chine bumpers
+        su.hull_armor(parts, 'cutter.chine.lo.' + tag,
+                      (side * (sec_m[0] - 0.04), sec_m[2] - 0.32, z_pmid),
+                      (0.20, 0.24, mid_len * 0.92), hull_mat,
+                      detail=detail, col=su.DARK_IRON_SRGB, role=kit.ROLE_TRIM)
+        su.hull_armor(parts, 'cutter.chine.hi.' + tag,
+                      (side * (sec_m[0] - 0.04), sec_m[2] + 0.30, z_pmid),
+                      (0.18, 0.20, mid_len * 0.90), hull_mat,
+                      detail=detail, col=su.STEEL_SRGB, role=kit.ROLE_TRIM)
+    # Ventral keel twin cargo-tug skids
+    by_m = sf.bottom_y(stations, z_pmid, 0.0)
+    for side, tag in ((-1.0, 'p'), (1.0, 's')):
+        su.bev_box(parts, 'cutter.keel.skid.' + tag, kit.ROLE_HULL,
+                   (side * 0.48, by_m - 0.04, z_pmid),
+                   (0.24, 0.22, mid_len * 0.88), hull_mat,
+                   detail=detail, bevel=0.030, col=su.DARK_IRON_SRGB)
 
-    # Mismatched patch plates and field welds — mid flanks only.
+    # Stern armored shoulder cowlings flanking the drive house
+    z_st = (z_mid_s + z_stern) * 0.5 + 0.15
+    sec_s = sf.section(stations, z_st)
+    for side, tag in ((-1.0, 'p'), (1.0, 's')):
+        su.hull_armor(parts, 'cutter.stern.cowl.' + tag,
+                      (side * (sec_s[0] - 0.02), sec_s[2], z_st),
+                      (0.26, 0.72, 2.05), hull_mat,
+                      detail=detail, col=su.CHARCOAL_SRGB)
+
+    # Mismatched commercial repair patch plates & field welds
     patches = (
-        ('fwd', 1.0, l * -0.150, (0.42, 0.10, 0.54)),
-        ('aft', -1.0, l * 0.080, (0.48, 0.10, 0.62)),
-        ('low', 1.0, l * -0.020, (0.36, 0.10, 0.44)),
+        ('fwd', 1.0, l * -0.150, (0.48, 0.10, 0.64)),
+        ('aft', -1.0, l * 0.060, (0.54, 0.10, 0.72)),
+        ('low', -1.0, l * -0.040, (0.42, 0.10, 0.52)),
     )
     if detail < 3:
         patches = patches[:2]
     for tag, side, zz, psz in patches:
         if zz <= z_bow_s or zz >= z_mid_s:
             continue
-        y_pt = yo_m + (0.10 if tag != 'low' else -0.14)
+        y_pt = 0.08 if tag != 'low' else -0.16
         fx = sf.flank_x(stations, zz, y_pt)
         if fx <= 0.16:
             continue
@@ -364,10 +297,26 @@ def build_cutter(parts, glow, l, b, h, hull_mat, glow_mat, detail):
                        (x_pt, y_pt, zz), size=psz, facing=facing,
                        detail=detail)
 
-    welds = (
-        ('rack.p', -0.36, y_rk, z_rk, _RACK_LEN * 0.55, 'z'),
-        ('rack.s', 0.36, y_rk, z_rk, _RACK_LEN * 0.55, 'z'),
-    )
-    for tag, wx, wy, wz, wlen, axis in welds:
+    if detail < 3:
+        return
+
+    # ── DETAIL 3: TUG EXHAUST STACKS, PANEL SEAMS & WELDS ────────────────
+    for side, tag in ((-1.0, 'p'), (1.0, 's')):
+        ex = kit.cyl(parts, 'cutter.tug.stack.' + tag, kit.ROLE_TRIM,
+                     (side * 0.44, ty_tg + sf.TUG_CORE[1] + 0.02, z_tg + 0.42),
+                     0.11, 0.34, hull_mat, rotation=sf.CYL_ALONG_Y,
+                     vertices=12)
+        su.paint_col(ex, su.DARK_IRON_SRGB)
+
+    # Segmented secondhand flank armor panels between the chine rails
+    for i, zz in enumerate((z_p0 + 0.75, z_pmid, z_p1 - 0.75)):
+        fx_i = sf.flank_x(stations, zz, 0.0)
+        su.hull_armor(parts, 'cutter.panel.p.%d' % i,
+                      (-(fx_i - 0.02), 0.0, zz),
+                      (0.14, 0.42, 1.15), hull_mat, detail=detail,
+                      col=su.CHARCOAL_SRGB if i % 2 == 0 else su.HULL_LIGHT_SRGB)
+
+    for tag, wx in (('rack.p', -0.40), ('rack.s', 0.40)):
         su.field_weld(parts, 'cutter.weld.' + tag, hull_mat,
-                      (wx, wy, wz), length=wlen, axis=axis, detail=detail)
+                      (wx, y_rk + 0.02, z_rk),
+                      length=_RACK_LEN * 0.60, axis='z', detail=detail)
