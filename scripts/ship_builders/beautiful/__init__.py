@@ -3,21 +3,21 @@
 Bible §4.6: living kin, not organic machines. One tissue lineage, varied
 marine body plans. No panels, windows, nozzles, turrets or box-like plating.
 
-Approved production sculpts:
-    light     Glassfin — compressed pelagic ribbonfish, dorsal ribbon,
-              forked tail, small pectorals; no insect-like anatomy.
-    ace       Needlewake — reef squid, mantle fins, eight curved arms
-              and two longer sensory streamers.
-    cutter    Blue Pilgrim — flattened sea slug, three bilateral cerata
-              tiers, forward guardian cradle and soft ventral pouch.
-    heavy     Velvet Bastion — broad cuttlefish mantle, muscular dorsal
-              swells, continuous fin skirt and folded arm crown.
-    frigate   Cathedral — scalloped jellyfish bell, sanctuary core,
-              luminous canals, frilled oral arms and trailing tentacles.
-    freighter Orchard — reef-bearing leviathan, three grown garden
-              basins, mature fan/coral canopy and sheltering flank folds.
+Approved production sculpts (xenobiology scratch redesign):
+    light     Nautilus Harp — open calcareous coral-bone lyre enclosing
+              negative space, suspending a pulsing organ & harp membranes.
+    ace       Thorn-Cilia — tri-blade swept sickle dart with pierced
+              cartilage frames, cyan nerve-lattices & trailing whip-cilia.
+    cutter    Chalice-Kin — six open bone-ribbed guard fronds cupping a
+              warm glowing sanctuary pearl above a braided tail & veils.
+    heavy     Ossuary Shell — radiolarian bone-buttress bastion over
+              glowing violet vascular vaults, flank shield-fins & horns.
+    frigate   Coral Spire — vaulted gothic bone-cathedral suspending
+              three glowing sanctuary globes & tiered gossamer sails.
+    freighter Spore-Ark — titanic mycelial seed-bearer cradling six
+              glowing embryonic cargo pods under terraced fungal canopies.
 
-The review equations live in reviews/beautiful-ones/{small,large}-ships.js.
+The review equations live in reviews/beautiful-ones-redesign/{small,large}-concepts.js.
 Each production sculpt preserves its anatomy and proportions through one
 uniform fit to the class length. The player hull remains separate.
 
