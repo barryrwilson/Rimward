@@ -17138,7 +17138,10 @@ removeLiveShip(w42indyCtx, w42indy);
   const credAccepted78e = ctx.world.credits;
   if (expireAccepted78e) {
     expireAccepted78e.state = 'accepted';
-    expireAccepted78e.payQuoted = 17;
+    // Use the live quoted reward (matching acceptJob) so a 1s docked board
+    // refresh landing before the 0.5s expiry tick does not defeat exploreTwin
+    // and double-post slot 1 (same real quote path as issue-327 test).
+    expireAccepted78e.payQuoted = ctx.stationDesk?.peekJobReward?.(expireAccepted78e) ?? 17;
     expireAccepted78e.need = 1;
     expireAccepted78e.deadline = ctx.world.time - 1;
   }
