@@ -130,6 +130,12 @@ def clamped(hw, hh, ch):
     return min(ch, hw * 0.49, hh * 0.49)
 
 
+def drum_rx_ry(stations, z):
+    """Return ``(rx, ry, y_offset)`` semi-axes of the drum loft at ship ``z``."""
+    hw, hh, yo, _ch = section(stations, z)
+    return (max(hw, 0.12), max(hh, 0.12), yo)
+
+
 def flank_x(stations, z, y):
     """Return the hull half-beam at station z and height y.
 

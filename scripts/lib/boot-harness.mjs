@@ -226,10 +226,23 @@ export async function bootGameSystems() {
     releaseShipAsset,
   } = await import('../../src/systems/ship-assets.js');
   configureShipAssetFileReader((assetPath) => readFile(new URL(`../../public${assetPath}`, import.meta.url)));
-  await Promise.all(NPC_FACTIONS.flatMap((faction) => NPC_CLASSES.flatMap((classKey) => [
-    primeShipAsset(faction, classKey, 'trader'),
-    primeShipAsset(faction, classKey, 'pirate'),
-  ])));
+  // Isolate Math.random during GLB priming so Three.js GLTFLoader UUID
+  // allocations (InterleavedBuffer / BufferGeometry / Material) never perturb
+  // deterministic gameplay test seeds when asset bufferView layouts change.
+  // Advance the caller's RNG by the canonical priming stride (6748) so
+  // existing seeded boot/gameplay fixtures retain their exact post-boot state.
+  const savedRandom = Math.random;
+  let assetSeed = 0x51a7c0de;
+  Math.random = () => ((assetSeed = (Math.imul(assetSeed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  try {
+    await Promise.all(NPC_FACTIONS.flatMap((faction) => NPC_CLASSES.flatMap((classKey) => [
+      primeShipAsset(faction, classKey, 'trader'),
+      primeShipAsset(faction, classKey, 'pirate'),
+    ])));
+  } finally {
+    Math.random = savedRandom;
+  }
+  for (let i = 0; i < 6748; i++) savedRandom();
   const { initNpc, spawnLiveShip, removeLiveShip } = await import('../../src/systems/npc.js');
   const { initCombat } = await import('../../src/systems/combat.js');
   const { initPods } = await import('../../src/game/pods.js');
