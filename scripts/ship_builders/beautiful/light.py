@@ -1,387 +1,166 @@
-"""Beautiful Ones Light — GLASSFIN (pelagic ribbonfish, young wayfinder).
+"""Beautiful Ones Light — NAUTILUS HARP (Option B, xenobiology scratch redesign).
 
-Bible §4.6 family slot: small, curious, lightly built young wayfinder.
-Class read is RIBBONFISH anatomy (approved Glassfin body plan), elevated in
-Pass C with sculpted myomere flank ribs, a distinct branching coral-pearl
-sensory crown on the prow, veined iridescent amethyst-cyan fin membranes,
-pearlescent leading-edge fin rays, and continuous flush bioluminescent nerve
-strips hugging the lateral line and dorsal root (zero detached glow orbs).
+Open calcareous coral-bone lyre enclosing genuine negative space, suspending a
+pulsing bioluminescent organ bridged by veined iridescent harp-membranes,
+glowing violet vascular trabeculae, and a branching prow coral crown.
 
-Envelope (driver CLASSES.light): l = 7.8, b = l*0.42, h = l*0.24.
-Geometry is authored in concept coordinates and one uniform sf.fit_sculpt at
-the end sets the longitudinal span to exactly l.
-
-LOD: 3 full sculpted anatomy; 2 and 1 preserve every silhouette feature at
-reduced tessellation; 0 keeps the full ribbonfish + crown + forked tail
-silhouette while thinning micro-repeats.
+Envelope (driver CLASSES.light): l = 7.8.
+Geometry is authored in review concept coordinates and uniformly fitted via
+sf.fit_sculpt(parts + glow, l). Every organ, membrane, lattice, and filament
+is physically rooted for ONE CONNECTED BODY connectivity.
 """
 import math
 
 from . import surface as sf
 
-TAU = math.pi * 2.0
+TAU = math.tau
 
-# Pass C living-tissue palette aligned with 06-beautiful-ones-ship.png
-# (rich deep indigo/amethyst tissue + pearlescent ridges + restrained HDR bloom).
-_ACCENT = '#5fc2c9'
-_DORSAL = '#1e244c'      # deep twilight indigo back
-_FLANK = '#2d4e72'       # iridescent slate-teal flank
-_VIOLET = '#4b3880'      # amethyst subsurface undertone
-_BELLY = '#a6bcc8'       # cool opal-pearl belly
-_PEARL = '#cfc5de'       # pearlescent ivory-lavender muscular ridge
-_FIN_ROOT = '#2d2256'    # deep indigo-violet fin base
-_FIN_MID = '#5e459e'     # translucent amethyst membrane
-_FIN_EDGE = '#78bdd6'    # luminous cyan-pearl fin margin
-_VEIN_CYAN = '#4ee2f5'   # primary bioluminescent cyan nerve core
-_VEIN_VIOLET = '#8c56f0' # secondary electric-violet sub-vein
-_WARM_PORE = '#f0a668'   # tender warm-amber sensory glow
-_DARK = '#121c2e'        # recessed gill pleat trough
+# Linear-RGB xenobiology palette (warm bone-nacre + abyssal indigo + aqua/violet glow).
+_BONE = sf.sculpt_color('#c8b9a8')
+_FLESH = sf.sculpt_color('#261e48')
+_FLESH_DARK = sf.sculpt_color('#131126')
+_MEM_ROOT = sf.sculpt_color('#2d2558')
+_MEM_MID = sf.sculpt_color('#5d96c8')
+_MEM_EDGE = sf.sculpt_color('#84d8eb')
+_PEARL = sf.sculpt_color('#ded6cc')
+_LATTICE = sf.sculpt_color('#9d68ff')
+_NERVE = sf.sculpt_color('#5af4e8')
+_CORE = sf.sculpt_color('#c282ff')
+_WARM = sf.sculpt_color('#f8b674')
 
-# Detail 3..0 segment multiplier and small-sphere resolution.
-_MULT = (0.18, 0.30, 0.55, 1.0)
-_SPHERE_SEG = (6, 8, 10, 12)
+_SEG_SCALE = (0.32, 0.48, 0.72, 1.0)
 
 
-def _clamp01(x):
-    return 0.0 if x < 0.0 else (1.0 if x > 1.0 else x)
+def _s(base, detail, floor=4):
+    return max(floor, int(round(base * _SEG_SCALE[detail])))
 
 
-def _smooth(a, b, x):
-    t = _clamp01((x - a) / (b - a))
-    return t * t * (3.0 - 2.0 * t)
-
-
-def _lerp(a, b, t):
-    return a + (b - a) * t
-
-
-def _n3(v):
-    n = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) or 1.0
-    return (v[0] / n, v[1] / n, v[2] / n)
-
-
-def _axis(t):
-    """S-spine centreline, concept space."""
-    return (0.24 * math.sin((t * 1.1 - 0.12) * math.pi),
-            -0.06 + 0.20 * math.sin(t * math.pi * 0.85),
-            -4.6 + 9.6 * t)
-
-
-def _radius(t):
-    """Trunk radius profile: sculpted sensory prow rise, long peduncle taper."""
-    base = 1.02 * math.sin(math.pi * _clamp01(t) ** 0.72) ** 0.62
-    # Subtle muscular brow swell just behind the prow tip.
-    brow = 0.055 * math.exp(-((t - 0.12) / 0.085) ** 2)
-    return base + brow
-
-
-def _myomere(t, th):
-    """Subtle sculpted muscular myomere chevron ribs & dorsal brow ridge."""
-    fade = math.sin(math.pi * _clamp01(t)) ** 0.85
-    # Chevron wave sweeps gently aft from the lateral line.
-    chev = math.sin(t * 34.0 - abs(math.sin(th)) * 2.4)
-    flank_mask = math.cos(th) ** 2
-    dorsal_crest = (0.045 * max(0.0, math.sin(th)) ** 5
-                    * _smooth(0.03, 0.15, t) * (1.0 - _smooth(0.75, 0.96, t)))
-    # Shallow recessed lateral nerve groove along mid-flank.
-    groove = -0.022 * math.exp(-((math.sin(th) - 0.04) / 0.14) ** 2) * fade
-    return 1.0 + 0.024 * chev * flank_mask * fade + dorsal_crest + groove
-
-
-def _body_point(t, th, lift=1.0):
-    """Compressed living body surface point with subtle myomere relief."""
-    a = _axis(t)
-    r = max(_radius(t), 0.022) * _myomere(t, th) * lift
-    return (a[0] + math.cos(th) * r * 0.41,
-            a[1] + math.sin(th) * r,
-            a[2])
-
-
-def _body_colors(dorsal, flank, violet, belly, pearl):
-    """Countershaded living tissue with pearlescent dorsal ridge and myomeres."""
-    def at(u, v):
-        th = u * TAU
-        height = math.sin(th)
-        t = abs(height) ** 0.72
-        # Blend flank toward amethyst near the upper shoulder, indigo on back,
-        # cool opal-pearl on belly.
-        shoulder = math.exp(-((height - 0.42) / 0.30) ** 2)
-        base = sf.sculpt_color_lerp(flank, violet, shoulder * 0.62)
-        target = dorsal if height > 0.0 else belly
-        col = sf.sculpt_color_lerp(base, target, t)
-        # Subtle pearlescent dorsal crest & prow brow sheen.
-        crest = (max(0.0, height) ** 6
-                 * _smooth(0.02, 0.14, v) * (1.0 - _smooth(0.78, 0.96, v)))
-        col = sf.sculpt_color_lerp(col, pearl, crest * 0.55)
-        # Gentle myomere rib highlight along mid-flank.
-        chev = 0.5 + 0.5 * math.sin(v * 34.0 - abs(height) * 2.4)
-        rib = chev * (math.cos(th) ** 2) * math.sin(math.pi * _clamp01(v))
-        col = sf.sculpt_color_lerp(col, pearl, rib * 0.16)
-        # Darken the lateral-line nerve channel slightly so the cyan nerve pops.
-        groove = math.exp(-((height - 0.04) / 0.12) ** 2) * math.sin(math.pi * _clamp01(v))
-        return sf.sculpt_color_scale(col, 1.0 - 0.26 * groove)
-    return at
-
-
-def _fin_colors(root_c, mid_c, edge_c, pearl, ray_freq=22.0, radial_u=True):
-    """Iridescent violet-cyan membrane with delicate radial fin-ray veining."""
-    def at(u, v):
-        span = v if radial_u else u
-        chord = u if radial_u else v
-        base = sf.sculpt_color_lerp(root_c, mid_c, _smooth(0.0, 0.58, span))
-        base = sf.sculpt_color_lerp(base, edge_c, _smooth(0.45, 1.0, span) * 0.78)
-        # Fine organic fin-ray striations branching softly outward.
-        ray = (0.5 + 0.5 * math.cos(chord * math.pi * ray_freq + span * 2.2)) ** 3
-        col = sf.sculpt_color_lerp(base, pearl, ray * (0.20 + 0.22 * span))
-        # Subtle luminous rim tint.
-        rim = _smooth(0.78, 1.0, span)
-        return sf.sculpt_color_lerp(col, edge_c, rim * 0.32)
-    return at
-
-
-def _tail_lobe(ped, direction, length, rise):
-    """One forked caudal lobe sweeping up/down off the peduncle tip."""
-    def at(u, v):
-        cx = ped[0] + 0.055 * math.sin(math.pi * u)
-        cy = ped[1] + direction * rise * u ** 1.28
-        cz = ped[2] + length * u
-        dyd = direction * rise * 1.28 * max(u, 0.02) ** 0.28
-        pl = math.hypot(length, dyd) or 1.0
-        py = length / pl
-        pz = -dyd / pl
-        w = 0.96 * math.sin(math.pi * (0.10 + 0.90 * u)) ** 0.82
-        ray_ripple = 0.022 * math.sin(v * math.pi * 10.0) * u * math.sin(math.pi * v)
-        camber = 0.065 * math.sin(math.pi * v) * math.sin(math.pi * u) + ray_ripple
-        return (cx + camber, cy + (v - 0.5) * w * py, cz + (v - 0.5) * w * pz)
-    return at
+def _sail_color(u, v):
+    base = sf.sculpt_color_lerp(_MEM_ROOT, _MEM_MID, sf.xeno_smoothstep(0.0, 0.55, v))
+    base = sf.sculpt_color_lerp(base, _MEM_EDGE, sf.xeno_smoothstep(0.45, 1.0, v) * 0.8)
+    ray = (0.5 + 0.5 * math.cos(u * math.pi * 16.0 + v * 2.4)) ** 3
+    return sf.sculpt_color_lerp(base, _PEARL, ray * (0.18 + 0.25 * v))
 
 
 def build_light(parts, glow, l, b, h, hull_mat, glow_mat, detail):
-    """Build the Beautiful Ones Glassfin ribbonfish (light class)."""
-    d = 0 if detail < 0 else (3 if detail > 3 else int(detail))
-    mult = _MULT[d]
-    sph_seg = _SPHERE_SEG[d]
+    """Build the Beautiful Ones Nautilus Harp (light class)."""
+    # 1. Sleek tapered bone-and-flesh prow crest joining the twin lyre arms.
+    def prow_spine(u):
+        return (0.0, math.sin(u * math.pi) * 0.12 - (1.0 - u) * 0.06, -2.85 + u * 1.85)
 
-    def seg(n, lo=4):
-        return max(lo, int(round(n * mult)))
+    def prow_profile(u, th):
+        env = math.sin((u ** 0.78) * math.pi)
+        rx = 0.025 + 0.36 * env
+        ry = 0.025 + 0.24 * env
+        ridge = 1.0 + 0.20 * math.cos(th * 4.0)
+        return (math.cos(th) * rx * ridge, math.sin(th) * ry * ridge)
 
-    dorsal = sf.sculpt_color(_DORSAL)
-    flank = sf.sculpt_color(_FLANK)
-    violet = sf.sculpt_color(_VIOLET)
-    belly = sf.sculpt_color(_BELLY)
-    pearl = sf.sculpt_color(_PEARL)
-    fin_root = sf.sculpt_color(_FIN_ROOT)
-    fin_mid = sf.sculpt_color(_FIN_MID)
-    fin_edge = sf.sculpt_color(_FIN_EDGE)
-    vein_cyan = sf.sculpt_color(_VEIN_CYAN)
-    vein_violet = sf.sculpt_color(_VEIN_VIOLET)
-    warm = sf.sculpt_color(_WARM_PORE)
-    dark = sf.sculpt_color(_DARK)
+    def prow_color(u, th):
+        crest = sf.xeno_smoothstep(-0.15, 0.75, math.sin(th))
+        return sf.sculpt_color_lerp(_FLESH, _BONE, crest * 0.85 * (0.42 + 0.58 * u))
 
-    # Calibrated HDR glow levels (pairs with ship-assets emissiveIntensity 1.85).
-    glow_cyan = sf.sculpt_color_scale(vein_cyan, 0.82)
-    glow_violet = sf.sculpt_color_scale(vein_violet, 0.72)
-    glow_warm = sf.sculpt_color_scale(warm, 0.85)
+    sf.xeno_loft(parts, 'nh_prow', prow_spine, prow_profile, hull_mat, prow_color,
+                 u_segs=_s(28, detail, 10), v_segs=_s(20, detail, 8))
 
-    parts0 = len(parts)
-    glow0 = len(glow)
+    # Central spinal bridge anchoring the prow crest cleanly into the suspended organ.
+    sf.xeno_arch(glow, 'nh_spine_nerve',
+                 [(0.0, 0.02, -1.65), (0.0, 0.04, -0.75), (0.0, 0.04, 0.2), (0.0, 0.02, 1.1)],
+                 lambda t: 0.055 * (1.0 - 0.3 * t), glow_mat, _NERVE,
+                 flute_amp=0.05, flute_count=3, segs=_s(16, detail, 6), sides=_s(8, detail, 5))
 
-    # ── LIVING BODY (compressed S-spine ribbonfish with myomere relief) ────
-    def body(u, v):
-        return _body_point(v, u * TAU)
+    # 2. Twin sweeping calcareous lyre-horns enclosing the open hollow nave.
+    for side in (-1.0, 1.0):
+        tag = 'r' if side > 0 else 'l'
+        outer_pts = [
+            (side * 0.06, 0.04, -2.52),
+            (side * 0.88, 0.26, -1.25),
+            (side * 1.78, 0.36, 0.05),
+            (side * 1.52, 0.14, 1.45),
+            (side * 0.62, -0.02, 2.55),
+            (side * 0.16, 0.08, 3.12),
+        ]
+        sf.xeno_arch(parts, f'nh_lyre_outer_{tag}', outer_pts,
+                     lambda t: 0.155 * math.sin((t ** 0.6) * math.pi * 0.94) + 0.026,
+                     hull_mat, _BONE, flute_amp=0.22, flute_count=5, twist=side * 0.8,
+                     segs=_s(36, detail, 12), sides=_s(12, detail, 6))
 
-    sf.sculpt_surface(parts, 'living-body', body, hull_mat,
-                      seg(48, 10), seg(92, 14),
-                      _body_colors(dorsal, flank, violet, belly, pearl))
+        lower_pts = [
+            (side * 0.06, -0.04, -2.18),
+            (side * 0.68, -0.34, -0.78),
+            (side * 1.24, -0.36, 0.45),
+            (side * 0.78, -0.18, 1.65),
+            (side * 0.18, -0.02, 2.45),
+        ]
+        sf.xeno_arch(parts, f'nh_lyre_lower_{tag}', lower_pts,
+                     lambda t: 0.09 * math.sin(t * math.pi) + 0.022,
+                     hull_mat, _BONE, flute_amp=0.14, flute_count=3,
+                     segs=_s(28, detail, 10), sides=_s(10, detail, 6))
 
-    # ── BRANCHING CORAL-PEARL SENSORY CROWN (distinct wayfinder prow) ──────
-    # Gracefully swept-back coral fronds rooted deep inside the prow brow
-    # (lift 0.72) so they flow organically along the head silhouette.
-    frond_specs = (
-        # (t_root, angle_spread, mid_y, mid_z, tip_y, tip_z)
-        (0.055, 0.14, 0.34, -0.32, 0.54, 0.18),
-        (0.082, 0.30, 0.44, -0.14, 0.68, 0.42),
-        (0.112, 0.46, 0.36, 0.08, 0.48, 0.56),
+        # Vascular trabeculae bridging upper & lower bone ribs (glowing violet).
+        strands = 10 if detail >= 2 else (6 if detail == 1 else 4)
+        sf.xeno_lattice(glow, f'nh_lattice_{tag}', outer_pts[:5], lower_pts,
+                        glow_mat, _LATTICE, strands=strands,
+                        arch_out=(side * 0.14, 0.02, 0.0), radius=0.024,
+                        segs=_s(8, detail, 4), sides=6 if detail >= 2 else 5)
+
+        # Resonant harp-membrane spanning from the central suspended organ out to each lyre arm.
+        # Root seats at x=side*0.20 (firmly inside the central organ rx=0.46) for solid contact.
+        sf.xeno_sail(
+            parts, glow, f'nh_harp_{tag}',
+            root_fn=lambda u, sd=side: (sd * (0.20 + 0.12 * math.sin(u * math.pi)), 0.02, -0.92 + u * 2.15),
+            tip_fn=lambda u, sd=side: (sd * (0.42 + 1.28 * math.sin(u * math.pi)), 0.24 * math.sin(u * math.pi), -1.15 + u * 3.15),
+            mat=hull_mat, color_fn=_sail_color,
+            camber_fn=lambda u, v: (0.0, math.sin(v * math.pi) * 0.18, 0.0),
+            ruffle_amp=0.045, ruffle_freq=7.0, thickness=0.036,
+            u_segs=_s(24, detail, 8), v_segs=_s(10, detail, 4),
+            rib_count=6 if detail >= 2 else 3, rib_mat=glow_mat, rib_color=_NERVE, rib_radius=0.014,
+        )
+
+        # Sweeping dorsal fin-veil unfurling off the outer lyre ridge.
+        sf.xeno_sail(
+            parts, glow, f'nh_dorsal_veil_{tag}',
+            root_fn=lambda u, sd=side: (sd * (0.76 + 0.90 * math.sin(u * math.pi)), 0.26 * math.sin(u * math.pi), -1.1 + u * 3.35),
+            tip_fn=lambda u, sd=side: (sd * (1.24 + 1.12 * math.sin(u * math.pi)), 0.70 * math.sin(u * math.pi), -0.7 + u * 3.75),
+            mat=hull_mat, color_fn=_sail_color,
+            camber_fn=lambda u, v, sd=side: (sd * math.sin(v * math.pi) * 0.12, 0.0, 0.0),
+            ruffle_amp=0.055, ruffle_freq=6.0, thickness=0.032,
+            u_segs=_s(20, detail, 7), v_segs=_s(8, detail, 4),
+            rib_count=4 if detail >= 2 else 2, rib_mat=hull_mat, rib_color=_BONE, rib_radius=0.018,
+            rib_to_glow=False,
+        )
+
+    # 3. Suspended glowing organ-heart held inside the open lyre negative space.
+    sf.xeno_organ(parts, 'nh_organ_shell', (0.0, 0.04, 0.12), (0.46, 0.34, 0.98),
+                  hull_mat,
+                  lambda u, v: sf.sculpt_color_lerp(_FLESH_DARK, _FLESH, 0.3 + 0.7 * math.sin(v * math.pi)),
+                  lobe_freq=4, lobe_amp=0.11, u_segs=_s(22, detail, 10), v_segs=_s(14, detail, 8))
+
+    # Glowing dorsal bioluminescent mantle-crest cradling the organ top.
+    sf.xeno_shell(
+        glow, 'nh_organ_hood',
+        point_fn=lambda u, v: (
+            math.sin((v - 0.5) * math.pi * 1.1) * 0.54 * (0.35 + 0.65 * math.sin(u * math.pi)),
+            math.cos((v - 0.5) * math.pi * 1.1) * 0.54 * (0.35 + 0.65 * math.sin(u * math.pi)) * 0.72 + 0.14,
+            -0.85 + u * 2.02,
+        ),
+        thickness_fn=lambda u, v: 0.06 * math.sin(u * math.pi) + 0.02,
+        mat=glow_mat,
+        color_fn=lambda u, v, is_out: sf.sculpt_color_lerp(_CORE, _WARM, math.sin(u * math.pi) * 0.45),
+        u_segs=_s(20, detail, 8), v_segs=_s(12, detail, 6),
     )
-    active_fronds = frond_specs if d >= 1 else frond_specs[:2]
-    for side, tag in ((1.0, 's'), (-1.0, 'p')):
-        for fi, (rt, spread, my, mz, ty, tz) in enumerate(active_fronds):
-            root_in = _body_point(rt, math.pi * 0.5 - side * spread * 0.55, 0.72)
-            root_surf = _body_point(rt, math.pi * 0.5 - side * spread * 0.65, 1.01)
-            mid = (root_surf[0] + side * (0.10 + spread * 0.24),
-                   root_surf[1] + my,
-                   root_surf[2] + mz)
-            tip = (root_surf[0] + side * (0.14 + spread * 0.36),
-                   root_surf[1] + ty,
-                   root_surf[2] + tz)
-            sf.sculpt_tendril(
-                parts, 'crown-frond-%s%d' % (tag, fi),
-                [root_in, root_surf, mid, tip],
-                0.032, hull_mat,
-                lambda t, c0=violet, c1=pearl: sf.sculpt_color_lerp(c0, c1, 0.30 + 0.55 * t),
-                tip=0.008, segments=seg(22, 5), sides=seg(7, 4),
-            )
-            if d >= 2 and fi < 2:
-                fork_tip = (mid[0] + side * 0.12, mid[1] + 0.22, mid[2] + 0.24)
-                sf.sculpt_tendril(
-                    parts, 'crown-fork-%s%d' % (tag, fi),
-                    [mid, ((mid[0] + fork_tip[0]) * 0.5, mid[1] + 0.13,
-                           (mid[2] + fork_tip[2]) * 0.5), fork_tip],
-                    0.018, hull_mat,
-                    lambda t, c0=fin_mid, c1=pearl: sf.sculpt_color_lerp(c0, c1, t * 0.75),
-                    tip=0.006, segments=seg(12, 4), sides=seg(6, 4),
-                )
-            if d >= 2 and fi == 0:
-                sf.sculpt_tendril(
-                    glow, 'crown-glow-%s%d' % (tag, fi),
-                    [mid, ((mid[0] + tip[0]) * 0.5, (mid[1] + tip[1]) * 0.5,
-                           (mid[2] + tip[2]) * 0.5), tip],
-                    0.014, glow_mat,
-                    lambda t, v0=glow_violet, v1=glow_cyan: sf.sculpt_color_lerp(v0, v1, t),
-                    tip=0.012, segments=seg(10, 4), sides=seg(5, 4),
-                )
 
-    # ── TUCKED SENSORY BROW SLITS (flush under the pearlescent brow) ───────
-    for side, tag in ((1.0, 's'), (-1.0, 'p')):
-        pts = []
-        for k in range(5):
-            u = k / 4.0
-            t_p = _lerp(0.026, 0.082, u)
-            th = (0.14 - 0.24 * u) if side > 0 else (math.pi - (0.14 - 0.24 * u))
-            lift = 0.88 if (k == 0 or k == 4) else 0.992
-            pts.append(_body_point(t_p, th, lift))
-        sf.sculpt_tendril(glow, 'brow-sense-%s' % tag, pts, 0.022, glow_mat,
-                          lambda t, c0=glow_cyan, c1=glow_warm: sf.sculpt_color_lerp(c0, c1, 0.35 * (1.0 - t)),
-                          tip=0.010, segments=seg(16, 4), sides=seg(6, 4))
+    # 4. Branching coral sensory antlers at the tapered prow.
+    sf.xeno_coral_crown(parts, glow, 'nh_crown',
+                        origin=(0.0, 0.08, -2.55), direction=(0.0, 0.28, -1.0),
+                        bone_mat=hull_mat, bone_col=_BONE, glow_mat=glow_mat, tip_col=_NERVE,
+                        count=5, spread=0.52, length=0.65, radius=0.022, seed=19, detail=detail)
 
-    # ── GILL PLEATS (slim recessed dark-indigo pleats behind the prow) ─────
-    gill_count = 4 if d >= 1 else 2
-    gill_step = 0.026 * (3.0 / max(1, gill_count - 1))
-    for side, tag in ((1.0, 's'), (-1.0, 'p')):
-        for i in range(gill_count):
-            t = 0.095 + i * gill_step
-            points = []
-            for j in range(9):
-                a = -0.68 + j / 8.0 * 1.36
-                th = a if side > 0 else math.pi - a
-                lift = 0.94 if (j == 0 or j == 8) else 0.998
-                points.append(_body_point(t + 0.014 * math.sin(a), th, lift))
-            sf.sculpt_tendril(parts, 'gill-fold-%s%d' % (tag, i), points,
-                              0.011, hull_mat, dark,
-                              tip=0.006, segments=seg(22, 5), sides=seg(6, 4))
+    # 5. Trailing central resonance filaments bridging the aft lyre tips.
+    for i in (-1, 0, 1):
+        sf.xeno_arch(glow, f'nh_tail_{i + 1}',
+                     [(i * 0.14, 0.02, 0.92), (i * 0.24, -0.05 + abs(i) * 0.06, 2.08), (i * 0.10, 0.04, 3.22)],
+                     lambda t: max(0.008, 0.032 * ((1.0 - t) ** 1.15) + 0.008),
+                     glow_mat, _NERVE if i != 0 else _WARM,
+                     flute_amp=0.04, flute_count=3, segs=_s(18, detail, 6), sides=6)
 
-    # ── CONTINUOUS FLUSH LATERAL NERVE STRIPS (replacing floating dots) ────
-    # Ends bury smoothly inside prow and peduncle; rhythmic pulse swells give
-    # living photophore cadence without any detached spheres.
-    for side, tag in ((1.0, 's'), (-1.0, 'p')):
-        pts = []
-        for k in range(15):
-            u = k / 14.0
-            t = _lerp(0.11, 0.92, u)
-            th = (0.04 + 0.05 * math.sin(u * math.pi)) if side > 0 else (math.pi - 0.04 - 0.05 * math.sin(u * math.pi))
-            lift = 0.78 if (k == 0 or k == 14) else 0.985
-            pts.append(_body_point(t, th, lift))
-        sf.sculpt_tendril(
-            glow, 'nerve-lateral-%s' % tag, pts, 0.024, glow_mat,
-            lambda u, c0=glow_cyan, c1=glow_violet: sf.sculpt_color_lerp(c0, c1, 0.45 * u),
-            tip=0.011, segments=seg(48, 8), sides=seg(6, 4),
-            pulse=0.42, pulse_freq=6.0,
-        )
-
-    # ── DORSAL RIBBON (veined iridescent membrane + pearl leading ray) ─────
-    def ribbon(u, v):
-        t = _lerp(0.055, 0.985, u)
-        base = _body_point(t, math.pi / 2.0, 0.90)
-        hgt = 1.42 * math.sin(math.pi * u) ** 0.68 * (1.0 - 0.42 * u)
-        wave = (0.14 * math.sin(u * math.pi * 5.2 + v * 2.1)
-                * v * v * math.sin(math.pi * u))
-        ray_rib = 0.024 * math.sin(u * math.pi * 24.0) * v * math.sin(math.pi * u)
-        camber = 0.065 * math.sin(math.pi * v) * math.sin(u * math.pi * 1.1) + ray_rib
-        return (base[0] + camber, base[1] + v * hgt + wave,
-                base[2] + 0.52 * v * hgt)
-
-    sf.sculpt_surface(parts, 'fin-dorsal-ribbon', ribbon, hull_mat,
-                      seg(96, 14), seg(16, 4),
-                      _fin_colors(fin_root, fin_mid, fin_edge, pearl, ray_freq=24.0),
-                      thickness=0.018)
-
-    # Muscular pearlescent leading-edge crest ray along the forward dorsal arc.
-    crest_pts = [_body_point(0.055, math.pi * 0.5, 0.78)]
-    for k in range(1, 9):
-        u = 0.01 + 0.52 * (k / 8.0)
-        crest_pts.append(ribbon(u, 0.96 if k < 7 else 0.72))
-    sf.sculpt_tendril(parts, 'ray-dorsal-crest', crest_pts, 0.032, hull_mat,
-                      pearl, tip=0.010, segments=seg(36, 6), sides=seg(7, 4))
-
-    # Flush glowing dorsal nerve thread hugging the ribbon root.
-    if d >= 1:
-        r_pts = []
-        for k in range(11):
-            u = k / 10.0
-            t = _lerp(0.12, 0.86, u)
-            lift = 0.82 if (k == 0 or k == 10) else 0.975
-            r_pts.append(_body_point(t, math.pi / 2.0, lift))
-        sf.sculpt_tendril(
-            glow, 'nerve-dorsal-root', r_pts, 0.022, glow_mat,
-            lambda u, c0=glow_violet, c1=glow_cyan: sf.sculpt_color_lerp(c0, c1, math.sin(math.pi * u)),
-            tip=0.011, segments=seg(34, 6), sides=seg(6, 4),
-            pulse=0.35, pulse_freq=4.0,
-        )
-
-    # ── VENTRAL FIN (swept veined membrane) ────────────────────────────────
-    def ventral(u, v):
-        t = _lerp(0.38, 0.89, u)
-        base = _body_point(t, math.pi * 1.5, 0.90)
-        hgt = 0.56 * math.sin(math.pi * u) ** 0.72
-        wave = 0.06 * math.sin(u * math.pi * 3.2 + v) * v * math.sin(math.pi * u)
-        ray_rib = 0.016 * math.sin(u * math.pi * 14.0) * v
-        return (base[0] + ray_rib, base[1] - v * hgt - wave, base[2] + 0.44 * v * hgt)
-
-    sf.sculpt_surface(parts, 'fin-ventral', ventral, hull_mat,
-                      seg(40, 8), seg(10, 4),
-                      _fin_colors(fin_root, fin_mid, fin_edge, pearl, ray_freq=14.0),
-                      thickness=0.016)
-
-    # ── FORKED CAUDAL TAIL (veined iridescent lobes + pearl leading rays) ──
-    ped = _axis(0.955)
-    upper = _tail_lobe(ped, 1.0, 2.50, 1.68)
-    lower = _tail_lobe(ped, -1.0, 2.24, 1.42)
-    tail_col = _fin_colors(fin_root, fin_mid, fin_edge, pearl, ray_freq=10.0, radial_u=False)
-    sf.sculpt_surface(parts, 'fin-caudal-upper', upper, hull_mat,
-                      seg(48, 8), seg(14, 4), tail_col, thickness=0.018)
-    sf.sculpt_surface(parts, 'fin-caudal-lower', lower, hull_mat,
-                      seg(48, 8), seg(14, 4), tail_col, thickness=0.018)
-    for fn, edge, tag in ((upper, 1.0, 'upper'), (lower, 0.0, 'lower')):
-        pts = [_axis(0.92)] + [fn(t, edge) for t in (0.14, 0.38, 0.64, 0.86, 0.99)]
-        sf.sculpt_tendril(parts, 'ray-caudal-%s' % tag, pts, 0.036,
-                          hull_mat, pearl,
-                          tip=0.008, segments=seg(34, 6), sides=seg(7, 4))
-
-    # ── SWEPT PECTORAL FINS (graceful manta-curved pectorals + pearl ribs) ─
-    for side, tag in ((1.0, 's'), (-1.0, 'p')):
-        def pectoral(u, v, side=side):
-            a = _axis(0.28)
-            r = _radius(0.28)
-            # Root deeply inside the flank at u=0 so it joins cleanly.
-            cx = a[0] + side * (r * 0.41 * 0.72 + 0.84 * u
-                                + 0.14 * math.sin(math.pi * u))
-            cy = a[1] - r * 0.48 - 0.30 * u - 0.07 * math.sin(math.pi * u)
-            cz = a[2] + 1.48 * u ** 1.08
-            w = 0.66 * math.sin(math.pi * (0.10 + 0.90 * u)) ** 0.78
-            cd = _n3((side * 0.14, 0.34, 0.93))
-            return (cx + (v - 0.5) * w * cd[0],
-                    cy + (v - 0.5) * w * cd[1],
-                    cz + (v - 0.5) * w * cd[2])
-
-        sf.sculpt_surface(parts, 'fin-pectoral-%s' % tag, pectoral, hull_mat,
-                          seg(28, 6), seg(12, 4),
-                          _fin_colors(fin_root, fin_mid, fin_edge, pearl,
-                                      ray_freq=9.0, radial_u=False),
-                          thickness=0.016)
-        p_pts = [pectoral(u, 0.06) for u in (0.0, 0.28, 0.58, 0.84, 0.98)]
-        sf.sculpt_tendril(parts, 'ray-pectoral-%s' % tag, p_pts, 0.028,
-                          hull_mat, pearl, tip=0.007,
-                          segments=seg(22, 5), sides=seg(6, 4))
-
-    # One uniform fit: longitudinal span becomes exactly l, no distortion.
-    sf.fit_sculpt(parts[parts0:] + glow[glow0:], l)
+    sf.fit_sculpt(parts + glow, l)

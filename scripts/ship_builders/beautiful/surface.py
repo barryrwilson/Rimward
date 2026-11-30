@@ -635,3 +635,449 @@ def fit_sculpt(parts, length):
         obj.matrix_world = Matrix.Identity(4)
         obj.data.update()
 
+
+# ---------------------------------------------------------------------------
+# Xenobiology sculpt toolkit (Redesign production builders)
+#
+# All builders author in ship-space (x starboard, y dorsal, z stern; nose -Z)
+# and map to Blender (x, -z, y) via _sculpt_mesh. Every surface is watertight
+# or thickened so front-sided production rendering is solid from every angle.
+# ---------------------------------------------------------------------------
+
+def _xeno_hash2(x, y):
+    s = math.sin(x * 127.1 + y * 311.7) * 43758.5453123
+    return s - math.floor(s)
+
+
+def xeno_smoothstep(e0, e1, x):
+    if e1 == e0:
+        return 0.0
+    t = max(0.0, min(1.0, (x - e0) / (e1 - e0)))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _catmull_rom_sampler(points):
+    pts = [Vector(p) for p in points]
+    n = len(pts)
+
+    def at(t):
+        param = min(max(t, 0.0), 1.0) * (n - 1)
+        idx = min(int(param), n - 2)
+        w = param - idx
+        p1, p2 = pts[idx], pts[idx + 1]
+        p0 = pts[idx - 1] if idx > 0 else p1 * 2.0 - p2
+        p3 = pts[idx + 2] if idx + 2 < n else p2 * 2.0 - p1
+        dt1 = max((p2 - p1).length ** 0.5, 1e-4)
+        dt0 = (p1 - p0).length ** 0.5
+        dt2 = (p3 - p2).length ** 0.5
+        if dt0 < 1e-4:
+            dt0 = dt1
+        if dt2 < 1e-4:
+            dt2 = dt1
+        m1 = ((p1 - p0) / dt0 - (p2 - p0) / (dt0 + dt1) + (p2 - p1) / dt1) * dt1
+        m2 = ((p2 - p1) / dt1 - (p3 - p1) / (dt1 + dt2) + (p3 - p2) / dt2) * dt1
+        w2 = w * w
+        w3 = w2 * w
+        return (p1 * (2.0 * w3 - 3.0 * w2 + 1.0)
+                + m1 * (w3 - 2.0 * w2 + w)
+                + p2 * (-2.0 * w3 + 3.0 * w2)
+                + m2 * (w3 - w2))
+
+    samples = [at(i / 160.0) for i in range(161)]
+    lengths = [0.0]
+    for a, b in zip(samples, samples[1:]):
+        lengths.append(lengths[-1] + (b - a).length)
+    total = lengths[-1]
+
+    def at_arclen(u):
+        if total <= 1e-8:
+            return pts[0].copy()
+        dist = max(0.0, min(1.0, u)) * total
+        k = min(max(bisect_left(lengths, dist), 1), 160)
+        span = lengths[k] - lengths[k - 1]
+        frac = (dist - lengths[k - 1]) / span if span > 0.0 else 0.0
+        return at((k - 1 + frac) / 160.0)
+
+    return at_arclen
+
+
+def _finalize_xeno_mesh(obj):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    bm.normal_update()
+    bm.to_mesh(obj.data)
+    bm.free()
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+    obj.data.update()
+    return obj
+
+
+def xeno_loft(parts, name, spine_fn, profile_fn, mat, color_fn,
+              u_segs=40, v_segs=24, *, cap_start=True, cap_end=True):
+    """Continuous organic loft along a 3D spine with custom cross-section."""
+    nu = max(3, int(u_segs))
+    nv = max(6, int(v_segs))
+    centers = [Vector(spine_fn(i / nu)) for i in range(nu + 1)]
+    tangents = []
+    for i in range(nu + 1):
+        tvec = centers[min(nu, i + 1)] - centers[max(0, i - 1)]
+        tangents.append(tvec.normalized() if tvec.length > 1e-8 else Vector((0.0, 0.0, 1.0)))
+
+    ref_up = Vector((1.0, 0.0, 0.0)) if abs(tangents[0].dot(Vector((0.0, 1.0, 0.0)))) > 0.92 else Vector((0.0, 1.0, 0.0))
+    right = ref_up.cross(tangents[0]).normalized()
+    up = tangents[0].cross(right).normalized()
+    rights, ups = [right.copy()], [up.copy()]
+    for i in range(1, nu + 1):
+        rot = tangents[i - 1].rotation_difference(tangents[i])
+        right = (rot @ right)
+        right = right - tangents[i] * right.dot(tangents[i])
+        if right.length > 1e-8:
+            right.normalize()
+        up = tangents[i].cross(right).normalized()
+        rights.append(right.copy())
+        ups.append(up.copy())
+
+    vertices, colors = [], []
+    col_callable = callable(color_fn)
+    for i in range(nu + 1):
+        u = i / nu
+        c, r_ax, u_ax = centers[i], rights[i], ups[i]
+        for j in range(nv):
+            th = j * math.tau / nv
+            px, py = profile_fn(u, th)
+            pt = c + r_ax * px + u_ax * py
+            vertices.append((pt.x, pt.y, pt.z))
+            colors.append(color_fn(u, th) if col_callable else color_fn)
+
+    faces = []
+    for i in range(nu):
+        base0 = i * nv
+        base1 = (i + 1) * nv
+        for j in range(nv):
+            jn = (j + 1) % nv
+            faces.append((base0 + j, base1 + j, base1 + jn, base0 + jn))
+
+    if cap_start:
+        ci = len(vertices)
+        c0 = centers[0]
+        vertices.append((c0.x, c0.y, c0.z))
+        colors.append(color_fn(0.0, 0.0) if col_callable else color_fn)
+        for j in range(nv):
+            faces.append((ci, (j + 1) % nv, j))
+    if cap_end:
+        ci = len(vertices)
+        c1 = centers[-1]
+        vertices.append((c1.x, c1.y, c1.z))
+        colors.append(color_fn(1.0, 0.0) if col_callable else color_fn)
+        base = nu * nv
+        for j in range(nv):
+            faces.append((ci, base + j, base + (j + 1) % nv))
+
+    obj = _sculpt_mesh(parts, name, vertices, faces, mat, colors)
+    return _finalize_xeno_mesh(obj)
+
+
+def xeno_arch(parts, name, points, radius_fn, mat, color_fn, *,
+              flute_amp=0.16, flute_count=4, twist=0.0, segs=32, sides=10):
+    """Fluted calcareous bone arch, rib, keel, or tapered tendril."""
+    sampler = _catmull_rom_sampler(points)
+    r_call = callable(radius_fn)
+    c_call = callable(color_fn)
+
+    def spine(u):
+        p = sampler(u)
+        return (p.x, p.y, p.z)
+
+    def profile(u, th):
+        r = max(0.004, radius_fn(u) if r_call else radius_fn)
+        flute = 1.0 + flute_amp * math.cos(th * flute_count + u * twist * math.tau)
+        return (math.cos(th) * r * flute, math.sin(th) * r * flute * 0.88)
+
+    def col(u, th):
+        if c_call:
+            return color_fn(u, th)
+        # Subtle baked calcareous flute chiaroscuro so ridges read cleanly in PBR.
+        ridge = 0.5 + 0.5 * math.cos(th * flute_count + u * twist * math.tau)
+        return sculpt_color_scale(color_fn, 0.86 + 0.22 * ridge)
+
+    return xeno_loft(parts, name, spine, profile, mat, col,
+                     u_segs=segs, v_segs=sides, cap_start=True, cap_end=True)
+
+
+def xeno_shell(parts, name, point_fn, thickness_fn, mat, color_fn,
+               u_segs=26, v_segs=16):
+    """Watertight thickened organic shell / petal / fungal shelf canopy."""
+    nu = max(3, int(u_segs))
+    nv = max(3, int(v_segs))
+    stride = nv + 1
+    grid = []
+    for i in range(nu + 1):
+        u = i / nu
+        for j in range(nv + 1):
+            v = j / nv
+            grid.append(Vector(point_fn(u, v)))
+
+    norms = []
+    for i in range(nu + 1):
+        im, ip = max(0, i - 1), min(nu, i + 1)
+        for j in range(nv + 1):
+            jm, jp = max(0, j - 1), min(nv, j + 1)
+            du = grid[ip * stride + j] - grid[im * stride + j]
+            dv = grid[i * stride + jp] - grid[i * stride + jm]
+            n = du.cross(dv)
+            norms.append(n.normalized() if n.length > 1e-8 else Vector((0.0, 1.0, 0.0)))
+
+    count = (nu + 1) * stride
+    vertices = [None] * (count * 2)
+    colors = [None] * (count * 2)
+    t_call = callable(thickness_fn)
+    c_call = callable(color_fn)
+
+    for i in range(nu + 1):
+        u = i / nu
+        eu = math.sin(min(1.0, min(u, 1.0 - u) * 8.0) * math.pi * 0.5)
+        for j in range(nv + 1):
+            v = j / nv
+            ev = math.sin(min(1.0, min(v, 1.0 - v) * 8.0) * math.pi * 0.5)
+            idx = i * stride + j
+            thick = thickness_fn(u, v) if t_call else thickness_fn
+            half_t = thick * (0.28 + 0.72 * eu * ev) * 0.5
+            p, n = grid[idx], norms[idx]
+            top = p + n * half_t
+            bot = p - n * half_t
+            vertices[idx] = (top.x, top.y, top.z)
+            vertices[idx + count] = (bot.x, bot.y, bot.z)
+            if c_call:
+                colors[idx] = color_fn(u, v, True)
+                colors[idx + count] = color_fn(u, v, False)
+            else:
+                colors[idx] = color_fn
+                colors[idx + count] = sculpt_color_scale(color_fn, 0.75)
+
+    faces = []
+    for i in range(nu):
+        for j in range(nv):
+            a = i * stride + j
+            b = a + stride
+            faces.append((a, b, b + 1, a + 1))
+            ba, bb = a + count, b + count
+            faces.append((ba, ba + 1, bb + 1, bb))
+    for i in range(nu):
+        t0, t1 = i * stride, (i + 1) * stride
+        faces.append((t0, t0 + count, t1 + count, t1))
+        s0, s1 = i * stride + nv, (i + 1) * stride + nv
+        faces.append((s0, s1, s1 + count, s0 + count))
+    for j in range(nv):
+        t0, t1 = j, j + 1
+        faces.append((t0, t1, t1 + count, t0 + count))
+        s0, s1 = nu * stride + j, nu * stride + j + 1
+        faces.append((s0, s0 + count, s1 + count, s1))
+
+    obj = _sculpt_mesh(parts, name, vertices, faces, mat, colors)
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=1e-5)
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    bm.normal_update()
+    bm.to_mesh(obj.data)
+    bm.free()
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+    obj.data.update()
+    return obj
+
+
+def xeno_sail(parts, glow, name, root_fn, tip_fn, mat, color_fn, *,
+              camber_fn=None, ruffle_amp=0.05, ruffle_freq=6.0,
+              thickness=0.036, u_segs=26, v_segs=10,
+              rib_count=0, rib_mat=None, rib_color=None, rib_radius=0.014,
+              rib_to_glow=True):
+    """Thickened, cambered, veined gossamer sail with optional embedded nerve ribs."""
+    def eval_pt(u, v):
+        r = root_fn(u)
+        t = tip_fn(u)
+        c = camber_fn(u, v) if camber_fn else (0.0, 0.0, 0.0)
+        ruf = math.sin(u * math.pi * ruffle_freq + v * 2.2) * ruffle_amp * v * v
+        return (r[0] + (t[0] - r[0]) * v + c[0],
+                r[1] + (t[1] - r[1]) * v + c[1] + ruf,
+                r[2] + (t[2] - r[2]) * v + c[2])
+
+    c_call = callable(color_fn)
+
+    def shell_col(u, v, is_outer):
+        base = color_fn(u, v) if c_call else color_fn
+        return base if is_outer else sculpt_color_scale(base, 0.88)
+
+    mesh = xeno_shell(parts, name, eval_pt, lambda u, v: thickness * (1.0 - 0.35 * v),
+                      mat, shell_col, u_segs=u_segs, v_segs=v_segs)
+
+    if rib_count > 0 and rib_mat is not None and rib_color is not None:
+        target = glow if rib_to_glow else parts
+        for k in range(rib_count):
+            u = (k + 0.5) / rib_count
+            pts = [eval_pt(u, s / 5.0) for s in range(6)]
+            xeno_arch(target, f'{name}_rib{k}', pts,
+                      lambda t, r0=rib_radius: r0 * (1.2 - 0.75 * t),
+                      rib_mat, rib_color, flute_amp=0.04, flute_count=3,
+                      segs=max(6, v_segs), sides=6)
+    return mesh
+
+
+def xeno_lattice(target, name, curve_a, curve_b, mat, color, *,
+                 strands=9, arch_out=(0.0, 0.08, 0.0), radius=0.022,
+                 segs=8, sides=6):
+    """Glowing vascular trabeculae struts bridging two 3D curves (100% touching)."""
+    sa = _catmull_rom_sampler(curve_a)
+    sb = _catmull_rom_sampler(curve_b)
+    out = Vector(arch_out)
+    for i in range(max(1, int(strands))):
+        t0 = (i + 0.4) / strands
+        t1 = max(0.02, min(0.98, t0 + (0.085 if i % 2 == 0 else -0.085)))
+        pa, pb = sa(t0), sb(t1)
+        mid = pa.lerp(pb, 0.5) + out
+        pts = [
+            (pa.x, pa.y, pa.z),
+            tuple(pa.lerp(mid, 0.55)),
+            (mid.x, mid.y, mid.z),
+            tuple(mid.lerp(pb, 0.45)),
+            (pb.x, pb.y, pb.z),
+        ]
+        xeno_arch(target, f'{name}_s{i}', pts,
+                  lambda t, r0=radius: r0 * (0.68 + 0.65 * (abs(t - 0.5) * 2.0) ** 1.3),
+                  mat, color, flute_amp=0.04, flute_count=3, segs=segs, sides=sides)
+
+
+def xeno_organ(target, name, center, scale, mat, color_fn, *,
+               lobe_freq=4, lobe_amp=0.09, u_segs=20, v_segs=14):
+    """Multi-lobed organic glowing core, sanctuary globe, or embryonic pod."""
+    cx, cy, cz = center
+    sx, sy, sz = scale
+    nu = max(8, int(u_segs))
+    nv = max(6, int(v_segs))
+    c_call = callable(color_fn)
+
+    vertices, colors = [], []
+    for j in range(1, nv):
+        v = j / nv
+        theta = v * math.pi
+        st, ct = math.sin(theta), math.cos(theta)
+        for i in range(nu):
+            u = i / nu
+            phi = u * math.tau
+            disp = (1.0 + lobe_amp * math.sin(phi * lobe_freq) * math.sin(theta * 2.0)
+                    + lobe_amp * 0.45 * math.cos(theta * (lobe_freq + 1)))
+            x = cx + math.cos(phi) * st * sx * disp
+            y = cy + ct * sy * disp
+            z = cz + math.sin(phi) * st * sz * disp
+            vertices.append((x, y, z))
+            colors.append(color_fn(u, v) if c_call else sculpt_color_scale(color_fn, 0.85 + 0.25 * disp))
+
+    north = len(vertices)
+    vertices.append((cx, cy + sy * (1.0 + lobe_amp * 0.45), cz))
+    colors.append(color_fn(0.0, 0.0) if c_call else color_fn)
+    south = len(vertices)
+    vertices.append((cx, cy - sy * (1.0 + lobe_amp * 0.45 * math.cos(math.pi * (lobe_freq + 1))), cz))
+    colors.append(color_fn(0.0, 1.0) if c_call else color_fn)
+
+    faces = []
+    for i in range(nu):
+        inext = (i + 1) % nu
+        faces.append((north, inext, i))
+    for j in range(nv - 2):
+        r0 = j * nu
+        r1 = (j + 1) * nu
+        for i in range(nu):
+            inext = (i + 1) % nu
+            faces.append((r0 + i, r0 + inext, r1 + inext, r1 + i))
+    last = (nv - 2) * nu
+    for i in range(nu):
+        inext = (i + 1) % nu
+        faces.append((south, last + i, last + inext))
+
+    obj = _sculpt_mesh(target, name, vertices, faces, mat, colors)
+    return _finalize_xeno_mesh(obj)
+
+
+def xeno_coral_crown(parts, glow, name, origin, direction,
+                     bone_mat, bone_col, glow_mat, tip_col, *,
+                     count=5, spread=0.5, length=0.7, radius=0.024,
+                     seed=1, detail=3):
+    """Deterministic recursive coral/antler sensory crown with embedded glow tips."""
+    dir_v = Vector(direction).normalized()
+    ref = Vector((1.0, 0.0, 0.0)) if abs(dir_v.y) > 0.9 else Vector((0.0, 1.0, 0.0))
+    right = ref.cross(dir_v).normalized()
+    up = dir_v.cross(right).normalized()
+    orig = Vector(origin)
+    branch_depth = 2 if detail >= 2 else 1
+    segs = 8 if detail >= 2 else 5
+    sides = 6 if detail >= 2 else 5
+    n_stems = count if detail >= 2 else max(3, count - 2)
+
+    def grow(start, heading, leng, rad, depth, s, tag):
+        mid = start + heading * (leng * 0.52) + up * ((_xeno_hash2(s, depth) - 0.3) * leng * 0.22)
+        end = (start + heading * leng
+               + up * ((_xeno_hash2(s + 3.7, depth) - 0.2) * leng * 0.32)
+               + right * ((_xeno_hash2(s + 7.1, depth) - 0.5) * leng * 0.26))
+        xeno_arch(parts, f'{name}_{tag}',
+                  [(start.x, start.y, start.z), (mid.x, mid.y, mid.z), (end.x, end.y, end.z)],
+                  lambda t, r0=rad: max(0.008, r0 * (1.0 - 0.52 * t)),
+                  bone_mat, bone_col, flute_amp=0.05, flute_count=3, segs=segs, sides=sides)
+        if depth <= 1:
+            # Embed glowing droplet cleanly overlapping the branch tip (zero gap).
+            tip_center = end - heading * (rad * 0.35)
+            tip_r = max(rad * 1.45, 0.025)
+            xeno_organ(glow, f'{name}_{tag}_tip',
+                       (tip_center.x, tip_center.y, tip_center.z),
+                       (tip_r, tip_r, tip_r), glow_mat, tip_col,
+                       lobe_freq=3, lobe_amp=0.05, u_segs=8, v_segs=6)
+            return
+        # Anchor child forks slightly back inside the parent tip for solid connectivity.
+        fork_orig = end - heading * (rad * 0.45)
+        f1 = (heading + right * (0.35 + _xeno_hash2(s, 2.1) * 0.25) + up * 0.18).normalized()
+        f2 = (heading - right * (0.35 + _xeno_hash2(s, 5.4) * 0.25) + up * 0.28).normalized()
+        grow(fork_orig, f1, leng * 0.62, rad * 0.6, depth - 1, s * 1.9 + 5.1, f'{tag}a')
+        grow(fork_orig, f2, leng * 0.56, rad * 0.58, depth - 1, s * 2.3 + 9.7, f'{tag}b')
+
+    for i in range(n_stems):
+        frac = 0.0 if n_stems == 1 else (i / (n_stems - 1)) * 2.0 - 1.0
+        h = (dir_v + right * (frac * spread) + up * ((1.0 - abs(frac) * 0.6) * spread * 0.45)).normalized()
+        stem_len = length * (0.78 + 0.32 * (1.0 - abs(frac)))
+        # Embed stem root slightly back inside the prow for watertight attachment.
+        stem_orig = orig - h * (radius * 1.8)
+        grow(stem_orig, h, stem_len, radius, branch_depth, seed * 17.0 + i * 3.7, f'b{i}')
+
+
+def xeno_ring(target, name, center, major_radius, minor_r, mat, color, *,
+              wave_amp=0.06, wave_freq=5, u_segs=28, v_segs=8):
+    """Horizontal organic toroidal ring (e.g. fungal canopy underside gill ring)."""
+    cx, cy, cz = center
+    nu = max(12, int(u_segs))
+    nv = max(6, int(v_segs))
+    vertices, colors = [], []
+    for i in range(nu):
+        phi = i * math.tau / nu
+        cp, sp = math.cos(phi), math.sin(phi)
+        rx_c = cx + cp * major_radius
+        rz_c = cz + sp * major_radius
+        ry_c = cy + math.sin(phi * wave_freq) * wave_amp
+        for j in range(nv):
+            th = j * math.tau / nv
+            ct, st = math.cos(th), math.sin(th)
+            x = rx_c + cp * ct * minor_r
+            y = ry_c + st * minor_r * 0.85
+            z = rz_c + sp * ct * minor_r
+            vertices.append((x, y, z))
+            colors.append(color)
+    faces = []
+    for i in range(nu):
+        inext = (i + 1) % nu
+        r0, r1 = i * nv, inext * nv
+        for j in range(nv):
+            jn = (j + 1) % nv
+            faces.append((r0 + j, r1 + j, r1 + jn, r0 + jn))
+    obj = _sculpt_mesh(target, name, vertices, faces, mat, colors)
+    return _finalize_xeno_mesh(obj)
+
+
