@@ -36,12 +36,12 @@ CELL_PITCH    = 0.70   # nominal cell centre pitch — ~2.55 m; procession
                        #   tightens this so consecutive cells overlap
 CELL_OVERLAP  = 0.10   # minimum solid overlap between consecutive cells
 
-LOOP_MINOR    = 0.045  # orbital-loop tube radius — ~0.16 m
-ARC_MINOR     = 0.03   # outer lensing-arc tube radius — ~0.11 m
-FILAMENT_R    = 0.02   # luminous thread radius — ~0.07 m; the long axis
+LOOP_MINOR    = 0.042  # orbital-loop tube radius — ~0.15 m
+ARC_MINOR     = 0.028  # outer lensing-arc tube radius — ~0.10 m
+FILAMENT_R    = 0.020  # luminous thread radius — ~0.07 m; the long axis
                        #   of any emitted part must still reach 0.06
 TIP_LEN       = 1.40   # pointed travel-taper length — ~5.1 m
-MOTE_R        = 0.036  # sync-mote radius — ~0.13 m (extent 0.072 > 0.06)
+MOTE_R        = 0.058  # sync-mote radius — ~0.21 m (crisp white-gold anchor jewel)
 
 # Relief from src/game/ship-scale.js FACTION_PROPORTION_RELIEF.unknowables
 MIN_LENGTH_OVER_BEAM   = 0.70
