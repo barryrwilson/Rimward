@@ -70,8 +70,17 @@ _SHAFT_SCALE = 0.5
 _MANTLE_RY_MIN = 0.55
 
 
+def _smooth_obj(obj):
+    """Ensure smooth organic shading on kit-created ellipsoids and struts."""
+    if obj is not None and getattr(obj, 'data', None) is not None:
+        for poly in obj.data.polygons:
+            poly.use_smooth = True
+    return obj
+
+
 def _glow_tag(obj):
     if obj is not None:
+        _smooth_obj(obj)
         obj['skin_role'] = 'glow'
     return obj
 
@@ -257,9 +266,9 @@ def belly_chamber(parts, glow, name, hull_mat, glow_mat, loc, size, detail=3):
     hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
     lx, ly, lz = loc
     objs = []
-    pouch = kit.sphere(parts, 'living-belly-%s.pouch' % name, kit.ROLE_ARMOUR,
-                       loc, (hx, hy, hz), hull_mat,
-                       segments=12 if detail >= 2 else 8)
+    pouch = _smooth_obj(kit.sphere(parts, 'living-belly-%s.pouch' % name, kit.ROLE_ARMOUR,
+                        loc, (hx, hy, hz), hull_mat,
+                        segments=16 if detail >= 2 else 10))
     if pouch is not None:
         objs.append(pouch)
     if detail < 1:
@@ -489,7 +498,7 @@ def dorsal_mantles(parts, name, mat, loc, size, count=3, seed=1, detail=3):
     prev_centre = loc
     prev_ry = ry_base
     prev_rz = rz_base
-    segments = 20 if detail >= 2 else 12
+    segments = 24 if detail >= 2 else 14
     for i in range(count):
         scale = 1.0 - i * 0.22
         rx = rx_base * scale
@@ -508,9 +517,9 @@ def dorsal_mantles(parts, name, mat, loc, size, count=3, seed=1, detail=3):
             centre = (prev_centre[0] + x_jitter,
                       prev_centre[1] + dy,
                       prev_centre[2] + z_drift + z_jitter)
-        mantle = kit.sphere(parts, 'living-body-mantle-%s' % chr(97 + i),
-                            kit.ROLE_ARMOUR, centre, (rx, ry, rz),
-                            mat, segments=segments)
+        mantle = _smooth_obj(kit.sphere(parts, 'living-body-mantle-%s' % chr(97 + i),
+                             kit.ROLE_ARMOUR, centre, (rx, ry, rz),
+                             mat, segments=segments))
         if mantle is not None:
             objs.append(mantle)
             prev_centre = centre

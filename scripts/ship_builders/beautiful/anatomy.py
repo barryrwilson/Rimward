@@ -94,8 +94,8 @@ from . import surface as sf
 
 # Absolute floors. Island voxel is 0.06; nothing thinner in all axes.
 _THICK_MIN = 0.07
-_RADIAL = {3: 12, 2: 10, 1: 8, 0: 6}
-_SPAN = {3: 8, 2: 6, 1: 5, 0: 4}
+_RADIAL = {3: 16, 2: 12, 1: 8, 0: 6}
+_SPAN = {3: 12, 2: 8, 1: 5, 0: 4}
 _VEIN_SHEATH = 1.5
 _VEIN_CORE = 0.55
 _VEIN_CORE_OUT = 0.05
@@ -313,10 +313,12 @@ def _blade_loft(parts, name, role, mat, root, tip, chord_dir, root_c, tip_c,
             peak = max(root_c, tip_c) * 1.35
             if t < 0.45:
                 ufrac = t / 0.45
-                c = root_c + (peak - root_c) * ufrac
+                s = ufrac * ufrac * (3.0 - 2.0 * ufrac)
+                c = root_c + (peak - root_c) * s
             else:
                 ufrac = (t - 0.45) / 0.55
-                c = peak + (tip_c - peak) * ufrac
+                s = ufrac * ufrac * (3.0 - 2.0 * ufrac)
+                c = peak + (tip_c - peak) * s
         elif profile == 'paddle':
             c = root_c + (tip_c - root_c) * (t ** 0.65)
         else:

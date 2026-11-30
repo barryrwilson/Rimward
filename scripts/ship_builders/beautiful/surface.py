@@ -435,6 +435,21 @@ def sculpt_color(value):
     return tuple(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels)
 
 
+def sculpt_color_lerp(a, b, t):
+    """Linearly interpolate two linear-RGB tuples with clamped t in [0, 1]."""
+    t = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+    return (a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t)
+
+
+def sculpt_color_scale(c, factor):
+    """Scale a linear-RGB tuple cleanly (for HDR emissive or cavity shading)."""
+    return (max(0.0, c[0] * factor),
+            max(0.0, c[1] * factor),
+            max(0.0, c[2] * factor))
+
+
 def sculpt_palette(accent):
     hue = sculpt_color(accent)
     lavender, pearl = sculpt_color('#c5b8de'), sculpt_color('#d7e7df')
@@ -505,6 +520,9 @@ def sculpt_surface(parts, name, fn, mat, u_segments, v_segments, color, *, thick
         modifier.offset = 0
         bpy.context.view_layer.objects.active = obj
         bpy.ops.object.modifier_apply(modifier=modifier.name)
+        for poly in obj.data.polygons:
+            poly.use_smooth = True
+        obj.data.update()
     return obj
 
 
@@ -518,8 +536,13 @@ def sculpt_sphere(parts, name, center, radii, mat, color, segments=16):
     return obj
 
 
-def sculpt_tendril(parts, name, points, radius, mat, color, *, tip=0.003, segments=64, sides=10):
-    """Centripetal Catmull-Rom tube with arc-length taper and transported frame."""
+def sculpt_tendril(parts, name, points, radius, mat, color, *, tip=0.003,
+                   segments=64, sides=10, pulse=0.0, pulse_freq=5.0):
+    """Centripetal Catmull-Rom tube with arc-length taper and transported frame.
+
+    ``color`` may be a linear-RGB 3-tuple or callable ``color(t)`` for t in [0, 1].
+    ``pulse`` adds subtle organic rhythmic swell along the shaft (e.g. nerve nodes).
+    """
     points = [Vector(p) for p in points]
     segments, sides = max(2, int(segments)), max(3, int(sides))
 
@@ -562,15 +585,21 @@ def sculpt_tendril(parts, name, points, radius, mat, color, *, tip=0.003, segmen
     tangent = tangents[0]
     axis = min((Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))), key=lambda a: abs(a.dot(tangent)))
     normal = tangent.cross(axis).normalized()
-    vertices = []
+    vertices, colors = [], []
+    color_is_fn = callable(color)
     for i, (center, tangent) in enumerate(zip(centers, tangents)):
         if i:
             normal = tangents[i - 1].rotation_difference(tangent) @ normal
         binormal = tangent.cross(normal).normalized()
-        r = tip + (radius - tip) * (1 - i / segments) ** 1.15
+        frac = i / segments
+        r = tip + (radius - tip) * (1 - frac) ** 1.15
+        if pulse > 0.0:
+            r *= 1.0 + pulse * (0.5 + 0.5 * math.sin(frac * math.tau * pulse_freq)) * math.sin(math.pi * frac)
+        ring_col = color(frac) if color_is_fn else color
         for j in range(sides):
             angle = j * math.tau / sides
             vertices.append(tuple(center + r * (math.cos(angle) * normal + math.sin(angle) * binormal)))
+            colors.append(ring_col)
     faces = []
     for i in range(segments):
         for j in range(sides):
@@ -578,12 +607,15 @@ def sculpt_tendril(parts, name, points, radius, mat, color, *, tip=0.003, segmen
             faces.append((a, b, b + sides, a + sides))
     faces.append(tuple(reversed(range(sides))))
     faces.append(tuple(segments * sides + j for j in range(sides)))
-    obj = _sculpt_mesh(parts, name, vertices, faces, mat, [color] * len(vertices))
+    obj = _sculpt_mesh(parts, name, vertices, faces, mat, colors)
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
     bm.to_mesh(obj.data)
     bm.free()
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+    obj.data.update()
     return obj
 
 
