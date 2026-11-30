@@ -1,36 +1,31 @@
-"""Assembly Frigate - ARCHIVE SURVEYOR.
+"""Assembly Frigate - ARCHIVE SURVEYOR (Pass C).
 
 Bible 4.8 frigate: "A long archive spine bearing repeated data vaults,
 an antenna crown, probe launch petals, and a protected ancient core
 embedded off-center by generations of growth." Family: SURVEY HEAD +
-CAN SPINE + REPORT DISH (see light.py for the redesign charter).
+CAN SPINE + REPORT DISH. Directly anchored to the hero Frigate elevation in
+docs/FactionExamples/08-assembly-ship-concept-2026-09.png.
 
 BODY PLAN (bow -Z, stern +Z; absolute figures derived once from l):
-    booms      three survey booms, tips at l*-0.49
-    head can   ln.bus_can r 1.35, z l*-0.35 .. l*-0.25; nose optic
-    spine      ln.spine_bar r 0.48, visible in every gap
-    cans       r 1.35, length l*0.075 at pitch l*0.095 — the archive
-               vaults — at l*-0.22, -0.125, -0.03, [core slot], 0.16,
-               0.255. The fourth slot is EMPTY spine, and THE ANCIENT
-               CORE (ln.ancient_core, dark, caged, nine-sided) hangs
-               below it off-centre.
-    daughters  two hw.daughter_craft cradled under cans 2 and 3 (the
-               nested craft; G5 hangar equivalent)
-    antennas   hw.antenna_forest crown on can 3's top facet
-    petals     four probe-launch petals cruciform on can 1
+    booms      three unequal survey booms, tips at l*-0.49
+    head can   ln.bus_can r 1.35, z l*-0.35 .. l*-0.25; hero nose + bold
+               lateral survey optics + crown optic
+    spine      ln.spine_bar r 0.48 with rails & stiffening rings in every gap
+    cans       r 1.35, length l*0.075 at pitch l*0.095 — archive vaults with
+               per-can recessed flank optics — at l*-0.22, -0.125, -0.03,
+               [core slot], 0.16, 0.255. Slot 4 is empty spine with THE
+               ANCIENT CORE caged below it off-centre.
+    daughters  two hw.daughter_craft cradled under cans 2 and 3
+    antennas   hw.antenna_forest crown (9 stepped masts) on can 3's top facet
+    petals     four beveled probe-launch petals cruciform on can 1
     radiators  hw.radiator_set pair (dorsal / ventral) on can 6
-    stern      hw.stern_cluster: housing l*0.32 .. l*0.40, FOUR nozzles,
-               report dish R = l*0.25, rim at l*0.49
-
-EMISSIVE: optics (nose, top, core side), forest marker, four nozzle
-discs, tip markers, daughters' own.
-ORANGE: one facet per can (seven), radiator edges, one dish gore.
+    stern      hw.stern_cluster: beveled housing l*0.32 .. l*0.40, FOUR hollow
+               glowing teal nozzles, smooth parabolic report dish R = l*0.25
 """
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import ship_kit as kit
 from . import surface as sf
 from . import lineage as ln
 from . import hardware as hw
@@ -55,35 +50,41 @@ def build_frigate(parts, glow, l, b, h, hull_mat, glow_mat, detail):
     dish_r = l * 0.25
     top = ln.top_facet(sf.CAN_SIDES)
     bot = ln.bottom_facet(sf.CAN_SIDES)
+    stb = ln.side_facet(sf.CAN_SIDES, True)
+    prt = ln.side_facet(sf.CAN_SIDES, False)
 
-    ln.spine_bar(parts, 'frigate', hull_mat, head_c[2], hous_z1 - 0.20, _SPINE_R)
+    ln.spine_bar(parts, 'frigate', hull_mat, head_c[2], hous_z1 - 0.20,
+                 _SPINE_R, detail=detail)
     head, head_sides = ln.bus_can(parts, 'frigate.head', hull_mat, head_c,
                                   _CAN_R, head_z1 - head_z0, detail=detail,
-                                  seed=501, rows=2, sides=sf.CAN_SIDES,
-                                  skip=(top,))
+                                  seed=501, rows=1, sides=sf.CAN_SIDES,
+                                  skip=(top, stb, prt))
     centres = []
     for i, z0 in enumerate(starts):
         c = (0.0, 0.0, z0 + can_len * 0.5)
         centres.append(c)
         skip = ()
         force = None
-        if i in (1, 2):
-            skip = (bot, top) if i == 2 else (bot,)
+        if i == 1:
+            skip = (bot, stb, prt)
             force = sf.CAN_SIDES
-        if i == 3:
-            skip = (bot,)
+        elif i == 2:
+            skip = (bot, top, stb, prt)
             force = sf.CAN_SIDES
-        if i == 4:
+        elif i == 3:
+            skip = (bot, stb, prt)
+            force = sf.CAN_SIDES
+        elif i == 4:
             skip = (top, bot)
             force = sf.CAN_SIDES
         ln.bus_can(parts, 'frigate.can%d' % (i + 1), hull_mat, c, _CAN_R,
-                   can_len, detail=detail, seed=502 + i, rows=2, sides=force,
+                   can_len, detail=detail, seed=502 + i, rows=1, sides=force,
                    skip=skip)
     hw.stern_cluster(parts, glow, 'frigate.stern', hull_mat, glow_mat,
-                     hous_z0, hous_z1, 0.95, 0.80, 4, dish_r, z_rim,
+                     hous_z0, hous_z1, 1.02, 0.88, 4, dish_r, z_rim,
                      detail=detail, seed=510, gores=12)
     hw.teal_optic(parts, glow, 'frigate.eye', hull_mat, glow_mat,
-                  (0.0, 0.12, head_z0 + 0.02), radius=0.55, facing='nose',
+                  (0.0, 0.12, head_z0 + 0.02), radius=0.56, facing='nose',
                   detail=detail)
     hw.boom_set(parts, glow, 'frigate.boom', hull_mat, glow_mat, head_c,
                 _CAN_R, head_z0, (l * 0.14, l * 0.10, l * 0.07),
@@ -99,7 +100,7 @@ def build_frigate(parts, glow, l, b, h, hull_mat, glow_mat, detail):
 
     # ── Radiator pair on can 6 (G3; always) ──────────────────────────────
     hw.radiator_set(parts, 'frigate.rad', hull_mat, centres[4], apo,
-                    can_len * 0.80, 2.60, count=2, detail=detail)
+                    can_len * 0.82, 2.65, count=2, detail=detail)
 
     # ── Two nested daughters under cans 2 and 3 (always) ─────────────────
     y_d = -(apo + sf.DAUGHTER_CAN_R + 0.55)
@@ -112,11 +113,23 @@ def build_frigate(parts, glow, l, b, h, hull_mat, glow_mat, detail):
     if detail < 1:
         return
 
-    # ── Top optic; probe-launch petals on can 1 ──────────────────────────
-    tf = ln.top_facet(head_sides)
+    # ── Survey head crown + iconic lateral optics; per-can archive optics ─
     hw.teal_optic(parts, glow, 'frigate.eye-top', hull_mat, glow_mat,
-                  ln.facet_point(head_c, _CAN_R, head_sides, tf, -0.40),
-                  radius=sf.OPTIC_COLLAR_R, facing='up', detail=detail)
+                  ln.facet_point(head_c, _CAN_R, head_sides, top, -0.36),
+                  radius=0.34, facing='up', detail=detail)
+    for tag, facet, face in (('stbd', stb, 'starboard'), ('port', prt, 'port')):
+        hw.teal_optic(parts, glow, 'frigate.head.eye-' + tag, hull_mat, glow_mat,
+                      ln.facet_point(head_c, _CAN_R, head_sides, facet, -0.12),
+                      radius=0.48, facing=face, detail=detail)
+        if detail >= 2:
+            for ci, er in ((1, 0.30), (2, 0.24), (3, 0.24)):
+                hw.teal_optic(parts, glow, 'frigate.can%d.eye-%s' % (ci + 1, tag),
+                              hull_mat, glow_mat,
+                              ln.facet_point(centres[ci], _CAN_R, sf.CAN_SIDES,
+                                             facet, -0.15),
+                              radius=er, facing=face, detail=min(detail, 2))
+
+    # ── Probe-launch beveled petals cruciform on can 1 ───────────────────
     z1 = centres[0][2]
     dist = apo + sf.PETAL_LEN * 0.5 - 0.16
     petals = [('stbd', 'starboard', (1.0, 0.0)), ('port', 'port', (-1.0, 0.0)),
@@ -130,7 +143,7 @@ def build_frigate(parts, glow, l, b, h, hull_mat, glow_mat, detail):
     if detail < 2:
         return
 
-    # ── Antenna crown on can 3 ───────────────────────────────────────────
+    # ── Stepped antenna crown on can 3 ───────────────────────────────────
     hw.antenna_forest(parts, glow, 'frigate.crown', hull_mat, glow_mat,
                       ln.facet_point(centres[2], _CAN_R, sf.CAN_SIDES, top, 0.0),
                       count=9, detail=detail, seed=541)
