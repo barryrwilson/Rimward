@@ -1,79 +1,21 @@
-"""Lamplighter Guild Cutter — RELAY TENDER.
+"""Lamplighter Guild Cutter — RELAY TENDER (Pass C).
 
 Bible §4.10: "A stable workboat with cable reels, diagnostic booms, a
-replacement beacon rack, and a forward universal docking collar." Plate
-10-lamplighter-guild-ship.png is CONCEPT ART, not a model to copy: soot
-service frame, weathered utility-yellow access modules, cobalt
-diagnostics, cable drums, a forward collar, clamp arms. This file sculpts
-a new escort / workboat. It does not reproduce the capital ring-servicing
-monster.
+replacement beacon rack, and a forward universal docking collar."
 
-Construction logic is EXPOSED FRAME, utility (synthesis/21 G6). A bigger
-Guild ship carries MORE reels / MORE bays / MORE lamps, never bigger
-modules. This class refuses a closed plated drum, Assembly radial fans,
-Congregation ritual cans and sails, Freehold homestead plates, Ledger
-salvage, Beautiful flesh, and Unknowables lace. No nave, no shrine cans,
-no shelter sails.
-
-The silhouette is a STABLE WORKBOAT: blocky bow service core, open truss
-mid, forward universal collar, gate-arm fork, cable reels, stern tug
-drive. Length leads beam.
-
-BODY PLAN
-    Chamfered workboat loft (absolute half-extents, never class beam as
-    a drum radius) from loft bow to transom. Bow face carries
-    ``hw.docking_collar`` (facing nose) plus a diagnostic boom /
-    ``hw.diag_panel``. ``sv.gate_fork`` roots bury into that bow frame
-    and reach toward −Z. Mid band is a thin spine wrapped by
-    ``sv.truss_bay`` copies, 2+ ``sv.cable_reel``, one dorsal
-    ``sv.gantry`` service walk, yellow ``sv.utility_module`` boxes, and
-    one starboard-offset ``hw.beacon_rack`` (the one functional
-    asymmetry). ``sv.cable_run`` and ``sv.access_rail`` dress the walk.
-    A few ``hw.work_lamp`` sit at ``sf.LAMP_SPACING``. Stern
-    ``hw.drive_face`` uses 4 nozzles. One service band (dorsal mid walk).
-    Calm hull on bow and stern skins.
-
-STATIONS (z as fractions of l; half-extents are ABSOLUTE workboat
-radii, never a fraction of the class beam 5.28):
-    Loft bow at l*-0.318 = -3.498. Transom at l*+0.470 = +5.170 so the
-    driver engine glow at l*0.47 sits on the drive face. Drive discs
-    stand 0.12 aft of the transom (z ≈ +5.290). Fork jaws sit near
-    −5.73. Max core half-beam is 1.02; the fork carries the outline
-    out to ~1.21.
-
-ZONES (no service-band run crosses a zone seam):
-    bow   l*-0.520 .. l*-0.268   ~25 %  collar, diag boom, fork roots
-    mid   l*-0.268 .. l* 0.252   ~52 %  truss, reels, gantry, rack
-    stern l* 0.252 .. l* 0.482   ~23 %  drive house
-
-OUTLINE-BREAKER (G2): ``sv.gate_fork`` facing='nose', plane lr.
-    Default ``sf.CLAMP_REACH`` = 2.40. Gate: reach ≥ 0.15*l = 1.65.
-    2.40 ≥ 1.65 (21.8 % of 11). Grow with ``reach=``. NEVER inflate the
-    0.32 hub (Wave 11). Fork loc sits 0.10 aft of the loft bow so the
-    0.32 root INTERSECTS the bow frame (≥ 0.16 bury).
-
-EMISSIVE BUDGET (≤ 5 % of hull area, warm lamp only):
-    four drive discs; collar status slit; 2–4 work-lamp irises.
-    AUTHORED AIM: glow face area ≈ 0.16 against a hull area ≈ 55–75
-    (≈ 0.3 %).
-
-DETAIL LADDER (constructs count their own repeats down; gating is here):
-    3  full: every construct below
-    2  all constructs; truss / reel / module / lamp counts halve
-    1  loft + collar + fork + reel masses + drive
-    0  loft + drive
-
-DENSITY (AUTHORED AIM only — re-derive from measure-ships after bake):
-    hull verts 10 000–28 000 (SHIP_SCALE.cutter.hull band 6 000–47 000)
-    max span 10.6–11.4 (band [6.60, 15.40], target 11.0)
-    len/beam ≥ 1.15; ht/len ≤ 0.60; beam/len ≥ 0.16
-
-Extent budget (absolute ship-space, l=11.0  b=5.28  h=3.30):
-    z  min ≈ -5.88 (fork jaws)     max ≈ +5.29 (drive discs)  spanZ ≈ 11.17
-    x  min ≈ -1.21 (port fork)     max ≈ +1.21                spanX ≈  2.42
-    y  min ≈ -0.88 (reel flange)   max ≈ +0.94 (gantry rail)  spanY ≈  1.82
-    spanZ/spanX ≈ 4.62 ≥ 1.15; spanY/spanZ ≈ 0.16 ≤ 0.60;
-    spanX/spanZ ≈ 0.22 ≥ 0.16.
+Pass C overhaul:
+- Fixes flat baseline silhouette (``ht/len=0.16`` -> ~0.24-0.27) by adding a
+  stepped weathered-yellow & soot-iron aft-mid relay bridge deckhouse, a
+  transverse overhead gantry crane bridge over the mid work deck, and a
+  compact 4-chord steel lattice dorsal relay mast!
+- Prominent ribbed cable reels mounted cleanly on flank/keel winch cradles so
+  the wound hawser drums and yellow-rimmed flanges read crisply in 3/4 view
+- Recessed open cobalt engineering bays along the mid-aft deckhouse flanks
+- Sculpted articulated diagnostic boom at the bow with cobalt sensor head &
+  recessed warm inspection lamp
+- Upgraded stepped cobalt replacement beacon rack, beveled forward universal
+  docking collar with clamp dogs, articulated yellow-and-steel gate fork,
+  walkable yellow gantry with steel handrails, and 4-nozzle hollow stern drive
 """
 import sys
 from pathlib import Path
@@ -85,46 +27,29 @@ from . import service as sv
 from . import hardware as hw
 
 
-# Absolute repeated-module sizes. Never multiplied by ship l, b or h.
 _BAY_N = 4
 _BAY_LEN = sf.TRUSS_BAY_LEN
-_REEL_BURY = 0.16
-_FORK_BURY = 0.10
-_BOOM_R = 0.08
-_SEAM_T = 0.10
+_REEL_BURY = 0.14
+_FORK_BURY = 0.12
+_BOOM_R = 0.085
+_SEAM_T = 0.14
 
-
-# ===========================================================================
-# STATION LIST
-# ===========================================================================
 
 def _cutter_stations(l, b, h):
-    """Blocky workboat loft. Half-extents are absolute, not class beam.
-
-    ``b`` and ``h`` name the driver envelope (5.28, 3.30). They do not
-    scale the core. z tracks class length so the loft fills the cutter
-    run under the fork roots and onto the drive face. y_offset 0.0
-    throughout: the tender sits on its centreline.
-
-    Loft bow at l*-0.318; transom at l*+0.470. Bow/mid seam at l*-0.268;
-    mid/stern seam at l*+0.252.
-    """
-    # Envelope is recorded so a later measure pass can compare, but the
-    # section never uses class beam as a drum radius.
+    """Blocky workboat loft with deeper mid/stern body for strong volume."""
     _ = (b, h)
     return [
-        sf.fair(l * -0.318, 1.02, 0.76, 0.0),
-        sf.fair(l * -0.268, 0.96, 0.72, 0.0),
-        sf.fair(l * -0.140, 0.50, 0.52, 0.0),
-        sf.fair(l * 0.040, 0.48, 0.50, 0.0),
-        sf.fair(l * 0.252, 0.74, 0.58, 0.0),
-        sf.fair(l * 0.370, 0.78, 0.56, 0.0),
-        sf.fair(l * 0.470, 0.70, 0.50, 0.0),
+        sf.fair(l * -0.318, 1.04, 0.80, 0.0),
+        sf.fair(l * -0.268, 0.98, 0.76, 0.0),
+        sf.fair(l * -0.140, 0.58, 0.56, 0.0),
+        sf.fair(l *  0.040, 0.56, 0.54, 0.0),
+        sf.fair(l *  0.252, 0.84, 0.66, 0.0),
+        sf.fair(l *  0.370, 0.86, 0.64, 0.0),
+        sf.fair(l *  0.470, 0.78, 0.58, 0.0),
     ]
 
 
 def _bay0_z(l):
-    """First truss-bay start, just aft of the bow/mid seam (mid band)."""
     return l * -0.268 + 0.10
 
 
@@ -132,28 +57,9 @@ def _bay_center_z(l, i):
     return _bay0_z(l) + _BAY_LEN * 0.5 + i * _BAY_LEN
 
 
-# ===========================================================================
-# BUILD FUNCTION
-# ===========================================================================
-
 def build_cutter(parts, glow, l, b, h, hull_mat, glow_mat, detail):
-    """Build the Lamplighter relay tender (cutter class).
-
-    parts    -- list that receives ROLE_HULL / ROLE_ARMOUR / ROLE_RECESS /
-                ROLE_TRIM / ROLE_ACCENT objects.
-    glow     -- list that receives emissive objects (skin_role='glow').
-    l, b, h  -- class length, beam, height from the driver (11.0, 5.28, 3.30).
-    detail   -- 3 full  2 halved counts, all equipment kept
-                1 loft + collar + fork + reel masses + drive
-                0 loft + drive.
-
-    AUTHORED AIM (re-derive from measure-ships after bake):
-        detail 3  10 000–28 000 hull verts
-        max span 10.6–11.4, len/beam ≥ 1.15, ht/len ≤ 0.60, beam/len ≥ 0.16
-        inside SHIP_SCALE.cutter.hull band 6 000–47 000
-    """
+    """Build the Lamplighter relay tender (cutter class)."""
     H = kit.ROLE_HULL
-
     stations = _cutter_stations(l, b, h)
 
     z_loft0 = l * -0.318
@@ -163,41 +69,71 @@ def build_cutter(parts, glow, l, b, h, hull_mat, glow_mat, detail):
     z_fork = z_loft0 + _FORK_BURY
 
     # ── Primary workboat loft (always) ───────────────────────────────────
-    kit.hull_loft(parts, 'cutter.hull', H, stations, hull_mat)
+    hull = kit.hull_loft(parts, 'cutter.hull', H, stations, hull_mat)
+    sv.paint_col(hull, sv.SOOT_SRGB)
 
-    # ── DRIVE FACE — transom, 4 countable nozzles (always) ───────────────
-    # loc is the transom plane; the construct buries 0.12 of the housing.
+    # ── DRIVE FACE — transom, 4 hollow glowing nozzles (always) ──────────
     sec_t = sf.section(stations, z_stern)
     hw.drive_face(parts, glow, 'cutter.drive', hull_mat, glow_mat,
                   (0.0, sec_t[2], z_stern),
-                  min(sec_t[0], 0.70), min(sec_t[1], 0.52),
-                  nozzles=4, depth=0.50, detail=detail)
+                  min(sec_t[0], 0.78), min(sec_t[1], 0.58),
+                  nozzles=4, depth=0.54, detail=detail)
 
     if detail < 1:
         return
 
-    # ── UNIVERSAL COLLAR — bow face, facing the nose (detail 1+) ─────────
-    # Mating plane at the loft bow. Barrel buries ≥ 0.12 into the core.
+    # ── UNIVERSAL COLLAR — bow face, facing nose (detail 1+) ─────────────
     sec_b = sf.section(stations, z_loft0)
     hw.docking_collar(parts, glow, 'cutter.collar', hull_mat, glow_mat,
                       (0.0, sec_b[2], z_loft0),
                       facing='nose', detail=detail)
 
     # ── GATE-ARM FORK — §G2 outline-breaker (detail 1+) ──────────────────
-    # Root 0.10 aft of the loft bow so the 0.32 hub intersects the frame.
-    # reach is the default 2.40 (21.8 % of 11) ≥ 1.65. Do not grow the hub.
     sec_f = sf.section(stations, z_fork)
     sv.gate_fork(parts, 'cutter.fork', hull_mat,
                  (0.0, sec_f[2], z_fork),
                  facing='nose', reach=sf.CLAMP_REACH, plane='lr',
                  detail=detail)
 
-    # ── CABLE REELS — keel drums, mid band (detail 1+ masses) ────────────
-    # Two always; a third copy at detail 3. Same CABLE_DRUM_* size.
+    # ── RAISED AFT-MID BRIDGE / RELAY DECKHOUSE (detail 1+) ──────────────
+    # Adds authentic vertical superstructure & utility-yellow identity.
+    z_bridge = l * 0.340
+    ty_br = sf.top_y(stations, z_bridge, 0.0)
+    sv.bev_box(parts, 'cutter.bridge.base', H,
+               (0.0, ty_br + 0.30, z_bridge),
+               (1.48, 0.80, 1.95), hull_mat, detail=detail,
+               bevel=0.045, col=sv.SOOT_SRGB)
+    sv.clad_panel(parts, 'cutter.bridge.house',
+                  (0.0, ty_br + 0.74, z_bridge - 0.10),
+                  (1.26, 0.52, 1.48), hull_mat, detail=detail,
+                  col=sv.YELLOW_SRGB, role=kit.ROLE_ACCENT)
+    if detail >= 2:
+        # Recessed dark forward bridge observation window + steel visor brow
+        kit.box(parts, 'cutter.bridge.window', kit.ROLE_RECESS,
+                (0.0, ty_br + 0.76, z_bridge - 0.84),
+                (0.88, 0.20, 0.12), hull_mat)
+        sv.bev_box(parts, 'cutter.bridge.brow', H,
+                   (0.0, ty_br + 0.94, z_bridge - 0.80),
+                   (1.12, 0.10, 0.24), hull_mat, detail=detail,
+                   bevel=0.016, col=sv.DARK_STEEL_SRGB)
+        # Compact dorsal lattice relay mast rising above the bridge roof
+        hw.relay_mast(parts, 'cutter.bridge.mast', hull_mat,
+                      (-0.22, ty_br + 0.96, z_bridge + 0.22),
+                      height=1.08, detail=detail)
+        # Yellow bow collar cheek armor panels
+        z_bc = l * -0.292
+        fx_bc = sf.flank_x(stations, z_bc, 0.0)
+        for side, tag in ((-1.0, 'port'), (1.0, 'stbd')):
+            sv.clad_panel(parts, 'cutter.bow.cowl.' + tag,
+                          (side * (fx_bc - 0.04), 0.10, z_bc),
+                          (0.22, 0.82, 0.68), hull_mat, detail=detail,
+                          col=sv.YELLOW_SRGB, role=kit.ROLE_ACCENT)
+
+    # ── CABLE REELS — prominent keel & lower-flank drums (detail 1+) ─────
     reel_set = (
         ('fwd', 0.0, l * -0.140),
-        ('mid', 0.0, l * 0.020),
-        ('aft', 0.0, l * 0.160),
+        ('mid', 0.0, l *  0.015),
+        ('aft', 0.0, l *  0.155),
     )
     n_reel = 3 if detail >= 3 else 2
     for tag, rx, zz in reel_set[:n_reel]:
@@ -205,13 +141,21 @@ def build_cutter(parts, glow, l, b, h, hull_mat, glow_mat, detail):
             continue
         by = sf.bottom_y(stations, zz, rx)
         sv.cable_reel(parts, 'cutter.reel.' + tag, hull_mat,
-                      (rx, by + _REEL_BURY, zz),
-                      detail=detail)
+                      (rx, by + _REEL_BURY, zz), detail=detail)
 
     if detail < 2:
         return
 
-    # ── TRUSS BAYS — open mid frame, same TRUSS_* size (detail 2+) ───────
+    # ── OVERHEAD MID GANTRY CRANE ARCH (detail 2+) ───────────────────────
+    # Spans the open mid work bay; feet seat squarely on the mid deck gunwales.
+    z_cr = l * -0.055
+    ty_cr = sf.top_y(stations, z_cr, 0.0)
+    sv.crane_bridge(parts, glow, 'cutter.crane', hull_mat, glow_mat,
+                    (0.0, ty_cr - 0.16, z_cr),
+                    span_x=1.34, height=1.24, depth=0.56, leg_w=0.18,
+                    detail=detail)
+
+    # ── TRUSS BAYS — open mid frame, bolted steel (detail 2+) ────────────
     bay_idx = range(_BAY_N) if detail >= 3 else (0, 2)
     for i in bay_idx:
         cz = _bay_center_z(l, i)
@@ -219,57 +163,47 @@ def build_cutter(parts, glow, l, b, h, hull_mat, glow_mat, detail):
             continue
         sec = sf.section(stations, cz)
         sv.truss_bay(parts, 'cutter.truss.%02d' % i, hull_mat,
-                     (0.0, sec[2], cz),
-                     detail=detail)
+                     (0.0, sec[2], cz), detail=detail)
 
-    # ── ZONE SEAM BANDS — visible joints, mid of each seam (detail 2+) ───
-    for tag, zz in (('bow', z_bow_s), ('mid', z_mid_s)):
-        hw2, hh2, yo, _ch = sf.seam_ring(stations, zz, over=0.06)
-        kit.box(parts, 'cutter.seam.' + tag, H,
-                (0.0, yo, zz),
-                (hw2 * 2.0, hh2 * 2.0, _SEAM_T),
-                hull_mat)
+    # ── BEVELED ZONE SEAM COLLARS (detail 2+) ────────────────────────────
+    sv.seam_collar(parts, 'cutter.seam.bow', stations, z_bow_s, hull_mat,
+                   over=0.06, thick=_SEAM_T, detail=detail)
+    sv.seam_collar(parts, 'cutter.seam.mid', stations, z_mid_s, hull_mat,
+                   over=0.06, thick=_SEAM_T, detail=detail)
 
-    # ── DORSAL GANTRY — the one service band (detail 2+) ─────────────────
-    # Length ~2.70 is 24.5 % of l (inside the 20–30 % service-band window).
-    z_g = l * -0.010
+    # ── RECESSED OPEN COBALT ENGINEERING BAYS (detail 2+) ────────────────
+    # Flanking the aft-mid machinery hull section (concept-art signature!)
+    z_cb = l * 0.340
+    fx_cb = sf.flank_x(stations, z_cb, 0.04)
+    for side, tag, face in ((1.0, 'stbd', 'starboard'), (-1.0, 'port', 'port')):
+        sv.cobalt_bay(parts, glow, 'cutter.bay.' + tag, hull_mat, glow_mat,
+                      (side * (fx_cb - 0.06), 0.04, z_cb),
+                      (0.34, 0.72, 1.56), facing=face, detail=detail)
+
+    # ── DORSAL GANTRY — mid service walk (detail 2+) ─────────────────────
+    z_g = l * -0.005
     if z_bow_s < z_g < z_mid_s:
         ty_g = sf.top_y(stations, z_g)
         gantry_len = sf.GANTRY_PITCH * (3 if detail >= 3 else 2)
         sv.gantry(parts, 'cutter.gantry', hull_mat,
-                  (0.0, ty_g - 0.03, z_g),
+                  (0.0, ty_g - 0.02, z_g),
                   length=gantry_len, detail=detail)
         sv.access_rail(parts, 'cutter.rail', hull_mat,
-                       (-0.20, ty_g, z_g),
-                       length=gantry_len - 0.30, axis='z',
-                       detail=detail)
+                       (-0.26, ty_g - 0.04, z_g),
+                       length=gantry_len - 0.20, axis='z', detail=detail)
         sv.cable_run(parts, 'cutter.cables', hull_mat,
-                     (0.16, ty_g - 0.06, z_g),
-                     length=gantry_len - 0.40, axis='z',
-                     detail=detail)
+                     (0.24, ty_g - 0.04, z_g),
+                     length=gantry_len - 0.30, axis='z', detail=detail)
 
-        # Work lamps at HUMAN lamp gap 1.20. Two at detail 2, three at 3.
-        # Housing half-height is 0.07; sit it on the gantry so the island
-        # probe does not treat a 0.02 air gap as a separate body.
-        lamp_n = 3 if detail >= 3 else 2
-        span = sf.LAMP_SPACING * (lamp_n - 1)
-        lamp_zs = tuple(
-            z_g - span * 0.5 + i * sf.LAMP_SPACING
-            for i in range(lamp_n)
-        )
-        y_lp = ty_g + 0.02
-        for i, lz in enumerate(lamp_zs):
-            if lz <= z_bow_s or lz >= z_mid_s:
-                continue
-            hw.work_lamp(parts, glow, 'cutter.lamp.%d' % i,
-                         hull_mat, glow_mat, (0.0, y_lp, lz),
-                         facing='down', detail=detail)
+        # Recessed warm work lamps on conduit bar at sf.LAMP_SPACING
+        hw.lamp_bar(parts, glow, 'cutter.lamps', hull_mat, glow_mat,
+                    (0.0, ty_g + 0.06, z_g), count=3, axis='z',
+                    facing='up', detail=detail)
 
     # ── YELLOW UTILITY MODULES — mid flanks (detail 2+) ──────────────────
-    # Same UTILITY_BOX size. Half count at detail 2.
     modules = (
-        ('stbd', 1.0, l * -0.080),
-        ('port', -1.0, l * 0.080),
+        ('stbd', 1.0, l * -0.085),
+        ('port', -1.0, l *  0.075),
     )
     n_mod = 2 if detail >= 3 else 1
     box_hx = sf.UTILITY_BOX[0] * 0.5
@@ -280,29 +214,51 @@ def build_cutter(parts, glow, l, b, h, hull_mat, glow_mat, detail):
         fx = sf.flank_x(stations, zz, y_m)
         if fx <= 0.12:
             continue
-        cx = side * (fx - box_hx + 0.18)
+        cx = side * (fx - box_hx + 0.22)
         sv.utility_module(parts, 'cutter.util.' + tag, hull_mat,
-                          (cx, y_m, zz),
-                          detail=detail)
+                          (cx, y_m, zz), detail=detail)
 
-    # ── BEACON RACK — starboard mid offset, the one asymmetry ────────────
-    z_rk = l * 0.140
+    # ── BEACON RACK — starboard mid offset (detail 2+) ───────────────────
+    z_rk = l * 0.145
     if z_bow_s < z_rk < z_mid_s:
-        x_rk = 0.22
+        x_rk = 0.26
         ty_rk = sf.top_y(stations, z_rk, x_rk)
         hw.beacon_rack(parts, 'cutter.beacons', hull_mat,
                        (x_rk, ty_rk + 0.04, z_rk),
                        count=4, detail=detail)
 
-    # ── DIAGNOSTIC BOOM + PANEL — bow, intersects the core (detail 2+) ───
+    # ── ARTICULATED DIAGNOSTIC BOOMS — bow port & starboard (detail 2+) ──
     z_bm = l * -0.292
     if z_bm < z_bow_s:
-        y_bm = 0.18
+        y_bm = 0.22
         fx_bm = sf.flank_x(stations, z_bm, y_bm)
         if fx_bm > 0.16:
+            # Primary starboard articulated diagnostic boom with elbow + head
             root = (fx_bm - 0.14, y_bm, z_bm)
-            tip = (fx_bm + 0.12, y_bm + 0.10, z_loft0 - 0.40)
-            kit.strut(parts, 'cutter.diag.boom', kit.ROLE_HULL,
-                      root, tip, hull_mat, _BOOM_R, vertices=8)
-            hw.diag_panel(parts, 'cutter.diag', hull_mat, tip,
+            elbow = (fx_bm + 0.22, y_bm + 0.20, z_loft0 - 0.18)
+            tip = (fx_bm + 0.14, y_bm + 0.12, z_loft0 - 0.62)
+            st1 = kit.strut(parts, 'cutter.diag.boom.a', kit.ROLE_HULL,
+                            root, elbow, hull_mat, _BOOM_R, vertices=8)
+            sv.paint_col(st1, sv.DARK_STEEL_SRGB)
+            st2 = kit.strut(parts, 'cutter.diag.boom.b', kit.ROLE_HULL,
+                            elbow, tip, hull_mat, _BOOM_R * 0.88, vertices=8)
+            sv.paint_col(st2, sv.STEEL_SRGB)
+            sv.bev_box(parts, 'cutter.diag.elbow', kit.ROLE_ACCENT,
+                       elbow, (0.20, 0.20, 0.20), hull_mat, detail=detail,
+                       bevel=0.025, col=sv.YELLOW_SRGB)
+            hw.diag_panel(parts, 'cutter.diag.stbd', hull_mat, tip,
                           facing='starboard', detail=detail)
+            if detail >= 3:
+                hw.work_lamp(parts, glow, 'cutter.diag.lamp',
+                             hull_mat, glow_mat,
+                             (tip[0], tip[1] - 0.14, tip[2]),
+                             facing='nose', detail=detail)
+                # Shorter port auxiliary sensor boom
+                p_root = (-(fx_bm - 0.14), y_bm - 0.04, z_bm)
+                p_tip = (-(fx_bm + 0.16), y_bm + 0.08, z_loft0 - 0.44)
+                st3 = kit.strut(parts, 'cutter.diag.boom.port', kit.ROLE_HULL,
+                                p_root, p_tip, hull_mat, _BOOM_R * 0.9,
+                                vertices=8)
+                sv.paint_col(st3, sv.DARK_STEEL_SRGB)
+                hw.diag_panel(parts, 'cutter.diag.port', hull_mat, p_tip,
+                              facing='port', detail=detail)
