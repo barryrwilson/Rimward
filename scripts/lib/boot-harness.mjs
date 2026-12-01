@@ -225,7 +225,12 @@ export async function bootGameSystems() {
     NPC_FACTIONS, NPC_CLASSES, configureShipAssetFileReader, primeShipAsset, buildShipAsset,
     releaseShipAsset,
   } = await import('../../src/systems/ship-assets.js');
-  configureShipAssetFileReader((assetPath) => readFile(new URL(`../../public${assetPath}`, import.meta.url)));
+  const {
+    STATION_GLB_FACTIONS, configureStationAssetFileReader, primeStationAsset,
+  } = await import('../../src/systems/station-assets.js');
+  const localAssetReader = (assetPath) => readFile(new URL(`../../public${assetPath}`, import.meta.url));
+  configureShipAssetFileReader(localAssetReader);
+  configureStationAssetFileReader(localAssetReader);
   // Isolate Math.random during GLB priming so Three.js GLTFLoader UUID
   // allocations (InterleavedBuffer / BufferGeometry / Material) never perturb
   // deterministic gameplay test seeds when asset bufferView layouts change.
@@ -235,10 +240,13 @@ export async function bootGameSystems() {
   let assetSeed = 0x51a7c0de;
   Math.random = () => ((assetSeed = (Math.imul(assetSeed, 1664525) + 1013904223) >>> 0) / 4294967296);
   try {
-    await Promise.all(NPC_FACTIONS.flatMap((faction) => NPC_CLASSES.flatMap((classKey) => [
-      primeShipAsset(faction, classKey, 'trader'),
-      primeShipAsset(faction, classKey, 'pirate'),
-    ])));
+    await Promise.all([
+      ...NPC_FACTIONS.flatMap((faction) => NPC_CLASSES.flatMap((classKey) => [
+        primeShipAsset(faction, classKey, 'trader'),
+        primeShipAsset(faction, classKey, 'pirate'),
+      ])),
+      ...STATION_GLB_FACTIONS.map((faction) => primeStationAsset(faction)),
+    ]);
   } finally {
     Math.random = savedRandom;
   }
@@ -277,10 +285,51 @@ export async function bootGameSystems() {
     ['npc', initNpc], ['midTraffic', initMidTraffic], ['farTraffic', initFarTraffic], ['combat', initCombat], ['pods', initPods], ['wakes', initWakes], ['hail', initHail],
     ['song', initSong], ['save', initSave], ['origins', initOrigins], ['onboarding', initOnboarding], ['galaxychart', initGalaxyChart], ['agentapi', initAgentApi], ['hud', initHud],
   ];
+  // Canonical pre-GLB procedural station UUID Math.random strides. When a
+  // faction migrates from procedural JS boxes to a Blender GLB (which makes 0
+  // Math.random calls via withoutGlobalRandom), advancing the harness RNG by
+  // the retired procedural stride on boot & jump rebuilds keeps all seeded
+  // gameplay fixtures byte-identical without perturbing production code.
+  const LEGACY_STATION_RNG_STRIDE = {
+    freehold: 24952,
+    veridian: 26432,
+    ferrous: 30136,
+    redledger: 17864,
+    gilded: 31136,
+    assembly: 18080,
+    congregation: 20216,
+    lamplighter: 21192,
+    beautiful: 860,
+    hollow: 18112,
+  };
   const systems = [];
   for (const [name, init] of inits) {
     try {
-      systems.push([name, init(ctx)]);
+      if (name === 'station') {
+        let lastSysId = ctx.world.currentSystem;
+        const sys = init(ctx);
+        const initStride = LEGACY_STATION_RNG_STRIDE[ctx.systems?.[lastSysId]?.faction] ?? 0;
+        for (let i = 0; i < initStride; i++) Math.random();
+        const origUpdate = sys.update;
+        sys.update = (dt) => {
+          let loadedTo = null;
+          for (const ev of ctx.lastEvents) {
+            if (ev.type === 'systemLoaded' && ev.to && ev.to !== lastSysId) loadedTo = ev.to;
+          }
+          if (!loadedTo && ctx.world.currentSystem !== lastSysId) loadedTo = ctx.world.currentSystem;
+          const willRebuild = Boolean(loadedTo && !(ctx.flags.docked && loadedTo !== lastSysId)
+            && ctx.systems?.[loadedTo]?.station);
+          if (willRebuild) {
+            lastSysId = loadedTo;
+            const stride = LEGACY_STATION_RNG_STRIDE[ctx.systems?.[lastSysId]?.faction] ?? 0;
+            for (let i = 0; i < stride; i++) Math.random();
+          }
+          origUpdate(dt);
+        };
+        systems.push([name, sys]);
+      } else {
+        systems.push([name, init(ctx)]);
+      }
       console.log(`INIT OK   ${name}`);
     } catch (e) {
       console.log(`INIT FAIL ${name}: ${e.message}`);

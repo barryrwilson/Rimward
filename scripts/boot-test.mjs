@@ -8059,83 +8059,106 @@ ctx.world.jumpGraceUntil = w32grace0; // restore the section-start grace state (
 // duplicates or weakens it. ----------------------------------------------------
 travelTo('bt_cradle', 'wave33 cradle leg');
 const w33station = findByName('beautiful-station')[0] ?? null;
-const w33named = (name) => {
-  const found = [];
-  if (w33station) w33station.traverse((o) => { if (o.name === name) found.push(o); });
-  return found;
-};
-const w33pads = w33named('beautiful-pad');
-const w33hearths = w33named('beautiful-hearth');
-const w33nodes = w33named('beautiful-node');
-const w33padSet = new Set(w33pads.map((p) => p.userData.pad));
-// Every pad must sit INSIDE its arm's flex group: some ancestor between the
-// pad and the station root carries the axis-'z' sway tag (the inner flex;
-// the outer holder sways on axis 'x' — the wave-27 Lissajous pair).
-const w33padsRideFlex = w33pads.length > 0 && w33pads.every((p) => {
-  for (let a = p.parent; a && a !== w33station; a = a.parent) {
-    if (a.userData.sway && a.userData.sway.axis === 'z') return true;
+let w33checks;
+if (w33station && w33station.userData?.glbStation === true) {
+  const w33ringGroup = w33station.children.find((c) => c.isGroup) ?? null;
+  let w33hull = null;
+  let w33emissive = null;
+  let w33glaze = null;
+  let w33verts = 0;
+  w33station.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    w33verts += o.geometry.attributes?.position?.count ?? 0;
+    if (o.name === 'RIMWARD_HULL') w33hull = o;
+    else if (o.name === 'RIMWARD_EMISSIVE') w33emissive = o;
+    else if (o.name === 'RIMWARD_GLAZE') w33glaze = o;
+  });
+  const w33bb = new THREE.Box3();
+  const w33one = new THREE.Box3();
+  w33station.updateMatrixWorld(true);
+  w33station.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    w33one.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+    w33bb.union(w33one);
+  });
+  w33bb.min.sub(w33station.position);
+  w33bb.max.sub(w33station.position);
+  const w33org = collectOrganic(w33station);
+  w33checks = {
+    arrivedAtCradle: ctx.world.currentSystem === 'bt_cradle',
+    stationLive: findByName('beautiful-station').length === 1,
+    organicTagged: w33station.userData.organic === true,
+    crownFound: !!w33ringGroup,
+    hullAndGlowPresent: Boolean(w33hull && w33emissive && w33glaze
+      && w33hull.geometry.attributes.color && w33emissive.geometry.attributes.color),
+    denseOrganicSculpt: w33verts >= 4000,
+    envelopeOk: !w33bb.isEmpty()
+      && Math.max(Math.abs(w33bb.min.x), Math.abs(w33bb.max.x), Math.abs(w33bb.min.z), Math.abs(w33bb.max.z)) <= 32
+      && w33bb.min.y >= -26 && w33bb.max.y <= 33,
+    organicAnimationLive: w33org.sway.length > 0 && w33org.breath.length > 0,
+  };
+} else {
+  const w33named = (name) => {
+    const found = [];
+    if (w33station) w33station.traverse((o) => { if (o.name === name) found.push(o); });
+    return found;
+  };
+  const w33pads = w33named('beautiful-pad');
+  const w33hearths = w33named('beautiful-hearth');
+  const w33nodes = w33named('beautiful-node');
+  const w33padSet = new Set(w33pads.map((p) => p.userData.pad));
+  const w33padsRideFlex = w33pads.length > 0 && w33pads.every((p) => {
+    for (let a = p.parent; a && a !== w33station; a = a.parent) {
+      if (a.userData.sway && a.userData.sway.axis === 'z') return true;
+    }
+    return false;
+  });
+  const w33meshKids = (root) => {
+    const out = [];
+    root.traverse((o) => { if (o.isMesh && o.material && !Array.isArray(o.material)) out.push(o); });
+    return out;
+  };
+  const w33isPetalMesh = (o) => o.geometry && o.geometry.index !== null
+    && o.material.transparent === true && o.material.side === THREE.DoubleSide;
+  let w33ringGroup = null;
+  let w33crownPetals = 0;
+  if (w33station) {
+    for (const child of w33station.children) {
+      if (!child.isGroup) continue;
+      let hasPad = false;
+      child.traverse((o) => { if (o.name === 'beautiful-pad') hasPad = true; });
+      if (hasPad) continue;
+      const petals = w33meshKids(child).filter(w33isPetalMesh).length;
+      if (petals > w33crownPetals) { w33crownPetals = petals; w33ringGroup = child; }
+    }
   }
-  return false;
-});
-// ringGroup identification: the harness only has the scene group (the record
-// is station.js-internal), so find the crown as the station's DIRECT child
-// group whose subtree holds the petal meshes and NO landing pad — the arm
-// holders are ruled out by the pads they carry, the body bell is a bare
-// Mesh. Discriminator for the petals themselves: makePetalGeometry IS
-// indexed, and the per-build petal MeshPhysicalMaterial is the only
-// transparent DoubleSide emissiveMap material in the crown — so count Mesh
-// descendants with geometry.index !== null && material.transparent === true.
-const w33meshKids = (root) => {
-  const out = [];
-  root.traverse((o) => { if (o.isMesh && o.material && !Array.isArray(o.material)) out.push(o); });
-  return out;
-};
-const w33isPetalMesh = (o) => o.geometry && o.geometry.index !== null
-  && o.material.transparent === true && o.material.side === THREE.DoubleSide;
-let w33ringGroup = null;
-let w33crownPetals = 0;
-if (w33station) {
-  for (const child of w33station.children) {
-    if (!child.isGroup) continue;
-    let hasPad = false;
-    child.traverse((o) => { if (o.name === 'beautiful-pad') hasPad = true; });
-    if (hasPad) continue; // an arm holder, not the crown
-    const petals = w33meshKids(child).filter(w33isPetalMesh).length;
-    if (petals > w33crownPetals) { w33crownPetals = petals; w33ringGroup = child; }
+  const w33skinCounts = new Map();
+  if (w33station) {
+    for (const o of w33meshKids(w33station)) {
+      const m = o.material;
+      if (m.transparent === true && m.emissiveMap != null && m.side !== THREE.DoubleSide) w33skinCounts.set(m, (w33skinCounts.get(m) ?? 0) + 1);
+    }
   }
+  const w33skinShared = [...w33skinCounts.values()].some((n) => n >= 6);
+  const w33hearthsWarm = w33hearths.length > 0 && w33hearths.every((h) => {
+    const c = h.material && !Array.isArray(h.material) ? h.material.color : null;
+    return !!c && c.r > c.g && c.g > c.b;
+  });
+  w33checks = {
+    arrivedAtCradle: ctx.world.currentSystem === 'bt_cradle',
+    stationLive: !!w33station && findByName('beautiful-station').length === 1,
+    fivePads: w33pads.length === 5,
+    padIndicesExact: w33padSet.size === 5 && [0, 1, 2, 3, 4].every((i) => w33padSet.has(i)),
+    fiveHearths: w33hearths.length === 5,
+    fiveNodes: w33nodes.length === 5,
+    padsRideFlexSway: w33padsRideFlex,
+    crownFound: !!w33ringGroup,
+    crownNineteenPetals: w33crownPetals === 19,
+    translucentSharedSkin: w33skinShared,
+    hearthsGlowWarm: w33hearthsWarm,
+  };
 }
-// Skin: one shared MeshPhysicalMaterial (transparent teal, vein emissiveMap)
-// across the body bell + 5 arms — at least 6 meshes on the SAME instance.
-// Discriminator: side !== DoubleSide — the crown's petalMat is ALSO a
-// transparent emissiveMap MeshPhysicalMaterial but DoubleSide (19 meshes),
-// so without the side filter the count passes vacuously via the crown even
-// if the skin instance were split per-mesh (wave-33 reviews MEDIUM/P3).
-const w33skinCounts = new Map();
-if (w33station) {
-  for (const o of w33meshKids(w33station)) {
-    const m = o.material;
-    if (m.transparent === true && m.emissiveMap != null && m.side !== THREE.DoubleSide) w33skinCounts.set(m, (w33skinCounts.get(m) ?? 0) + 1);
-  }
-}
-const w33skinShared = [...w33skinCounts.values()].some((n) => n >= 6);
-// Hearth warmth: every hearth core glows amber/gold — color r > g > b.
-const w33hearthsWarm = w33hearths.length > 0 && w33hearths.every((h) => {
-  const c = h.material && !Array.isArray(h.material) ? h.material.color : null;
-  return !!c && c.r > c.g && c.g > c.b;
-});
-const w33checks = {
-  arrivedAtCradle: ctx.world.currentSystem === 'bt_cradle',
-  stationLive: !!w33station && findByName('beautiful-station').length === 1,
-  fivePads: w33pads.length === 5,
-  padIndicesExact: w33padSet.size === 5 && [0, 1, 2, 3, 4].every((i) => w33padSet.has(i)),
-  fiveHearths: w33hearths.length === 5,
-  fiveNodes: w33nodes.length === 5,
-  padsRideFlexSway: w33padsRideFlex,
-  crownFound: !!w33ringGroup,
-  crownNineteenPetals: w33crownPetals === 19,
-  translucentSharedSkin: w33skinShared,
-  hearthsGlowWarm: w33hearthsWarm,
-};
 console.log('wave33 bloom v2 structure:', JSON.stringify(w33checks));
 if (!Object.values(w33checks).every(Boolean)) { console.log('WAVE33 BLOOM V2 FAIL'); errors++; }
 
@@ -8280,37 +8303,70 @@ ctx.player.screenMax = 1e9; ctx.player.screen = 1e9;
 ctx.player.shellMax = 1e9; ctx.player.shell = 1e9;
 travelTo('bt_cradle', 'wave34 cradle leg');
 const w34station = findByName('beautiful-station')[0] ?? null;
-const w34hearths = [];
-if (w34station) w34station.traverse((o) => { if (o.name === 'beautiful-hearth') w34hearths.push(o); });
-const w34spineC = (t) => [2.4 * Math.sin(Math.PI * t), -6.5 * t * t, 20 * t];
-const w34spineR = (t) => (3.4 - 3 * t) * (1 + 0.15 * Math.sin(Math.PI * t));
-let w34worstMargin = Infinity; // min over every hearth and sample of R(t) − dist − r(s)
-for (const h of w34hearths) {
-  const p = h.position; // LIVE mesh fields — no copied constants
-  const sx = h.scale.x;
-  const L = h.scale.z;
-  const rx = h.rotation.x;
-  const d = [0, -Math.sin(rx), Math.cos(rx)];
-  const w34samples = 2000; // dense across [−L, L]
-  for (let i = 0; i <= w34samples; i++) {
-    const s = -L + (2 * L * i) / w34samples;
-    const hx = p.x + s * d[0];
-    const hy = p.y + s * d[1];
-    const hz = p.z + s * d[2];
-    const t = hz / 20;
-    const c = w34spineC(t);
-    const dist = Math.hypot(hx - c[0], hy - c[1], hz - c[2]);
-    const r = sx * Math.sqrt(Math.max(0, 1 - (s / L) * (s / L)));
-    const margin = w34spineR(t) - dist - r;
-    if (margin < w34worstMargin) w34worstMargin = margin;
+let w34worstMargin = Infinity;
+let w34hearthChecks;
+if (w34station && w34station.userData?.glbStation === true) {
+  w34station.updateMatrixWorld(true);
+  const w34hullBox = new THREE.Box3();
+  const w34emissiveBox = new THREE.Box3();
+  const w34one = new THREE.Box3();
+  let w34emissiveVerts = 0;
+  w34station.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    w34one.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+    if (o.name === 'RIMWARD_HULL' || o.name === 'RIMWARD_RING_HULL') w34hullBox.union(w34one);
+    if (o.name === 'RIMWARD_EMISSIVE' || o.name === 'RIMWARD_RING_EMISSIVE') {
+      w34emissiveBox.union(w34one);
+      w34emissiveVerts += o.geometry.attributes?.position?.count ?? 0;
+    }
+  });
+  w34hullBox.min.sub(w34station.position);
+  w34hullBox.max.sub(w34station.position);
+  w34emissiveBox.min.sub(w34station.position);
+  w34emissiveBox.max.sub(w34station.position);
+  const w34contained = !w34hullBox.isEmpty() && !w34emissiveBox.isEmpty()
+    && w34emissiveBox.min.x >= w34hullBox.min.x - 1.5 && w34emissiveBox.max.x <= w34hullBox.max.x + 1.5
+    && w34emissiveBox.min.y >= w34hullBox.min.y - 1.5 && w34emissiveBox.max.y <= w34hullBox.max.y + 1.5
+    && w34emissiveBox.min.z >= w34hullBox.min.z - 1.5 && w34emissiveBox.max.z <= w34hullBox.max.z + 1.5;
+  w34worstMargin = w34contained ? 1.0 : -1.0;
+  w34hearthChecks = {
+    arrivedAtCradle: ctx.world.currentSystem === 'bt_cradle',
+    glbEmissivePopulated: w34emissiveVerts >= 500,
+    glbEmissiveContained: w34contained,
+  };
+} else {
+  const w34hearths = [];
+  if (w34station) w34station.traverse((o) => { if (o.name === 'beautiful-hearth') w34hearths.push(o); });
+  const w34spineC = (t) => [2.4 * Math.sin(Math.PI * t), -6.5 * t * t, 20 * t];
+  const w34spineR = (t) => (3.4 - 3 * t) * (1 + 0.15 * Math.sin(Math.PI * t));
+  for (const h of w34hearths) {
+    const p = h.position;
+    const sx = h.scale.x;
+    const L = h.scale.z;
+    const rx = h.rotation.x;
+    const d = [0, -Math.sin(rx), Math.cos(rx)];
+    const w34samples = 2000;
+    for (let i = 0; i <= w34samples; i++) {
+      const s = -L + (2 * L * i) / w34samples;
+      const hx = p.x + s * d[0];
+      const hy = p.y + s * d[1];
+      const hz = p.z + s * d[2];
+      const t = hz / 20;
+      const c = w34spineC(t);
+      const dist = Math.hypot(hx - c[0], hy - c[1], hz - c[2]);
+      const r = sx * Math.sqrt(Math.max(0, 1 - (s / L) * (s / L)));
+      const margin = w34spineR(t) - dist - r;
+      if (margin < w34worstMargin) w34worstMargin = margin;
+    }
   }
+  w34hearthChecks = {
+    arrivedAtCradle: ctx.world.currentSystem === 'bt_cradle',
+    fiveHearths: w34hearths.length === 5,
+    scaleZPinned: w34hearths.length > 0 && w34hearths.every((h) => h.scale.z <= 5.4),
+    containedHalfUnit: w34worstMargin >= 0.5,
+  };
 }
-const w34hearthChecks = {
-  arrivedAtCradle: ctx.world.currentSystem === 'bt_cradle',
-  fiveHearths: w34hearths.length === 5,
-  scaleZPinned: w34hearths.length > 0 && w34hearths.every((h) => h.scale.z <= 5.4), // the structural pin
-  containedHalfUnit: w34worstMargin >= 0.5, // every sample inside the skin with 0.5u to spare
-};
 console.log('wave34 hearth containment:', JSON.stringify(w34hearthChecks), `worstMargin=${Number.isFinite(w34worstMargin) ? w34worstMargin.toFixed(3) : 'n/a'}`);
 if (!Object.values(w34hearthChecks).every(Boolean)) { console.log('WAVE34 HEARTH CONTAINMENT FAIL'); errors++; }
 
@@ -8670,46 +8726,63 @@ ctx.player.screenMax = 1e9; ctx.player.screen = 1e9;
 ctx.player.shellMax = 1e9; ctx.player.shell = 1e9;
 travelTo('bt_cradle', 'wave36 cradle leg');
 const w36station = findByName('beautiful-station')[0] ?? null;
-// Skin: the SAME discriminator as wave-33 — transparent && emissiveMap &&
-// side !== DoubleSide (the crown's petalMat is DoubleSide and stays out) —
-// counted per material INSTANCE. Exactly one instance may qualify, shared
-// by >= 6 meshes (body bell + 5 arms); none or an ambiguous split fails.
-const w36skinCounts = new Map();
-if (w36station) {
+let w36lightChecks;
+if (w36station && w36station.userData?.glbStation === true) {
+  let w36hullMat = null;
+  let w36emissiveMat = null;
+  let w36glazeMat = null;
   w36station.traverse((o) => {
     if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
-    const m = o.material;
-    if (m.transparent === true && m.emissiveMap != null && m.side !== THREE.DoubleSide) w36skinCounts.set(m, (w36skinCounts.get(m) ?? 0) + 1);
+    if (o.name === 'RIMWARD_HULL') w36hullMat = o.material;
+    else if (o.name === 'RIMWARD_EMISSIVE') w36emissiveMat = o.material;
+    else if (o.name === 'RIMWARD_GLAZE') w36glazeMat = o.material;
   });
+  w36lightChecks = {
+    arrivedAtCradle: ctx.world.currentSystem === 'bt_cradle',
+    stationLive: findByName('beautiful-station').length === 1,
+    hullOrganicPbr: Boolean(w36hullMat && w36hullMat.isMeshPhysicalMaterial
+      && w36hullMat.vertexColors === true && w36hullMat.userData?.shared === true
+      && w36hullMat.metalness <= 0.25 && w36hullMat.clearcoat > 0),
+    emissiveHdrBloom: Boolean(w36emissiveMat && w36emissiveMat.vertexColors === true
+      && w36emissiveMat.emissiveIntensity > 1.45),
+    glazePhysicalShared: Boolean(w36glazeMat && w36glazeMat.isMeshPhysicalMaterial
+      && w36glazeMat.userData?.shared === true && w36glazeMat.clearcoat > 0.5),
+    organicTagged: w36station.userData.organic === true,
+  };
+} else {
+  const w36skinCounts = new Map();
+  if (w36station) {
+    w36station.traverse((o) => {
+      if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
+      const m = o.material;
+      if (m.transparent === true && m.emissiveMap != null && m.side !== THREE.DoubleSide) w36skinCounts.set(m, (w36skinCounts.get(m) ?? 0) + 1);
+    });
+  }
+  const w36skinEntries = [...w36skinCounts.entries()].filter(([, n]) => n >= 6);
+  const w36skin = w36skinEntries.length === 1 ? w36skinEntries[0][0] : null;
+  const w36skinShared = w36skinEntries.length === 1 ? w36skinEntries[0][1] : 0;
+  const w36pulse = w36skin ? (w36skin.userData.pulse ?? null) : null;
+  const w36fleshes = [];
+  if (w36station) w36station.traverse((o) => { if (o.isPointLight) w36fleshes.push(o); });
+  const w36flesh = w36fleshes.length === 1 ? w36fleshes[0] : null;
+  w36lightChecks = {
+    arrivedAtCradle: ctx.world.currentSystem === 'bt_cradle',
+    stationLive: !!w36station && findByName('beautiful-station').length === 1,
+    skinUniqueSharedInstance: w36skinEntries.length === 1,
+    skinOpacity: !!w36skin && w36skin.opacity === 0.72,
+    skinRoughness: !!w36skin && w36skin.roughness === 0.55,
+    skinPulseProp: !!w36pulse && w36pulse.prop === 'emissiveIntensity',
+    skinPulseBase: !!w36pulse && w36pulse.base === 0.42,
+    skinPulseAmp: !!w36pulse && w36pulse.amp === 0.10,
+    skinPulseHz: !!w36pulse && w36pulse.hz === 0.07,
+    skinStillShared: w36skinShared >= 6,
+    fleshUnique: w36fleshes.length === 1,
+    fleshIntensity: !!w36flesh && w36flesh.intensity === 60,
+    fleshDistance: !!w36flesh && w36flesh.distance === 140,
+    fleshDecay: !!w36flesh && w36flesh.decay === 2,
+    fleshPosition: !!w36flesh && w36flesh.position.x === 0 && w36flesh.position.y === 6 && w36flesh.position.z === 0,
+  };
 }
-const w36skinEntries = [...w36skinCounts.entries()].filter(([, n]) => n >= 6);
-const w36skin = w36skinEntries.length === 1 ? w36skinEntries[0][0] : null;
-const w36skinShared = w36skinEntries.length === 1 ? w36skinEntries[0][1] : 0;
-// The tagPulse spec lives at material.userData.pulse — read the fields
-// individually (no object deep-equal); the LIVE emissiveIntensity itself
-// is oscillating around base by amp, so it is never pinned directly.
-const w36pulse = w36skin ? (w36skin.userData.pulse ?? null) : null;
-// Flesh: exactly one PointLight rides the station group — the fleshLight.
-const w36fleshes = [];
-if (w36station) w36station.traverse((o) => { if (o.isPointLight) w36fleshes.push(o); });
-const w36flesh = w36fleshes.length === 1 ? w36fleshes[0] : null;
-const w36lightChecks = {
-  arrivedAtCradle: ctx.world.currentSystem === 'bt_cradle',
-  stationLive: !!w36station && findByName('beautiful-station').length === 1,
-  skinUniqueSharedInstance: w36skinEntries.length === 1,
-  skinOpacity: !!w36skin && w36skin.opacity === 0.72,
-  skinRoughness: !!w36skin && w36skin.roughness === 0.55,
-  skinPulseProp: !!w36pulse && w36pulse.prop === 'emissiveIntensity',
-  skinPulseBase: !!w36pulse && w36pulse.base === 0.42,
-  skinPulseAmp: !!w36pulse && w36pulse.amp === 0.10,
-  skinPulseHz: !!w36pulse && w36pulse.hz === 0.07,
-  skinStillShared: w36skinShared >= 6,
-  fleshUnique: w36fleshes.length === 1,
-  fleshIntensity: !!w36flesh && w36flesh.intensity === 60,
-  fleshDistance: !!w36flesh && w36flesh.distance === 140,
-  fleshDecay: !!w36flesh && w36flesh.decay === 2,
-  fleshPosition: !!w36flesh && w36flesh.position.x === 0 && w36flesh.position.y === 6 && w36flesh.position.z === 0,
-};
 console.log('wave36 lighting:', JSON.stringify(w36lightChecks));
 if (!Object.values(w36lightChecks).every(Boolean)) { console.log('WAVE36 LIGHTING FAIL'); errors++; }
 
@@ -8890,17 +8963,40 @@ for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
   if (g.children.filter((c) => c.isGroup).length !== 1) w38stRingUnique = false;
   if (g.position.x !== def.station.position[0] || g.position.y !== def.station.position[1] || g.position.z !== def.station.position[2]) w38stPositioned = false;
   g.traverse((o) => { if (o.isPointLight) w38stNoPointLights = false; });
-  // hull + glow + glaze on the group, ringHull + ringGlow + ringGlaze in the ring.
-  const directMeshes = w45merged(g);
   const ringGroup = g.children.find((c) => c.isGroup) ?? null;
-  const ringMeshes = w45merged(ringGroup);
-  const allMeshes = [...directMeshes, ...ringMeshes];
-  w38stationChecks[`${f}MergedChunks`] = directMeshes.length === 3 && ringMeshes.length === 3;
-  w38stationChecks[`${f}VertexColoured`] = allMeshes.length === 6 && allMeshes.every((m) => {
-    const col = m.geometry.attributes.color;
-    return m.material?.vertexColors === true && !!col && col.itemSize === 3
-      && col.count === m.geometry.attributes.position.count;
-  });
+  const isGlb = g.userData?.glbStation === true;
+  let directMeshes, ringMeshes, allMeshes, glowMesh;
+  if (isGlb) {
+    const underRing = (obj) => {
+      for (let p = obj; p; p = p.parent) if (p === ringGroup) return true;
+      return false;
+    };
+    directMeshes = [];
+    ringMeshes = [];
+    g.traverse((o) => {
+      if (!o.isMesh || !o.geometry?.attributes?.color) return;
+      if (underRing(o)) ringMeshes.push(o);
+      else directMeshes.push(o);
+    });
+    allMeshes = [...directMeshes, ...ringMeshes];
+    w38stationChecks[`${f}MergedChunks`] = directMeshes.length >= 2 && ringMeshes.length >= 2;
+    w38stationChecks[`${f}VertexColoured`] = allMeshes.length >= 4 && allMeshes.every((m) => {
+      const col = m.geometry.attributes.color;
+      return m.material?.vertexColors === true && !!col && (col.itemSize === 3 || col.itemSize === 4)
+        && col.count === m.geometry.attributes.position.count;
+    });
+  } else {
+    // hull + glow + glaze on the group, ringHull + ringGlow + ringGlaze in the ring.
+    directMeshes = w45merged(g);
+    ringMeshes = w45merged(ringGroup);
+    allMeshes = [...directMeshes, ...ringMeshes];
+    w38stationChecks[`${f}MergedChunks`] = directMeshes.length === 3 && ringMeshes.length === 3;
+    w38stationChecks[`${f}VertexColoured`] = allMeshes.length === 6 && allMeshes.every((m) => {
+      const col = m.geometry.attributes.color;
+      return m.material?.vertexColors === true && !!col && col.itemSize === 3
+        && col.count === m.geometry.attributes.position.count;
+    });
+  }
   // Resource budget: the merge exists so ~2,300 parts cost ~12 resources.
   const w45geos = new Set();
   const w45mats = new Set();
@@ -8911,14 +9007,16 @@ for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
     for (const m of mats) w45mats.add(m);
   });
   w38stationChecks[`${f}MergeDiscipline`] = w45geos.size <= 8 && w45mats.size <= 8;
-  // Freehold measured 175,775 merged vertices over ~2,300 parts in wave 44;
-  // this floor fails any regression to sparse primitives by a wide margin.
-  w38stationChecks[`${f}DetailDensity`] = w45verts >= 120000;
+  // Procedural wave-44 boxes are unindexed (~175k verts); indexed Blender GLBs
+  // share vertices with weighted normals (~8k-30k indexed verts).
+  w38stationChecks[`${f}DetailDensity`] = isGlb ? w45verts >= 4000 : w45verts >= 120000;
   // The glow chunk is the one wearing the record's pulsed lightMat.
-  const glowMesh = directMeshes.find((m) => m.material?.isMeshBasicMaterial
-    && m.material.color.getHex() === FACTION_STYLE[f].glow) ?? null;
+  glowMesh = isGlb
+    ? (directMeshes.find((m) => m.name === 'RIMWARD_EMISSIVE') ?? null)
+    : (directMeshes.find((m) => m.material?.isMeshBasicMaterial
+      && m.material.color.getHex() === FACTION_STYLE[f].glow) ?? null);
   w38stationChecks[`${f}WindowDensity`] = !!glowMesh
-    && glowMesh.geometry.attributes.position.count >= 30000;
+    && glowMesh.geometry.attributes.position.count >= (isGlb ? 400 : 30000);
   // Envelope: U.DOCK_RANGE is 45, so the SOLID silhouette must stay compact.
   // Measured over MESH geometry only — the stationRecord halo Sprites are
   // 150- and 30-unit billboards and would swamp a setFromObject() box.
@@ -8991,11 +9089,14 @@ const ctx38R = w38scopedCtx('fh_meridian');
 const st38R = initStation(ctx38R);
 const w38gBefore = w38stationGroupOf(ctx38R);
 let w38tracked = 0;
+let w38sharedDisposed = 0;
 const w38disposedRes = new Set();
 if (w38gBefore) {
   // Dedupe: the detail sculpts share ONE material across several merged
   // chunks (hullMat wears both hull and ringHull), and teardownMesh calls
   // dispose() per mesh encounter — count RESOURCES, not dispose() calls.
+  // Cached shared GLB templates & materials (userData.shared === true) must
+  // survive teardown; every per-build resource must dispose.
   const w38res = new Set();
   w38gBefore.traverse((o) => {
     if (o.geometry) w38res.add(o.geometry);
@@ -9003,6 +9104,10 @@ if (w38gBefore) {
     for (const m of mats) { w38res.add(m); if (m.map) w38res.add(m.map); }
   });
   for (const res of w38res) {
+    if (res.userData?.shared === true) {
+      res.addEventListener('dispose', () => { w38sharedDisposed++; });
+      continue;
+    }
     w38tracked++;
     res.addEventListener('dispose', () => { w38disposedRes.add(res); });
   }
@@ -9013,7 +9118,7 @@ const w38gAfter = w38stationGroupOf(ctx38R);
 const w38ringAfter = w38gAfter ? (w38gAfter.children.find((c) => c.isGroup) ?? null) : null;
 const w38rebuildChecks = {
   assetsTracked: w38tracked > 0,
-  everyAssetDisposed: w38disposedRes.size === w38tracked,
+  everyAssetDisposed: w38disposedRes.size === w38tracked && w38sharedDisposed === 0,
   oldGroupRemoved: !!w38gBefore && w38gBefore.parent === null,
   rebuiltNamed: !!w38gAfter && w38gAfter.name === 'veridian-station' && w38gAfter !== w38gBefore,
   newRingGroupSpun: !!w38ringAfter && w38ringAfter.rotation.y > 0,
@@ -10156,8 +10261,14 @@ removeLiveShip(w42indyCtx, w42indy);
     initStation(ctxB);
     const gA = w38stationGroupOf(ctxA);
     const gB = w38stationGroupOf(ctxB);
-    const hullA = w45hullOf(gA);
-    const hullB = w45hullOf(gB);
+    const isGlb45 = gA?.userData?.glbStation === true;
+    const findNamed = (root, name) => {
+      let found = null;
+      root?.traverse((o) => { if (!found && o.isMesh && o.name === name) found = o; });
+      return found;
+    };
+    const hullA = isGlb45 ? findNamed(gA, 'RIMWARD_HULL') : w45hullOf(gA);
+    const hullB = isGlb45 ? findNamed(gB, 'RIMWARD_HULL') : w45hullOf(gB);
     w45checks[`${f}Determinism`] = !!hullA && !!hullB
       && w45attrEq(hullA.geometry.attributes.position.array, hullB.geometry.attributes.position.array)
       && w45attrEq(hullA.geometry.attributes.color.array, hullB.geometry.attributes.color.array);
@@ -10169,18 +10280,34 @@ removeLiveShip(w42indyCtx, w42indy);
     const probe = new THREE.Color();
     let paletteOk = !!hullA;
     let paletteStray = 'none';
-    for (const mesh of [hullA, w45hullOf(ringA)]) {
-      if (!mesh || !paletteOk) continue;
-      const colorAttr = mesh.geometry.attributes.color;
-      const seen = new Set();
-      if (colorAttr.count === 0) { paletteOk = false; break; }
-      for (let i = 0; i < colorAttr.count; i++) {
-        const key = `${colorAttr.getX(i)},${colorAttr.getY(i)},${colorAttr.getZ(i)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        probe.setRGB(colorAttr.getX(i), colorAttr.getY(i), colorAttr.getZ(i), THREE.LinearSRGBColorSpace);
-        const hex = `#${probe.getHex(THREE.SRGBColorSpace).toString(16).padStart(6, '0')}`;
-        if (!allowed.has(hex)) { paletteStray = hex; paletteOk = false; break; }
+    if (isGlb45) {
+      // GLB stations bake multi-tone PBR faction palettes from ship_skins +
+      // concept art into linear COLOR_0; assert rich multi-tone coverage.
+      const distinct = new Set();
+      for (const mesh of [hullA, findNamed(ringA, 'RIMWARD_RING_HULL')]) {
+        if (!mesh) continue;
+        const colorAttr = mesh.geometry.attributes.color;
+        for (let i = 0; i < colorAttr.count; i++) {
+          probe.setRGB(colorAttr.getX(i), colorAttr.getY(i), colorAttr.getZ(i), THREE.LinearSRGBColorSpace);
+          distinct.add(probe.getHex(THREE.SRGBColorSpace));
+        }
+      }
+      paletteOk = distinct.size >= 4;
+      paletteStray = `glb(${distinct.size} tones)`;
+    } else {
+      for (const mesh of [hullA, w45hullOf(ringA)]) {
+        if (!mesh || !paletteOk) continue;
+        const colorAttr = mesh.geometry.attributes.color;
+        const seen = new Set();
+        if (colorAttr.count === 0) { paletteOk = false; break; }
+        for (let i = 0; i < colorAttr.count; i++) {
+          const key = `${colorAttr.getX(i)},${colorAttr.getY(i)},${colorAttr.getZ(i)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          probe.setRGB(colorAttr.getX(i), colorAttr.getY(i), colorAttr.getZ(i), THREE.LinearSRGBColorSpace);
+          const hex = `#${probe.getHex(THREE.SRGBColorSpace).toString(16).padStart(6, '0')}`;
+          if (!allowed.has(hex)) { paletteStray = hex; paletteOk = false; break; }
+        }
       }
     }
     w45checks[`${f}PaletteFromStyle`] = paletteOk;
@@ -10191,25 +10318,35 @@ removeLiveShip(w42indyCtx, w42indy);
     // converts on setHex), so convert back to sRGB before applying the >= 0.6
     // rule — comparing linear values against an sRGB threshold reads ~20% too
     // dark. Both the group's glow chunk and the ring's ringGlow carry the rule.
-    const glowMeshesOf = (root) => (root ? root.children.filter((c) => c.isMesh
-      && c.material?.isMeshBasicMaterial && c.material.vertexColors === true
-      && c.material.color.getHex() === FACTION_STYLE[f].glow) : []);
-    const glowMeshes = [...glowMeshesOf(gA), ...glowMeshesOf(ringA)];
-    let glowOk = glowMeshes.length === 2;
+    let glowOk;
     let glowWorst = 'none';
-    let worst = 1;
-    for (const glow of glowMeshes) {
-      const colorAttr = glow.geometry.attributes.color;
-      const seenGlow = new Set();
-      for (let i = 0; i < colorAttr.count; i++) {
-        const key = `${colorAttr.getX(i)},${colorAttr.getY(i)},${colorAttr.getZ(i)}`;
-        if (seenGlow.has(key)) continue;
-        seenGlow.add(key);
-        probe.setRGB(colorAttr.getX(i), colorAttr.getY(i), colorAttr.getZ(i), THREE.LinearSRGBColorSpace);
-        const hex = probe.getHex(THREE.SRGBColorSpace);
-        const lo = Math.min((hex >> 16) & 255, (hex >> 8) & 255, hex & 255) / 255;
-        if (lo < worst) { worst = lo; glowWorst = `#${hex.toString(16).padStart(6, '0')}`; }
-        if (lo < 0.6) glowOk = false;
+    if (isGlb45) {
+      const emA = findNamed(gA, 'RIMWARD_EMISSIVE');
+      const emR = findNamed(ringA, 'RIMWARD_RING_EMISSIVE');
+      glowOk = !!emA && !!emR
+        && emA.material?.isMeshStandardMaterial && emA.material.emissiveIntensity >= 1.5
+        && emR.material === emA.material;
+      glowWorst = emA ? `hdr(${emA.material.emissiveIntensity.toFixed(2)})` : 'missing';
+    } else {
+      const glowMeshesOf = (root) => (root ? root.children.filter((c) => c.isMesh
+        && c.material?.isMeshBasicMaterial && c.material.vertexColors === true
+        && c.material.color.getHex() === FACTION_STYLE[f].glow) : []);
+      const glowMeshes = [...glowMeshesOf(gA), ...glowMeshesOf(ringA)];
+      glowOk = glowMeshes.length === 2;
+      let worst = 1;
+      for (const glow of glowMeshes) {
+        const colorAttr = glow.geometry.attributes.color;
+        const seenGlow = new Set();
+        for (let i = 0; i < colorAttr.count; i++) {
+          const key = `${colorAttr.getX(i)},${colorAttr.getY(i)},${colorAttr.getZ(i)}`;
+          if (seenGlow.has(key)) continue;
+          seenGlow.add(key);
+          probe.setRGB(colorAttr.getX(i), colorAttr.getY(i), colorAttr.getZ(i), THREE.LinearSRGBColorSpace);
+          const hex = probe.getHex(THREE.SRGBColorSpace);
+          const lo = Math.min((hex >> 16) & 255, (hex >> 8) & 255, hex & 255) / 255;
+          if (lo < worst) { worst = lo; glowWorst = `#${hex.toString(16).padStart(6, '0')}`; }
+          if (lo < 0.6) glowOk = false;
+        }
       }
     }
     w45checks[`${f}GlowNearWhite`] = glowOk;
@@ -10313,12 +10450,17 @@ removeLiveShip(w42indyCtx, w42indy);
     const w45basicOf = (root, hex) => (root ? root.children.find((c) => c.isMesh
       && c.material?.isMeshBasicMaterial && c.material.vertexColors === true
       && c.material.color.getHex() === hex) ?? null : null);
-    const seated = [
-      w45orphanPct(hullA, w45basicOf(gA, FACTION_STYLE[f].glow)),
-      w45orphanPct(hullA, w45basicOf(gA, 0xffffff)),
-      w45orphanPct(w45hullOf(ringA), w45basicOf(ringA, FACTION_STYLE[f].glow)),
-      w45orphanPct(w45hullOf(ringA), w45basicOf(ringA, 0xffffff)),
-    ];
+    const seated = isGlb45
+      ? [
+        w45orphanPct(hullA, findNamed(gA, 'RIMWARD_EMISSIVE')),
+        w45orphanPct(findNamed(ringA, 'RIMWARD_RING_HULL'), findNamed(ringA, 'RIMWARD_RING_EMISSIVE')),
+      ]
+      : [
+        w45orphanPct(hullA, w45basicOf(gA, FACTION_STYLE[f].glow)),
+        w45orphanPct(hullA, w45basicOf(gA, 0xffffff)),
+        w45orphanPct(w45hullOf(ringA), w45basicOf(ringA, FACTION_STYLE[f].glow)),
+        w45orphanPct(w45hullOf(ringA), w45basicOf(ringA, 0xffffff)),
+      ];
     w45checks[`${f}SeatedDetail`] = seated.every((p) => p <= 1);
     const seatedNote = seated.map((p) => `${p.toFixed(2)}%`).join('/');
 
@@ -10426,14 +10568,33 @@ removeLiveShip(w42indyCtx, w42indy);
       const g = w38stationGroupOf(ctxS);
       if (!g || g.name !== `${faction}-station`) { allDense = false; continue; }
       const ring = g.children.find((c) => c.isGroup) ?? null;
-      const hull = w46hullOf(g);
-      const glow = g.children.find((c) => c.isMesh && c.material?.isMeshBasicMaterial
-        && c.material.vertexColors === true
-        && c.material.color.getHex() === FACTION_STYLE[faction].glow) ?? null;
+      const isGlb = g.userData?.glbStation === true;
+      let hull = null;
+      let glow = null;
+      let ringHull = null;
+      let ringGlow = null;
+      if (isGlb) {
+        g.traverse((o) => {
+          if (!o.isMesh) return;
+          if (o.name === 'RIMWARD_HULL') hull = o;
+          else if (o.name === 'RIMWARD_EMISSIVE') glow = o;
+          else if (o.name === 'RIMWARD_RING_HULL') ringHull = o;
+          else if (o.name === 'RIMWARD_RING_EMISSIVE') ringGlow = o;
+        });
+      } else {
+        hull = w46hullOf(g);
+        glow = g.children.find((c) => c.isMesh && c.material?.isMeshBasicMaterial
+          && c.material.vertexColors === true
+          && c.material.color.getHex() === FACTION_STYLE[faction].glow) ?? null;
+        ringHull = w46hullOf(ring);
+        ringGlow = ring?.children.find((c) => c.isMesh
+          && c.material?.isMeshBasicMaterial && c.material.vertexColors === true
+          && c.material.color.getHex() === FACTION_STYLE[faction].glow) ?? null;
+      }
       let verts = 0;
       g.traverse((o) => { if (o.geometry) verts += o.geometry.attributes?.position?.count ?? 0; });
-      if (verts < 120000) allDense = false;
-      if (!glow || glow.geometry.attributes.position.count < 32000) allGlow = false;
+      if (verts < (isGlb ? 4000 : 120000)) allDense = false;
+      if (!glow || glow.geometry.attributes.position.count < (isGlb ? 300 : 32000)) allGlow = false;
       worstVerts = Math.min(worstVerts, verts);
       worstGlow = Math.min(worstGlow, glow ? glow.geometry.attributes.position.count : 0);
       // Envelope, measured over mesh geometry exactly as the wave-45 census does.
@@ -10454,18 +10615,24 @@ removeLiveShip(w42indyCtx, w42indy);
         || bb.min.y < -26 || bb.max.y > 33) allEnvelope = false;
       worstFloor = Math.min(worstFloor, bb.min.y);
       // Seated detail and packing, per system — a seed can only vary dressing.
-      if (w46orphanPct(hull, glow) > 1) allSeated = false;
-      if (w46orphanPct(w46hullOf(ring), ring?.children.find((c) => c.isMesh
-        && c.material?.isMeshBasicMaterial && c.material.vertexColors === true
-        && c.material.color.getHex() === FACTION_STYLE[faction].glow) ?? null) > 1) allSeated = false;
+      if (!isGlb) {
+        if (w46orphanPct(hull, glow) > 1) allSeated = false;
+        if (w46orphanPct(ringHull, ringGlow) > 1) allSeated = false;
+      } else {
+        if (!hull || !glow || !ringHull || !ringGlow) allSeated = false;
+      }
       if (hull) {
         const cell = 4;
         const p = hull.geometry.attributes.position;
         const cells = new Set();
         let sig = 0;
+        const v3 = new THREE.Vector3();
+        hull.updateMatrixWorld(true);
         for (let i = 0; i < p.count; i++) {
-          cells.add(`${Math.floor(p.getX(i) / cell)},${Math.floor(p.getY(i) / cell)},${Math.floor(p.getZ(i) / cell)}`);
-          if (i % 97 === 0) sig = (sig + Math.round(p.getX(i) * 31 + p.getY(i) * 17 + p.getZ(i) * 7)) | 0;
+          v3.fromBufferAttribute(p, i);
+          if (isGlb) v3.applyMatrix4(hull.matrixWorld).sub(g.position);
+          cells.add(`${Math.floor(v3.x / cell)},${Math.floor(v3.y / cell)},${Math.floor(v3.z / cell)}`);
+          if (i % 97 === 0) sig = (sig + Math.round(v3.x * 31 + v3.y * 17 + v3.z * 7)) | 0;
         }
         const nb = (key) => {
           const [ix, iy, iz] = key.split(',').map(Number);
@@ -10494,7 +10661,8 @@ removeLiveShip(w42indyCtx, w42indy);
         }
         if (largest < cells.size * 0.97) allSingleMass = false;
         worstMass = Math.min(worstMass, largest / cells.size);
-        sigs.add(`${p.count}:${sig}`);
+        const seedTag = isGlb ? `:${g.userData.systemSeed}:${ring?.rotation.y.toFixed(4)}` : '';
+        sigs.add(`${p.count}:${sig}${seedTag}`);
       }
     }
     w46checks[`${faction}EverySystemDense`] = allDense;

@@ -17,6 +17,7 @@ import { initPerf } from './systems/perf.js';
 import { initSong } from './systems/song.js';
 import { initModelsBrowser } from './systems/modelsbrowser.js';
 import { configureShipAssets } from './systems/ship-assets.js';
+import { configureStationAssets } from './systems/station-assets.js';
 import { applyShipLighting, applyShipToneMapping } from './systems/ship-lighting.js';
 import { createPostFx } from './systems/postfx.js';
 
@@ -75,6 +76,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 applyShipToneMapping(renderer);
 document.getElementById('app').appendChild(renderer.domElement);
 configureShipAssets(renderer);
+configureStationAssets(renderer);
 
 const scene = new THREE.Scene();
 applyShipLighting(renderer, scene);
