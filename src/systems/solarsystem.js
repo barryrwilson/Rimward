@@ -4,6 +4,7 @@ import { styleFor } from '../game/faction-style.js'; // wave 37: faction planet 
 import { addShipLightRig } from './ship-lighting.js';
 import { getCelestialLayer } from './celestial-layer.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
+import { resolveCelestialProfile } from './celestial-profiles.js';
 
 /**
  * Solar system — Dual-Camera Scaled Space celestial architecture (Option 2A).
@@ -178,41 +179,88 @@ function makeCloudTexture(seed) {
 }
 
 /**
- * Night-side micro-light clusters (inhabited orbital belts / surface cities).
- * Tiny clustered amber/cyan pinpricks visible ONLY on the dark hemisphere —
- * one of the strongest human-scale anchors in orbital space art.
+ * Night-side / emissive planetary layer:
+ * - 'cities': warm amber & cyan coastal micro-light clusters
+ * - 'magma': glowing crimson-orange volcanic fissures & calderas
+ * - 'biolum': cyan-mint & violet organic ocean blooms
+ * - 'core_rift': jagged planetary mantle fracture veins
+ * - 'none': compact 4x4 black stub texture
  */
-function makeNightLightsTexture(seed, density) {
-  const w = 512;
-  const h = 256;
+function makeNightLightsTexture(seed, density, emissiveKind = 'cities') {
+  const inactive = !emissiveKind || emissiveKind === 'none' || density <= 0;
+  const w = inactive ? 4 : 512;
+  const h = inactive ? 4 : 256;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const g = canvas.getContext('2d');
-  const rng = makeRng(seed ^ 0x71947c);
 
   g.fillStyle = '#000000';
   g.fillRect(0, 0, w, h);
 
-  const clusters = Math.max(0, Math.round(density * (10 + rng() * 14)));
-  for (let c = 0; c < clusters; c++) {
-    const cx = rng() * w;
-    const cy = h * (0.20 + rng() * 0.60);
-    const spreadX = 8 + rng() * 26;
-    const spreadY = 4 + rng() * 12;
-    const dots = 12 + Math.floor(rng() * 24);
-    for (let d = 0; d < dots; d++) {
-      const a = rng() * Math.PI * 2;
-      const r = Math.pow(rng(), 1.6);
-      const px = ((cx + Math.cos(a) * spreadX * r) % w + w) % w;
-      const py = Math.max(4, Math.min(h - 4, cy + Math.sin(a) * spreadY * r));
-      const br = 0.35 + rng() * 0.65;
-      const warm = rng() < 0.78;
-      g.fillStyle = warm
-        ? `rgba(255,212,138,${br})`
-        : `rgba(165,228,255,${br * 0.85})`;
-      const sz = rng() < 0.2 ? 1.8 : 1.1;
-      g.fillRect(px, py, sz, sz);
+  if (!inactive) {
+    const rng = makeRng(seed ^ 0x71947c);
+
+    if (emissiveKind === 'magma' || emissiveKind === 'core_rift') {
+      const cracks = Math.max(4, Math.round(density * (10 + rng() * 10)));
+      const isRift = emissiveKind === 'core_rift';
+      for (let c = 0; c < cracks; c++) {
+        let x = rng() * w;
+        let y = h * (0.16 + rng() * 0.68);
+        const segs = isRift ? 10 + Math.floor(rng() * 12) : 6 + Math.floor(rng() * 10);
+        g.strokeStyle = isRift
+          ? (rng() < 0.55 ? 'rgba(255,148,74,0.85)' : 'rgba(196,120,255,0.75)')
+          : (rng() < 0.7 ? 'rgba(255,104,36,0.9)' : 'rgba(255,196,72,0.85)');
+        g.lineWidth = isRift ? (1.2 + rng() * 2.2) : (0.9 + rng() * 1.8);
+        g.beginPath();
+        g.moveTo(x, y);
+        for (let s = 0; s < segs; s++) {
+          x += (rng() - 0.35) * 28;
+          y = Math.max(8, Math.min(h - 8, y + (rng() - 0.5) * 22));
+          g.lineTo(x, y);
+        }
+        g.stroke();
+      }
+    } else if (emissiveKind === 'biolum') {
+      const blooms = Math.max(6, Math.round(density * (14 + rng() * 14)));
+      for (let c = 0; c < blooms; c++) {
+        const cx = rng() * w;
+        const cy = h * (0.14 + rng() * 0.72);
+        const rx = 8 + rng() * 24;
+        const ry = 4 + rng() * 12;
+        const br = 0.25 + rng() * 0.55;
+        const cyan = rng() < 0.65;
+        g.fillStyle = cyan
+          ? `rgba(104,238,214,${br})`
+          : `rgba(148,132,255,${br * 0.85})`;
+        for (const dx of [0, -w, w]) {
+          g.beginPath();
+          g.ellipse(cx + dx, cy, rx, ry, rng() * Math.PI, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+    } else {
+      const clusters = Math.max(0, Math.round(density * (10 + rng() * 14)));
+      for (let c = 0; c < clusters; c++) {
+        const cx = rng() * w;
+        const cy = h * (0.20 + rng() * 0.60);
+        const spreadX = 8 + rng() * 26;
+        const spreadY = 4 + rng() * 12;
+        const dots = 12 + Math.floor(rng() * 24);
+        for (let d = 0; d < dots; d++) {
+          const a = rng() * Math.PI * 2;
+          const r = Math.pow(rng(), 1.6);
+          const px = ((cx + Math.cos(a) * spreadX * r) % w + w) % w;
+          const py = Math.max(4, Math.min(h - 4, cy + Math.sin(a) * spreadY * r));
+          const br = 0.35 + rng() * 0.65;
+          const warm = rng() < 0.78;
+          g.fillStyle = warm
+            ? `rgba(255,212,138,${br})`
+            : `rgba(165,228,255,${br * 0.85})`;
+          const sz = rng() < 0.2 ? 1.8 : 1.1;
+          g.fillRect(px, py, sz, sz);
+        }
+      }
     }
   }
 
@@ -401,6 +449,7 @@ function makePlanetSurfaceMaterial({
   sunsetColor,
   atmoStrength = 0.85,
   nightStrength = 1.0,
+  dayEmissive = 0.0,
 }) {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -411,6 +460,7 @@ function makePlanetSurfaceMaterial({
       uSunsetColor: { value: new THREE.Color(sunsetColor) },
       uAtmoStrength: { value: atmoStrength },
       uNightStrength: { value: nightStrength },
+      uDayEmissive: { value: dayEmissive },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -432,6 +482,7 @@ function makePlanetSurfaceMaterial({
       uniform vec3 uSunsetColor;
       uniform float uAtmoStrength;
       uniform float uNightStrength;
+      uniform float uDayEmissive;
       varying vec2 vUv;
       varying vec3 vWorldNormal;
       varying vec3 vViewDir;
@@ -461,11 +512,12 @@ function makePlanetSurfaceMaterial({
         // Subtle cool starlight rim on the night limb so silhouette reads against stars.
         lit += uAtmoColor * pow(1.0 - max(dot(n, v), 0.0), 5.0) * (1.0 - sunMask) * 0.07 * uAtmoStrength;
 
-        // Clustered night-side micro-lights (inhabited systems only).
+        // Clustered night-side micro-lights / volcanic fissures / bioluminescence / rifts.
         if (uNightStrength > 0.01) {
           float nightMask = smoothstep(0.05, -0.22, ndotl);
+          float emissiveWeight = max(nightMask, uDayEmissive);
           vec3 lights = texture2D(uNightMap, vUv).rgb;
-          lit += lights * nightMask * uNightStrength * 1.15;
+          lit += lights * emissiveWeight * uNightStrength * 1.15;
         }
 
         gl_FragColor = vec4(lit, 1.0);
@@ -563,9 +615,17 @@ function makeCloudShellMaterial(cloudMap, sunDir, tintHex = 0xf4f8ff) {
   });
 }
 
+const RING_STYLE_ID = Object.freeze({
+  icy_wide: 0,
+  dusty_narrow: 1,
+  debris_arc: 2,
+  ionized: 3,
+});
+
 /**
  * Planetary ring ShaderMaterial with concentric ice/dust banding, Cassini gaps,
- * and an exact analytical ray-sphere eclipse shadow cast by the host planet.
+ * style modulation (icy_wide / dusty_narrow / debris_arc / ionized), and an
+ * exact analytical ray-sphere eclipse shadow cast by the host planet.
  */
 function makePlanetaryRingMaterial({
   innerR,
@@ -575,8 +635,12 @@ function makePlanetaryRingMaterial({
   sunDir,
   colorA,
   colorB,
+  opacity = 0.56,
+  style = 'icy_wide',
   seed,
 }) {
+  const styleId = RING_STYLE_ID[style] ?? 0;
+  const isIonized = style === 'ionized';
   return new THREE.ShaderMaterial({
     uniforms: {
       uInnerR: { value: innerR },
@@ -586,6 +650,8 @@ function makePlanetaryRingMaterial({
       uSunDir: { value: sunDir.clone().normalize() },
       uColorA: { value: new THREE.Color(colorA) },
       uColorB: { value: new THREE.Color(colorB) },
+      uOpacity: { value: opacity },
+      uStyle: { value: styleId },
       uSeed: { value: (seed % 997) * 0.137 },
     },
     vertexShader: /* glsl */ `
@@ -606,6 +672,8 @@ function makePlanetaryRingMaterial({
       uniform vec3 uSunDir;
       uniform vec3 uColorA;
       uniform vec3 uColorB;
+      uniform float uOpacity;
+      uniform float uStyle;
       uniform float uSeed;
       varying vec3 vLocalPos;
       varying vec3 vWorldPos;
@@ -626,6 +694,17 @@ function makePlanetaryRingMaterial({
         float gap2 = smoothstep(0.012, 0.035, abs(t - 0.28));
         float density = edge * (0.28 + 0.72 * band) * (0.18 + 0.82 * gap1) * (0.35 + 0.65 * gap2);
 
+        // Style-specific shaping: debris_arc breaks into clumpy azimuthal arcs;
+        // dusty_narrow softens ringlets; ionized glows cleanly.
+        if (uStyle > 1.5 && uStyle < 2.5) {
+          float ang = atan(vLocalPos.y, vLocalPos.x);
+          float arc = 0.5 + 0.5 * sin(ang * 3.0 + uSeed * 1.7 + t * 5.0);
+          float clump = 0.5 + 0.5 * sin(ang * 11.0 - uSeed * 3.1);
+          density *= smoothstep(0.18, 0.78, arc * 0.72 + clump * 0.28);
+        } else if (uStyle > 0.5 && uStyle < 1.5) {
+          density = edge * (0.42 + 0.58 * b1);
+        }
+
         // Analytical planet-sphere shadow test along +uSunDir.
         vec3 rel = vWorldPos - uPlanetCenter;
         float proj = dot(rel, uSunDir);
@@ -637,13 +716,63 @@ function makePlanetaryRingMaterial({
         }
 
         vec3 col = mix(uColorA, uColorB, b1);
-        col *= (0.045 + 0.955 * shadow);
-        float alpha = density * 0.56;
+        float shadowFloor = uStyle > 2.5 ? 0.45 : 0.045;
+        col *= (shadowFloor + (1.0 - shadowFloor) * shadow);
+        float alpha = density * uOpacity;
         if (alpha < 0.01) discard;
         gl_FragColor = vec4(col, alpha);
       }
     `,
     side: THREE.DoubleSide,
+    blending: isIonized ? THREE.AdditiveBlending : THREE.NormalBlending,
+    transparent: true,
+    depthWrite: false,
+  });
+}
+
+/**
+ * Swirling relativistic accretion disk shader for `singularity` systems.
+ */
+function makeAccretionDiskMaterial({ innerR, outerR, colorA, colorB }) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uInnerR: { value: innerR },
+      uOuterR: { value: outerR },
+      uColorA: { value: new THREE.Color(colorA) },
+      uColorB: { value: new THREE.Color(colorB) },
+      uTime: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vLocalPos;
+      void main() {
+        vLocalPos = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uInnerR;
+      uniform float uOuterR;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      uniform float uTime;
+      varying vec3 vLocalPos;
+
+      void main() {
+        float r = length(vLocalPos.xy);
+        float t = clamp((r - uInnerR) / max(uOuterR - uInnerR, 1.0), 0.0, 1.0);
+        float ang = atan(vLocalPos.y, vLocalPos.x);
+        float swirl = 0.5 + 0.5 * sin(ang * 4.0 - uTime * 0.9 + (1.0 - t) * 14.0);
+        float hotInner = pow(1.0 - t, 1.8);
+        float edge = smoothstep(0.0, 0.08, t) * smoothstep(1.0, 0.65, t);
+        vec3 col = mix(uColorA, uColorB, clamp(hotInner * 0.75 + swirl * 0.25, 0.0, 1.0));
+        float hdr = mix(0.75, 2.2, hotInner) * (0.72 + 0.38 * swirl);
+        float alpha = edge * (0.35 + 0.65 * hotInner);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col * hdr, alpha);
+      }
+    `,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
     transparent: true,
     depthWrite: false,
   });
@@ -698,15 +827,358 @@ function bandsFor(slot, mood, tint) {
   return base.map((hex) => '#' + _bandColor.set(hex).multiply(tint).getHexString());
 }
 
-/** Pick an atmospheric rim hue harmonized with the faction's grading. */
-function atmosphereHueFor(st, mood, sunColor) {
-  if (st?.accent != null) {
-    const c = new THREE.Color(st.accent);
-    c.lerp(new THREE.Color(mood === 'cold' ? 0x76c4ff : 0xffc688), 0.48);
-    return c.getHex();
+/** Convert spherical sky angles (az, el, dist) into scaled-space Vector3. */
+function vecFromAzEl(az, el, dist) {
+  const ce = Math.cos(el);
+  return new THREE.Vector3(
+    ce * Math.sin(az) * dist,
+    Math.sin(el) * dist,
+    -ce * Math.cos(az) * dist,
+  );
+}
+
+function dayEmissiveFor(emissiveKind) {
+  if (emissiveKind === 'magma' || emissiveKind === 'core_rift') return 0.34;
+  if (emissiveKind === 'biolum') return 0.22;
+  return 0.0;
+}
+
+/**
+ * Modular star builder driven by `profile.star`.
+ * Wave 2 (#434 `celestial-stars.js`) can drop straight into this seam.
+ */
+function buildStarFromProfile(celestialRoot, profile, def, spinners, timeMats) {
+  const star = profile.star;
+  const sunDir = new THREE.Vector3(star.sunDir[0], star.sunDir[1], star.sunDir[2]).normalize();
+  const sunScaleNorm = THREE.MathUtils.clamp(((def?.sunRadius || 45) - 26) / 36, 0, 1);
+  const sunDist = 14500;
+  const baseVisualR = 1380 + sunScaleNorm * 720;
+  const sunVisualR = baseVisualR * (star.angularScale || 1.0);
+  const sunPos = sunDir.clone().multiplyScalar(sunDist);
+
+  if (star.kind === 'singularity') {
+    const horizonMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(sunVisualR * 0.56, 40, 28),
+      new THREE.MeshBasicMaterial({ color: 0x020105 }),
+    );
+    horizonMesh.name = 'celestial-sun';
+    horizonMesh.position.copy(sunPos);
+    horizonMesh.frustumCulled = false;
+    celestialRoot.add(horizonMesh);
+
+    const diskInner = sunVisualR * 0.72;
+    const diskOuter = sunVisualR * 2.45;
+    const diskMat = makeAccretionDiskMaterial({
+      innerR: diskInner,
+      outerR: diskOuter,
+      colorA: star.color,
+      colorB: star.secondaryColor,
+    });
+    const diskMesh = new THREE.Mesh(
+      new THREE.RingGeometry(diskInner, diskOuter, 96, 1),
+      diskMat,
+    );
+    diskMesh.name = 'celestial-singularity-disk';
+    diskMesh.position.copy(sunPos);
+    diskMesh.lookAt(0, 0, 0);
+    diskMesh.rotateX(1.18);
+    diskMesh.rotateZ(0.28);
+    diskMesh.frustumCulled = false;
+    celestialRoot.add(diskMesh);
+    timeMats.push(diskMat);
+
+    const haloTex = makeGlowTexture(star.color);
+    const haloSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: haloTex,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false,
+      }),
+    );
+    haloSprite.name = 'celestial-sun-halo';
+    haloSprite.position.copy(sunPos);
+    haloSprite.scale.setScalar(sunVisualR * 5.4);
+    haloSprite.frustumCulled = false;
+    celestialRoot.add(haloSprite);
+    return;
   }
-  if (mood === 'cold') return 0x7ac8ff;
-  return new THREE.Color(sunColor ?? 0xffe0b0).lerp(new THREE.Color(0x68b8ff), 0.45).getHex();
+
+  // Primary stellar photosphere
+  const sunMat = makeCelestialSunMaterial(star.color);
+  const sunMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(sunVisualR, 40, 28),
+    sunMat,
+  );
+  sunMesh.name = 'celestial-sun';
+  sunMesh.position.copy(sunPos);
+  sunMesh.frustumCulled = false;
+  celestialRoot.add(sunMesh);
+  spinners.push({ mesh: sunMesh, speed: star.kind === 'pulsar' ? 0.045 : 0.004 });
+  timeMats.push(sunMat);
+
+  const glowTex = makeGlowTexture(star.color);
+  const innerCorona = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: star.kind === 'white_dwarf' ? 0.85 : 0.92,
+      depthWrite: false,
+    }),
+  );
+  innerCorona.name = 'celestial-sun-corona';
+  innerCorona.position.copy(sunPos);
+  innerCorona.scale.setScalar(sunVisualR * (star.kind === 'red_giant' ? 2.8 : 3.1));
+  innerCorona.frustumCulled = false;
+  celestialRoot.add(innerCorona);
+
+  const outerGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTex,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: star.kind === 'white_dwarf' ? 0.3 : 0.42,
+      depthWrite: false,
+    }),
+  );
+  outerGlow.name = 'celestial-sun-halo';
+  outerGlow.position.copy(sunPos);
+  outerGlow.scale.setScalar(sunVisualR * (star.kind === 'red_giant' ? 6.4 : 7.8));
+  outerGlow.frustumCulled = false;
+  celestialRoot.add(outerGlow);
+
+  if (star.kind === 'binary_pair' && star.companionScale > 0) {
+    const [dAz, dEl] = star.companionOffset || [0.14, -0.05];
+    const compPos = vecFromAzEl(star.az + dAz, star.el + dEl, sunDist * 1.03);
+    const compR = sunVisualR * star.companionScale;
+    const compMat = makeCelestialSunMaterial(star.secondaryColor);
+    const compMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(compR, 32, 22),
+      compMat,
+    );
+    compMesh.name = 'celestial-sun-companion';
+    compMesh.position.copy(compPos);
+    compMesh.frustumCulled = false;
+    celestialRoot.add(compMesh);
+    spinners.push({ mesh: compMesh, speed: -0.006 });
+    timeMats.push(compMat);
+
+    const compGlowTex = makeGlowTexture(star.secondaryColor);
+    const compCorona = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: compGlowTex,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.86,
+        depthWrite: false,
+      }),
+    );
+    compCorona.name = 'celestial-sun-companion-corona';
+    compCorona.position.copy(compPos);
+    compCorona.scale.setScalar(compR * 3.4);
+    compCorona.frustumCulled = false;
+    celestialRoot.add(compCorona);
+  } else if (star.kind === 'pulsar') {
+    const jetLen = sunVisualR * 9.5;
+    const jetGeo = new THREE.ConeGeometry(sunVisualR * 0.52, jetLen, 16, 1, true);
+    const jetMat = new THREE.MeshBasicMaterial({
+      color: star.secondaryColor,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const jetGroup = new THREE.Group();
+    jetGroup.name = 'celestial-pulsar-jets';
+    jetGroup.position.copy(sunPos);
+    jetGroup.rotation.z = 0.42;
+    jetGroup.rotation.x = 0.25;
+    const jetN = new THREE.Mesh(jetGeo, jetMat);
+    jetN.position.y = jetLen * 0.5;
+    jetN.rotation.x = Math.PI;
+    jetN.frustumCulled = false;
+    const jetS = new THREE.Mesh(jetGeo, jetMat);
+    jetS.position.y = -jetLen * 0.5;
+    jetS.frustumCulled = false;
+    jetGroup.add(jetN, jetS);
+    celestialRoot.add(jetGroup);
+    spinners.push({ mesh: jetGroup, speed: 0.08 });
+  } else if (star.kind === 'veil_locus') {
+    const locusMat = makeAccretionDiskMaterial({
+      innerR: sunVisualR * 1.45,
+      outerR: sunVisualR * 2.55,
+      colorA: star.secondaryColor,
+      colorB: star.color,
+    });
+    const locusRing = new THREE.Mesh(
+      new THREE.RingGeometry(sunVisualR * 1.45, sunVisualR * 2.55, 72, 1),
+      locusMat,
+    );
+    locusRing.name = 'celestial-veil-locus-ring';
+    locusRing.position.copy(sunPos);
+    locusRing.lookAt(0, 0, 0);
+    locusRing.rotateX(0.55);
+    locusRing.frustumCulled = false;
+    celestialRoot.add(locusRing);
+    timeMats.push(locusMat);
+  }
+}
+
+/**
+ * Modular hero planet builder driven by `profile.hero`.
+ * Wave 2 (#435 `celestial-planets.js`) can drop straight into this seam.
+ */
+function buildHeroPlanetFromProfile(celestialRoot, profile, sunDir, spinners) {
+  const hero = profile.hero;
+  const rng = makeRng((hero.seed ^ 0x41a2b3) >>> 0);
+  const heroPos = vecFromAzEl(hero.az, hero.el, hero.dist);
+
+  const heroGroup = new THREE.Group();
+  heroGroup.name = 'celestial-hero-planet';
+  heroGroup.position.copy(heroPos);
+  heroGroup.rotation.z = hero.tiltZ;
+  heroGroup.rotation.x = hero.tiltX;
+  celestialRoot.add(heroGroup);
+
+  const hasNight = hero.emissiveKind !== 'none' && hero.nightLightDensity > 0;
+  const heroSurfTex = makePlanetTexture({
+    bands: hero.palette,
+    seed: hero.seed,
+    width: 512,
+    height: 256,
+  });
+  const heroNightTex = makeNightLightsTexture(
+    hero.seed,
+    hasNight ? hero.nightLightDensity : 0,
+    hero.emissiveKind,
+  );
+  const heroMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(hero.radius, 64, 48),
+    makePlanetSurfaceMaterial({
+      surfaceMap: heroSurfTex,
+      nightMap: heroNightTex,
+      sunDir,
+      atmoColor: hero.atmoColor,
+      sunsetColor: hero.sunsetColor,
+      atmoStrength: hero.atmoStrength,
+      nightStrength: hasNight ? 1.0 : 0.0,
+      dayEmissive: dayEmissiveFor(hero.emissiveKind),
+    }),
+  );
+  heroMesh.rotation.y = rng() * Math.PI * 2;
+  heroGroup.add(heroMesh);
+  spinners.push({ mesh: heroMesh, speed: hero.spinSpeed });
+
+  // Drifting cloud deck — built only when biome has clouds.
+  if (hero.hasClouds) {
+    const cloudTex = makeCloudTexture(hero.seed);
+    const cloudMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(hero.radius * 1.012, 48, 36),
+      makeCloudShellMaterial(cloudTex, sunDir, hero.cloudTint),
+    );
+    cloudMesh.name = 'celestial-hero-clouds';
+    cloudMesh.rotation.y = rng() * Math.PI * 2;
+    heroGroup.add(cloudMesh);
+    spinners.push({ mesh: cloudMesh, speed: hero.spinSpeed * 1.55 });
+  }
+
+  // Outer Rayleigh atmosphere halo shell — omitted for airless barren worlds.
+  if (hero.atmoStrength > 0.01) {
+    const atmoMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(hero.radius * 1.065, 48, 36),
+      makeAtmosphereHaloMaterial(hero.atmoColor, sunDir, hero.atmoStrength * 0.82),
+    );
+    atmoMesh.name = 'celestial-hero-atmo';
+    heroGroup.add(atmoMesh);
+  }
+
+  // Planetary rings with analytical planet-sphere shadow — driven by profile.
+  if (hero.rings && hero.rings.style !== 'none') {
+    const innerR = hero.radius * hero.rings.innerMult;
+    const outerR = hero.radius * hero.rings.outerMult;
+    const ringGeo = new THREE.RingGeometry(innerR, outerR, 96, 1);
+    const ringMat = makePlanetaryRingMaterial({
+      innerR,
+      outerR,
+      planetCenter: heroPos,
+      planetRadius: hero.radius,
+      sunDir,
+      colorA: hero.rings.colorA,
+      colorB: hero.rings.colorB,
+      opacity: hero.rings.opacity,
+      style: hero.rings.style,
+      seed: hero.seed,
+    });
+    const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+    ringMesh.name = 'celestial-hero-rings';
+    ringMesh.rotation.x = Math.PI * 0.5;
+    heroGroup.add(ringMesh);
+  }
+}
+
+/**
+ * Modular companion moon builder driven by an entry of `profile.moons`.
+ * Wave 2 (#435 `celestial-planets.js`) can drop straight into this seam.
+ */
+function buildMoonFromProfile(celestialRoot, moon, index, sunDir, spinners) {
+  const rng = makeRng((moon.seed ^ 0x2f1e3d) >>> 0);
+  const mPos = vecFromAzEl(moon.az, moon.el, moon.dist);
+  const mGroup = new THREE.Group();
+  mGroup.name = `celestial-moon-${index}`;
+  mGroup.position.copy(mPos);
+  mGroup.rotation.z = moon.tiltZ;
+  celestialRoot.add(mGroup);
+
+  const hasNight = moon.emissiveKind && moon.emissiveKind !== 'none';
+  const mSurfTex = makePlanetTexture({
+    bands: moon.palette,
+    seed: moon.seed,
+    width: 256,
+    height: 128,
+  });
+  const mNightTex = makeNightLightsTexture(
+    moon.seed,
+    hasNight ? 0.65 : 0,
+    moon.emissiveKind || 'none',
+  );
+  const mMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(moon.radius, 36, 26),
+    makePlanetSurfaceMaterial({
+      surfaceMap: mSurfTex,
+      nightMap: mNightTex,
+      sunDir,
+      atmoColor: moon.atmoColor,
+      sunsetColor: moon.sunsetColor,
+      atmoStrength: moon.atmoStrength,
+      nightStrength: hasNight ? 0.85 : 0.0,
+      dayEmissive: dayEmissiveFor(moon.emissiveKind),
+    }),
+  );
+  mMesh.rotation.y = rng() * Math.PI * 2;
+  mGroup.add(mMesh);
+  spinners.push({ mesh: mMesh, speed: moon.spinSpeed });
+
+  if (moon.hasClouds) {
+    const mCloudTex = makeCloudTexture(moon.seed);
+    const mCloud = new THREE.Mesh(
+      new THREE.SphereGeometry(moon.radius * 1.016, 28, 20),
+      makeCloudShellMaterial(mCloudTex, sunDir, 0xf2f7ff),
+    );
+    mCloud.rotation.y = rng() * Math.PI * 2;
+    mGroup.add(mCloud);
+    spinners.push({ mesh: mCloud, speed: moon.spinSpeed * 1.45 });
+  }
+
+  if (moon.atmoStrength > 0.25) {
+    const mAtmo = new THREE.Mesh(
+      new THREE.SphereGeometry(moon.radius * 1.06, 28, 20),
+      makeAtmosphereHaloMaterial(moon.atmoColor, sunDir, moon.atmoStrength * 0.65),
+    );
+    mGroup.add(mAtmo);
+  }
 }
 
 /** Remove an object subtree from its parent and free all GPU resources. */
@@ -725,9 +1197,11 @@ function disposeObject(root) {
     for (const m of mats) {
       if (!m || seenMat.has(m)) continue;
       seenMat.add(m);
-      if (m.map && !seenTex.has(m.map)) {
-        seenTex.add(m.map);
-        m.map.dispose();
+      for (const tex of [m.map, m.emissiveMap, m.alphaMap]) {
+        if (tex && !seenTex.has(tex)) {
+          seenTex.add(tex);
+          tex.dispose();
+        }
       }
       if (m.uniforms) {
         for (const u of Object.values(m.uniforms)) {
@@ -745,7 +1219,7 @@ function disposeObject(root) {
 export function initSolarSystem(ctx) {
   let lightRoot = null;
   let celestialRoot = null;
-  let sunMat = null;
+  let timeMats = [];
   let spinners = [];
   const bodies = []; // Scaled-space planets have no 1:1 arena marble collision
 
@@ -759,29 +1233,21 @@ export function initSolarSystem(ctx) {
       // burn sphere at (0,0,0)).
       ctx.config.world.sunRadius = 0;
 
-      const rng = makeRng(((def.worldSeed | 0) * 2654435761) >>> 0);
-      const st = styleFor(def.faction);
-      const mood = st.planetMood ?? 'warm';
-      const tint = st.planetTint != null ? new THREE.Color(st.planetTint) : null;
-
-      // --- Deterministic distant sun direction ---
-      // Freehold gets a hero framing from the starter/station sightline:
-      // sun high upper-right (+X, +Y, -Z), hero planet sweeping across -Z/-X/-Y
-      // at a dramatic ~100° sunlit crescent/gibbous phase angle.
-      const isFreehold = def.id === 'freehold';
-      const sunAz = isFreehold ? 0.62 : rng() * Math.PI * 2;
-      const sunEl = isFreehold ? 0.38 : 0.22 + rng() * 0.34;
+      const profile = resolveCelestialProfile(def);
       const sunDir = new THREE.Vector3(
-        Math.cos(sunEl) * Math.sin(sunAz),
-        Math.sin(sunEl),
-        -Math.cos(sunEl) * Math.cos(sunAz),
+        profile.star.sunDir[0],
+        profile.star.sunDir[1],
+        profile.star.sunDir[2],
       ).normalize();
 
       // --- Playable-space lighting rig (aligned to the visible celestial sun) ---
       lightRoot = new THREE.Group();
       lightRoot.name = 'solar-lights';
-      const rig = addShipLightRig(lightRoot, { keyColor: def.sunColor });
-      if (rig?.key) rig.key.position.copy(sunDir);
+      const rig = addShipLightRig(lightRoot, { keyColor: profile.star.color });
+      if (rig?.key) {
+        rig.key.position.copy(sunDir);
+        rig.key.intensity *= Math.max(0.75, profile.star.keyIntensityScale ?? 1.0);
+      }
       if (rig?.rim) rig.rim.position.copy(sunDir).negate();
       ctx.scene.add(lightRoot);
 
@@ -791,192 +1257,17 @@ export function initSolarSystem(ctx) {
       skyParent.add(celestialRoot);
 
       spinners = [];
-      sunMat = null;
+      timeMats = [];
 
-      // 1. Colossal Distant Star (12°–17° angular diameter, near-zero parallax).
-      const sunScaleNorm = THREE.MathUtils.clamp(((def.sunRadius || 45) - 26) / 36, 0, 1);
-      const sunDist = 14500;
-      const sunVisualR = 1380 + sunScaleNorm * 720;
-      const sunPos = sunDir.clone().multiplyScalar(sunDist);
+      // 1. Distant Star (main sequence, red giant, binary, white dwarf, pulsar, singularity, veil locus)
+      buildStarFromProfile(celestialRoot, profile, def, spinners, timeMats);
 
-      sunMat = makeCelestialSunMaterial(def.sunColor);
-      const sunMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(sunVisualR, 40, 28),
-        sunMat,
-      );
-      sunMesh.name = 'celestial-sun';
-      sunMesh.position.copy(sunPos);
-      sunMesh.frustumCulled = false;
-      celestialRoot.add(sunMesh);
-      spinners.push({ mesh: sunMesh, speed: 0.004 });
+      // 2. Hero Low-Orbit Planet (biome surface, optional clouds/atmosphere/rings/emissives)
+      buildHeroPlanetFromProfile(celestialRoot, profile, sunDir, spinners);
 
-      const glowTex = makeGlowTexture(def.sunColor);
-      const innerCorona = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: glowTex,
-          blending: THREE.AdditiveBlending,
-          transparent: true,
-          opacity: 0.92,
-          depthWrite: false,
-        }),
-      );
-      innerCorona.name = 'celestial-sun-corona';
-      innerCorona.position.copy(sunPos);
-      innerCorona.scale.setScalar(sunVisualR * 3.1);
-      innerCorona.frustumCulled = false;
-      celestialRoot.add(innerCorona);
-
-      const outerGlow = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: glowTex,
-          blending: THREE.AdditiveBlending,
-          transparent: true,
-          opacity: 0.42,
-          depthWrite: false,
-        }),
-      );
-      outerGlow.name = 'celestial-sun-halo';
-      outerGlow.position.copy(sunPos);
-      outerGlow.scale.setScalar(sunVisualR * 7.8);
-      outerGlow.frustumCulled = false;
-      celestialRoot.add(outerGlow);
-
-      // 2. Hero Low-Orbit Planet (34°–52° viewport span — monumental horizon).
-      const heroSlotIdx = isFreehold ? 4 : Math.floor(rng() * SLOTS.length);
-      const heroSlot = SLOTS[heroSlotIdx];
-      const heroSeed = ((def.worldSeed | 0) + 1) * 101;
-      const phaseAngle = isFreehold
-        ? -1.68
-        : (rng() < 0.5 ? 1 : -1) * (1.25 + rng() * 0.95);
-      const heroAz = sunAz + phaseAngle;
-      const heroEl = isFreehold ? -0.26 : -0.18 - rng() * 0.22;
-      const heroDist = isFreehold ? 3450 : 3200 + rng() * 1100;
-      const heroRadius = isFreehold ? 1420 : 1120 + rng() * 540;
-      const heroPos = new THREE.Vector3(
-        Math.cos(heroEl) * Math.sin(heroAz) * heroDist,
-        Math.sin(heroEl) * heroDist,
-        -Math.cos(heroEl) * Math.cos(heroAz) * heroDist,
-      );
-
-      const heroGroup = new THREE.Group();
-      heroGroup.name = 'celestial-hero-planet';
-      heroGroup.position.copy(heroPos);
-      heroGroup.rotation.z = isFreehold ? 0.28 : (rng() - 0.5) * 0.65;
-      heroGroup.rotation.x = isFreehold ? 0.14 : (rng() - 0.5) * 0.35;
-      celestialRoot.add(heroGroup);
-
-      const atmoColor = atmosphereHueFor(st, mood, def.sunColor);
-      const sunsetColor = mood === 'cold' ? 0xe89b72 : 0xff8244;
-      const bandLevel = Number.isFinite(def.band) ? def.band : 0;
-      const inhabitedDensity = bandLevel <= 1 ? 1.0 : bandLevel === 2 ? 0.45 : 0.0;
-
-      const heroSurfTex = makePlanetTexture({
-        bands: bandsFor(heroSlot, mood, tint),
-        seed: heroSeed,
-        width: 512,
-        height: 256,
-      });
-      const heroNightTex = makeNightLightsTexture(heroSeed, inhabitedDensity);
-      const heroMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(heroRadius, 64, 48),
-        makePlanetSurfaceMaterial({
-          surfaceMap: heroSurfTex,
-          nightMap: heroNightTex,
-          sunDir,
-          atmoColor,
-          sunsetColor,
-          atmoStrength: 0.95,
-          nightStrength: inhabitedDensity > 0 ? 1.0 : 0.0,
-        }),
-      );
-      heroMesh.rotation.y = rng() * Math.PI * 2;
-      heroGroup.add(heroMesh);
-      // Imperceptibly slow planetary spin (0.003–0.005 rad/s, not toy-top spin).
-      spinners.push({ mesh: heroMesh, speed: 0.0032 + rng() * 0.002 });
-
-      // Drifting cloud deck just above the surface.
-      const cloudTex = makeCloudTexture(heroSeed);
-      const cloudMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(heroRadius * 1.012, 48, 36),
-        makeCloudShellMaterial(cloudTex, sunDir, mood === 'cold' ? 0xe6f4ff : 0xfff8ee),
-      );
-      cloudMesh.rotation.y = rng() * Math.PI * 2;
-      heroGroup.add(cloudMesh);
-      spinners.push({ mesh: cloudMesh, speed: 0.0052 + rng() * 0.0025 });
-
-      // Outer Rayleigh atmosphere halo shell.
-      const atmoMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(heroRadius * 1.065, 48, 36),
-        makeAtmosphereHaloMaterial(atmoColor, sunDir, 0.78),
-      );
-      heroGroup.add(atmoMesh);
-
-      // Planetary rings with analytical planet-sphere shadow (Freehold + ~65% of systems).
-      const hasRings = isFreehold || rng() < 0.65;
-      if (hasRings) {
-        const innerR = heroRadius * (1.30 + rng() * 0.08);
-        const outerR = heroRadius * (2.05 + rng() * 0.32);
-        const ringGeo = new THREE.RingGeometry(innerR, outerR, 96, 1);
-        const ringBands = bandsFor(heroSlot, mood, tint);
-        const ringMat = makePlanetaryRingMaterial({
-          innerR,
-          outerR,
-          planetCenter: heroPos,
-          planetRadius: heroRadius,
-          sunDir,
-          colorA: ringBands[1],
-          colorB: ringBands[0],
-          seed: heroSeed,
-        });
-        const ringMesh = new THREE.Mesh(ringGeo, ringMat);
-        ringMesh.name = 'celestial-hero-rings';
-        ringMesh.rotation.x = Math.PI * 0.5;
-        heroGroup.add(ringMesh);
-      }
-
-      // 3. Companion Moons / Sister Worlds (1–2 secondary spheres in scaled space).
-      const moonCount = Math.min(2, Math.max(1, (def.planetCount || 3) - 2));
-      for (let i = 0; i < moonCount; i++) {
-        const slot = SLOTS[(heroSlotIdx + 1 + i * 2) % SLOTS.length];
-        const mSeed = heroSeed + (i + 1) * 313;
-        const mAz = heroAz + (i === 0 ? 1.05 + rng() * 0.55 : -1.15 - rng() * 0.65);
-        const mEl = 0.08 + (i === 0 ? 0.14 : -0.10) + (rng() - 0.5) * 0.16;
-        const mDist = 6200 + i * 2400 + rng() * 1400;
-        const mRadius = 290 + rng() * 230;
-
-        const mPos = new THREE.Vector3(
-          Math.cos(mEl) * Math.sin(mAz) * mDist,
-          Math.sin(mEl) * mDist,
-          -Math.cos(mEl) * Math.cos(mAz) * mDist,
-        );
-        const mGroup = new THREE.Group();
-        mGroup.name = `celestial-moon-${i}`;
-        mGroup.position.copy(mPos);
-        mGroup.rotation.z = slot.tilt;
-        celestialRoot.add(mGroup);
-
-        const mSurfTex = makePlanetTexture({
-          bands: bandsFor(slot, mood, tint),
-          seed: mSeed,
-          width: 256,
-          height: 128,
-        });
-        const mNightTex = makeNightLightsTexture(mSeed, 0);
-        const mMesh = new THREE.Mesh(
-          new THREE.SphereGeometry(mRadius, 36, 26),
-          makePlanetSurfaceMaterial({
-            surfaceMap: mSurfTex,
-            nightMap: mNightTex,
-            sunDir,
-            atmoColor,
-            sunsetColor,
-            atmoStrength: 0.45,
-            nightStrength: 0.0,
-          }),
-        );
-        mMesh.rotation.y = rng() * Math.PI * 2;
-        mGroup.add(mMesh);
-        spinners.push({ mesh: mMesh, speed: 0.005 + rng() * 0.004 });
+      // 3. Companion Moons / Sister Worlds (0–3 distinct bodies)
+      for (let i = 0; i < profile.moons.length; i++) {
+        buildMoonFromProfile(celestialRoot, profile.moons[i], i, sunDir, spinners);
       }
     });
   }
@@ -987,7 +1278,7 @@ export function initSolarSystem(ctx) {
     disposeObject(celestialRoot);
     lightRoot = null;
     celestialRoot = null;
-    sunMat = null;
+    timeMats = [];
     spinners = [];
     bodies.length = 0;
     build(SYSTEMS[to]);
@@ -1012,8 +1303,11 @@ export function initSolarSystem(ctx) {
     for (let i = 0; i < spinners.length; i++) {
       spinners[i].mesh.rotation.y += spinners[i].speed * dt;
     }
-    if (sunMat && sunMat.uniforms?.uTime) {
-      sunMat.uniforms.uTime.value += dt;
+    for (let i = 0; i < timeMats.length; i++) {
+      const m = timeMats[i];
+      if (m.uniforms?.uTime) {
+        m.uniforms.uTime.value += dt;
+      }
     }
   }
 
