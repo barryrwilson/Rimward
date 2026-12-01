@@ -8,6 +8,8 @@ import {
   organicMaterials, makePetalGeometry, makeTendrilGeometry,
   tagSway, tagBreath, tagPulse,
 } from '../organic.js';
+import { buildCoreFactionLandmark } from './kinds-core.js';
+import { buildRimFactionLandmark, buildUpgradedClue } from './kinds-rim.js';
 
 function box(w, h, d) { return new THREE.BoxGeometry(w, h, d); }
 function cyl(rt, rb, h, seg = 8) { return new THREE.CylinderGeometry(rt, rb, h, seg); }
@@ -503,17 +505,25 @@ export function glazeAnomaly(def, h) {
 }
 
 export function buildKind(kind, def, h, faction) {
+  if (kind === 'clue') return buildUpgradedClue(def, h);
+  const core = buildCoreFactionLandmark(faction, kind, def, h);
+  if (core) return core;
+  const rim = buildRimFactionLandmark(faction, kind, def, h);
+  if (rim) return rim;
+  const fallback = buildRimFactionLandmark('independent', kind, def, h);
+  if (fallback) return fallback;
   switch (kind) {
     case 'wreck': return buildWreck(def, h, faction);
     case 'beacon': return buildBeacon(def, h, faction);
     case 'monument': return buildMonument(def, h, faction);
     case 'anomaly': return buildAnomaly(def, h, faction);
-    case 'clue': return buildClue(def, h);
     default: return null;
   }
 }
 
 export function glazeKind(kind, def, h) {
+  const upgraded = buildRimFactionLandmark('beautiful', kind, def, h);
+  if (upgraded) return upgraded;
   switch (kind) {
     case 'wreck': return glazeWreck(def, h);
     case 'beacon': return glazeBeacon(def, h);

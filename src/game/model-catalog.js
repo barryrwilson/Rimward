@@ -22,7 +22,10 @@ import { makeLivingHull, makeVeinTexture } from '../systems/ship.js';
 import { buildStationModel } from '../systems/station.js';
 import { buildGateModel } from '../systems/gate.js';
 import { buildLandmarkModel } from '../systems/landmarks.js';
-import { buildStarModel, buildPlanetModel, PLANET_SLOT_COUNT } from '../systems/solarsystem.js';
+import {
+  buildStarModel, buildPlanetModel, PLANET_SLOT_COUNT,
+  STAR_KINDS, PLANET_BIOMES, buildStarPreviewModel, buildPlanetPreviewModel,
+} from '../systems/solarsystem.js';
 import { buildAsteroidModel } from '../systems/asteroids.js';
 import { buildPodModel } from '../game/pods.js';
 import { FACTIONS, ORE_KEYS, COMMODITIES, CONVERGENCE, DEEPENING } from './state.js';
@@ -212,22 +215,33 @@ gates.push({
 });
 
 // ---- Landmarks ----
-const LANDMARK_KINDS = ['wreck', 'beacon', 'monument', 'anomaly', 'clue'];
-const LANDMARK_FACTIONS = ['independent', 'beautiful'];
+const LANDMARK_KINDS = ['wreck', 'beacon', 'monument', 'anomaly'];
+const LANDMARK_FACTIONS = [
+  'independent', 'beautiful', 'freehold', 'veridian', 'ferrous', 'redledger',
+  'gilded', 'lamplighter', 'assembly', 'congregation', 'unknowables', 'hollow',
+];
 
 const landmarks = [];
 for (const kind of LANDMARK_KINDS) {
   for (const faction of LANDMARK_FACTIONS) {
-    const label = kind.charAt(0).toUpperCase() + kind.slice(1);
+    const kindLabel = kind.charAt(0).toUpperCase() + kind.slice(1);
+    const facName = FACTIONS[faction]?.name || faction;
     landmarks.push({
       id: `landmark:${kind}:${faction}`,
-      label: faction === 'beautiful' ? `${label} (Beautiful Ones)` : label,
+      label: faction === 'independent' ? `${kindLabel} (Independent)` : `${kindLabel} (${facName})`,
       category: 'Landmarks',
       faction,
       build: () => buildLandmarkModel(kind, faction),
     });
   }
 }
+landmarks.push({
+  id: 'landmark:clue:independent',
+  label: 'Clue Mote',
+  category: 'Landmarks',
+  faction: 'independent',
+  build: () => buildLandmarkModel('clue', 'independent'),
+});
 
 for (const sys of Object.values(AUTHORED_SYSTEMS)) {
   for (const lm of sys.landmarks ?? []) {
@@ -257,6 +271,26 @@ landmarks.push({
 
 // ---- Celestial ----
 const celestial = [];
+const formatToken = (tok) => String(tok).split('_').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+
+for (const starKind of STAR_KINDS) {
+  celestial.push({
+    id: `star:class:${starKind}`,
+    label: `Star Class — ${formatToken(starKind)}`,
+    category: 'Celestial',
+    build: () => buildStarPreviewModel(starKind, `Star — ${formatToken(starKind)}`),
+  });
+}
+
+for (const biome of PLANET_BIOMES) {
+  celestial.push({
+    id: `planet:biome:${biome}`,
+    label: `Planet Biome — ${formatToken(biome)}`,
+    category: 'Celestial',
+    build: () => buildPlanetPreviewModel(biome, `Planet — ${formatToken(biome)}`),
+  });
+}
+
 const authoredSystemIds = Object.keys(AUTHORED_SYSTEMS);
 
 for (const systemId of authoredSystemIds) {

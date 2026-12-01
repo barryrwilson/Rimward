@@ -11520,7 +11520,7 @@ removeLiveShip(w42indyCtx, w42indy);
   const wLmVa = wLmWreckA?.object ? wLmCountVerts(wLmWreckA.object) : -1;
   const wLmVb = wLmWreckB?.object ? wLmCountVerts(wLmWreckB.object) : -2;
   const wLmChecks = {
-    catalogCount22: wLmCat.length === 22,
+    catalogCount61: wLmCat.length === 61,
     authoredNamed: wLmAuthoredIds.every((id) => wLmCat.some((e) => e.id === `landmark:authored:${id}`)),
     authoredDispatch: wLmAuthoredTagged,
     kindDeterministic: wLmVa > 10 && wLmVa === wLmVb,
@@ -27504,7 +27504,9 @@ removeLiveShip(w42indyCtx, w42indy);
   const { FACTIONS } = await import('../src/game/state.js');
 
   // The canonical row set the sidebar lists: everything that is not a variant
-  // of another row. 245 - 72 pirate bakes - 1 gate hub = 172.
+  // of another row. 300 - 72 pirate bakes - 1 gate hub = 227.
+  // (#434/#435/#437/#438 expanded Celestial +16 archetype previews and Landmarks
+  // +39 faction-specific procedural landmark kits.)
   const isVariant = (id) => id.endsWith(':pirate') || id === 'gate:lamplighter:hub';
   const canonical = MODEL_CATALOG.filter((e) => !isVariant(e.id));
   const pirates = MODEL_CATALOG.filter((e) => e.id.endsWith(':pirate'));
@@ -27515,17 +27517,17 @@ removeLiveShip(w42indyCtx, w42indy);
   const ids = new Set(MODEL_CATALOG.map((e) => e.id));
   const piratesPaired = pirates.every((e) => ids.has(e.id.replace(/:pirate$/, '')));
 
-  // Freehold group at first open: 6 ships + station + gate + fh_shepherd.
+  // Freehold group at first open: 6 ships + station + gate + fh_shepherd + 4 faction landmark kinds.
   const freeholdRows = canonical.filter((e) => e.faction === 'freehold').length;
 
   const wRw009 = {
-    catalogWhole: MODEL_CATALOG.length === 245,
-    canonical172: canonical.length === 172,
+    catalogWhole: MODEL_CATALOG.length === 300,
+    canonical227: canonical.length === 227,
     pirates72: pirates.length === 72,
     piratesPaired,
-    noFaction53: noFaction.length === 53,
-    freehold9: freeholdRows === 9,
-    firstPaint22: 13 + freeholdRows === 22,
+    noFaction69: noFaction.length === 69,
+    freehold13: freeholdRows === 13,
+    firstPaint26: 13 + freeholdRows === 26,
     // G1-G3 depend on these two orders, so pin what "first" means.
     factionOrderExported: Array.isArray(FACTION_ORDER) && FACTION_ORDER.length === 12,
     firstFactionFreehold: FACTION_ORDER[0] === 'freehold',
