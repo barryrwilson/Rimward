@@ -21,6 +21,8 @@ import { configureStationAssets } from './systems/station-assets.js';
 import { configureGateAssets } from './systems/gate-assets.js';
 import { applyShipLighting, applyShipToneMapping } from './systems/ship-lighting.js';
 import { createPostFx } from './systems/postfx.js';
+import { createGateTransitPass } from './systems/gate-transit-pass.js';
+import { attachGateTransitPostFx } from './systems/gate-transit.js';
 import { attachCelestialLayer, syncCelestialCamera } from './systems/celestial-layer.js';
 
 // Input + simulation systems
@@ -106,10 +108,13 @@ attachCelestialLayer(ctx, {
   camera: celestialCamera,
   parallax: 0.002,
 });
+const transitPass = createGateTransitPass();
 const postfx = createPostFx(renderer, scene, camera, {
   bgScene: celestialScene,
   bgCamera: celestialCamera,
+  transitPass,
 });
+attachGateTransitPostFx(transitPass, postfx);
 ctx.systems = SYSTEMS; // star system definitions (state.js), read-only
 window.__ctx = ctx; // debug/test handle (read-only inspection + harness drives)
 

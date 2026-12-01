@@ -99,9 +99,14 @@ export function createPostFx(renderer, scene, camera, opts = {}) {
         composer.addPass(renderPass);
       }
 
+      if (opts.transitPass) {
+        composer.addPass(opts.transitPass);
+      }
+
+      const baseBloomStrength = opts.strength ?? BLOOM_TUNING.strength;
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),
-        opts.strength ?? BLOOM_TUNING.strength,
+        baseBloomStrength,
         opts.radius ?? BLOOM_TUNING.radius,
         opts.threshold ?? BLOOM_TUNING.threshold,
       );
@@ -115,6 +120,7 @@ export function createPostFx(renderer, scene, camera, opts = {}) {
       enabled: true,
       composer,
       bloomPass,
+      baseBloomStrength: opts.strength ?? BLOOM_TUNING.strength,
       render() {
         composer.render();
       },

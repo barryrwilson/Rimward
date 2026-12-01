@@ -15,6 +15,7 @@ import {
   LAMP_SELECTED_OPACITY,
 } from '../game/gate-scale.js';
 import { attachHubLantern, fillTunnelArrays, hubLanternShared, seedFromParts } from './gate-detail.js';
+import { createGateTransitController } from './gate-transit.js';
 import { GATE_BUILDERS } from './gates/index.js';
 import { mountGateSculpt } from './gates/mount.js';
 import {
@@ -690,22 +691,8 @@ export function initGate(ctx) {
   }
   rebuild();
 
-  // Jump overlay: full-screen fade + centered label.
-  const overlay = document.createElement('div');
-  overlay.style.cssText =
-    'position:fixed;inset:0;display:none;align-items:center;justify-content:center;' +
-    'background:#000;opacity:0;z-index:40;pointer-events:none;';
-  const label = document.createElement('div');
-  label.style.cssText =
-    'color:#ffb84d;font:28px monospace;letter-spacing:.4em;text-align:center;' +
-    'text-shadow:0 0 18px rgba(255,184,77,.8);';
-  overlay.appendChild(label);
-  document.body.appendChild(overlay);
-
-  let overlayShown = false;
-  let labelFor = null;
-  let wasJumping = false;
-  let lastFadeStep = -1;
+  // Gate transit cinematic controller (HDR slipstream pass + telemetry overlay).
+  const transit = createGateTransitController(ctx);
 
   // Junction route cycling.
   let zoneHub = null;
@@ -829,32 +816,8 @@ export function initGate(ctx) {
       }
     }
 
-    // Jump overlay: fade in/out.
-    if (jumping) {
-      const p = ctx.gate.progress;
-      const opacity = p < 0.4 ? p / 0.4 : p > 0.6 ? (1 - p) / 0.4 : 1;
-      if (!overlayShown) {
-        overlay.style.display = 'flex';
-        overlayShown = true;
-      }
-      const fadeStep = Math.round(opacity * 32);
-      if (fadeStep !== lastFadeStep) {
-        lastFadeStep = fadeStep;
-        overlay.style.opacity = (fadeStep / 32).toFixed(3);
-      }
-      if (ctx.gate.destination !== labelFor) {
-        labelFor = ctx.gate.destination;
-        const dest = SYSTEMS[labelFor];
-        label.textContent = 'JUMP — ' + (dest ? dest.name : labelFor);
-      }
-    } else if (overlayShown || wasJumping) {
-      overlay.style.display = 'none';
-      overlay.style.opacity = (0).toFixed(3);
-      overlayShown = false;
-      lastFadeStep = -1;
-      labelFor = null;
-    }
-    wasJumping = jumping;
+    // Gate transit visual animation (HDR slipstream shader + diegetic telemetry).
+    transit.update(dt);
   }
 
   return { update };

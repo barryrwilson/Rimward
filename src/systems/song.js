@@ -78,10 +78,15 @@ const CUES = {
   ],
   hailOpened: [['square', 1200, 1200, 0.06, 0.05, 2000, 0]], // comms blip
   // — wave 6: audio replaces HUD clutter; every cue short and quiet, whalesong stays loudest.
-  jumpRequested: [['sine', 90, 320, 2.2, 0.07, 600, 0]], // rising charge hum (matches 2.5s gate charge)
-  systemLoaded: [ // arrival bloom: major-second swell + soft high chime
-    ['sine', 330, 495, 0.8, 0.08, 0, 0],
-    ['sine', 990, 990, 0.5, 0.04, 0, 0.3],
+  jumpRequested: [ // layered gate aperture charge -> fold swell (matches 2.5s transit)
+    ['sine', 62, 148, 1.35, 0.065, 360, 0, 1],
+    ['sine', 96, 360, 1.45, 0.055, 720, 0.05, 1],
+    ['triangle', 144, 540, 1.15, 0.035, 1200, 0.32, 1],
+  ],
+  systemLoaded: [ // emergence bloom: sub release + warm harmonic fifth + high shimmer tail
+    ['sine', 165, 110, 0.9, 0.06, 420, 0, 1],
+    ['sine', 330, 495, 0.95, 0.07, 0, 0.06, 1],
+    ['sine', 990, 990, 0.7, 0.04, 0, 0.24, 1],
   ],
   undocked: [['triangle', 140, 70, 0.3, 0.12, 300, 0]], // departure thunk
   hailClosed: [['square', 900, 600, 0.08, 0.04, 2000, 0]], // comms-off blip

@@ -1395,11 +1395,35 @@ export function initShip(ctx) {
         trailGeo.attributes.color.needsUpdate = true;
       }
 
-      // --- Afterburner FOV kick (§5.4): +12° while burning, ease back after.
-      const fovTarget = baseFov + (ship.burnerActive ? shipCfg.fovKick : 0);
+      // --- Afterburner & gate transit FOV kick (§5.4): +12° while burning,
+      // +26° relativistic stretch through the gate fold, easing smoothly back.
+      let jumpFovKick = 0;
+      if (ctx.gate.jumping && !reducedMotion && !docked) {
+        const jp = Math.max(0, Math.min(1, ctx.gate.progress || 0));
+        if (jp < 0.44) {
+          const k = jp / 0.44;
+          jumpFovKick = 26 * k * k * (3 - 2 * k);
+        } else if (jp < 0.58) {
+          jumpFovKick = 26;
+        } else {
+          const k = Math.max(0, Math.min(1, (jp - 0.58) / 0.38));
+          jumpFovKick = 26 * (1 - k * k * (3 - 2 * k));
+        }
+      }
+      const fovTarget = baseFov + (ship.burnerActive ? shipCfg.fovKick : 0) + jumpFovKick;
       if (Math.abs(camera.fov - fovTarget) > 0.01) {
-        camera.fov += (fovTarget - camera.fov) * (1 - Math.exp(-FOV_LERP_RATE * dt));
+        const fovRate = ctx.gate.jumping ? FOV_LERP_RATE * 1.45 : FOV_LERP_RATE;
+        camera.fov += (fovTarget - camera.fov) * (1 - Math.exp(-fovRate * dt));
         camera.updateProjectionMatrix();
+      }
+
+      // Snap the chase camera immediately on systemLoaded so emergence frames
+      // the newly loaded system cleanly instead of lerping from the old gate.
+      for (let i = 0; i < ctx.lastEvents.length; i++) {
+        if (ctx.lastEvents[i] && ctx.lastEvents[i].type === 'systemLoaded') {
+          cameraSnapped = false;
+          break;
+        }
       }
 
       // --- Camera: C cycles chase → third → first.
@@ -1479,7 +1503,28 @@ export function initShip(ctx) {
         shakeAmp = 0;
         recoilZ = 0;
         recoilY = 0;
-        _shakeWorld.set(0, 0, 0);
+        if (!reducedMotion && !docked && ctx.gate.jumping) {
+          // Subtle harmonic aperture-charge micro-rumble before the fold (p = 0.06..0.44).
+          const jp = ctx.gate.progress || 0;
+          if (jp > 0.06 && jp < 0.45) {
+            const ramp = jp < 0.36
+              ? (jp - 0.06) / 0.30
+              : Math.max(0, 1 - (jp - 0.36) / 0.09);
+            const jAmp = (camMode === 'first' ? 0.045 : 0.085) * ramp * ramp;
+            const ox = Math.sin(t * 68.3) * jAmp;
+            const oy = Math.cos(t * 59.1) * jAmp * 0.72;
+            const px = camera.position.x;
+            const py = camera.position.y;
+            const pz = camera.position.z;
+            camera.translateX(ox);
+            camera.translateY(oy);
+            _shakeWorld.set(camera.position.x - px, camera.position.y - py, camera.position.z - pz);
+          } else {
+            _shakeWorld.set(0, 0, 0);
+          }
+        } else {
+          _shakeWorld.set(0, 0, 0);
+        }
       } else {
         const evs = ctx.lastEvents;
         let impulse = 0;
