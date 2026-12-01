@@ -219,9 +219,11 @@ renderer.setAnimationLoop(() => {
     } else {
       for (const system of systems) system.update?.(dt, ctx);
     }
+    // Only rotate the event queue on frames where systems actually ran; rotating
+    // while paused drops boot-restore 'systemLoaded' events before title Continue.
+    ctx.lastEvents = ctx.events; // previous frame's queue, for early-system consumers
+    ctx.events = [];             // fresh queue for this frame
   }
-  ctx.lastEvents = ctx.events; // previous frame's queue, for early-system consumers
-  ctx.events = [];             // fresh queue for this frame
   syncCelestialCamera(ctx);
   if (ctx.perf) {
     ctx.perf.beginRender();

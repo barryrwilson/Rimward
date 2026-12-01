@@ -157,9 +157,8 @@ export function initRegions(ctx) {
       counts.drawCalls += 1;
     }
 
-    // --- lane chain: one LineSegments + beacon Points for ALL lanes --------
+    // --- lane beacons: one Points layer for ALL lanes (no LineSegments) ----
     const lanes = lanesOf(def);
-    const segments = [];
     const beaconPos = [];
     const beaconCol = [];
     const bColor = new THREE.Color();
@@ -167,7 +166,6 @@ export function initRegions(ctx) {
       const pts = lanePoints(def, lane);
       if (!pts) continue;
       const [a, b] = [pts.a, pts.b];
-      segments.push(a[0], a[1], a[2], b[0], b[1], b[2]);
       counts.lanes += 1;
       // Corridor-width beacon nodes strung along the lane: the volume's
       // affordance at distance (CORRIDOR_RADIUS hints the capsule scale).
@@ -185,20 +183,7 @@ export function initRegions(ctx) {
         counts.beaconNodes += 1;
       }
     }
-    if (segments.length) {
-      const laneGeo = new THREE.BufferGeometry();
-      laneGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(segments), 3));
-      const laneLine = new THREE.LineSegments(laneGeo, new THREE.LineBasicMaterial({
-        color: 0x6ff2e0,
-        transparent: true,
-        opacity: 0.22,
-        depthWrite: false,
-      }));
-      laneLine.name = 'region-lanes';
-      laneLine.frustumCulled = true;
-      root.add(laneLine);
-      counts.drawCalls += 1;
-
+    if (beaconPos.length) {
       const beaconGeo = new THREE.BufferGeometry();
       beaconGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(beaconPos), 3));
       beaconGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(beaconCol), 3));

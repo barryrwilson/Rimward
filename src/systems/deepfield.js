@@ -238,14 +238,11 @@ export function initDeepField(ctx) {
       counts.triangles += triangleCount(ring.geometry);
     }
 
-    // --- Beacon chain + distant station lights, ONE Points layer ----------
+    // --- Beacon nodes + distant station lights, ONE Points layer ----------
     // Beacon nodes and station lights share a single Points geometry/draw call
-    // (issue #338). A faint LineSegments chain connects the collinear nodes so
-    // the chain reads as a straight navigation lane; issue #350 removed the
-    // sine serpentine (it read as a zig-zag constellation from shallow angles)
-    // and lifted the whole lane to a fixed elevation above the ecliptic so a
-    // plane-level camera sees it as a lane, never edge-on. One extra draw
-    // call, zero triangles.
+    // (issue #338). Nodes keep the collinear elevated layout from issue #350
+    // without a connecting LineSegments wireframe (purely cosmetic lines in
+    // space read as unexplained visual clutter).
     const beaconDir = new THREE.Vector3(
       Math.cos(rng() * Math.PI * 2), 0, Math.sin(rng() * Math.PI * 2),
     ).normalize();
@@ -261,31 +258,6 @@ export function initDeepField(ctx) {
       p.y = laneElevation;
       beaconPoints.push(p);
     }
-
-    const chainPositions = new Float32Array((counts.beaconNodes - 1) * 6);
-    for (let i = 1; i < counts.beaconNodes; i++) {
-      const q = beaconPoints[i - 1];
-      const p = beaconPoints[i];
-      const o = (i - 1) * 6;
-      chainPositions[o + 0] = q.x;
-      chainPositions[o + 1] = q.y;
-      chainPositions[o + 2] = q.z;
-      chainPositions[o + 3] = p.x;
-      chainPositions[o + 4] = p.y;
-      chainPositions[o + 5] = p.z;
-    }
-    const chainGeo = new THREE.BufferGeometry();
-    chainGeo.setAttribute('position', new THREE.BufferAttribute(chainPositions, 3));
-    const chain = new THREE.LineSegments(chainGeo, new THREE.LineBasicMaterial({
-      color: tinted(glow, 0.9),
-      transparent: true,
-      opacity: 0.28,
-      depthWrite: false,
-    }));
-    chain.name = 'deepfield-beacons';
-    chain.frustumCulled = true;
-    root.add(chain);
-    counts.drawCalls += 1;
 
     counts.stationLights = 6 + Math.floor(rng() * 7);
     const lightTotal = counts.beaconNodes + counts.stationLights;

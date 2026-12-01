@@ -108,7 +108,7 @@ const check = (name, fn) => {
   check('deepfield: 1-2 ring/mega silhouettes', () => assert.ok(stats.rings >= 1 && stats.rings <= 2));
   check('deepfield: 3-6 nebula sprites', () => assert.ok(stats.nebula >= 3 && stats.nebula <= 6));
   check('deepfield: 6-12 station lights', () => assert.ok(stats.stationLights >= 6 && stats.stationLights <= 12));
-  check('deepfield: one beacon chain', () => assert.ok(group.children.some((o) => o.name === 'deepfield-beacons')));
+  check('deepfield: no cosmetic beacon line', () => assert.ok(!group.children.some((o) => o.name === 'deepfield-beacons' || o.isLineSegments)));
   check('deepfield: one lights layer', () => assert.ok(group.children.some((o) => o.name === 'deepfield-lights')));
   check('deepfield: <=20 draw calls', () => assert.ok(stats.drawCalls > 0 && stats.drawCalls <= 20));
   check('deepfield: <=30k triangles', () => assert.ok(stats.triangles > 0 && stats.triangles <= 30000));
