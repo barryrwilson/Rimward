@@ -3,9 +3,9 @@
  * Not agent approachDock. Subtracts excess closing speed only.
  */
 
-export const PAD_GOV_SLOW = 20;
-export const PAD_GOV_RANGE_MULT = 3;
-export const PAD_GOV_FAR_CAP = 80;
+export const PAD_GOV_SLOW = 24;
+export const PAD_GOV_RANGE_MULT = 3.5;
+export const PAD_GOV_FAR_CAP = 120;
 
 function finiteNum(value) {
   return typeof value === 'number' && Number.isFinite(value);

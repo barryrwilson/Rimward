@@ -31,7 +31,7 @@ export const U = {
   ENCOUNTER_BUBBLE: 800, // §6.8 "8 km" scaled
   INSTANTIATE_RANGE: 900, // §8.6 records become live ships
   DEINSTANTIATE_RANGE: 1400, // hysteresis on removal
-  DOCK_RANGE: 45, // one-key docking approach zone §12.1
+  DOCK_RANGE: 120, // one-key docking approach zone §12.1 (3x station envelope)
   SCOOP_RANGE: 10,
   TARGET_RANGE: 600, // §6.2 ~4 km scaled
   WEAPON_EXCHANGE: 500, // effective exchanges 300–800 m scaled

@@ -78,7 +78,7 @@ const station = new THREE.Vector3(...binds.SYSTEMS.veridian.station.position);
 // playable x/z extent and DOCK_STAGE_RANGE (135 -> 270) doubled, so the hold
 // point and its blocker are scaled x2 to keep the same stage-chord geometry.
 ctx.ship.object.position.copy(impossible ? station.clone().add(new THREE.Vector3(exhaustion?600:440,0,0))
-  : blocked ? station.clone().add(new THREE.Vector3(70,0,0)) : new THREE.Vector3(-180,33,100));
+  : blocked ? station.clone().add(new THREE.Vector3(134,0,0)) : new THREE.Vector3(-180,33,100));
 ctx.ship.object.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,-1),new THREE.Vector3(-1,0,0));
 ctx.ship.velocity.set(0,0,0); ctx.ship.speed=0;
 ctx.input.throttle=0;ctx.input.fullStop=false;ctx.flags.docked=false;ctx.station.inZone=false;

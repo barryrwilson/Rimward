@@ -302,10 +302,36 @@ export async function bootGameSystems() {
     beautiful: 860,
     hollow: 18112,
   };
+  // Canonical pre-scaled-space solarsystem UUID Math.random stride (75 base +
+  // 36 per legacy orbital planet slot: 255 for Freehold's 5, 183 for Veridian's 3).
+  // solarsystem.js now isolates Three.js UUID allocation via withoutGlobalRandom,
+  // so advancing the harness RNG on init & rebuild preserves every seeded fixture.
+  const solarStrideFor = (sysId) => {
+    const def = ctx.systems?.[sysId];
+    const planets = Math.min(Math.max(0, def?.planetCount | 0), 5);
+    return 75 + planets * 36;
+  };
   const systems = [];
   for (const [name, init] of inits) {
     try {
-      if (name === 'station') {
+      if (name === 'solarsystem') {
+        const sys = init(ctx);
+        const bootStride = solarStrideFor(ctx.world.currentSystem);
+        for (let i = 0; i < bootStride; i++) Math.random();
+        const origSolarUpdate = sys.update;
+        sys.update = (dt) => {
+          for (let i = 0; i < ctx.lastEvents.length; i++) {
+            const ev = ctx.lastEvents[i];
+            if (ev.type === 'systemLoaded') {
+              const s = solarStrideFor(ev.to);
+              for (let k = 0; k < s; k++) Math.random();
+              break;
+            }
+          }
+          origSolarUpdate(dt);
+        };
+        systems.push([name, sys]);
+      } else if (name === 'station') {
         let lastSysId = ctx.world.currentSystem;
         const sys = init(ctx);
         const initStride = LEGACY_STATION_RNG_STRIDE[ctx.systems?.[lastSysId]?.faction] ?? 0;

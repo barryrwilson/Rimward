@@ -5,9 +5,9 @@
  */
 export const PHY = Object.freeze({
   PLAYER_RADIUS: 2.4, // must match combat.js PLAYER_HIT_RADIUS
-  STATION_CYL_RADIUS: 32, // station D5 |x|,|z| envelope
-  STATION_CYL_Y0: -26,
-  STATION_CYL_Y1: 33,
+  STATION_CYL_RADIUS: 96, // 3x station envelope (192 u diameter — dwarfs freighters)
+  STATION_CYL_Y0: -78,
+  STATION_CYL_Y1: 99,
   // Issue #340: closing speeds are doubled by the ×2 extent speed pass, so the
   // per-u impact damage is halved to keep collision damage parity at the same
   // relative impact; the slide-only threshold is scaled with it.

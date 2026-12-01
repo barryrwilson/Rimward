@@ -20,6 +20,7 @@ import { configureShipAssets } from './systems/ship-assets.js';
 import { configureStationAssets } from './systems/station-assets.js';
 import { applyShipLighting, applyShipToneMapping } from './systems/ship-lighting.js';
 import { createPostFx } from './systems/postfx.js';
+import { attachCelestialLayer, syncCelestialCamera } from './systems/celestial-layer.js';
 
 // Input + simulation systems
 import { initControls, agentControlClear, clearPhysicalFire } from './systems/controls.js';
@@ -81,14 +82,32 @@ configureStationAssets(renderer);
 const scene = new THREE.Scene();
 applyShipLighting(renderer, scene);
 const camera = new THREE.PerspectiveCamera(
-  70,
+  56,
   window.innerWidth / window.innerHeight,
   0.5,
   20000,
 );
 
+// Dual-camera Scaled Space backdrop: starfield, hero planet, moons, rings, and
+// distant star render behind the 1:1 playable scene before depth clear.
+const celestialScene = new THREE.Scene();
+const celestialCamera = new THREE.PerspectiveCamera(
+  56,
+  window.innerWidth / window.innerHeight,
+  1,
+  60000,
+);
+
 const ctx = createCtx({ scene, camera, renderer });
-const postfx = createPostFx(renderer, scene, camera);
+attachCelestialLayer(ctx, {
+  scene: celestialScene,
+  camera: celestialCamera,
+  parallax: 0.002,
+});
+const postfx = createPostFx(renderer, scene, camera, {
+  bgScene: celestialScene,
+  bgCamera: celestialCamera,
+});
 ctx.systems = SYSTEMS; // star system definitions (state.js), read-only
 window.__ctx = ctx; // debug/test handle (read-only inspection + harness drives)
 
@@ -171,6 +190,8 @@ const systems = systemDefs.map(([name, init]) => ({ name, update: init(ctx)?.upd
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  celestialCamera.aspect = camera.aspect;
+  celestialCamera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
   postfx.setSize(window.innerWidth, window.innerHeight);
 });
@@ -201,6 +222,7 @@ renderer.setAnimationLoop(() => {
   }
   ctx.lastEvents = ctx.events; // previous frame's queue, for early-system consumers
   ctx.events = [];             // fresh queue for this frame
+  syncCelestialCamera(ctx);
   if (ctx.perf) {
     ctx.perf.beginRender();
     postfx.render();

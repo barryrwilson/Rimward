@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PHY } from '../src/game/physics.js';
+import { U } from '../src/game/state.js';
 import {
   DOCK_STAGE_RANGE,
   DOCK_SETTLE_RANGE,
@@ -54,7 +55,7 @@ function makeCtx(x = 300, speed = 0, opts = {}) {
       veridian: { station: { position: [1000, 0, 0] }, gates: [], sunRadius: 0 },
     },
     station: {
-      inZone: position.distanceTo(new THREE.Vector3(sx, sy, sz)) <= 45,
+      inZone: position.distanceTo(new THREE.Vector3(sx, sy, sz)) <= U.DOCK_RANGE,
       name: 'Freehold Landing',
       position: new THREE.Vector3(sx, sy, sz),
     },
@@ -121,7 +122,7 @@ function flyFixture(x, facingX, setup) {
       minPos = ctx.ship.object.position.toArray();
       minPhase = ctx.autopilot.phase;
     }
-    ctx.station.inZone = range <= 45;
+    ctx.station.inZone = range <= U.DOCK_RANGE;
     if (ctx.autopilot.phase === 'docking') pulseFrames += 1;
     if (pulseFrames >= 2) {
       ctx.flags.docked = true;
@@ -180,26 +181,26 @@ pin('geometry uses station +X corridor', points.stage.x === 10 + DOCK_STAGE_RANG
 pin('geometry rejects non-finite station', dockApproachPoints({ x: NaN, y: 0, z: 0 }) === null);
 pin('brake envelope brakes at stop distance', dockShouldBrake(20, 60, 90, 1) === true);
 pin('brake envelope cruises outside stop distance', dockShouldBrake(30, 60, 90, 1) === false);
-pin('progress monotonic', dockApproachProgress(300, 200, 0.5) === 0.5
-  && dockApproachProgress(300, 100, 0.2) > 0.2);
+pin('progress monotonic', dockApproachProgress(350, 220, 0.6) === 0.6
+  && dockApproachProgress(350, 150, 0.2) > 0.2);
 
-const berthSide = flyFixture(300, -1);
-pin('300u berth-side fixture docks through pulse', berthSide.token === ''
+const berthSide = flyFixture(400, -1);
+pin('400u berth-side fixture docks through pulse', berthSide.token === ''
   && berthSide.docked === true && berthSide.reason === 'docked'
   && berthSide.phase === 'complete' && berthSide.pulseFrames >= 1
-  && berthSide.minRange > 34.4);
+  && berthSide.minRange > PHY.STATION_CYL_RADIUS + PHY.PLAYER_RADIUS);
 const farSide = flyFixture(-600, 1);
-if (!farSide.docked || farSide.minRange <= 34.4) {
+if (!farSide.docked || farSide.minRange <= PHY.STATION_CYL_RADIUS + PHY.PLAYER_RADIUS) {
   console.log('far-side diagnostic', JSON.stringify(farSide));
 }
 pin('600u far-side fixture routes around station and docks', farSide.token === ''
   && farSide.docked === true && farSide.reason === 'docked'
   && farSide.phase === 'complete' && farSide.pulseFrames >= 1
-  && farSide.minRange > 34.4);
+  && farSide.minRange > PHY.STATION_CYL_RADIUS + PHY.PLAYER_RADIUS);
 const distantFarSide = flyFixture(-3000, 1);
 if (!distantFarSide.docked) console.log('distant far-side diagnostic', JSON.stringify(distantFarSide));
 pin('distant far-side approach cruises before slowing around station', distantFarSide.docked
-  && distantFarSide.peakSpeed > 100 && distantFarSide.minRange > 34.4);
+  && distantFarSide.peakSpeed > 100 && distantFarSide.minRange > PHY.STATION_CYL_RADIUS + PHY.PLAYER_RADIUS);
 
 const liveSpawn = flyFixture(0, 0, () => {
   const ctx = makeCtx(0, 0, {
@@ -322,7 +323,7 @@ sys.update(1 / 60, ctx);
 pin('active pause holds and resume revalidates', pauseHeld === true
   && ctx.autopilot.engaged === true && ctx.autopilot.phase === 'stage');
 
-ctx = makeCtx(40, 0);
+ctx = makeCtx(DOCK_SETTLE_RANGE, 0);
 sys = initAutopilot(ctx);
 pin('in-zone approach begins settle', tryApproachDock(ctx) === ''
   && ctx.autopilot.phase === 'settle');
@@ -335,7 +336,7 @@ sys.update(1 / 60, ctx);
 pin('station dock state completes approach', ctx.autopilot.engaged === false
   && ctx.autopilot.phase === 'complete' && ctx.autopilot.reason === 'docked');
 
-ctx = makeCtx(40, 0);
+ctx = makeCtx(DOCK_SETTLE_RANGE, 0);
 sys = initAutopilot(ctx);
 tryApproachDock(ctx);
 globalThis.document = {

@@ -42,12 +42,12 @@ export const REGION_SEPARATION = 500;
 
 /** Corridor capsule radius around the lane segment. */
 export const CORRIDOR_RADIUS = 220;
-/** Envelope multiplier inside a corridor (freighter burn 240 -> 528 u/s). */
-export const CORRIDOR_FACTOR = 2.2;
+/** Envelope multiplier inside a corridor (freighter burn 240 -> 672 u/s). */
+export const CORRIDOR_FACTOR = 2.8;
 /** Seconds for the multiplier to decay back to 1 after leaving a corridor. */
 export const CORRIDOR_DECAY_SECONDS = 1;
-/** Ramp-in rate (per second) so the boost is up in a fraction of a second. */
-export const CORRIDOR_RAMP_RATE = 6;
+/** Ramp-in rate (per second) so the boost is up in ~0.2 s. */
+export const CORRIDOR_RAMP_RATE = 9;
 
 const EMPTY = Object.freeze([]);
 

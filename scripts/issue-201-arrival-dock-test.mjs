@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { installDomStubs, bootGameSystems, makeNavHelpers } from './lib/boot-harness.mjs';
 import { DOCK_CRUISE_START_RANGE, DOCK_STAGE_RANGE } from '../src/game/dock-approach.js';
 
-let seed = 7;
+let seed = 11;
 Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 
 const dom = installDomStubs();

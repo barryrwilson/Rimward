@@ -83,9 +83,8 @@ function run(name, trajectory, { limit=30, beforeStart, existing }={}) {
   return result;
 }
 
-// Authored chord angles halve with the doubled goal distance to keep the same
-// clearance/keep ratio against the unchanged station keep radius.
-const arc=0.175, clearArc=0.3;
+// Authored chord angles match the 3x station keep radius on the 600u circle.
+const arc=0.175, clearArc=0.65;
 try {
   const frozen=run('frozen',()=>{});
   assert.ok(frozen.elapsed>=10&&frozen.elapsed<=10+2*DT,'stationary detour gets the original ten-second bound');

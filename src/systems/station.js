@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PHY } from '../game/physics.js';
 import { rememberMarket, bestRememberedPrices } from '../game/price-memory.js';
 import '../ui/screens.css';
 import { U, COMMODITIES, ECON, RESCUE, FACTIONS, EPICS, RANK_LADDER, rankFor, createShipState, SHIP_CLASSES, HERMIT, FACTION_SERVICES, FACTION_COMP, HIDDEN_MOUNTS, MINING_LASERS, miningLaserFor, SYSTEMS, ORE_TYPES, ACES, NAMED_GUNS, cargoHoldFor, HOLD_RACK_STEP, HOLD_RACK_MAX, RECOVERY_HAZARD_TIERS, REPAIR_RATES, repairClassMultiplier } from '../game/state.js'; // #375 hazard pay
@@ -272,7 +273,8 @@ import {
  * FACTION_STYLE record.
  */
 
-const RING_SPIN = 0.05; // rad/s
+const RING_SPIN = 0.022; // rad/s — slow, massive inertia for 3x megastructure rings
+const STATION_VISUAL_SCALE = 3; // scales station silhouettes from 64 u -> 192 u diameter (matches PHY.STATION_CYL_RADIUS 96)
 export const DOCK_KEY_SERVICES = Object.freeze(['market', 'jobs', 'bar', 'feed', 'repair', 'outfitting', 'people', 'launch', 'epics', 'shipyard']);
 
 const RESTRICTED_REP_GATE = -25; // a burned Compact name opens the locker
@@ -497,15 +499,81 @@ function buildGlbStation(ctx, systemId, def) {
   return rec;
 }
 
+/**
+ * Approach runway guide lights extending along the +X / -X docking corridors
+ * outside the 3x station perimeter. Mounted as a sibling Points object on
+ * ctx.scene (so station group mesh bounds stay exact) and disposed in teardownMesh.
+ */
+function buildApproachFunnel(ctx, def, scheme) {
+  let funnel = null;
+  withoutGlobalRandom(() => {
+    const pos = def?.station?.position;
+    if (!Array.isArray(pos) || pos.length < 3) return;
+    const pairsPerSide = 6;
+    const total = pairsPerSide * 4; // 2 rails × 2 sides (+X and -X)
+    const positions = new Float32Array(total * 3);
+    const colors = new Float32Array(total * 3);
+    const cNear = new THREE.Color(scheme?.beacon ?? 0xffdca0);
+    const cFar = new THREE.Color(scheme?.accent ?? 0x6ff2e0);
+    const tmp = new THREE.Color();
+    let idx = 0;
+    const startX = PHY.STATION_CYL_RADIUS + 26; // just outside 96 u hull
+    const stepX = 34;
+    for (const side of [1, -1]) {
+      for (let i = 0; i < pairsPerSide; i++) {
+        const t = i / (pairsPerSide - 1);
+        const dist = startX + i * stepX;
+        const spread = 12 + t * 24;
+        tmp.copy(cNear).lerp(cFar, t);
+        for (const rail of [-1, 1]) {
+          const i3 = idx * 3;
+          positions[i3] = pos[0] + side * dist;
+          positions[i3 + 1] = pos[1] + (rail * 4);
+          positions[i3 + 2] = pos[2] + rail * spread;
+          colors[i3] = tmp.r;
+          colors[i3 + 1] = tmp.g;
+          colors[i3 + 2] = tmp.b;
+          idx++;
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 4.5,
+      map: makeGlowTexture(scheme?.beaconGlowInner ?? 'rgba(255,235,190,1)', scheme?.beaconGlowOuter ?? 'rgba(255,190,110,0)'),
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    funnel = new THREE.Points(geo, mat);
+    funnel.name = 'station-approach-funnel';
+    ctx.scene.add(funnel);
+  });
+  return funnel;
+}
+
 function buildStationMesh(ctx, systemId, def) {
+  let rec;
   if (isStationGlbFaction(def.faction) && isStationAssetReady(def.faction)) {
-    return buildGlbStation(ctx, systemId, def);
+    rec = buildGlbStation(ctx, systemId, def);
+  } else if (isBeautiful(def.faction)) {
+    rec = buildBeautifulStation(ctx, systemId, def); // wave 27
+  } else if (isUnknowable(def.faction)) {
+    rec = buildUnknowablesStation(ctx, systemId, def); // wave 94: dedicated, not DETAIL_STATIONS
+  } else {
+    const spec = Object.hasOwn(DETAIL_STATIONS, def.faction) ? DETAIL_STATIONS[def.faction] : null; // wave 45: per-faction detail sculpts
+    rec = spec ? buildDetailStation(ctx, systemId, def, spec) : buildPlaceholderStation(ctx, systemId, def);
   }
-  if (isBeautiful(def.faction)) return buildBeautifulStation(ctx, systemId, def); // wave 27
-  if (isUnknowable(def.faction)) return buildUnknowablesStation(ctx, systemId, def); // wave 94: dedicated, not DETAIL_STATIONS
-  const spec = Object.hasOwn(DETAIL_STATIONS, def.faction) ? DETAIL_STATIONS[def.faction] : null; // wave 45: per-faction detail sculpts
-  if (spec) return buildDetailStation(ctx, systemId, def, spec);
-  return buildPlaceholderStation(ctx, systemId, def);
+  if (rec?.group) {
+    rec.group.scale.setScalar(STATION_VISUAL_SCALE);
+  }
+  rec.approachFunnel = buildApproachFunnel(ctx, def, schemeFor(def));
+  return rec;
 }
 
 function buildPlaceholderStation(ctx, systemId, def) {
@@ -1197,6 +1265,13 @@ export function buildStationModel(faction, systemId = faction) {
 /** Remove the station mesh and release every GPU resource it holds. */
 function teardownMesh(ctx, mesh) {
   mesh?.releaseAsset?.();
+  if (mesh?.approachFunnel) {
+    ctx.scene.remove(mesh.approachFunnel);
+    mesh.approachFunnel.geometry?.dispose?.();
+    mesh.approachFunnel.material?.map?.dispose?.();
+    mesh.approachFunnel.material?.dispose?.();
+    mesh.approachFunnel = null;
+  }
   ctx.scene.remove(mesh.group);
   mesh.group.traverse((obj) => {
     if (obj.geometry && !obj.geometry.userData?.shared) obj.geometry.dispose();
@@ -10525,10 +10600,11 @@ export function initStation(ctx) {
       if (ctx.input.dockPressed && shipObj && liveStation && liveStation.length >= 3) {
         if (liveSysId !== currentId) rebuild(liveSysId);
         if (!inZone && dist <= U.DOCK_RANGE * 2) {
-          shipObj.position.set(liveStation[0] + 36, liveStation[1], liveStation[2]);
+          const snapOffset = PHY.STATION_CYL_RADIUS + 14;
+          shipObj.position.set(liveStation[0] + snapOffset, liveStation[1], liveStation[2]);
           if (ctx.ship.velocity) ctx.ship.velocity.set(0, 0, 0);
           ctx.ship.speed = 0;
-          dist = 36;
+          dist = snapOffset;
         }
         if (dist <= U.DOCK_RANGE && !ctx.flags.docked) dock();
         if (dist <= U.DOCK_RANGE) ctx.input.dockPressed = false;
