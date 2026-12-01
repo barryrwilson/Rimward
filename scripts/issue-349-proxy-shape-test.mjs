@@ -1,22 +1,15 @@
 /**
- * Issue #349 focused regression — mid-traffic proxies read as hulls, not plates.
+ * Issue #349 focused regression — mid/far traffic layers render soft distant
+ * drive-light glints (THREE.Points, 0 triangles), never polygon placeholders.
  *
  * Covers the acceptance criteria that can be pinned headlessly:
- *  - a freighter-class mid proxy has a SHIP-LIKE cross-section: the dart
- *    renders at beam ~0.22 and height ~0.08 of the charter length (the same
- *    ratios the far-traffic impostor layer draws), not the flat 0.8/0.25
- *    plate the first cut produced. Length still follows the class charter so
- *    the 900 u handoff reads as the same hull;
- *  - per-instance colour is mixed toward the faction hull tone: visibly less
- *    saturated than the raw accent, so a large proxy no longer reads as a
- *    glowing slab;
- *  - instances dim across the mid band: a proxy near the 2500 u edge is drawn
- *    darker than one inside the near bubble, softening pop-in;
- *  - the layer is still the cheap presentation budget: one instanced mesh,
- *    8 triangles, transparent material at reduced opacity;
- *  - the #341 draw-boundary contract is UNCHANGED: a minimum draw distance was
- *    considered and deliberately rejected — the near bubble keeps drawing
- *    uninstantiated approach-lane records; only how they read changed.
+ *  - mid-traffic-proxies and far-traffic-impostors are THREE.Points layers
+ *    with 0 polygon triangles, a soft radial glow texture, AdditiveBlending,
+ *    and depthWrite: false;
+ *  - per-point colour derives from the faction drive-glow palette and dims
+ *    across (NEAR_RANGE, MID_RANGE] for a smooth handoff into far-traffic;
+ *  - strict boundaries: near bubble (<= 900 u), live, docked, and terminal
+ *    records never draw; mid owns (900, 2500], far owns > 2500 u.
  *
  * Run: node --import ./scripts/with-css-stub.mjs scripts/issue-349-proxy-shape-test.mjs
  */
@@ -30,8 +23,7 @@ installDomStubs();
 const { createCtx } = await import('../src/core/ctx.js');
 const tiers = await import('../src/game/traffic-tiers.js');
 const { initMidTraffic, shouldShowMidProxy } = await import('../src/systems/mid-traffic.js');
-const { styleFor } = await import('../src/game/faction-style.js');
-const { scaleFor } = await import('../src/game/ship-scale.js');
+const { initFarTraffic, shouldShowImpostor } = await import('../src/systems/far-traffic.js');
 
 const rendererStub = () => ({
   domElement: { style: {} }, setSize() {}, setPixelRatio() {}, setAnimationLoop() {}, render() {},
@@ -66,105 +58,78 @@ const check = (name, fn) => {
 };
 
 // ---------------------------------------------------------------------------
-// 1. Ship-like cross-section on the largest class (the reported defect).
+// 1. Zero polygon meshes — both mid and far layers use soft radial Points.
 // ---------------------------------------------------------------------------
 {
   const ctx = scopedCtx('freehold', { player: [0, 0, 0] });
-  ctx.world.records = [mkRec('big', 1400)];
+  ctx.world.records = [mkRec('innerMid', 1000), mkRec('bandEdge', 2300), mkRec('farShip', 3200)];
   initMidTraffic(ctx);
-  const mesh = ctx.scene.children.find((o) => o.name === 'mid-traffic-proxies');
-  const m = new THREE.Matrix4();
-  mesh.getMatrixAt(0, m);
-  const s = new THREE.Vector3().setFromMatrixScale(m);
-  // Dart basis: x spans 2, y spans 1, z spans 2.
-  const beam = s.x * 2;
-  const height = s.y * 1;
-  const length = s.z * 2;
-  const target = scaleFor('freighter').target;
-  check('shape: freighter proxy length still follows the class charter', () => {
-    assert.ok(length >= target * 0.85 && length <= target * 1.15,
-      'length ' + length + ' vs target ' + target);
+  initFarTraffic(ctx);
+  const mid = ctx.scene.children.find((o) => o.name === 'mid-traffic-proxies');
+  const far = ctx.scene.children.find((o) => o.name === 'far-traffic-impostors');
+
+  check('shape: mid layer is a 0-triangle Points drive-light layer (no polygons)', () => {
+    assert.ok(mid && mid.isPoints);
+    assert.equal(mid.isInstancedMesh, undefined);
+    assert.equal(mid.userData.proxyTriangles, 0);
   });
-  check('shape: beam is ship-like (~0.22 of length, was 0.8)', () => {
-    const ratio = beam / length;
-    assert.ok(ratio >= 0.18 && ratio <= 0.26, 'beam/length ' + ratio);
+  check('shape: far layer is a 0-triangle Points drive-light layer (no polygons)', () => {
+    assert.ok(far && far.isPoints);
+    assert.equal(far.isInstancedMesh, undefined);
+    assert.equal(far.userData.proxyTriangles, 0);
   });
-  check('shape: height is ship-like (~0.08 of length, was 0.25)', () => {
-    const ratio = height / length;
-    assert.ok(ratio >= 0.06 && ratio <= 0.10, 'height/length ' + ratio);
+  check('material: mid & far use soft radial glow sprite with additive blending', () => {
+    for (const layer of [mid, far]) {
+      assert.equal(layer.material.isPointsMaterial, true);
+      assert.ok(layer.material.map && layer.material.map.isTexture, 'radial glow map attached');
+      assert.equal(layer.material.transparent, true);
+      assert.equal(layer.material.depthWrite, false);
+      assert.equal(layer.material.blending, THREE.AdditiveBlending);
+    }
   });
-  check('shape: length leads beam, so travel direction stays legible', () => {
-    assert.ok(length > beam && length > height);
+  check('colour: outer mid glint dims smoothly vs inner mid glint', () => {
+    const col = mid.geometry.attributes.color.array;
+    const b0 = col[0] + col[1] + col[2];
+    const b1 = col[3] + col[4] + col[5];
+    assert.ok(b0 > 0 && b1 > 0 && b1 < b0, 'outer ' + b1 + ' should dim vs inner ' + b0);
   });
-  check('shape: still the 8-triangle presentation budget', () => {
-    assert.equal(mesh.userData.proxyTriangles, 8);
-    assert.equal(mesh.geometry.index.count, 24);
+  check('colour: far glint is dimmer than inner mid glint', () => {
+    const mCol = mid.geometry.attributes.color.array;
+    const fCol = far.geometry.attributes.color.array;
+    const bMid = mCol[0] + mCol[1] + mCol[2];
+    const farSlot = far.userData.instanceRecordIds.indexOf('farShip');
+    assert.ok(farSlot >= 0);
+    const bFar = fCol[farSlot * 3] + fCol[farSlot * 3 + 1] + fCol[farSlot * 3 + 2];
+    assert.ok(bFar > 0 && bFar < bMid, 'far ' + bFar + ' should be dimmer than inner mid ' + bMid);
   });
 }
 
 // ---------------------------------------------------------------------------
-// 2. Hull-tone colour mix and mid-band distance dim.
+// 2. Draw boundaries: strictly (NEAR_RANGE, MID_RANGE] and > MID_RANGE.
 // ---------------------------------------------------------------------------
-{
-  const ctx = scopedCtx('freehold', { player: [0, 0, 0] });
-  // slot 0: inside the near bubble; slot 1: near the 2500 u edge.
-  ctx.world.records = [mkRec('nearLane', 400), mkRec('bandEdge', 2300)];
-  initMidTraffic(ctx);
-  const mesh = ctx.scene.children.find((o) => o.name === 'mid-traffic-proxies');
-  const style = styleFor('freehold');
-  const accent = new THREE.Color(style.accent);
-  const aHSL = { h: 0, s: 0, l: 0 };
-  accent.getHSL(aHSL);
-  const c0 = new THREE.Color();
-  const c1 = new THREE.Color();
-  mesh.getColorAt(0, c0);
-  mesh.getColorAt(1, c1);
-  const hsl0 = { h: 0, s: 0, l: 0 };
-  const hsl1 = { h: 0, s: 0, l: 0 };
-  c0.getHSL(hsl0);
-  c1.getHSL(hsl1);
-  check('colour: drawn proxy is less saturated than the raw faction accent', () => {
-    assert.ok(hsl0.s < aHSL.s - 0.05, 'instance s ' + hsl0.s + ' vs accent s ' + aHSL.s);
-  });
-  check('colour: hue keeps the faction identity (mix, not repaint)', () => {
-    assert.ok(Math.abs(hsl0.h - aHSL.h) < 0.08, 'hue drift ' + Math.abs(hsl0.h - aHSL.h));
-  });
-  check('colour: band-edge instance is dimmed vs the near-lane instance', () => {
-    const b0 = c0.r + c0.g + c0.b;
-    const b1 = c1.r + c1.g + c1.b;
-    assert.ok(b1 < b0, 'edge ' + b1 + ' should be dimmer than near ' + b0);
-  });
-  check('colour: near-lane instance keeps most of its tone (approach stays readable)', () => {
-    // Far-edge dim floor is 0.6; a near-lane proxy must sit well above it.
-    const b0 = (c0.r + c0.g + c0.b) / 3;
-    const accentL = (accent.r + accent.g + accent.b) / 3;
-    assert.ok(b0 > accentL * 0.4, 'near brightness ' + b0 + ' vs accent ' + accentL);
-  });
-  check('material: transparent and dimmed below the old 0.9 opacity', () => {
-    assert.equal(mesh.material.transparent, true);
-    assert.equal(mesh.material.opacity, 0.6);
-  });
-}
-
-// ---------------------------------------------------------------------------
-// 3. The #341 draw-boundary contract is unchanged (no minimum draw distance).
-// ---------------------------------------------------------------------------
-check('boundaries: near bubble still draws (0 u station-hold)', () => {
-  assert.equal(shouldShowMidProxy(mkRec('a', 0), 0), true);
+check('boundaries: near bubble (<=900 u) never draws distant drive lights', () => {
+  assert.equal(shouldShowMidProxy(mkRec('a', 0), 0), false);
+  assert.equal(shouldShowMidProxy(mkRec('b', 900), tiers.NEAR_RANGE), false);
+  assert.equal(shouldShowImpostor(mkRec('b', 900), tiers.NEAR_RANGE), false);
 });
-check('boundaries: 900 u and just past it still draw', () => {
-  assert.equal(shouldShowMidProxy(mkRec('b', 900), tiers.NEAR_RANGE), true);
+check('boundaries: mid band owns (900, 2500] and far owns >2500 u', () => {
   assert.equal(shouldShowMidProxy(mkRec('c', 901), tiers.NEAR_RANGE + 0.01), true);
-});
-check('boundaries: mid band edge is 2500 u, far-traffic owns beyond', () => {
   assert.equal(shouldShowMidProxy(mkRec('d', 2500), tiers.MID_RANGE), true);
   assert.equal(shouldShowMidProxy(mkRec('e', 2501), tiers.MID_RANGE + 0.01), false);
+  assert.equal(shouldShowImpostor(mkRec('d', 2500), tiers.MID_RANGE), false);
+  assert.equal(shouldShowImpostor(mkRec('e', 2501), tiers.MID_RANGE + 0.01), true);
 });
-check('boundaries: live and terminal records never draw', () => {
-  assert.equal(shouldShowMidProxy({ state: 'enroute', live: true }, 1500), false);
-  assert.equal(shouldShowMidProxy({ state: 'dead' }, 1500), false);
-  assert.equal(shouldShowMidProxy({ state: 'captured' }, 1500), false);
-  assert.equal(shouldShowMidProxy({ state: 'inTransit' }, 1500), false);
+check('boundaries: live, docked, and terminal records never draw in mid or far', () => {
+  for (const rec of [
+    { state: 'enroute', live: true },
+    { state: 'docked' },
+    { state: 'dead' },
+    { state: 'captured' },
+    { state: 'inTransit' },
+  ]) {
+    assert.equal(shouldShowMidProxy(rec, 1500), false);
+    assert.equal(shouldShowImpostor(rec, 3000), false);
+  }
 });
 
 const failures = checks.filter((c) => !c.ok);

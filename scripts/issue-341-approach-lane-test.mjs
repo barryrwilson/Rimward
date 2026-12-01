@@ -1,17 +1,16 @@
 /**
- * Issue #341 focused regression — Phase 4 station approach-lane traffic.
+ * Issue #341 focused regression — mid-traffic tier boundaries & docked exclusion.
  *
- * Pins the approach-lane half of the issue:
- *  - the EXISTING mid-traffic instanced layer (one mesh, MID_CAP 40, 8 Hz)
- *    also draws uninstantiated, non-terminal records inside NEAR_RANGE
- *    (<=900 u), so a docked/queued station-hold trader reads as traffic while
- *    the player is docked and traffic.js cannot instantiate it (live cap 10,
- *    only state 'enroute' instantiates);
- *  - a live near record hides its proxy, terminal near records never draw, and
- *    far (>2500 u) stays in far-traffic's band so mid and far never draw the
- *    same id;
- *  - promoting a near record to live hides its proxy on the next update;
- *  - nearProxyCount/nearProxyIds evidence is exact and shrinks with the slot;
+ * Pins the updated traffic proxy contract:
+ *  - the mid-traffic instanced layer (one mesh, MID_CAP 40, 8 Hz) draws ONLY
+ *    active mid-band records (NEAR_RANGE < d <= MID_RANGE);
+ *  - docked records never show proxy indicators outside stations (at any range),
+ *    and near-bubble records (<= NEAR_RANGE) never render as low-poly proxies
+ *    (only real GLB hulls from traffic.js render inside 900 u);
+ *  - live and terminal records never draw, and far (>2500 u) stays in
+ *    far-traffic's band so mid and far never draw the same id;
+ *  - promoting a mid record to live (or docking it) hides its proxy on the
+ *    next update;
  *  - presentation-only: one layer, class scale/heading/faction colour, no new
  *    ctx field, no live ships, no record mutation.
  *
@@ -108,30 +107,30 @@ const check = (name, fn) => {
 };
 
 // ---------------------------------------------------------------------------
-// 1. The docked station approach lane is visible in the existing mid layer
-//    while the player is docked — realistic station-hold geometry.
+// 1. Docked and near-bubble records stay hidden; mid-band approach traffic
+//    draws cleanly in the existing mid layer without overlapping far-traffic.
 // ---------------------------------------------------------------------------
 {
   const records = [
     mkDocked('dock-freighter', 'freighter'),
     mkDocked('dock-cutter', 'cutter'),
-    mkLane('lane-enroute', 500, 'cutter'),
-    mkLane('lane-queue', 800, 'freighter'),
+    mkLane('near-uninstantiated', 500, 'cutter'),
+    mkLane('mid-approach', 1100, 'cutter'),
+    mkLane('mid-queue', 1800, 'freighter'),
     mkLane('live-near', 200, 'cutter'),
-    mkRec('dead-near', [{ x: PLAYER[0] + 300, y: PLAYER[1], z: PLAYER[2] },
-      { x: PLAYER[0] + 400, y: PLAYER[1], z: PLAYER[2] }], { state: 'dead' }),
-    mkRec('captured-near', [{ x: PLAYER[0] + 400, y: PLAYER[1], z: PLAYER[2] },
-      { x: PLAYER[0] + 500, y: PLAYER[1], z: PLAYER[2] }], { state: 'captured' }),
-    mkRec('transit-near', [{ x: PLAYER[0] + 600, y: PLAYER[1], z: PLAYER[2] },
-      { x: PLAYER[0] + 700, y: PLAYER[1], z: PLAYER[2] }], { state: 'inTransit' }),
+    mkRec('dead-mid', [{ x: PLAYER[0] + 1300, y: PLAYER[1], z: PLAYER[2] },
+      { x: PLAYER[0] + 1400, y: PLAYER[1], z: PLAYER[2] }], { state: 'dead' }),
+    mkRec('captured-mid', [{ x: PLAYER[0] + 1400, y: PLAYER[1], z: PLAYER[2] },
+      { x: PLAYER[0] + 1500, y: PLAYER[1], z: PLAYER[2] }], { state: 'captured' }),
+    mkRec('transit-mid', [{ x: PLAYER[0] + 1600, y: PLAYER[1], z: PLAYER[2] },
+      { x: PLAYER[0] + 1700, y: PLAYER[1], z: PLAYER[2] }], { state: 'inTransit' }),
     mkRec('far-lane', [{ x: PLAYER[0] + 3000, y: PLAYER[1], z: PLAYER[2] },
       { x: PLAYER[0] + 3100, y: PLAYER[1], z: PLAYER[2] }]),
   ];
-  records[4].live = true;
+  records[5].live = true;
   const ctx = scopedCtx({ records, docked: true });
   const playerPos = ctx.ship.object.position;
   const expected = expectedVisible(records, playerPos);
-  const expectedNear = expected.filter((e) => e.distance <= tiers.NEAR_RANGE);
   const ctxKeys = new Set(Object.keys(ctx));
   const worldKeys = new Set(Object.keys(ctx.world));
   const shipsBefore = ctx.ships.length;
@@ -139,110 +138,62 @@ const check = (name, fn) => {
   const inst = initMidTraffic(ctx);
   const mesh = ctx.scene.children.find((o) => o.name === 'mid-traffic-proxies');
 
-  check('approach: one existing instanced mid layer, no new render system', () => {
+  check('approach: one Points drive-light mid layer, no polygon mesh', () => {
     const layers = ctx.scene.children.filter((o) => o.name === 'mid-traffic-proxies');
     assert.equal(layers.length, 1);
-    assert.ok(mesh && mesh.isInstancedMesh);
+    assert.ok(mesh && mesh.isPoints);
+    assert.equal(mesh.userData.proxyTriangles, 0);
   });
   check('approach: capacity MID_CAP 40 and 8 Hz cadence kept', () => {
-    assert.equal(mesh.count, tiers.MID_CAP);
     assert.equal(mesh.userData.capacity, tiers.MID_CAP);
     assert.equal(mesh.userData.refreshSeconds, 1 / 8);
     assert.equal(tiers.MID_CAP, 40);
   });
-  check('approach: station hold sits inside NEAR_RANGE (~150 u approach)', () => {
+  check('approach: docked station-hold traders show no indicator outside the station', () => {
     for (const id of ['dock-freighter', 'dock-cutter']) {
-      const rec = records.find((r) => r.id === id);
-      const d = distanceOf(rec, playerPos);
-      assert.ok(d > 0 && d <= tiers.NEAR_RANGE, id + ' hold distance ' + d);
-      assert.ok(d <= 200, id + ' hold is not a station approach distance: ' + d);
+      assert.ok(!mesh.userData.visibleRecordIds.includes(id), id + ' should not draw');
+      assert.ok(!mesh.userData.nearProxyIds.includes(id), id + ' should not be near');
     }
   });
-  check('approach: docked station-hold traders draw as near proxies while docked', () => {
-    assert.equal(ctx.flags.docked, true);
-    for (const id of ['dock-freighter', 'dock-cutter']) {
-      assert.ok(mesh.userData.visibleRecordIds.includes(id), id + ' not drawn');
-      assert.ok(mesh.userData.nearProxyIds.includes(id), id + ' not near');
-    }
+  check('approach: near-bubble uninstantiated records do not draw proxies', () => {
+    assert.ok(!mesh.userData.visibleRecordIds.includes('near-uninstantiated'));
+    assert.equal(mesh.userData.nearProxyCount, 0);
+    assert.deepEqual(mesh.userData.nearProxyIds, []);
   });
-  check('approach: queued/over-cap near lane records draw too', () => {
-    for (const id of ['lane-enroute', 'lane-queue']) {
-      assert.ok(mesh.userData.visibleRecordIds.includes(id), id + ' not drawn');
-      assert.ok(mesh.userData.nearProxyIds.includes(id), id + ' not near');
-    }
-  });
-  check('approach: visible set is exactly the nearest-first uninstantiated set', () => {
+  check('approach: mid-band approach records draw nearest-first', () => {
+    assert.deepEqual(mesh.userData.visibleRecordIds, ['mid-approach', 'mid-queue']);
     assert.deepEqual(mesh.userData.visibleRecordIds, expected.map((e) => e.id));
-    assert.equal(mesh.userData.visibleCount, expected.length);
+    assert.equal(mesh.userData.visibleCount, 2);
   });
-  check('approach: nearProxyCount/nearProxyIds are exact', () => {
-    assert.equal(mesh.userData.nearProxyCount, expectedNear.length);
-    assert.deepEqual(mesh.userData.nearProxyIds, expectedNear.map((e) => e.id));
-    assert.ok(mesh.userData.nearProxyIds.every((id) => mesh.userData.visibleRecordIds.includes(id)));
-  });
-  check('approach: visible proxies have non-zero instance matrices', () => {
-    const m = new THREE.Matrix4();
+  check('approach: visible slots have non-zero glow colour and record positions', () => {
+    const pos = mesh.geometry.attributes.position.array;
+    const col = mesh.geometry.attributes.color.array;
     for (const id of expected.map((e) => e.id)) {
       const slot = mesh.userData.instanceRecordIds.indexOf(id);
       assert.ok(slot >= 0, id + ' missing slot');
-      mesh.getMatrixAt(slot, m);
-      const scale = new THREE.Vector3();
-      m.decompose(new THREE.Vector3(), new THREE.Quaternion(), scale);
-      assert.ok(scale.z > 0, id + ' zero-scaled');
+      const o = slot * 3;
+      assert.ok(col[o] + col[o + 1] + col[o + 2] > 0, id + ' zero colour');
+      assert.ok(Number.isFinite(pos[o]) && Number.isFinite(pos[o + 1]) && Number.isFinite(pos[o + 2]));
     }
   });
-  check('approach: class scale/heading/faction colour are preserved', () => {
-    const slot = mesh.userData.instanceRecordIds.indexOf('lane-enroute');
-    assert.ok(slot >= 0);
-    const m = new THREE.Matrix4();
-    mesh.getMatrixAt(slot, m);
-    const scale = new THREE.Vector3();
-    m.decompose(new THREE.Vector3(), new THREE.Quaternion(), scale);
-    const target = scaleFor('cutter').target;
-    assert.ok(scale.z >= target * 0.45 && scale.z <= target * 0.55, 'length scale ' + scale.z);
-    // Issue #349 deliberate bounded pin update: the cross-section is ship-like
-    // now (beam 0.22 of length, height 0.16 on the dart basis), matching the
-    // far-traffic impostor layer. The old 0.8/0.5 ratios were the flat-plate
-    // defect #349 fixes; charter LENGTH and the 900 u handoff are unchanged.
-    assert.ok(Math.abs(scale.x / scale.z - 0.22) < 1e-6, 'beam ratio');
-    assert.ok(Math.abs(scale.y / scale.z - 0.16) < 1e-6, 'height ratio');
-    // Route runs +X; the proxy nose (+Z local) must point +X.
-    const dir = new THREE.Vector3(0, 0, 1)
-      .applyMatrix4(new THREE.Matrix4().extractRotation(m));
-    assert.ok(dir.x > 0.9, 'heading not toward next waypoint: ' + dir.x);
-    // Issue #349: the instance colour is the faction accent mixed toward its
-    // hull tone, then a bounded deterministic brightness (0.9..1.1). A near-
-    // bubble record has no mid-band dim. Per-channel hull-tone bounds replace
-    // the old uniform-multiplier check.
-    const actual = new THREE.Color();
-    mesh.getColorAt(slot, actual);
-    const style = styleFor('freehold');
-    const accent = new THREE.Color().setHex(style.accent);
-    const hull = new THREE.Color().setHex(style.hull);
-    const mix = (a, b) => a + (b - a) * 0.65;
-    const lo = 0.9 - 1e-6;
-    const hi = 1.1 + 1e-6;
-    for (const [c, ac, hc, name] of [
-      [actual.r, accent.r, hull.r, 'r'],
-      [actual.g, accent.g, hull.g, 'g'],
-      [actual.b, accent.b, hull.b, 'b'],
-    ]) {
-      assert.ok(c >= mix(ac, hc) * lo && c <= mix(ac, hc) * hi,
-        'faction colour channel ' + name + ': ' + c);
-    }
+  check('approach: faction drive-glow colour dims across mid band', () => {
+    const col = mesh.geometry.attributes.color.array;
+    const s0 = mesh.userData.instanceRecordIds.indexOf('mid-approach');
+    const s1 = mesh.userData.instanceRecordIds.indexOf('mid-queue');
+    assert.ok(s0 >= 0 && s1 >= 0);
+    const b0 = col[s0 * 3] + col[s0 * 3 + 1] + col[s0 * 3 + 2];
+    const b1 = col[s1 * 3] + col[s1 * 3 + 1] + col[s1 * 3 + 2];
+    assert.ok(b0 > 0 && b1 > 0 && b1 < b0, 'farther mid glint should dim vs nearer');
   });
   check('approach: far (>2500 u) record is not drawn by mid', () => {
     assert.ok(!mesh.userData.visibleRecordIds.includes('far-lane'));
-    assert.ok(!mesh.userData.nearProxyIds.includes('far-lane'));
   });
   check('approach: live near record is hidden (no duplicate hull/proxy)', () => {
     assert.ok(!mesh.userData.visibleRecordIds.includes('live-near'));
-    assert.ok(!mesh.userData.nearProxyIds.includes('live-near'));
   });
-  check('approach: terminal near records are hidden', () => {
-    for (const id of ['dead-near', 'captured-near', 'transit-near']) {
+  check('approach: terminal mid records are hidden', () => {
+    for (const id of ['dead-mid', 'captured-mid', 'transit-mid']) {
       assert.ok(!mesh.userData.visibleRecordIds.includes(id), id);
-      assert.ok(!mesh.userData.nearProxyIds.includes(id), id);
     }
   });
   check('approach: no new ctx/world field', () => {
@@ -265,8 +216,8 @@ const check = (name, fn) => {
     const midIds = new Set(mesh.userData.visibleRecordIds);
     for (const id of farMesh.userData.visibleRecordIds) assert.ok(!midIds.has(id), id + ' duplicated');
   });
-  check('approach: live/terminal records are hidden by both layers', () => {
-    for (const id of ['live-near', 'dead-near', 'captured-near', 'transit-near']) {
+  check('approach: live/docked/terminal records are hidden by both layers', () => {
+    for (const id of ['live-near', 'dock-freighter', 'dock-cutter', 'dead-mid', 'captured-mid', 'transit-mid']) {
       assert.ok(!mesh.userData.visibleRecordIds.includes(id), id + ' mid');
       assert.ok(!farMesh.userData.visibleRecordIds.includes(id), id + ' far');
     }
@@ -283,74 +234,70 @@ const check = (name, fn) => {
     assert.notEqual(mesh.userData.instanceRecordIds, before);
   });
 
-  check('approach: helper pins the Phase 4 predicate boundaries', () => {
+  check('approach: helper pins the updated predicate boundaries', () => {
     const rec = { state: 'enroute' };
-    assert.equal(shouldShowMidProxy(rec, 0), true);
-    assert.equal(shouldShowMidProxy(rec, 150), true);
-    assert.equal(shouldShowMidProxy(rec, tiers.NEAR_RANGE), true);
+    assert.equal(shouldShowMidProxy(rec, 0), false);
+    assert.equal(shouldShowMidProxy(rec, 150), false);
+    assert.equal(shouldShowMidProxy(rec, tiers.NEAR_RANGE), false);
+    assert.equal(shouldShowMidProxy(rec, tiers.NEAR_RANGE + 0.01), true);
     assert.equal(shouldShowMidProxy(rec, tiers.MID_RANGE), true);
     assert.equal(shouldShowMidProxy(rec, tiers.MID_RANGE + 0.01), false);
     assert.equal(shouldShowMidProxy(rec, Infinity), false);
-    assert.equal(shouldShowMidProxy({ state: 'enroute', live: true }, 150), false);
-    assert.equal(shouldShowMidProxy({ state: 'dead' }, 150), false);
+    assert.equal(shouldShowMidProxy({ state: 'enroute', live: true }, 1500), false);
+    assert.equal(shouldShowMidProxy({ state: 'docked' }, 1500), false);
+    assert.equal(shouldShowMidProxy({ state: 'dead' }, 1500), false);
   });
 }
 
 // ---------------------------------------------------------------------------
-// 2. Promoting a near record to live hides its proxy on the next update and
-//    shrinks the near evidence on that same frame.
+// 2. Promoting or docking a mid record hides its proxy on the next update.
 // ---------------------------------------------------------------------------
 {
-  const records = [mkLane('promote-near', 500, 'cutter'), mkLane('stay-near', 700, 'freighter')];
+  const records = [mkLane('promote-mid', 1200, 'cutter'), mkLane('stay-mid', 1600, 'freighter')];
   const ctx = scopedCtx({ records });
   const inst = initMidTraffic(ctx);
   const mesh = ctx.scene.children.find((o) => o.name === 'mid-traffic-proxies');
-  const nearBefore = mesh.userData.nearProxyCount;
-  const visibleBefore = mesh.userData.visibleCount;
-  check('promotion: both near records start visible', () => {
-    assert.deepEqual(mesh.userData.visibleRecordIds, ['promote-near', 'stay-near']);
-    assert.equal(nearBefore, 2);
-    assert.equal(visibleBefore, 2);
+  check('promotion: both mid records start visible', () => {
+    assert.deepEqual(mesh.userData.visibleRecordIds, ['promote-mid', 'stay-mid']);
+    assert.equal(mesh.userData.visibleCount, 2);
   });
   records[0].live = true;
   inst.update(1 / 60);
-  check('promotion: live near proxy is hidden on the next update', () => {
-    assert.ok(!mesh.userData.visibleRecordIds.includes('promote-near'));
-    assert.ok(!mesh.userData.nearProxyIds.includes('promote-near'));
-    const slot = mesh.userData.instanceRecordIds.indexOf('promote-near');
+  check('promotion: live mid proxy is hidden on the next update', () => {
+    assert.ok(!mesh.userData.visibleRecordIds.includes('promote-mid'));
+    const slot = mesh.userData.instanceRecordIds.indexOf('promote-mid');
     assert.equal(slot, -1);
-    const m = new THREE.Matrix4();
-    mesh.getMatrixAt(0, m);
-    assert.equal(m.elements[0], 0);
-  });
-  check('promotion: nearProxyCount/nearProxyIds shrink with the hidden slot', () => {
-    assert.equal(mesh.userData.nearProxyCount, 1);
-    assert.deepEqual(mesh.userData.nearProxyIds, ['stay-near']);
+    const c = mesh.geometry.attributes.color.array;
+    assert.equal(c[0] + c[1] + c[2], 0);
     assert.equal(mesh.userData.visibleCount, 1);
   });
+  records[1].state = 'docked';
+  inst.update(1 / 60);
+  check('promotion: docked mid proxy is hidden on the next update', () => {
+    assert.ok(!mesh.userData.visibleRecordIds.includes('stay-mid'));
+    assert.equal(mesh.userData.visibleCount, 0);
+    assert.equal(mesh.visible, false);
+  });
   inst.update(1 / 8);
-  check('promotion: the promoted record stays hidden through the 8 Hz refresh', () => {
-    assert.ok(!mesh.userData.visibleRecordIds.includes('promote-near'));
-    assert.deepEqual(mesh.userData.visibleRecordIds, ['stay-near']);
+  check('promotion: promoted and docked records stay hidden through the 8 Hz refresh', () => {
+    assert.deepEqual(mesh.userData.visibleRecordIds, []);
   });
 }
 
 // ---------------------------------------------------------------------------
-// 3. reducedMotion must not freeze the approach-lane refresh.
+// 3. reducedMotion must not freeze the mid-band refresh.
 // ---------------------------------------------------------------------------
 {
-  const rec = mkLane('mover', 500, 'cutter');
+  const rec = mkLane('mover', 1400, 'cutter');
   const ctx = scopedCtx({ records: [rec], reducedMotion: true });
   const inst = initMidTraffic(ctx);
   const mesh = ctx.scene.children.find((o) => o.name === 'mid-traffic-proxies');
-  const before = new THREE.Matrix4();
-  mesh.getMatrixAt(0, before);
+  const before = Array.from(mesh.geometry.attributes.position.array.slice(0, 3));
   rec.legT = 0.9;
   inst.update(1 / 8);
-  const after = new THREE.Matrix4();
-  mesh.getMatrixAt(0, after);
-  check('reducedMotion: near proxies still follow abstract records', () => {
-    assert.notDeepEqual(before.elements, after.elements);
+  const after = Array.from(mesh.geometry.attributes.position.array.slice(0, 3));
+  check('reducedMotion: mid drive lights still follow abstract records', () => {
+    assert.notDeepEqual(before, after);
   });
 }
 

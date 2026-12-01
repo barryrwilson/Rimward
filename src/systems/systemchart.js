@@ -168,6 +168,7 @@ function collectTraffic(world, sysId, player) {
     if (!Object.hasOwn(bank, i)) continue;
     const rec = bank[i];
     if (!rec || typeof rec !== 'object') continue;
+    if (rec.state === 'docked' || rec.state === 'dead' || rec.state === 'captured' || rec.state === 'inTransit') continue;
     if (!Array.isArray(rec.route) || rec.route.length === 0) continue;
     let pos = null;
     try {

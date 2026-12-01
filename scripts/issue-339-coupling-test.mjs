@@ -443,11 +443,11 @@ try {
     mid: mid ? { capacity: mid.userData?.capacity ?? mid.count ?? null, visibleCount: mid.userData?.visibleCount ?? null } : null,
     far: far ? { capacity: far.userData?.capacity ?? far.count ?? null, visibleCount: far.userData?.visibleCount ?? null } : null,
   };
-  check('mid/far presentation layers are bounded instanced layers, not live hulls', () => {
+  check('mid/far presentation layers are bounded Points drive-light layers, not live hulls', () => {
     for (const [name, layer, cap] of [['mid', mid, caps.midCap], ['far', far, caps.farCap]]) {
       if (!layer) continue;
-      assert.ok(layer.isInstancedMesh === true, name + ' proxy layer is an InstancedMesh');
-      const capacity = layer.userData?.capacity ?? layer.count ?? null;
+      assert.ok(layer.isPoints === true, name + ' layer is a Points layer');
+      const capacity = layer.userData?.capacity ?? null;
       assert.ok(Number.isFinite(capacity) && capacity <= cap, name + ' capacity ' + capacity + ' <= ' + cap);
       assert.ok(!(ctx.ships ?? []).includes(layer), name + ' layer is not in ctx.ships');
     }
