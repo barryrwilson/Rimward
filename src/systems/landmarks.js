@@ -3,9 +3,13 @@ import { CONVERGENCE, DEEPENING } from '../game/state.js';
 import { isBeautiful } from './organic.js';
 import {
   EMPTY, createSession, helpersFor, disposeSession, applyDim, tickSession,
+  tagPiece, markAuthored,
 } from './landmarks/kit.js';
 import { buildKind, glazeKind } from './landmarks/kinds.js';
 import { AUTHORED } from './landmarks/authored.js';
+import {
+  hasLandmarkGlb, canLoadLandmarkAssets, createLandmarkGlbGroup, applyGlbDim,
+} from './landmark-assets.js';
 
 /**
  * Authored landmarks + clue motes — per-system points of interest from
@@ -21,20 +25,74 @@ import { AUTHORED } from './landmarks/authored.js';
  * Wave 27: beautiful-faction systems glaze the four kinds. Mystery sites
  * stay unglazed.
  *
- * Landmark redesign: kind kit, glaze lifts, and unique authored heroes live
- * in landmarks/kinds.js and landmarks/authored.js. This module owns scene
- * lifecycle, discovery dimming, and the public browser builder.
+ * Issue #433 hybrid pipeline: authored hero landmarks with baked GLBs mount
+ * via landmark-assets.js (with optional runtime shader FX overlays and
+ * immediate bounding envelope placeholders), falling back seamlessly to
+ * procedural AUTHORED[id] in headless runs or prior to hero GLB bake.
  */
+
+function mountGlbLandmark(def, kind, h, authoredBuilder) {
+  const rawOpts = authoredBuilder?.glbOpts;
+  const glbOpts = typeof rawOpts === 'function' ? (rawOpts(def) || {}) : (rawOpts || {});
+  const glb = createLandmarkGlbGroup(def.id, glbOpts);
+  if (!glb) return null;
+
+  const root = markAuthored(glb.group, def, kind);
+  let alive = true;
+  h.addCleanup(() => {
+    alive = false;
+    glb.dispose();
+  });
+  h.addLod(glb.updateLod);
+
+  const d = h.registerDimmable(def.id, 'visited', EMPTY, EMPTY);
+  d.onDim.push((discovered) => applyGlbDim(glb.materials, discovered));
+
+  glb.readyPromise.then((res) => {
+    if (!alive || !res) return;
+    applyGlbDim(glb.materials, d.dim < 1);
+    for (let i = 0; i < glb.spinGroups.length; i++) {
+      const sg = glb.spinGroups[i];
+      h.addSpin(sg.object, sg.axis, sg.speed);
+    }
+    root.traverse((obj) => {
+      if (obj.isMesh) tagPiece(obj, def, kind);
+    });
+  });
+
+  if (typeof authoredBuilder?.fx === 'function') {
+    const fxObj = authoredBuilder.fx(def, h, glb, d);
+    if (fxObj && fxObj !== root && fxObj.isObject3D) {
+      tagPiece(fxObj, def, kind);
+      root.add(fxObj);
+    }
+  }
+
+  return root;
+}
 
 function dispatchLandmark(def, h, { faction, beautiful, forceKind } = {}) {
   const kind = forceKind || def.kind;
   const fac = faction ?? def.faction ?? 'independent';
-  if (AUTHORED[def.id]) return AUTHORED[def.id](def, h);
+  const authoredBuilder = AUTHORED[def.id];
+  if (hasLandmarkGlb(def.id) && canLoadLandmarkAssets()) {
+    const glbRoot = mountGlbLandmark(def, kind, h, authoredBuilder);
+    if (glbRoot) return glbRoot;
+  }
+  if (authoredBuilder) return authoredBuilder(def, h);
   if (beautiful && kind !== 'clue') {
     const glazed = glazeKind(kind, def, h);
     if (glazed) return glazed;
   }
   return buildKind(kind, def, h, fac);
+}
+
+function finalizeDimmables(session, startIdx, discovered, listOverride = null) {
+  for (let i = startIdx; i < session.dimmables.length; i++) {
+    const d = session.dimmables[i];
+    if (listOverride) d.list = listOverride;
+    applyDim(d, discovered);
+  }
 }
 
 export function initLandmarks(ctx) {
@@ -72,38 +130,38 @@ export function initLandmarks(ctx) {
     const beautiful = isBeautiful(def.faction);
     for (let i = 0; i < landmarks.length; i++) {
       const lm = landmarks[i];
+      const dimStart = session.dimmables.length;
       const obj = dispatchLandmark(lm, h, { faction: def.faction, beautiful });
       if (!obj) continue;
       obj.position.fromArray(lm.position);
       group.add(obj);
-      applyDim(session.dimmables[session.dimmables.length - 1], visited.includes(lm.id));
+      finalizeDimmables(session, dimStart, visited.includes(lm.id));
     }
 
     const clues = def.clues ?? EMPTY;
     for (let i = 0; i < clues.length; i++) {
       const cl = clues[i];
+      const dimStart = session.dimmables.length;
       const mote = dispatchLandmark({ ...cl, kind: 'clue' }, h, { faction: def.faction, beautiful: false });
       mote.position.fromArray(cl.position);
       group.add(mote);
-      applyDim(session.dimmables[session.dimmables.length - 1], found.includes(cl.id));
+      finalizeDimmables(session, dimStart, found.includes(cl.id));
     }
 
     if (systemId === CONVERGENCE.site.system && lastHinted) {
+      const dimStart = session.dimmables.length;
       const site = dispatchLandmark(CONVERGENCE.site, h, { faction: def.faction, beautiful: false });
       site.position.fromArray(CONVERGENCE.site.position);
       group.add(site);
-      const d = session.dimmables[session.dimmables.length - 1];
-      d.list = 'converged';
-      applyDim(d, lastConverged);
+      finalizeDimmables(session, dimStart, lastConverged, 'converged');
     }
 
     if (systemId === DEEPENING.site.system && lastDeepHinted) {
+      const dimStart = session.dimmables.length;
       const site = dispatchLandmark(DEEPENING.site, h, { faction: def.faction, beautiful: false });
       site.position.fromArray(DEEPENING.site.position);
       group.add(site);
-      const d = session.dimmables[session.dimmables.length - 1];
-      d.list = 'deepened';
-      applyDim(d, lastDeepened);
+      finalizeDimmables(session, dimStart, lastDeepened, 'deepened');
     }
   }
 
@@ -158,7 +216,7 @@ export function initLandmarks(ctx) {
     }
 
     if (session) {
-      tickSession(session, ctx.elapsed, ctx.settings.reducedMotion);
+      tickSession(session, ctx.elapsed, ctx.settings.reducedMotion, ctx.camera);
     }
   }
 
@@ -188,9 +246,13 @@ export function buildLandmarkModel(kind, faction = 'independent', authoredId = n
     anomaly: 'Anomaly', clue: 'Clue mote',
   };
 
-  function update(elapsed, reducedMotion) {
-    tickSession(session, elapsed, reducedMotion);
+  function update(elapsed, reducedMotion, camera = null) {
+    tickSession(session, elapsed, reducedMotion, camera);
   }
 
-  return { object, update, label: labels[kind] || 'Landmark' };
+  function dispose() {
+    disposeSession(session);
+  }
+
+  return { object, update, dispose, label: labels[kind] || 'Landmark' };
 }

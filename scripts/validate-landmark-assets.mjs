@@ -1,0 +1,198 @@
+import { access, readdir, readFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { MeshoptDecoder } from 'meshoptimizer';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const landmarkRoot = join(root, 'public', 'assets', 'landmarks');
+const sourceRoot = join(root, 'assets-source', 'landmarks');
+
+const io = new NodeIO()
+  .registerExtensions(ALL_EXTENSIONS)
+  .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+
+const MAX_MATERIAL_SLOTS = 4;
+const MAX_DRAW_CALLS = 8;
+const MAX_TRIANGLES = { lod0: 120000, lod1: 55000, lod2: 22000 };
+
+const failures = [];
+let checked = 0;
+
+function expect(cond, msg) {
+  if (!cond) failures.push(msg);
+}
+
+async function exists(path) {
+  try {
+    await access(path, fsConstants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isColorUniform(primitive) {
+  const attr = primitive.getAttribute('COLOR_0');
+  if (!attr) return false;
+  const arr = attr.getArray();
+  if (!arr || arr.length === 0) return false;
+  const stride = attr.getElementSize();
+  const comps = Math.min(stride, 3);
+  for (let c = 0; c < comps; c++) {
+    const first = arr[c];
+    for (let v = 1; v * stride + c < arr.length; v++) {
+      if (arr[v * stride + c] !== first) return false;
+    }
+  }
+  return true;
+}
+
+function firstBadUv(primitive, tol = 0.01) {
+  const attr = primitive.getAttribute('TEXCOORD_0');
+  if (!attr) return null;
+  const v = [];
+  for (let i = 0; i < attr.getCount(); i++) {
+    attr.getElement(i, v);
+    if (v[0] < -tol || v[0] > 1 + tol || v[1] < -tol || v[1] > 1 + tol) {
+      return `${v[0].toFixed(2)}, ${v[1].toFixed(2)}`;
+    }
+  }
+  return null;
+}
+
+function primitiveTriangles(primitive) {
+  if (primitive.getMode() !== 4) return 0;
+  const indices = primitive.getIndices();
+  return (indices ? indices.getCount() : primitive.getAttribute('POSITION')?.getCount() ?? 0) / 3;
+}
+
+function hasMeshoptMarker(bytes) {
+  return Buffer.from(bytes).includes(Buffer.from('EXT_meshopt_compression'));
+}
+
+async function discoverHeroes() {
+  const argIds = process.argv.slice(2).filter((a) => !a.startsWith('-'));
+  if (argIds.length > 0) return { ids: argIds, explicit: true };
+  if (!(await exists(landmarkRoot))) return { ids: [], explicit: false };
+  const entries = await readdir(landmarkRoot, { withFileTypes: true });
+  return {
+    ids: entries.filter((e) => e.isDirectory()).map((e) => e.name).sort(),
+    explicit: false,
+  };
+}
+
+async function validateLandmarkLod(heroId, lod) {
+  const path = join(landmarkRoot, heroId, `${lod}.glb`);
+  const rel = relative(root, path);
+  expect(await exists(path), `Missing landmark LOD ${rel}`);
+  if (!(await exists(path))) return;
+
+  const raw = await readFile(path);
+  expect(hasMeshoptMarker(raw), `Missing EXT_meshopt_compression in ${rel}`);
+
+  const doc = await io.read(path);
+  const docRoot = doc.getRoot();
+  const nodes = docRoot.listNodes();
+  const materials = docRoot.listMaterials();
+  const matNames = new Set(materials.map((m) => m.getName()));
+  const nodeNames = new Set(nodes.map((n) => n.getName()));
+
+  const rootNode = nodes.find((n) => n.getName() === 'RIMWARD_LANDMARK_ROOT');
+  expect(Boolean(rootNode), `Missing RIMWARD_LANDMARK_ROOT in ${rel}`);
+  if (rootNode) {
+    expect(rootNode.getScale().every((v) => Math.abs(v - 1) < 1e-4), `Non-unit root scale in ${rel}`);
+  }
+
+  const hasHull = nodeNames.has('RIMWARD_HULL') || matNames.has('RIMWARD_HULL');
+  const hasField = nodeNames.has('RIMWARD_FIELD') || matNames.has('RIMWARD_FIELD');
+  expect(hasHull || hasField, `Missing RIMWARD_HULL (or RIMWARD_FIELD for pure-energy anomaly) in ${rel}`);
+  expect(materials.length <= MAX_MATERIAL_SLOTS, `Too many materials (${materials.length} > ${MAX_MATERIAL_SLOTS}) in ${rel}`);
+
+  let drawCalls = 0;
+  let totalTris = 0;
+  let minX = Infinity, maxX = -Infinity;
+  let minY = Infinity, maxY = -Infinity;
+  let minZ = Infinity, maxZ = -Infinity;
+  let anyNonUniformColor = false;
+  let checkedPrimaryColor = false;
+
+  for (const node of nodes) {
+    const mesh = node.getMesh();
+    if (!mesh) continue;
+    const mat4 = node.getWorldMatrix();
+    const nodeName = node.getName();
+    const isPrimary = nodeName === 'RIMWARD_HULL' || (!hasHull && nodeName === 'RIMWARD_FIELD');
+    for (const prim of mesh.listPrimitives()) {
+      drawCalls++;
+      totalTris += primitiveTriangles(prim);
+      const pos = prim.getAttribute('POSITION');
+      expect(Boolean(pos), `Missing POSITION in ${nodeName} (${rel})`);
+      const col = prim.getAttribute('COLOR_0');
+      expect(Boolean(col), `Missing COLOR_0 in ${nodeName} (${rel})`);
+      if (col && !isColorUniform(prim)) anyNonUniformColor = true;
+      if (isPrimary && col) {
+        checkedPrimaryColor = true;
+        expect(!isColorUniform(prim), `Uniform COLOR_0 on ${nodeName} in ${rel}`);
+      }
+      const badUv = firstBadUv(prim);
+      expect(!badUv, `Out-of-range UV (${badUv}) on ${nodeName} in ${rel}`);
+      if (pos) {
+        const p = [0, 0, 0];
+        for (let i = 0; i < pos.getCount(); i++) {
+          pos.getElement(i, p);
+          const wx = mat4[0] * p[0] + mat4[4] * p[1] + mat4[8] * p[2] + mat4[12];
+          const wy = mat4[1] * p[0] + mat4[5] * p[1] + mat4[9] * p[2] + mat4[13];
+          const wz = mat4[2] * p[0] + mat4[6] * p[1] + mat4[10] * p[2] + mat4[14];
+          if (wx < minX) minX = wx;
+          if (wx > maxX) maxX = wx;
+          if (wy < minY) minY = wy;
+          if (wy > maxY) maxY = wy;
+          if (wz < minZ) minZ = wz;
+          if (wz > maxZ) maxZ = wz;
+        }
+      }
+    }
+  }
+
+  if (!checkedPrimaryColor) {
+    expect(anyNonUniformColor, `All COLOR_0 attributes are uniform in ${rel}`);
+  }
+  expect(drawCalls <= MAX_DRAW_CALLS, `Too many draw calls (${drawCalls} > ${MAX_DRAW_CALLS}) in ${rel}`);
+  expect(
+    totalTris > 0 && totalTris <= MAX_TRIANGLES[lod],
+    `Triangle count ${Math.round(totalTris)} out of (0, ${MAX_TRIANGLES[lod]}] in ${rel}`,
+  );
+
+  const fxAnchors = nodes.filter((n) => n.getName().startsWith('RIMWARD_FX_ANCHOR_')).length;
+  const hasSpin = nodes.some((n) => n.getName() === 'RIMWARD_SPIN_GROUP' || n.getName().startsWith('RIMWARD_SPIN_GROUP_'));
+  console.log(
+    `  ${heroId}/${lod}: tris=${Math.round(totalTris)} calls=${drawCalls} size=${(raw.byteLength / 1024).toFixed(1)}KB `
+    + `bounds=x[${minX.toFixed(1)},${maxX.toFixed(1)}] y[${minY.toFixed(1)},${maxY.toFixed(1)}] z[${minZ.toFixed(1)},${maxZ.toFixed(1)}]`
+    + `${hasSpin ? ' spin=yes' : ''}${fxAnchors ? ` anchors=${fxAnchors}` : ''}`,
+  );
+  checked++;
+}
+
+const { ids: heroes, explicit } = await discoverHeroes();
+if (heroes.length === 0 && !explicit) {
+  console.log('No landmark hero GLB directories yet under public/assets/landmarks/; validation skipped (0 checked).');
+  process.exit(0);
+}
+
+for (const heroId of heroes) {
+  const blendPath = join(sourceRoot, `${heroId}.blend`);
+  expect(await exists(blendPath), `Missing source blend ${relative(root, blendPath)}`);
+  for (const lod of ['lod0', 'lod1', 'lod2']) {
+    await validateLandmarkLod(heroId, lod);
+  }
+}
+
+if (failures.length > 0) {
+  console.error(`LANDMARK VALIDATION FAILED (${failures.length} issue(s)):`);
+  for (const f of failures) console.error(`  - ${f}`);
+  process.exit(1);
+}
+console.log(`LANDMARK VALIDATION PASS (${heroes.length} hero(es), ${checked} LOD GLBs checked).`);
