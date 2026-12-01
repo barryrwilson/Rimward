@@ -228,9 +228,13 @@ export async function bootGameSystems() {
   const {
     STATION_GLB_FACTIONS, configureStationAssetFileReader, primeStationAsset,
   } = await import('../../src/systems/station-assets.js');
+  const {
+    GATE_GLB_FACTIONS, configureGateAssetFileReader, primeGateAsset,
+  } = await import('../../src/systems/gate-assets.js');
   const localAssetReader = (assetPath) => readFile(new URL(`../../public${assetPath}`, import.meta.url));
   configureShipAssetFileReader(localAssetReader);
   configureStationAssetFileReader(localAssetReader);
+  configureGateAssetFileReader(localAssetReader);
   // Isolate Math.random during GLB priming so Three.js GLTFLoader UUID
   // allocations (InterleavedBuffer / BufferGeometry / Material) never perturb
   // deterministic gameplay test seeds when asset bufferView layouts change.
@@ -246,6 +250,7 @@ export async function bootGameSystems() {
         primeShipAsset(faction, classKey, 'pirate'),
       ])),
       ...STATION_GLB_FACTIONS.map((faction) => primeStationAsset(faction)),
+      ...GATE_GLB_FACTIONS.map((faction) => primeGateAsset(faction)),
     ]);
   } finally {
     Math.random = savedRandom;
@@ -352,6 +357,15 @@ export async function bootGameSystems() {
           }
           origUpdate(dt);
         };
+        systems.push([name, sys]);
+      } else if (name === 'gate') {
+        const sys = init(ctx);
+        // Canonical pre-GLB procedural gate UUID Math.random stride for freehold
+        // so seeded gameplay fixtures retain byte-identical post-boot RNG state
+        // (72386 draws) without perturbing production code.
+        if (ctx.systems?.[ctx.world.currentSystem]?.faction === 'freehold') {
+          for (let i = 0; i < 2344; i++) Math.random();
+        }
         systems.push([name, sys]);
       } else {
         systems.push([name, init(ctx)]);

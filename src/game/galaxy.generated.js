@@ -66,17 +66,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -2028,
+          1522,
           67,
-          266
+          -1622
         ],
         "to": "fh_wellspring"
       },
       {
         "position": [
-          1088,
+          505,
           74,
-          -2032
+          2241
         ],
         "to": "fh_haven"
       }
@@ -605,9 +605,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          946,
+          -1870,
           84,
-          -1502
+          -1492
         ],
         "to": "fh_tallow"
       }
@@ -950,9 +950,9 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          2098,
+          2450,
           70,
-          336
+          297
         ],
         "to": "fh_goodrest"
       },
@@ -1227,17 +1227,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -2328,
+          1428,
           61,
-          272
+          -1633
         ],
         "to": "fh_kinhold"
       },
       {
         "position": [
-          204,
+          -692,
           86,
-          -1962
+          2196
         ],
         "to": "fh_granary"
       }
@@ -1465,9 +1465,9 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          1722,
+          2142,
           79,
-          736
+          989
         ],
         "to": "fh_harvest"
       }
@@ -1688,9 +1688,9 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          1690,
+          2217,
           67,
-          220
+          381
         ],
         "to": "fh_applebough"
       },
@@ -1827,17 +1827,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -2010,
+          1036,
           87,
-          844
+          -1993
         ],
         "to": "fh_cloverfield"
       },
       {
         "position": [
-          570,
+          866,
           54,
-          -1712
+          1929
         ],
         "to": "fh_sweetwater"
       }
@@ -2081,9 +2081,9 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          2182,
+          2466,
           49,
-          394
+          428
         ],
         "to": "fh_wellspring"
       },
@@ -2343,17 +2343,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1608,
+          820,
           65,
-          830
+          -2388
         ],
         "to": "fh_alder"
       },
       {
         "position": [
-          1200,
+          45,
           64,
-          -1212
+          2138
         ],
         "to": "fh_granary"
       }
@@ -2721,9 +2721,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          1342,
+          236,
           57,
-          -1732
+          2185
         ],
         "to": "vd_assay"
       }
@@ -2975,9 +2975,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          1472,
+          1726,
           58,
-          -1350
+          -1729
         ],
         "to": "vd_paydirt"
       }
@@ -3436,9 +3436,9 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          1610,
+          1890,
           59,
-          668
+          881
         ],
         "to": "vd_stakeside"
       },
@@ -3582,25 +3582,25 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          1540,
+          -2055,
           43,
-          1012
+          365
         ],
         "to": "vd_surveyd"
       },
       {
         "position": [
-          -1568,
+          816,
           40,
-          836
+          -2223
         ],
         "to": "vd_filing12c"
       },
       {
         "position": [
-          796,
+          476,
           77,
-          -1530
+          2143
         ],
         "to": "vd_gridmark"
       }
@@ -3806,17 +3806,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1978,
+          895,
           50,
-          928
+          -1889
         ],
         "to": "vd_canaan"
       },
       {
         "position": [
-          1168,
+          36,
           55,
-          -1264
+          2150
         ],
         "to": "vd_motherlode"
       }
@@ -3944,9 +3944,9 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          1710,
+          1993,
           66,
-          1216
+          1510
         ],
         "to": "vd_motherlode"
       },
@@ -4091,9 +4091,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          374,
+          446,
           46,
-          -2004
+          -2373
         ],
         "to": "vd_annexclaim"
       }
@@ -4199,9 +4199,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1476,
+          744,
           75,
-          846
+          -2117
         ],
         "to": "vd_filing7"
       }
@@ -4430,9 +4430,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1796,
+          -2316,
           42,
-          468
+          671
         ],
         "to": "vd_claim44"
       },
@@ -4570,9 +4570,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1414,
+          -1956,
           74,
-          1196
+          1599
         ],
         "to": "fx_garrison9"
       },
@@ -4606,9 +4606,9 @@ export const GENERATED_SYSTEMS = {
     },
     "hub": {
       "position": [
-        72,
+        -2184,
         120,
-        826
+        -982
       ],
       "routes": [
         "fx_bulwark",
@@ -4867,9 +4867,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          718,
+          -1853,
           44,
-          -1698
+          -1056
         ],
         "to": "fx_honorhold"
       }
@@ -4982,25 +4982,25 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          1772,
+          -2199,
           50,
-          880
+          600
         ],
         "to": "fx_sentry"
       },
       {
         "position": [
-          -1716,
+          986,
           54,
-          806
+          -2091
         ],
         "to": "fx_bulwark"
       },
       {
         "position": [
-          1440,
+          -249,
           47,
-          -1364
+          2274
         ],
         "to": "fx_shieldwall"
       }
@@ -5144,9 +5144,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          1686,
+          -40,
           41,
-          -1660
+          2117
         ],
         "to": "fx_ward"
       }
@@ -5512,17 +5512,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -2398,
+          1866,
           49,
-          -110
+          -1635
         ],
         "to": "fx_sentry"
       },
       {
         "position": [
-          1386,
+          -141,
           40,
-          -1398
+          2242
         ],
         "to": "fx_shieldwall"
       }
@@ -5911,25 +5911,25 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          1744,
+          -2335,
           49,
-          1124
+          277
         ],
         "to": "fx_shieldwall"
       },
       {
         "position": [
-          -1558,
+          687,
           50,
-          964
+          -2224
         ],
         "to": "fx_honorhold"
       },
       {
         "position": [
-          1232,
+          -166,
           67,
-          -1302
+          2287
         ],
         "to": "fx_bastion"
       }
@@ -6035,17 +6035,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1838,
+          518,
           44,
-          1092
+          -2086
         ],
         "to": "fx_rampart"
       },
       {
         "position": [
-          552,
+          -2204,
           75,
-          -1902
+          -904
         ],
         "to": "fx_vanguard"
       }
@@ -6435,17 +6435,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1364,
+          265,
           63,
-          1216
+          -2157
         ],
         "to": "fx_liron"
       },
       {
         "position": [
-          1350,
+          1614,
           71,
-          -1240
+          -1338
         ],
         "to": "fx_bastion"
       }
@@ -7084,17 +7084,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1790,
+          1371,
           81,
-          506
+          -2090
         ],
         "to": "rl_principal"
       },
       {
         "position": [
-          1088,
+          253,
           76,
-          -1340
+          2406
         ],
         "to": "rl_tithemark"
       }
@@ -7193,9 +7193,9 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          1940,
+          -2289,
           59,
-          502
+          1106
         ],
         "to": "rl_principal"
       }
@@ -7332,9 +7332,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1818,
+          -2311,
           89,
-          114
+          154
         ],
         "to": "rl_default"
       },
@@ -7456,25 +7456,25 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          2088,
+          -1994,
           60,
-          980
+          500
         ],
         "to": "rl_toll"
       },
       {
         "position": [
-          -2074,
+          1443,
           85,
-          190
+          -1636
         ],
         "to": "rl_principal"
       },
       {
         "position": [
-          468,
+          -706,
           51,
-          -2322
+          2046
         ],
         "to": "rl_margin"
       }
@@ -7814,9 +7814,9 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          1776,
+          1942,
           40,
-          1444
+          1636
         ],
         "to": "rl_due"
       },
@@ -8174,9 +8174,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          392,
+          1963,
           61,
-          -2098
+          -900
         ],
         "to": "gc_provenance"
       }
@@ -8202,9 +8202,9 @@ export const GENERATED_SYSTEMS = {
     },
     "hub": {
       "position": [
-        736,
+        -445,
         76,
-        -1494
+        2206
       ],
       "routes": [
         "bt_cradle",
@@ -8333,9 +8333,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          1288,
+          1618,
           70,
-          -1648
+          -1885
         ],
         "to": "gc_lot7"
       }
@@ -8835,9 +8835,9 @@ export const GENERATED_SYSTEMS = {
         "name": "Reserve Yacht",
         "kind": "wreck",
         "position": [
-          156,
-          -38,
-          -1734
+          1066,
+          2,
+          1312
         ],
         "line": "A galleon that went down with the season's catalog. The auction of its salvage rights outlasted the salvage."
       }
@@ -8882,17 +8882,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1866,
+          512,
           57,
-          1276
+          -2207
         ],
         "to": "gc_gavel"
       },
       {
         "position": [
-          1220,
+          139,
           45,
-          -1592
+          2088
         ],
         "to": "gc_reserve"
       }
@@ -9270,9 +9270,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1852,
+          846,
           80,
-          876
+          -2159
         ],
         "to": "stolenwomb"
       }
@@ -9378,9 +9378,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1634,
+          -2357,
           53,
-          472
+          754
         ],
         "to": "bt_moss"
       }
@@ -9593,17 +9593,17 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          2070,
+          -1790,
           90,
-          80
+          1592
         ],
         "to": "cg_psalm"
       },
       {
         "position": [
-          -2156,
+          1474,
           51,
-          318
+          -1641
         ],
         "to": "lastbeacon"
       }
@@ -10217,9 +10217,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          1106,
+          1503,
           44,
-          -1358
+          -1835
         ],
         "to": "uc_gone"
       }
@@ -10245,9 +10245,9 @@ export const GENERATED_SYSTEMS = {
     },
     "hub": {
       "position": [
-        1306,
+        -2178,
         120,
-        -906
+        -746
       ],
       "routes": [
         "as_census",
@@ -10339,17 +10339,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -2006,
+          1860,
           89,
-          -18
+          -1627
         ],
         "to": "uc_tumble"
       },
       {
         "position": [
-          1278,
+          -174,
           77,
-          -1156
+          2295
         ],
         "to": "uc_cinder"
       }
@@ -10486,17 +10486,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1984,
+          1734,
           71,
-          170
+          -1760
         ],
         "to": "uc_ember"
       },
       {
         "position": [
-          888,
+          394,
           62,
-          -1508
+          2270
         ],
         "to": "uc_faint"
       }
@@ -10633,17 +10633,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1856,
+          1167,
           86,
-          674
+          -1973
         ],
         "to": "uc_husk"
       },
       {
         "position": [
-          1272,
+          277,
           88,
-          -1732
+          2336
         ],
         "to": "uc_nowhere"
       }
@@ -10765,17 +10765,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -1532,
+          272,
           90,
-          1324
+          -2429
         ],
         "to": "uc_drift"
       },
       {
         "position": [
-          162,
+          1257,
           51,
-          -1748
+          1816
         ],
         "to": "uc_ashfall"
       }
@@ -11059,17 +11059,17 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          -2022,
+          1648,
           85,
-          100
+          -1716
         ],
         "to": "uc_cinder"
       },
       {
         "position": [
-          694,
+          901,
           77,
-          -1756
+          2246
         ],
         "to": "blackstation"
       }
@@ -11199,9 +11199,9 @@ export const GENERATED_SYSTEMS = {
       },
       {
         "position": [
-          736,
+          725,
           46,
-          -1536
+          2210
         ],
         "to": "uc_tumble"
       }
@@ -11330,25 +11330,25 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          1756,
+          -1734,
           40,
-          72
+          1491
         ],
         "to": "uc_faint"
       },
       {
         "position": [
-          -1498,
+          430,
           70,
-          1130
+          -2298
         ],
         "to": "uc_drift"
       },
       {
         "position": [
-          984,
+          707,
           72,
-          -1784
+          2319
         ],
         "to": "uc_husk"
       }
@@ -11571,9 +11571,9 @@ export const GENERATED_SYSTEMS = {
     "gates": [
       {
         "position": [
-          2196,
+          2348,
           79,
-          76
+          -18
         ],
         "to": "uc_ashfall"
       },

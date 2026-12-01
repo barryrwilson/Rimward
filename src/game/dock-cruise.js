@@ -126,7 +126,8 @@ export function dockCruiseKeepExitAim(position, target, bodies, out) {
   if (!finite3(position) || !finite3(target) || !bodies?.items || !out) return 'blocked';
   for (let i = 0; i < bodies.count; i++) {
     const body = bodies.items[i];
-    if (body.kind !== 'sun' && body.kind !== 'station' && body.kind !== 'planet') continue;
+    if (body.kind !== 'sun' && body.kind !== 'station' && body.kind !== 'planet'
+      && body.kind !== 'dock-gate') continue;
     const keep = keepRadius(body, PHY.PLAYER_RADIUS);
     if (!(keep > 0)) continue;
     let rx = position.x - body.x, ry = position.y - body.y, rz = position.z - body.z;

@@ -626,9 +626,12 @@ export function queueApproachDock(ctx) {
   return '';
 }
 
+/** Extra radial turn-arc margin around 4x megagates during dock cruise (#234). */
+const DOCK_GATE_PAD = 6;
+
 /** Issue #234: true while a gate/hub ring's dock keep sphere holds the hull. */
 function ringHolds(p, b) {
-  return Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z) <= b.r + b.y0 + PHY.PLAYER_RADIUS + AP_KEEP_PAD;
+  return Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z) <= b.r + b.y0 + DOCK_GATE_PAD + PHY.PLAYER_RADIUS + AP_KEEP_PAD;
 }
 
 /**
@@ -1325,7 +1328,7 @@ function dockTick(ctx) {
       }
     }
     b.kind = 'dock-gate';
-    b.r += b.y0;
+    b.r += b.y0 + DOCK_GATE_PAD;
   }
 
   if (ap.phase === 'stage' || ap.phase === 'cruise') {

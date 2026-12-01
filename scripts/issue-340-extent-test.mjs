@@ -197,7 +197,9 @@ function stripGeometry(def) {
   return copy;
 }
 
-// authored systems: exact x2, y unchanged, field radius x2 with its centre.
+// authored systems: stations/fields/landmarks/clues x2 with y unchanged;
+// gates & hubs keep authored y and enforce 4x megagate spatial separation
+// (>= 1450u from station, >= 1500u from each other, <= 2650u perimeter).
 if (haveBase) {
   for (const id of Object.keys(baseAuthored)) {
     const oldDef = baseAuthored[id];
@@ -208,7 +210,23 @@ if (haveBase) {
     const newPairs = positionsOf(newDef);
     check(oldPairs.length === newPairs.length, id + ' authored position-field count unchanged');
     for (let i = 0; i < oldPairs.length; i++) {
-      checkVecX2(oldPairs[i][1], newPairs[i][1], id + ' ' + oldPairs[i][0] + ' authored x2/y-identical');
+      const key = oldPairs[i][0];
+      if (key.startsWith('gates[') || key === 'hub.position') {
+        check(isVec(newPairs[i][1]) && newPairs[i][1][1] === oldPairs[i][1][1], id + ' ' + key + ' authored y-identical');
+      } else {
+        checkVecX2(oldPairs[i][1], newPairs[i][1], id + ' ' + key + ' authored x2/y-identical');
+      }
+    }
+    const authNodes = [
+      ...(newDef.gates || []).map((g, i) => [`gates[${i}]`, g.position]),
+      ...(newDef.hub ? [['hub', newDef.hub.position]] : []),
+    ];
+    for (let i = 0; i < authNodes.length; i++) {
+      const [lbl, pos] = authNodes[i];
+      check(dist3(pos, newDef.station.position) >= 1450, id + ' ' + lbl + ' >=1450u from station', dist3(pos, newDef.station.position).toFixed(0));
+      for (let j = i + 1; j < authNodes.length; j++) {
+        check(dist3(pos, authNodes[j][1]) >= 1500, id + ' ' + lbl + ' <-> ' + authNodes[j][0] + ' >=1500u', dist3(pos, authNodes[j][1]).toFixed(0));
+      }
     }
     check(newDef.field && oldDef.field && newDef.field.radius === oldDef.field.radius * 2, id + ' authored field radius exactly x2');
     check(newDef.field && newDef.field.radius >= 160 && newDef.field.radius <= 320, id + ' authored field radius in 160-320', newDef.field && newDef.field.radius);
@@ -224,7 +242,9 @@ if (haveBase) {
   }
 }
 
-// generated systems: exact x2 geometry, y unchanged, bounds.
+// generated systems: station/field exact x2 geometry; gates & hubs keep
+// authored y, perimeter radius <= 2650u, and 4x megagate spacing (>= 1450u
+// from station, >= 1500u from each other).
 const generatedIds = Object.keys(generated);
 if (haveBase) {
   check(generatedIds.length === Object.keys(baseGenerated).length, 'generated system id set size unchanged');
@@ -238,9 +258,20 @@ if (haveBase) {
     check(newDef.station.position[1] >= 15 && newDef.station.position[1] <= 45, id + ' station y authored range');
     check(oldDef.gates.length === newDef.gates.length, id + ' gate count unchanged');
     for (let i = 0; i < oldDef.gates.length; i++) {
-      checkVecX2(oldDef.gates[i].position, newDef.gates[i].position, id + ' gate[' + i + '] x2/y-identical');
+      check(isVec(newDef.gates[i].position) && newDef.gates[i].position[1] === oldDef.gates[i].position[1], id + ' gate[' + i + '] y-identical');
       check(newDef.gates[i].to === oldDef.gates[i].to, id + ' gate[' + i + '] destination unchanged');
-      check(radial(newDef.gates[i].position) <= 2401.5, id + ' gate[' + i + '] inside 2400u radius (rounding tolerance)', radial(newDef.gates[i].position).toFixed(1));
+      check(radial(newDef.gates[i].position) <= 2650, id + ' gate[' + i + '] inside 2650u perimeter', radial(newDef.gates[i].position).toFixed(1));
+    }
+    const genNodes = [
+      ...newDef.gates.map((g, i) => [`gate[${i}]`, g.position]),
+      ...(newDef.hub ? [['hub', newDef.hub.position]] : []),
+    ];
+    for (let i = 0; i < genNodes.length; i++) {
+      const [lbl, pos] = genNodes[i];
+      check(dist3(pos, newDef.station.position) >= 1450, id + ' ' + lbl + ' >=1450u from station', dist3(pos, newDef.station.position).toFixed(0));
+      for (let j = i + 1; j < genNodes.length; j++) {
+        check(dist3(pos, genNodes[j][1]) >= 1500, id + ' ' + lbl + ' <-> ' + genNodes[j][0] + ' >=1500u', dist3(pos, genNodes[j][1]).toFixed(0));
+      }
     }
     checkVecX2(oldDef.field.center, newDef.field.center, id + ' field center x2/y-identical');
     check(newDef.field.radius === oldDef.field.radius * 2, id + ' field radius exactly x2');
@@ -248,11 +279,8 @@ if (haveBase) {
     check(Math.abs(newDef.station.position[0]) <= 1300 && Math.abs(newDef.station.position[2]) <= 1300, id + ' station inside +/-1300 x/z');
     check(Math.abs(newDef.field.center[0]) <= 1100 && Math.abs(newDef.field.center[2]) <= 1100, id + ' field center inside +/-1100 x/z');
     if (oldDef.hub) {
-      checkVecX2(oldDef.hub.position, newDef.hub.position, id + ' hub x2/y-identical');
-      const dx = newDef.hub.position[0] - newDef.station.position[0];
-      const dz = newDef.hub.position[2] - newDef.station.position[2];
-      check(dx >= 300 && dx <= 560, id + ' hub x offset in 300-560', dx);
-      check(dz >= -520 && dz <= -240, id + ' hub z offset in -520..-240', dz);
+      check(isVec(newDef.hub.position) && newDef.hub.position[1] === oldDef.hub.position[1], id + ' hub y-identical');
+      check(radial(newDef.hub.position) <= 2650, id + ' hub inside 2650u perimeter', radial(newDef.hub.position).toFixed(1));
       check(newDef.hub.position[1] >= -80 && newDef.hub.position[1] <= 120, id + ' hub y authored range');
     }
     check(JSON.stringify(stripGeometry(oldDef)) === JSON.stringify(stripGeometry(newDef)), id + ' generated non-geometry fields unchanged');
@@ -265,16 +293,13 @@ if (haveBase) {
     const newDef = generated[id];
     check(newDef.station.position[1] >= 15 && newDef.station.position[1] <= 45, id + ' station y authored range');
     for (const [i, g] of newDef.gates.entries()) {
-      check(radial(g.position) <= 2401.5, id + ' gate[' + i + '] inside 2400u radius (rounding tolerance)', radial(g.position).toFixed(1));
+      check(radial(g.position) <= 2650, id + ' gate[' + i + '] inside 2650u perimeter', radial(g.position).toFixed(1));
     }
     check(newDef.field.radius >= 170 && newDef.field.radius <= 320, id + ' field radius in 170-320', newDef.field.radius);
     check(Math.abs(newDef.station.position[0]) <= 1300 && Math.abs(newDef.station.position[2]) <= 1300, id + ' station inside +/-1300 x/z');
     check(Math.abs(newDef.field.center[0]) <= 1100 && Math.abs(newDef.field.center[2]) <= 1100, id + ' field center inside +/-1100 x/z');
     if (newDef.hub) {
-      const dx = newDef.hub.position[0] - newDef.station.position[0];
-      const dz = newDef.hub.position[2] - newDef.station.position[2];
-      check(dx >= 300 && dx <= 560, id + ' hub x offset in 300-560', dx);
-      check(dz >= -520 && dz <= -240, id + ' hub z offset in -520..-240', dz);
+      check(radial(newDef.hub.position) <= 2650, id + ' hub inside 2650u perimeter', radial(newDef.hub.position).toFixed(1));
       check(newDef.hub.position[1] >= -80 && newDef.hub.position[1] <= 120, id + ' hub y authored range');
     }
   }

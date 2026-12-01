@@ -18,6 +18,7 @@ import { initSong } from './systems/song.js';
 import { initModelsBrowser } from './systems/modelsbrowser.js';
 import { configureShipAssets } from './systems/ship-assets.js';
 import { configureStationAssets } from './systems/station-assets.js';
+import { configureGateAssets } from './systems/gate-assets.js';
 import { applyShipLighting, applyShipToneMapping } from './systems/ship-lighting.js';
 import { createPostFx } from './systems/postfx.js';
 import { attachCelestialLayer, syncCelestialCamera } from './systems/celestial-layer.js';
@@ -78,6 +79,7 @@ applyShipToneMapping(renderer);
 document.getElementById('app').appendChild(renderer.domElement);
 configureShipAssets(renderer);
 configureStationAssets(renderer);
+configureGateAssets(renderer);
 
 const scene = new THREE.Scene();
 applyShipLighting(renderer, scene);

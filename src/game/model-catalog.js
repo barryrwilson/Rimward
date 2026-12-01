@@ -17,6 +17,7 @@ import * as THREE from 'three';
 import { buildShipMesh, animateShipMesh } from '../systems/npc.js';
 import { primeShipAsset } from '../systems/ship-assets.js';
 import { isStationGlbFaction, primeStationAsset } from '../systems/station-assets.js';
+import { isGateGlbFaction, primeGateAsset } from '../systems/gate-assets.js';
 import { makeLivingHull, makeVeinTexture } from '../systems/ship.js';
 import { buildStationModel } from '../systems/station.js';
 import { buildGateModel } from '../systems/gate.js';
@@ -184,7 +185,14 @@ for (const faction of FACTION_ORDER) {
     label: `${FACTIONS[faction].name} Gate`,
     category: 'Gates',
     faction,
-    build: () => buildGateModel(faction, { hub: false, routes: 1 }),
+    ...(isGateGlbFaction(faction)
+      ? {
+        load: async () => {
+          await primeGateAsset(faction);
+          return buildGateModel(faction, { hub: false, routes: 1 });
+        },
+      }
+      : { build: () => buildGateModel(faction, { hub: false, routes: 1 }) }),
   });
 }
 // Hub junction variant
@@ -193,7 +201,14 @@ gates.push({
   label: 'Lamplighter Guild Gate — Hub Junction',
   category: 'Gates',
   faction: 'lamplighter',
-  build: () => buildGateModel('lamplighter', { hub: true, routes: 3 }),
+  ...(isGateGlbFaction('lamplighter')
+    ? {
+      load: async () => {
+        await primeGateAsset('lamplighter');
+        return buildGateModel('lamplighter', { hub: true, routes: 3 });
+      },
+    }
+    : { build: () => buildGateModel('lamplighter', { hub: true, routes: 3 }) }),
 });
 
 // ---- Landmarks ----

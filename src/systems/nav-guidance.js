@@ -11,8 +11,8 @@ import { lookupLiveNavGate } from './gate.js';
  * resolveAuthoredNavGate stays authored for tests.
  */
 
-const TORUS_RADIUS = RING_RADIUS + 3;
-const TORUS_TUBE = 0.35;
+const TORUS_RADIUS = RING_RADIUS + 8;
+const TORUS_TUBE = 1.4;
 const ALLOWED_STATUS = { plotted: true, blocked: true, arrived: true };
 const RESERVED_IDS = new Set([
   '__proto__', 'prototype', 'constructor', 'toString', 'valueOf',

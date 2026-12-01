@@ -833,7 +833,7 @@ ctx.emit('jumpRequested', { to: 'veridian' });
 tick(60 * 4, 'jump back to veridian');
 const p2 = ctx.ship.object.position;
 const veridianReturn = returnGate('veridian', 'redmarch').position;
-const nearReturnGate = Math.hypot(p2.x - veridianReturn[0], p2.y - veridianReturn[1], p2.z - veridianReturn[2]) < 120;
+const nearReturnGate = Math.hypot(p2.x - veridianReturn[0], p2.y - veridianReturn[1], p2.z - veridianReturn[2]) < jump21.arrivalOffset + 30;
 console.log(`back to veridian: currentSystem=${ctx.world.currentSystem} (expect veridian) nearReturnGate (expect true): ${nearReturnGate} pos=${p2.toArray().map((v) => v.toFixed(0))}`);
 if (!redOk || ctx.world.currentSystem !== 'veridian' || !nearReturnGate) {
   console.log('REDMARCH TEST FAIL');
@@ -1166,7 +1166,7 @@ const w5jumpChecks = {
   jumpingDone: !ctx.gate.jumping,
   systemLoadedFired: hrLoadedFired,
   band2SilentLine: hrArrivalLine === 'Hollow Reach. …no traffic on scope.',
-  nearReturnGate: Math.hypot(hrp.x - hrReturnGate.position[0], hrp.y - hrReturnGate.position[1], hrp.z - hrReturnGate.position[2]) < 120,
+  nearReturnGate: Math.hypot(hrp.x - hrReturnGate.position[0], hrp.y - hrReturnGate.position[1], hrp.z - hrReturnGate.position[2]) < jump21.arrivalOffset + 30,
 };
 console.log('wave5 hollowreach jump:', JSON.stringify(w5jumpChecks), `line=${JSON.stringify(hrArrivalLine)}`);
 if (!Object.values(w5jumpChecks).every(Boolean)) { console.log('WAVE5 HOLLOWREACH JUMP FAIL'); errors++; }
@@ -1710,7 +1710,7 @@ const w7jumpChecks = {
   band3: ctx.systems.hush.band === 3 && SYSTEMS.hush.band === 3,
   bandTable3: !!BANDS[3] && BANDS[3].eventGapMult > BANDS[2].eventGapMult,
   stationThreshold: ctx.station?.name === 'Threshold',
-  nearArrivalGate: Math.hypot(hp7.x - hushReturnGate.position[0], hp7.y - hushReturnGate.position[1], hp7.z - hushReturnGate.position[2]) < 120, // hush return gate + arrivalOffset
+  nearArrivalGate: Math.hypot(hp7.x - hushReturnGate.position[0], hp7.y - hushReturnGate.position[1], hp7.z - hushReturnGate.position[2]) < jump21.arrivalOffset + 30, // hush return gate + arrivalOffset
 };
 console.log('wave7 hush jump:', JSON.stringify(w7jumpChecks));
 if (!Object.values(w7jumpChecks).every(Boolean)) { console.log('WAVE7 HUSH JUMP FAIL'); errors++; }
@@ -2037,7 +2037,7 @@ const w8jumpChecks = {
   bandTable4: !!BANDS[4] && BANDS[4].eventGapMult === 5.0 && BANDS[4].chatterMult === 0.05 && BANDS[4].songGapMult === 6.0,
   band4SilentLine: vergeArrivalLine === 'The Verge. No hail. No echo of a hail. Out here even the quiet has stopped listening.',
   stationTheVigil: ctx.station?.name === 'The Vigil',
-  nearArrivalGate: Math.hypot(vp8.x - vergeReturnGate.position[0], vp8.y - vergeReturnGate.position[1], vp8.z - vergeReturnGate.position[2]) < 120, // verge return gate + arrivalOffset
+  nearArrivalGate: Math.hypot(vp8.x - vergeReturnGate.position[0], vp8.y - vergeReturnGate.position[1], vp8.z - vergeReturnGate.position[2]) < jump21.arrivalOffset + 30, // verge return gate + arrivalOffset
 };
 console.log('wave8 verge jump:', JSON.stringify(w8jumpChecks), `line=${JSON.stringify(vergeArrivalLine)}`);
 if (!Object.values(w8jumpChecks).every(Boolean)) { console.log('WAVE8 VERGE JUMP FAIL'); errors++; }
@@ -11595,9 +11595,9 @@ removeLiveShip(w42indyCtx, w42indy);
   const g0Checks = {
     zone: gs.ZONE === jG0.zone,
     arrival: gs.ARRIVAL_OFFSET === jG0.arrivalOffset,
-    bore: gs.BORE_RADIUS === 30 && gs.OUTLINE_BREAKER_MIN === 9,
+    bore: gs.BORE_RADIUS === 120 && gs.OUTLINE_BREAKER_MIN === 36 && gs.GATE_VISUAL_SCALE === 4,
     tunnelDeterministic: tunSame,
-    catalogBuilds: !!m1.object,
+    catalogBuilds: !!m1.object && m1.object.userData.glbGate === true,
     hubLantern: hub.object.userData.routeCount === 3,
     censusHead: gs.GATE_REBUILD_ORDER[0] === 'freehold',
   };
@@ -12126,7 +12126,7 @@ removeLiveShip(w42indyCtx, w42indy);
   const tube = { hit: false, nx: 0, ny: 0, nz: 0, overlap: 0 };
   torusOverlap(PHY.GATE_BORE, 0, 200, 2.4, 0, 0, 200, PHY.GATE_BORE, PHY.GATE_TUBE, tube);
   const fat = { hit: false, nx: 0, ny: 0, nz: 0, overlap: 0 };
-  torusOverlap(0, 0, 200, 40, 0, 0, 200, PHY.GATE_BORE, PHY.GATE_TUBE, fat);
+  torusOverlap(0, 0, 200, PHY.GATE_BORE + 5, 0, 0, 200, PHY.GATE_BORE, PHY.GATE_TUBE, fat);
   const dest = { count: 0, items: [] };
   collectBodies(ctx, dest);
   let gateN = 0;
@@ -12149,7 +12149,7 @@ removeLiveShip(w42indyCtx, w42indy);
   const feelSrc = src('src/game/traffic-feel.js');
   const worldSrc = src('src/game/world.js');
   const w58 = {
-    phyGate: PHY.GATE_BORE === 30 && PHY.GATE_TUBE === 2.2 && Object.isFrozen(PHY),
+    phyGate: PHY.GATE_BORE === 120 && PHY.GATE_TUBE === 8.8 && Object.isFrozen(PHY),
     boreEmpty: to.hit === false,
     tubeSolid: tube.hit === true,
     freighterBlocked: fat.hit === true,
@@ -20307,9 +20307,10 @@ removeLiveShip(w42indyCtx, w42indy);
 
   const phys = g85gate({ world: { currentSystem: 'freehold' } }, 'veridian');
   const hub = g85gate({ world: { currentSystem: 'freehold' } }, 'fh_hearth');
-  // Phase 3 (#340): authored x/z are doubled; y is unchanged.
-  const physPos = !!phys && phys.x === 0 && phys.y === 60 && phys.z === -1800;
-  const hubPos = !!hub && hub.x === 240 && hub.y === 70 && hub.z === -1640;
+  const fhGateP = SYSTEMS.freehold.gates[0].position;
+  const fhHubP = SYSTEMS.freehold.hub.position;
+  const physPos = !!phys && phys.x === fhGateP[0] && phys.y === fhGateP[1] && phys.z === fhGateP[2];
+  const hubPos = !!hub && hub.x === fhHubP[0] && hub.y === fhHubP[1] && hub.z === fhHubP[2];
 
   let marker = null;
   ctx.scene.traverse((o) => { if (o.name === 'nav-gate-marker') marker = o; });
@@ -20599,7 +20600,9 @@ removeLiveShip(w42indyCtx, w42indy);
     && plotCtx.world.nav.path[1] === 'veridian';
 
   const authV = p85Auth({ world: { currentSystem: 'freehold' } }, 'veridian');
-  const authStay = !!authV && authV.x === 0 && authV.y === 60 && authV.z === -1800;
+  const fhGateP85 = SYSTEMS.freehold.gates[0].position;
+  const fhHubP85 = SYSTEMS.freehold.hub.position;
+  const authStay = !!authV && authV.x === fhGateP85[0] && authV.y === fhGateP85[1] && authV.z === fhGateP85[2];
 
   const savedSysP = ctx.world.currentSystem;
   const savedNavP = ctx.world.nav;
@@ -20625,8 +20628,8 @@ removeLiveShip(w42indyCtx, w42indy);
 
   const liveV = p85Live('veridian');
   const liveH = p85Live('fh_hearth');
-  const liveMatch = !!liveV && liveV.x === 0 && liveV.y === 60 && liveV.z === -1800
-    && !!liveH && liveH.x === 240 && liveH.y === 70 && liveH.z === -1640
+  const liveMatch = !!liveV && liveV.x === fhGateP85[0] && liveV.y === fhGateP85[1] && liveV.z === fhGateP85[2]
+    && !!liveH && liveH.x === fhHubP85[0] && liveH.y === fhHubP85[1] && liveH.z === fhHubP85[2]
     && p85Live('vd_survey') == null;
   const posUsesLive = !!p85Pos(ctx, 'veridian')
     && p85Pos(ctx, 'veridian').z === liveV.z;
@@ -20747,7 +20750,7 @@ removeLiveShip(w42indyCtx, w42indy);
 
   const frR = effectiveTurnRadius('frigate', 40);
   const closePlan = planApPath({
-    px: 160, py: 0, pz: 0,
+    px: 220, py: 0, pz: 0,
     gx: 0, gy: 0, gz: 0,
     hx: 0, hy: 0, hz: -1,
     bodies: { count: 0, items: [] },
@@ -20757,8 +20760,8 @@ removeLiveShip(w42indyCtx, w42indy);
     zone: j88.zone,
     sideHint: 0,
   });
-  const closeDistAim = Math.hypot(closePlan.ax - 160, closePlan.ay, closePlan.az);
-  const closeDistGate = 160;
+  const closeDistAim = Math.hypot(closePlan.ax - 220, closePlan.ay, closePlan.az);
+  const closeDistGate = 220;
   const thClose = throttleForPath(
     closePlan.hold, closePlan.intercept, 0, closePlan.distGate, closePlan.turnR,
   );
@@ -20810,19 +20813,20 @@ removeLiveShip(w42indyCtx, w42indy);
   ctx.gate.nearTo = null;
   ctx.world.currentSystem = 'freehold';
   if (ctx.player) ctx.player.classKey = 'light';
-  // Phase 3 (#340): JUMP.zone is 120. The no-orbit widen branch only fires
-  // outside the zone and inside turnR*AP_LEAD_MARGIN, so use the doubled
-  // cruise (light turn radius 141) with the ship 160 u off the gate.
-  ctx.ship.speed = 120;
+  // 4x megagates: JUMP.zone is 175. The no-orbit widen branch only fires
+  // outside the zone and inside turnR*AP_LEAD_MARGIN, so use cruise speed 240
+  // (light turn radius ~282) with the ship 220 u off the gate.
+  ctx.ship.speed = 240;
   const apSys88 = (systems.find((s) => s[0] === 'autopilot') || [])[1];
   let noOrbitCmd = false;
   let wantJumpStay = false;
   if (ctx.ship.object && apSys88) {
     ctx.world.nav = undefined;
     plot88(ctx, 'veridian');
-    // 160 u off the gate: outside the 120 u zone, inside the light turn radius
-    // lead margin (141 x 1.25), so the plan widens instead of orbiting.
-    ctx.ship.object.position.set(160, 60, -1800);
+    // 220 u off the gate: outside the 175 u zone, inside the light turn radius
+    // lead margin (282 x 1.25), so the plan widens instead of orbiting.
+    const g88 = SYSTEMS.freehold.gates[0].position;
+    ctx.ship.object.position.set(g88[0] + 220, g88[1], g88[2]);
     ctx.ship.object.quaternion.identity();
     const tok = e88(ctx);
     if (tok === '') {
@@ -24598,7 +24602,7 @@ removeLiveShip(w42indyCtx, w42indy);
     chartEngageStay,
     chartCancelLive,
     missingHopTok,
-    zoneUnchanged: jump117.zone === 120,
+    zoneUnchanged: jump117.zone === 175,
   };
   console.log('wave117 nav-05 handoff:', JSON.stringify(w117));
   if (!Object.values(w117).every(Boolean)) { console.log('WAVE117 NAV-05 HANDOFF FAIL'); errors++; }

@@ -40,13 +40,13 @@ export const AUTHORED_SYSTEMS = {
     worldSeed: 11,
     chart: [1620, 760], // galactic map coords (2000x1400 box, x decreases rimward)
     // Lamplighter junction: routes served from the hub gate (galaxy-map pick)
-    hub: { position: [240, 70, -1640], routes: ['fh_hearth', 'fh_haven', 'fh_meridian', 'fx_bastion'] },
+    hub: { position: [1650, 70, -1700], routes: ['fh_hearth', 'fh_haven', 'fh_meridian', 'fx_bastion'] },
     sunColor: 0xffe0b0,
     sunRadius: 60,
     planetCount: 5,
     station: { name: 'Freehold Landing', position: [240, 20, 1240], palette: 0xb0703a },
     field: { center: [-900, -30, -500], radius: 320, count: 130, oreMult: 1 },
-    gates: [{ position: [0, 60, -1800], to: 'veridian' }],
+    gates: [{ position: [-800, 60, -2100], to: 'veridian' }],
     // Wave 51: exotic-ore spread. A system pays MORE for ore its own band
     // cannot produce and LESS for what its field is full of, so hauling
     // hard ore coreward is the paying direction. Generated systems carry no
@@ -89,15 +89,15 @@ export const AUTHORED_SYSTEMS = {
     faction: 'veridian',
     worldSeed: 47,
     chart: [1470, 830],
-    hub: { position: [-240, 55, 1640], routes: ['vd_survey', 'vd_prospect', 'vd_canaan', 'gc_auction'] },
+    hub: { position: [-1850, 55, 1650], routes: ['vd_survey', 'vd_prospect', 'vd_canaan', 'gc_auction'] },
     sunColor: 0xcfe8ff,
     sunRadius: 55,
     planetCount: 3,
     station: { name: 'Veridian Spire', position: [-280, 30, -1100], palette: 0x58c49a }, // wave 37: emerald (D1)
     field: { center: [1000, -40, 600], radius: 240, count: 90, oreMult: 1.5 },
     gates: [
-      { position: [0, 50, 1800], to: 'freehold' },
-      { position: [1700, 45, 200], to: 'redmarch' },
+      { position: [0, 50, 2250], to: 'freehold' },
+      { position: [2200, 45, -750], to: 'redmarch' },
     ],
     // Combine refineries bid up smeltable feedstock and dump what they finish.
     priceBase: {
@@ -132,15 +132,15 @@ export const AUTHORED_SYSTEMS = {
     faction: 'redledger',
     worldSeed: 73,
     chart: [1300, 780],
-    hub: { position: [280, 60, -1440], routes: ['rl_toll', 'rl_reckoning', 'rl_cutter', 'blackstation'] },
+    hub: { position: [2150, 60, -1100], routes: ['rl_toll', 'rl_reckoning', 'rl_cutter', 'blackstation'] },
     sunColor: 0xff9a8a,
     sunRadius: 50,
     planetCount: 4,
     station: { name: 'Ledger Anchorage', position: [400, 40, -960], palette: 0xa03434 },
     field: { center: [-760, -50, 760], radius: 280, count: 110, oreMult: 1.2 },
     gates: [
-      { position: [0, 55, -1700], to: 'veridian' },
-      { position: [-1600, 50, -400], to: 'hollowreach' },
+      { position: [-400, 55, -2350], to: 'veridian' },
+      { position: [-2250, 50, 150], to: 'hollowreach' },
     ],
     // The Ledger settles in gildvein more often than in UU.
     priceBase: {
@@ -176,15 +176,15 @@ export const AUTHORED_SYSTEMS = {
     faction: 'hollow',
     worldSeed: 99,
     chart: [1130, 840],
-    hub: { position: [-160, 65, 1900], routes: ['lastbeacon', 'uc_drift', 'uc_sorrow'] },
+    hub: { position: [-2250, 65, 1150], routes: ['lastbeacon', 'uc_drift', 'uc_sorrow'] },
     sunColor: 0x8a7a9a,
     sunRadius: 40,
     planetCount: 2,
     station: { name: 'Hollow Anchorage', position: [-600, 30, 1000], palette: 0x7a6a8a },
     field: { center: [840, -60, -640], radius: 200, count: 60, oreMult: 2.0 },
     gates: [
-      { position: [0, 70, 2200], to: 'redmarch' },
-      { position: [1300, 60, -1400], to: 'hush' },
+      { position: [650, 70, 2350], to: 'redmarch' },
+      { position: [1750, 60, -1650], to: 'hush' },
     ],
     // oreMult 2.0: the Reach is knee-deep in rock and short of everything else.
     priceBase: {
@@ -230,8 +230,8 @@ export const AUTHORED_SYSTEMS = {
     field: { center: [-700, -50, -560], radius: 180, count: 45, oreMult: 2.5 },
     gates: [
       { position: [0, 80, -2300], to: 'hollowreach' },
-      { position: [1500, 90, -700], to: 'verge' },
-      { position: [-1560, 85, 360], to: 'veil' },
+      { position: [2150, 90, -1000], to: 'verge' },
+      { position: [-2250, 85, 950], to: 'veil' },
     ],
     // Band 3: hard ore underfoot, and emberglass keeps the lamps lit.
     priceBase: {

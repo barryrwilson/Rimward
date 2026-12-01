@@ -95,9 +95,9 @@ const stop = dockStopDistance(SHIP_CLASSES.light.cruise, accel);
 pin('cruise braking distance fits inside the doubled stage range (' + Math.round(stop) + ' u)', finite(stop) && stop < DOCK_STAGE_RANGE);
 pin('stage point stays inside the doubled cruise-start range', DOCK_STAGE_RANGE < DOCK_CRUISE_START_RANGE);
 
-// ---- 4. Gate travel-trigger geometry and its mirror table. ----------------
-pin('JUMP.zone is doubled', JUMP.zone === 120);
-pin('JUMP.arrivalOffset is doubled', JUMP.arrivalOffset === 100);
+// ---- 4. Gate travel-trigger geometry and its mirror table (4x megagates). --
+pin('JUMP.zone fits 4x megagate envelope', JUMP.zone === 175);
+pin('JUMP.arrivalOffset clears 4x megagate bore + depth', JUMP.arrivalOffset === 145);
 pin('gate-scale ZONE matches JUMP.zone', GATE_ZONE === JUMP.zone);
 pin('gate-scale ARRIVAL_OFFSET matches JUMP.arrivalOffset', GATE_ARRIVAL_OFFSET === JUMP.arrivalOffset);
 pin('arrival offset still clears the physical gate bore', JUMP.arrivalOffset > PHY.GATE_BORE);

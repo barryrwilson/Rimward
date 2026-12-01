@@ -21,6 +21,6 @@ export const PHY = Object.freeze({
   SUN_HEAT_RAMP: 18, // extra dps at the lethal skin
   AVOID_LOOKAHEAD: 80, // Issue #340: ×2 so the steering lookahead keeps the same time horizon at doubled speeds
   AVOID_GAIN: 1.4,
-  GATE_BORE: 30, // must match gate-scale.js BORE_RADIUS
-  GATE_TUBE: 2.2, // must match gate-scale.js RING_TUBE
+  GATE_BORE: 120, // must match gate-scale.js BORE_RADIUS (4x megagate bore)
+  GATE_TUBE: 8.8, // must match gate-scale.js RING_TUBE (4x megagate tube)
 });

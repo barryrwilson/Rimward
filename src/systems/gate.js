@@ -18,6 +18,13 @@ import { attachHubLantern, fillTunnelArrays, hubLanternShared, seedFromParts } f
 import { GATE_BUILDERS } from './gates/index.js';
 import { mountGateSculpt } from './gates/mount.js';
 import {
+  isGateGlbFaction,
+  isGateAssetReady,
+  canLoadGateAssets,
+  primeGateAsset,
+  mountGateAsset,
+} from './gate-assets.js';
+import {
   ORGANIC,
   isBeautiful,
   makeOrganicGlowTexture,
@@ -50,7 +57,7 @@ const AMBER_HOT = 0xffd890;
 
 
 /** Additive radial-gradient sprite texture for the gate glow/beacon. */
-function makeGlowTexture(inner, outer) {
+function makeGlowTexture(inner, outer, fade = 'rgba(255,150,50,0.06)', edge = 'rgba(255,150,50,0)') {
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
@@ -58,9 +65,9 @@ function makeGlowTexture(inner, outer) {
   const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
   grad.addColorStop(0.0, inner);
   grad.addColorStop(0.28, outer);
-  grad.addColorStop(0.62, 'rgba(255,150,50,0.06)');
-  grad.addColorStop(0.92, 'rgba(255,150,50,0)');
-  grad.addColorStop(1.0, 'rgba(255,150,50,0)');
+  grad.addColorStop(0.62, fade);
+  grad.addColorStop(0.92, edge);
+  grad.addColorStop(1.0, edge);
   g.fillStyle = grad;
   g.fillRect(0, 0, size, size);
   const texture = new THREE.CanvasTexture(canvas);
@@ -80,8 +87,8 @@ function gateShared() {
   glowMap.userData.shared = true;
   const beaconMap = makeGlowTexture('rgba(255,240,200,1)', 'rgba(255,190,90,0.5)');
   beaconMap.userData.shared = true;
-  const glowBaseScale = RING_RADIUS * 3.2;
-  const beaconBaseScale = 10;
+  const glowBaseScale = RING_RADIUS * 2.55;
+  const beaconBaseScale = 34;
 
   // Junction silhouette shared geometry — kit extra (G0 / R6).
   const { hexBarGeo, armGeo } = hubLanternShared();
@@ -105,9 +112,19 @@ function gateShared() {
     let t = factionTintCache[faction];
     if (!t) {
       const st = styleFor(faction);
-      const factionGlowMap = makeGlowTexture(_hexRgba(st.beacon, 0.9), _hexRgba(st.glow, 0.35));
+      const factionGlowMap = makeGlowTexture(
+        _hexRgba(st.beacon, 0.85),
+        _hexRgba(st.glow, 0.34),
+        _hexRgba(st.glow, 0.08),
+        _hexRgba(st.glow, 0),
+      );
       factionGlowMap.userData.shared = true;
-      const factionBeaconMap = makeGlowTexture(_hexRgba(st.beacon, 1), _hexRgba(st.glow, 0.5));
+      const factionBeaconMap = makeGlowTexture(
+        _hexRgba(st.beacon, 1),
+        _hexRgba(st.glow, 0.48),
+        _hexRgba(st.glow, 0.08),
+        _hexRgba(st.glow, 0),
+      );
       factionBeaconMap.userData.shared = true;
       t = {
         glowMap: factionGlowMap,
@@ -154,7 +171,9 @@ function gateShared() {
 // the destination lane). It is NOT derivable from jumpProgress: a transit
 // opens at progress 0, and the plasma cells, the tunnel swirl and the bore
 // bloom all key off the flag, not the ramp (wave 42 D3).
-function animateAssembly(a, elapsed, dt, reducedMotion, charging = false, jumpProgress = 0) {
+function animateAssembly(a, elapsed, dt, reducedMotion, charging = false, jumpProgress = 0, camera = null) {
+  if (camera && a.updateLod) a.updateLod(camera);
+
   // Slow shutter spin around the bore axis.
   if (!reducedMotion && a.chevrons) {
     a.chevrons.rotation.z -= SPIN_SPEED * 0.6 * dt;
@@ -169,6 +188,9 @@ function animateAssembly(a, elapsed, dt, reducedMotion, charging = false, jumpPr
   a.glow.scale.setScalar(
     gateShared().glowBaseScale * (reducedMotion ? 1.0 : 0.95 + 0.05 * Math.sin(elapsed * 2.1)) * charge
   );
+  if (a.emissiveMat) {
+    a.emissiveMat.emissiveIntensity = a.baseEmissiveIntensity + (charging ? jumpProgress * 2.4 : 0);
+  }
   if (a.hullMat) a.hullMat.emissiveIntensity = charging ? 0.12 + jumpProgress * 1.0 : 0.12;
 
   // Unknowables FX: lens / plasma spin (frozen under reducedMotion).
@@ -209,7 +231,7 @@ function animateAssembly(a, elapsed, dt, reducedMotion, charging = false, jumpPr
   if (swirling) {
     const prog = jumpProgress;
     a.swirlPhase += dt * (1.5 + prog * 4);
-    const zDrift = (elapsed * (20 + prog * 40)) % TUNNEL_DEPTH;
+    const zDrift = (elapsed * (64 + prog * 128)) % TUNNEL_DEPTH;
     const radScale = RING_RADIUS * (1.15 - 0.55 * prog);
     for (let j = 0; j < TUNNEL_COUNT; j++) {
       const ang = a.swirlBase[j * 2] + a.swirlPhase;
@@ -253,8 +275,8 @@ function attachBeautifulHooks(group, sh) {
     });
     const s = new THREE.Sprite(mat);
     s.name = 'beautiful-bud';
-    s.scale.setScalar(4);
-    s.position.set(Math.cos(ang) * (RING_RADIUS + 6), Math.sin(ang) * (RING_RADIUS * 0.4), 2);
+    s.scale.setScalar(14);
+    s.position.set(Math.cos(ang) * (RING_RADIUS + 20), Math.sin(ang) * (RING_RADIUS * 0.4), 8);
     wrap.add(s);
     buds.push(s);
     budMats.push(mat);
@@ -282,7 +304,7 @@ function attachUnknowablesFx(a, st, sh) {
     const ang = (i / 4) * Math.PI * 2;
     const lens = new THREE.Mesh(G.arcRing, lensMat(i % 2 === 0 ? st.patch[0] : st.accent));
     lens.name = 'unknowables-lens';
-    lens.scale.setScalar(RING_RADIUS + 4 + (i % 2) * 5);
+    lens.scale.setScalar(RING_RADIUS + 16 + (i % 2) * 20);
     lens.rotation.x = i % 2 === 0 ? 0.32 : -0.22;
     lens.rotation.z = ang;
     a.group.add(lens);
@@ -305,11 +327,11 @@ function attachUnknowablesFx(a, st, sh) {
     const ang = (i / 8) * Math.PI * 2;
     const cell = new THREE.Mesh(G.sphere, plasmaMat(i % 3 === 0 ? st.beacon : st.accent));
     cell.name = 'unknowables-plasma-cell';
-    cell.scale.setScalar(1.8);
+    cell.scale.setScalar(6.5);
     cell.position.set(
       Math.cos(ang) * RING_RADIUS * 0.5,
       Math.sin(ang) * RING_RADIUS * 0.5,
-      (i % 2 === 0 ? 2 : -2) + (i % 3) * 1.5,
+      (i % 2 === 0 ? 8 : -8) + (i % 3) * 6,
     );
     plasmaGroup.add(cell);
     anims.push({ obj: cell, spin: i % 2 === 0 ? 0.08 : -0.08 });
@@ -320,28 +342,59 @@ function attachUnknowablesFx(a, st, sh) {
   a.overlayMats = mats;
 }
 
-// Build a single gate assembly from the faction sculpt plus charge VFX.
+// Build a single gate assembly from the Blender GLB (or procedural fallback) plus charge VFX.
 function buildAssembly(gateDef, faction, beautiful) {
   const sh = gateShared();
   const group = new THREE.Group();
   const st = styleFor(faction);
-  const spec = Object.hasOwn(GATE_BUILDERS, faction) ? GATE_BUILDERS[faction] : GATE_BUILDERS.independent;
 
   if (beautiful) sh.ensureBeautifulGlow();
   const tint = sh.tintFor(faction);
   const gMap = beautiful ? sh.beautifulGlowMap : (tint?.glowMap ?? sh.glowMap);
   const bMap = beautiful ? sh.beautifulGlowMap : (tint?.beaconMap ?? sh.beaconMap);
 
-  const mounted = mountGateSculpt(
-    group,
-    spec,
-    st,
-    seedFromParts(faction, gpKey(gateDef), String(gateDef.to)),
-  );
-  const ring = mounted.hull;
-  const chevrons = mounted.shutter;
+  let ring;
+  let chevrons;
+  let hullMat = null;
+  let lightMat = null;
+  let emissiveMat = null;
+  let baseEmissiveIntensity = 0;
+  let updateLod = null;
+  let releaseAsset = null;
+  let isGlbGate = false;
+  let beaconPos = [0, RING_RADIUS + RING_TUBE + 8, 0];
+  let disposeMats;
+  let disposeGeos;
 
-  // Additive amber glow filling the bore.
+  if (isGateGlbFaction(faction) && isGateAssetReady(faction)) {
+    const mounted = mountGateAsset(group, faction);
+    ring = mounted.hull;
+    chevrons = mounted.shutter;
+    emissiveMat = mounted.emissiveMat;
+    baseEmissiveIntensity = mounted.baseEmissiveIntensity;
+    updateLod = mounted.updateLod;
+    releaseAsset = mounted.release;
+    beaconPos = mounted.beaconPos;
+    isGlbGate = true;
+    disposeMats = [mounted.emissiveMat];
+    disposeGeos = [];
+  } else {
+    const spec = Object.hasOwn(GATE_BUILDERS, faction) ? GATE_BUILDERS[faction] : GATE_BUILDERS.independent;
+    const mounted = mountGateSculpt(
+      group,
+      spec,
+      st,
+      seedFromParts(faction, gpKey(gateDef), String(gateDef.to)),
+    );
+    ring = mounted.hull;
+    chevrons = mounted.shutter;
+    hullMat = mounted.hullMat;
+    lightMat = mounted.lightMat;
+    disposeMats = mounted.disposeMats;
+    disposeGeos = mounted.disposeGeos;
+  }
+
+  // Additive amber/faction glow filling the bore.
   const glow = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: gMap,
@@ -353,7 +406,7 @@ function buildAssembly(gateDef, faction, beautiful) {
   glow.scale.setScalar(sh.glowBaseScale);
   group.add(glow);
 
-  // Pulsing beacon riding the ring.
+  // Pulsing beacon riding the ring crown.
   const beacon = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: bMap,
@@ -362,7 +415,7 @@ function buildAssembly(gateDef, faction, beautiful) {
       depthWrite: false,
     }),
   );
-  beacon.position.set(0, RING_RADIUS + RING_TUBE + 2, 0);
+  beacon.position.set(beaconPos[0], beaconPos[1], beaconPos[2]);
   beacon.scale.setScalar(sh.beaconBaseScale);
   group.add(beacon);
 
@@ -404,8 +457,8 @@ function buildAssembly(gateDef, faction, beautiful) {
     overlayAnims: null, budMats: null, overlayMats: null,
     hexFrame: null, hexMat: null, arms: null, lamps: null, lampMats: null, lampBlend: null,
     isHub: false, routeIndex: 0, unknowablesPlasma: null,
-    hullMat: mounted.hullMat, lightMat: mounted.lightMat,
-    disposeMats: mounted.disposeMats, disposeGeos: mounted.disposeGeos,
+    hullMat, lightMat, emissiveMat, baseEmissiveIntensity, updateLod, releaseAsset, isGlbGate,
+    disposeMats, disposeGeos,
   };
 
   if (beautiful) {
@@ -553,22 +606,39 @@ export function initGate(ctx) {
   const assemblies = [];
   _liveAssemblies = assemblies;
   _liveReady = false;
+  let glbSwapSeq = 0;
+
+  function maybePrimeGlb(sysId, faction) {
+    if (!isGateGlbFaction(faction) || isGateAssetReady(faction) || !canLoadGateAssets()) return;
+    const seq = ++glbSwapSeq;
+    primeGateAsset(faction).then(() => {
+      if (seq !== glbSwapSeq || _builtSystem !== sysId) return;
+      if (assemblies.length > 0 && assemblies.every((a) => a.isGlbGate)) return;
+      rebuild();
+    }).catch((err) => console.error(`Gate GLB load failed for ${faction}`, err));
+  }
 
   // Rebuild every assembly for the current system (on 'systemLoaded'
   // or when currentSystem drifted while paused — title drops events).
   function rebuild() {
     _liveReady = false;
     _liveAssemblies = assemblies; // this instance owns lookup after rebuild
+    glbSwapSeq++;
     for (let i = 0; i < assemblies.length; i++) {
       const a = assemblies[i];
+      a.releaseAsset?.();
       root.remove(a.group);
       if (a.disposeMats) {
-        for (let k = 0; k < a.disposeMats.length; k++) a.disposeMats[k].dispose();
-      } else if (a.ring?.material) {
+        for (let k = 0; k < a.disposeMats.length; k++) {
+          if (!a.disposeMats[k]?.userData?.shared) a.disposeMats[k].dispose();
+        }
+      } else if (a.ring?.material && !a.ring.material.userData?.shared) {
         a.ring.material.dispose();
       }
       if (a.disposeGeos) {
-        for (let k = 0; k < a.disposeGeos.length; k++) a.disposeGeos[k].dispose();
+        for (let k = 0; k < a.disposeGeos.length; k++) {
+          if (!a.disposeGeos[k]?.userData?.shared) a.disposeGeos[k].dispose();
+        }
       }
       a.glow.material.dispose();
       a.beacon.material.dispose();
@@ -616,6 +686,7 @@ export function initGate(ctx) {
     }
     _builtSystem = sys;
     _liveReady = true;
+    maybePrimeGlb(sys, currentFaction);
   }
   rebuild();
 
@@ -697,7 +768,7 @@ export function initGate(ctx) {
       const a = assemblies[i];
       const charging = jumping && a.to === ctx.gate.destination;
       const jumpProgress = charging ? ctx.gate.progress : 0;
-      animateAssembly(a, ctx.elapsed, dt, reducedMotion, charging, jumpProgress);
+      animateAssembly(a, ctx.elapsed, dt, reducedMotion, charging, jumpProgress, ctx.camera);
 
       // Update junction userData for gameplay reads.
       if (a.isHub) {
@@ -826,10 +897,10 @@ export function buildGateModel(faction = 'independent', opts = {}) {
 
   // Create the update function (visual only, no gameplay).
   let prevElapsed = 0;
-  function update(elapsed, reducedMotion) {
+  function update(elapsed, reducedMotion, camera = null) {
     const dt = prevElapsed === 0 ? 0.016 : Math.max(0, elapsed - prevElapsed);
     prevElapsed = elapsed;
-    animateAssembly(a, elapsed, dt, reducedMotion, false, 0); // parked model: never charging
+    animateAssembly(a, elapsed, dt, reducedMotion, false, 0, camera); // parked model: never charging
   }
 
   return {

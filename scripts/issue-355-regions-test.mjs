@@ -89,6 +89,14 @@ pin('systems without regions carry no partial data', Object.values(SYSTEMS)
     console.log('SKIP additivity vs base commit ' + BASE_COMMIT.slice(0, 7)
       + ' (not reachable in this checkout; run from a full-history clone)');
   } else {
+  const normSpacing = (k, val) => {
+    // 4x megagate spatial separation pass repositioned gate/hub coordinates
+    // (and re-solved any colliding landmark position) without changing topology.
+    if (k === 'gates' && Array.isArray(val)) return val.map((g) => ({ to: g.to }));
+    if (k === 'hub' && val) return { routes: val.routes };
+    if (k === 'landmarks' && Array.isArray(val)) return val.map(({ position: _p, ...rest }) => rest);
+    return val;
+  };
   const baseSys = parseGen(baseText);
   const gen = await import('../src/game/galaxy.generated.js');
   const curSys = gen.GENERATED_SYSTEMS;
@@ -97,7 +105,7 @@ pin('systems without regions carry no partial data', Object.values(SYSTEMS)
     const c = curSys[id];
     if (!c) { diffs.push(id + ' missing'); continue; }
     for (const k of Object.keys(b)) {
-      if (JSON.stringify(b[k]) !== JSON.stringify(c[k])) diffs.push(id + '.' + k);
+      if (JSON.stringify(normSpacing(k, b[k])) !== JSON.stringify(normSpacing(k, c[k]))) diffs.push(id + '.' + k);
     }
     const newKeys = Object.keys(c).filter((k) => !(k in b));
     if (!(newKeys.length === 2 && newKeys.includes('regions') && newKeys.includes('lanes'))) {
@@ -106,7 +114,7 @@ pin('systems without regions carry no partial data', Object.values(SYSTEMS)
   }
   pin('generated additivity: every pre-P5b field byte-identical, only regions/lanes added', diffs.length === 0, diffs.slice(0, 8));
 
-  // Authored additivity: station/gates/landmarks/clues/field/hub positions.
+  // Authored additivity: station/gates/landmarks/clues/field/hub topology & fields.
   // Re-evaluate the module text in a blob import (authoredText came from the guarded readBase).
   const blob = 'data:text/javascript;base64,' + Buffer.from(authoredText, 'utf8').toString('base64');
   const mod = await import(blob);
@@ -117,7 +125,7 @@ pin('systems without regions carry no partial data', Object.values(SYSTEMS)
     const c = curA[id];
     for (const k of Object.keys(b)) {
       if (k === 'regions' || k === 'lanes') continue;
-      if (JSON.stringify(b[k]) !== JSON.stringify(c?.[k])) aDiffs.push(id + '.' + k);
+      if (JSON.stringify(normSpacing(k, b[k])) !== JSON.stringify(normSpacing(k, c?.[k]))) aDiffs.push(id + '.' + k);
     }
     const newKeys = Object.keys(c ?? {}).filter((k) => !(k in b));
     if (!(newKeys.length === 0 || (newKeys.length === 2 && newKeys.includes('regions') && newKeys.includes('lanes')))) {

@@ -702,6 +702,73 @@ for (const cluster of CLUSTERS) {
   }
 }
 
+// -------------------------------------- 4x megagate spatial separation pass
+// With 4x megagates (~400u span) and 3x stations (~192u span), keep every
+// generated gate and hub spaciously separated from the station (>=1450u),
+// from each other (>=1500u), and from the asteroid field (>=radius+450u),
+// while staying inside the ~2650u playable core perimeter. Runs off its own
+// deterministic stream (SEED + 11) AFTER the main flavor loop so every cast,
+// price, seed, station, and non-geometry field stays byte-identical.
+const preGateSnap = new Map();
+{
+  const gateRng = mulberry32(SEED + 11);
+  const MIN_STATION_GAP = 1450;
+  const MIN_GATE_GAP = 1500;
+  const MIN_FIELD_PAD = 450;
+  const dist3g = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+  function slotClear(pos, sys, placed) {
+    if (dist3g(pos, sys.station.position) < MIN_STATION_GAP) return false;
+    if (dist3g(pos, sys.field.center) < sys.field.radius + MIN_FIELD_PAD) return false;
+    for (const p of placed) {
+      if (dist3g(pos, p) < MIN_GATE_GAP) return false;
+    }
+    return true;
+  }
+
+  function solvePerimeterPos(origPos, sys, placed) {
+    if (slotClear(origPos, sys, placed)) return origPos;
+    const baseAng = Math.atan2(origPos[2], origPos[0]);
+    const y = origPos[1];
+    // Try evenly distributed perimeter candidates with deterministic jitter first,
+    // preferring wide angular separation on the 2050..2550u orbital ring.
+    let best = null;
+    let bestScore = -1;
+    for (let step = 0; step < 72; step++) {
+      const ang = baseAng + (step * 2.399963) + (gateRng() - 0.5) * 0.12;
+      const r = 2050 + gateRng() * 500;
+      const cand = [Math.round(Math.cos(ang) * r), y, Math.round(Math.sin(ang) * r)];
+      if (slotClear(cand, sys, placed)) return cand;
+      const stD = dist3g(cand, sys.station.position);
+      const minG = placed.length ? Math.min(...placed.map((p) => dist3g(cand, p))) : 4000;
+      const score = Math.min(stD, minG);
+      if (score > bestScore) { bestScore = score; best = cand; }
+    }
+    return best ?? origPos;
+  }
+
+  for (const id of GENERATED_IDS) {
+    const sys = out[id];
+    preGateSnap.set(id, {
+      gates: sys.gates.map((g) => ({ position: g.position.slice() })),
+      hub: sys.hub ? { position: sys.hub.position.slice() } : null,
+    });
+    const placed = [];
+    for (let i = 0; i < sys.gates.length; i++) {
+      const next = solvePerimeterPos(sys.gates[i].position, sys, placed);
+      sys.gates[i].position = next;
+      placed.push(next);
+    }
+    if (sys.hub) {
+      // Place hubs on the outer perimeter opposite the station rather than parked beside it.
+      const st = sys.station.position;
+      const oppAng = Math.atan2(-st[2], -st[0]);
+      const seedPos = [Math.round(Math.cos(oppAng) * 2250), sys.hub.position[1], Math.round(Math.sin(oppAng) * 2250)];
+      sys.hub.position = solvePerimeterPos(seedPos, sys, placed);
+    }
+  }
+}
+
 // ------------------------------------------------- wave 23: generated landmarks
 // Every generated system gains exactly ONE landmark: { id: '<sysId>_lm', name,
 // kind, position, line }. Determinism discipline: this section draws ONLY from
@@ -1097,11 +1164,14 @@ function lmPositionOk(sys, pos) {
 // the old generator used (y is authored and unchanged).
 function preX2Geom(sys) {
   const h = (p) => [p[0] / 2, p[1], p[2] / 2];
+  const snap = preGateSnap.get(sys.id);
+  const srcGates = snap ? snap.gates : sys.gates;
+  const srcHub = snap ? snap.hub : sys.hub;
   return {
     station: { position: h(sys.station.position) },
-    gates: sys.gates.map((g) => ({ position: h(g.position) })),
+    gates: srcGates.map((g) => ({ position: h(g.position) })),
     field: { center: h(sys.field.center), radius: sys.field.radius / 2 },
-    hub: sys.hub ? { position: h(sys.hub.position) } : null,
+    hub: srcHub ? { position: h(srcHub.position) } : null,
   };
 }
 function preX2PositionOk(geom, pos) {

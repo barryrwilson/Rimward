@@ -802,14 +802,13 @@ export function pickRespawnOreType(band, roll, allowedKeys, excludeKey) {
 // order, not collision precedence.
 export const SYSTEMS = { ...AUTHORED_SYSTEMS, ...GENERATED_SYSTEMS };
 export const JUMP = {
-  // Issue #340: travel-trigger geometry ×2 with the ×2 extent/speeds so a gate
-  // press keeps the same reaction window at cruise and an arrival still clears
-  // the gate bore. The gate bore/tube themselves stay physical (gate-scale.js
-  // BORE_RADIUS/RING_TUBE are unchanged); ZONE/ARRIVAL_OFFSET must stay in
-  // sync with gate-scale.js.
-  zone: 120, // activation range from gate
+  // 4x megagate scale: BORE_RADIUS = 120, RING_TUBE = 8.8 (outer span ~360-440u,
+  // half-depth <= 64u). ZONE/ARRIVAL_OFFSET stay in sync with gate-scale.js so
+  // approach prompts open at the outer perimeter and arrivals spawn cleanly in
+  // front of the bore face before drifting out of the jump zone.
+  zone: 175, // activation range from gate
   chargeTime: 2.5, // s of tunnel/fade before arrival
-  arrivalOffset: 100, // u past the destination gate toward system center
+  arrivalOffset: 145, // u past the destination gate toward system center
   arrivalDrift: 5, // u/s forward momentum an idle arrival keeps (#255 hold)
   graceSeconds: 60, // no hostile intent on arrival or new-game start (covers a gate hop)
   saveOnJump: true, // like dock/undock autosave §4.4
