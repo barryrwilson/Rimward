@@ -1631,16 +1631,7 @@ body.rw-reduced-motion #hud[data-family="mech"] .rw-reticle.in-range::before {
   border-radius: 0;
 }
 
-/* HUD-02 living (bio) skin. Curved veins, breathing iris, organism facing. */
-@keyframes rw-bio-hair-sway {
-  0%, 100% { border-radius: 80% 30% 0 0 / 100% 60% 0 0; }
-  50% { border-radius: 30% 80% 0 0 / 55% 100% 0 0; }
-}
-
-@keyframes rw-bio-hair-sway-aft {
-  0%, 100% { border-radius: 0 0 30% 80% / 0 0 60% 100%; }
-  50% { border-radius: 0 0 80% 30% / 0 0 100% 55%; }
-}
+/* HUD-02 living (bio) skin. Breathing iris, organism facing. */
 
 #hud[data-family='bio'] .rw-reticle::after {
   border: 1px solid color-mix(in srgb, var(--vein) 72%, transparent);
@@ -1670,81 +1661,6 @@ body.rw-reduced-motion #hud[data-family="mech"] .rw-reticle.in-range::before {
   box-shadow: 0 0 8px color-mix(in srgb, var(--vein) 70%, transparent);
 }
 
-#hud[data-family='bio'] .rw-combat-self::before,
-#hud[data-family='bio'] .rw-combat-self::after,
-#hud[data-family='bio'] .rw-combat-target::before,
-#hud[data-family='bio'] .rw-combat-target::after {
-  content: '';
-  position: absolute;
-  pointer-events: none;
-  height: 18px;
-  width: auto;
-  opacity: 0.55;
-  background: none;
-  box-shadow: 0 4px 0 -2px color-mix(in srgb, var(--vein) 28%, transparent);
-}
-
-#hud[data-family='bio'] .rw-combat-self::before,
-#hud[data-family='bio'] .rw-combat-target::before {
-  border: none;
-  border-top: 1.5px solid color-mix(in srgb, var(--vein) 78%, transparent);
-  border-radius: 80% 30% 0 0 / 100% 60% 0 0;
-  animation: rw-bio-hair-sway 14s ease-in-out infinite;
-}
-
-#hud[data-family='bio'] .rw-combat-self::after,
-#hud[data-family='bio'] .rw-combat-target::after {
-  border: none;
-  border-bottom: 1.5px solid color-mix(in srgb, var(--vein) 78%, transparent);
-  border-radius: 0 0 30% 80% / 0 0 60% 100%;
-  box-shadow: 0 -4px 0 -2px color-mix(in srgb, var(--vein) 28%, transparent);
-  animation: rw-bio-hair-sway-aft 16s ease-in-out infinite;
-}
-
-#hud[data-family='bio'] .rw-combat-self::before {
-  left: 52px;
-  right: 0;
-  top: -18px;
-}
-
-#hud[data-family='bio'] .rw-combat-self::after {
-  left: 52px;
-  right: 0;
-  bottom: -18px;
-  top: auto;
-}
-
-#hud[data-family='bio'] .rw-combat-target::before {
-  left: 0;
-  right: 52px;
-  top: -18px;
-}
-
-#hud[data-family='bio'] .rw-combat-target::after {
-  left: 0;
-  right: 52px;
-  bottom: -18px;
-  top: auto;
-}
-
-#hud[data-family='bio'].in-combat .rw-combat-self::before,
-#hud[data-family='bio'].in-combat .rw-combat-self::after {
-  top: -10px;
-  height: 10px;
-}
-
-#hud[data-family='bio'].in-combat .rw-combat-self::after,
-#hud[data-family='bio'].in-combat .rw-combat-target::after {
-  top: auto;
-  bottom: -10px;
-  height: 10px;
-}
-
-#hud[data-family='bio'].in-combat .rw-combat-target::before {
-  top: -10px;
-  height: 10px;
-}
-
 #hud[data-family='bio'] .rw-combat-rail.rw-hair-off::before,
 #hud[data-family='bio'] .rw-combat-rail.rw-hair-off::after {
   content: none;
@@ -1757,14 +1673,6 @@ body.rw-reduced-motion #hud[data-family='mech'] .rw-combat-rail::before,
 body.rw-reduced-motion #hud[data-family='mech'] .rw-combat-rail::after {
   content: none;
   visibility: hidden;
-}
-
-#hud[data-family='bio'].in-combat .rw-combat-self::before,
-#hud[data-family='bio'].in-combat .rw-combat-self::after,
-#hud[data-family='bio'].in-combat .rw-combat-target::before,
-#hud[data-family='bio'].in-combat .rw-combat-target::after {
-  animation: none;
-  opacity: 0.32;
 }
 
 #hud[data-family='bio'] .rw-contacts-stroke {
@@ -2035,15 +1943,6 @@ body.rw-reduced-motion #hud[data-family='mech'] .rw-combat-rail::after {
 
 body.rw-colorblind #hud[data-family='bio'] {
   --vein: var(--rw-good);
-}
-
-body.rw-contrast #hud[data-family='bio'] .rw-combat-self::before,
-body.rw-contrast #hud[data-family='bio'] .rw-combat-self::after,
-body.rw-contrast #hud[data-family='bio'] .rw-combat-target::before,
-body.rw-contrast #hud[data-family='bio'] .rw-combat-target::after {
-  opacity: 0.85;
-  border-top-color: color-mix(in srgb, var(--vein) 90%, transparent);
-  border-bottom-color: color-mix(in srgb, var(--vein) 90%, transparent);
 }
 
 body.rw-reduced-motion #hud[data-family='bio'] .rw-reticle-pupil {

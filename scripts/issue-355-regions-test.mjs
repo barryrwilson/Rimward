@@ -235,7 +235,7 @@ pin('SYSTEM_CHART_MAX_EXTENT raised to 8,000', SYSTEM_CHART_MAX_EXTENT === 8000)
   const stats = group?.userData?.regions ?? {};
   pin('regions build publishes counts', stats.regions === 3 && stats.lanes === 3, stats);
   pin('regions scenery: one Points layer per region', group.children.filter((o) => o.name?.startsWith('region-scenery-')).length === 3);
-  pin('regions lanes: one line + one beacon layer', !!group.children.find((o) => o.name === 'region-lanes')
+  pin('regions lanes: no wireframe line + one beacon layer', !group.children.find((o) => o.name === 'region-lanes' || o.isLineSegments)
     && !!group.children.find((o) => o.name === 'region-lane-beacons'));
   pin('regions budget <= 5 draw calls, 0 triangles', stats.drawCalls <= 5 && stats.triangles === 0, stats);
 
