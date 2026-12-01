@@ -30,9 +30,27 @@ export const BLOOM_TUNING = Object.freeze({
  * Create a post-processing wrapper with { render(), setSize(w, h), dispose(), enabled }.
  */
 export function createPostFx(renderer, scene, camera, opts = {}) {
+  const bgScene = opts.bgScene || null;
+  const bgCamera = opts.bgCamera || null;
+  const hasDualPass = !!(bgScene && bgCamera);
+
+  const renderDirect = () => {
+    if (!hasDualPass) {
+      renderer.render(scene, camera);
+      return;
+    }
+    const prevAutoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.clear(true, true, true);
+    renderer.render(bgScene, bgCamera);
+    renderer.clearDepth();
+    renderer.render(scene, camera);
+    renderer.autoClear = prevAutoClear;
+  };
+
   const fallback = {
     enabled: false,
-    render() { renderer.render(scene, camera); },
+    render: renderDirect,
     setSize() {},
     dispose() {},
   };
@@ -66,8 +84,20 @@ export function createPostFx(renderer, scene, camera, opts = {}) {
       composer.setPixelRatio(pixelRatio);
       composer.setSize(width, height);
 
-      const renderPass = new RenderPass(scene, camera);
-      composer.addPass(renderPass);
+      if (hasDualPass) {
+        const bgPass = new RenderPass(bgScene, bgCamera);
+        bgPass.clear = true;
+        bgPass.clearDepth = true;
+        composer.addPass(bgPass);
+
+        const mainPass = new RenderPass(scene, camera);
+        mainPass.clear = false;
+        mainPass.clearDepth = true;
+        composer.addPass(mainPass);
+      } else {
+        const renderPass = new RenderPass(scene, camera);
+        composer.addPass(renderPass);
+      }
 
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),

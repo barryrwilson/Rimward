@@ -442,7 +442,7 @@ ok('Veridian: a second station behaves the same at every approach orientation');
   const s = stationPos();
   // Fly at the hull for real: nose IN, throttle up. Simply writing a velocity
   // would be undone by the flight integrator easing back onto the nose.
-  const start = 90;
+  const start = PHY.STATION_CYL_RADIUS + 14;
   ctx.ship.object.position.set(s.x + start, s.y, s.z);
   // THREE's Object3D.lookAt aims local +Z at the target (only cameras/lights
   // use -Z), and the ship's nose is local -Z. Aim +Z at the mirrored point so

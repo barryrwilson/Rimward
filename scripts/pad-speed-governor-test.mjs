@@ -26,15 +26,15 @@ const live = {
   apDock: false,
 };
 
-pin('band 3x', padGovernorBand(45) === 135);
-pin('cap at dock', padMaxClosingSpeed(45, 45) === PAD_GOV_SLOW);
-pin('cap inside dock', padMaxClosingSpeed(30, 45) === PAD_GOV_SLOW);
-pin('cap at band', padMaxClosingSpeed(135, 45) === PAD_GOV_FAR_CAP);
+pin('band 3.5x', padGovernorBand(120) === 420);
+pin('cap at dock', padMaxClosingSpeed(120, 120) === PAD_GOV_SLOW);
+pin('cap inside dock', padMaxClosingSpeed(80, 120) === PAD_GOV_SLOW);
+pin('cap at band', padMaxClosingSpeed(420, 120) === PAD_GOV_FAR_CAP);
 pin('cap mid is between', (() => {
-  const mid = padMaxClosingSpeed(90, 45);
+  const mid = padMaxClosingSpeed(270, 120);
   return mid > PAD_GOV_SLOW && mid < PAD_GOV_FAR_CAP;
 })());
-pin('nonfinite dist fail-closed', padMaxClosingSpeed(NaN, 45) === PAD_GOV_SLOW);
+pin('nonfinite dist fail-closed', padMaxClosingSpeed(NaN, 120) === PAD_GOV_SLOW);
 
 pin('active default', padGovernorActive(live) === true);
 pin('cancel docked', padGovernorActive({ ...live, docked: true }) === false);

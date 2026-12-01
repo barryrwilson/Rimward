@@ -2815,13 +2815,24 @@ function updateBoarding(ctx, live, dt, now) {
   const need = npcRadius(live) + npcRadius(prize) + PRIZE.boardRange;
   const cap = speedCap(live);
   const creep = SHIP_CLASSES[live.state.classKey]?.creep ?? cap * 0.25;
+  const closeToPrize = (spd) => {
+    const rate = turnRateFor(live.state.classKey, spd);
+    steer(live.object, prize.object.position, spd, rate, dt);
+    _fwd.copy(NEG_Z).applyQuaternion(live.object.quaternion);
+    if (ai.velocity && typeof ai.velocity.copy === 'function') ai.velocity.copy(_fwd).multiplyScalar(spd);
+  };
   if (dist >= need) {
-    steerLive(live, prize.object.position, Math.max(creep, Math.min(cap * 0.8, dist * 0.5)), dt);
+    // Inside the freighter's avoidance bubble, steerLive's applyAvoidBias repels
+    // the boarder away from the very hull it is trying to board; steer directly
+    // on the final close (bounceLive still enforces physical hull separation).
+    const spd = Math.max(creep, Math.min(cap * 0.8, dist * 0.5));
+    if (dist < need + PHY.AVOID_LOOKAHEAD) closeToPrize(spd);
+    else steerLive(live, prize.object.position, spd, dt);
     return true;
   }
   // Alongside: keep station (a nudge from the bounce or a passing hull is
   // crept back in), otherwise dead still while the party crosses.
-  if (dist > need - 8) steerLive(live, prize.object.position, creep * 0.5, dt);
+  if (dist > need - 8) closeToPrize(creep * 0.5);
   else if (ai.velocity) ai.velocity.set(0, 0, 0);
   if (!board.holdAt) board.holdAt = now;
   if (now - board.holdAt < PRIZE.boardSeconds) return true;

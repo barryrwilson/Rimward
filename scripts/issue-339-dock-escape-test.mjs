@@ -137,7 +137,7 @@ try {
   // The station's own body can hold the hull on its far side while cruise is
   // still active. The correction must leave that keep outward too.
   const stageDir = unit(sub(stage, stationPos));
-  const farSide = add(stationPos, scale(stageDir, -50));
+  const farSide = add(stationPos, scale(stageDir, -(stationKeep - 6)));
   assert.ok(length(sub(farSide, stationPos)) < stationKeep);
   assert.ok(length(sub(stage, farSide)) > 100, 'the far-side pose is still a cruise leg');
   const stationRaw = plan(farSide, stage, bag, 1);

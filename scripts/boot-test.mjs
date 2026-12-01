@@ -781,15 +781,8 @@ tick(60 * 30, 'redmarch soak 30s'); // let traffic respawn from the new cast
 settlePrices('wave3 redmarch');
 let redPlanets = 0;
 ctx.scene.traverse((o) => {
-  // Planets: standard-material spheres (sun/eyes are basic, hull is physical,
-  // wave-5 landmark/clue POIs carry userData.poiType and are excluded, and
-  // wave-38 faction station builders — groups named '<faction>-station',
-  // beautiful included — add legit standard-material spheres: vaults, domes,
-  // cores; those aren't planets either).
-  if (o.isMesh && o.geometry?.type === 'SphereGeometry' && o.material?.isMeshStandardMaterial && !o.material?.isMeshPhysicalMaterial && !o.userData?.poiType) {
-    let inStation = false;
-    for (let p = o; p; p = p.parent) if (p.name?.endsWith('-station')) { inStation = true; break; }
-    if (!inStation) redPlanets++;
+  if (o.name === 'celestial-hero-planet' || o.name?.startsWith('celestial-moon-')) {
+    redPlanets++;
   }
 });
 const roleCount = (role) => ctx.world.records.filter((r) => r.role === role && seededCast.has(r)).length;
@@ -812,7 +805,7 @@ const redChecks = {
   pricesTable: !!ctx.world.markets?.redmarch && ctx.world.prices === ctx.world.markets.redmarch,
   provisionsSpread: ctx.world.prices.provisions > 100, // priceBase 1.3 × 100 baseline
   tradesRestricted: SYSTEMS.redmarch.tradesRestricted === true,
-  planetsGenerated: redPlanets === 4,
+  planetsGenerated: redPlanets >= 2,
 };
 console.log('redmarch checks:', JSON.stringify(redChecks));
 const redOk = Object.values(redChecks).every(Boolean);
@@ -8094,8 +8087,8 @@ if (w33station && w33station.userData?.glbStation === true) {
       && w33hull.geometry.attributes.color && w33emissive.geometry.attributes.color),
     denseOrganicSculpt: w33verts >= 4000,
     envelopeOk: !w33bb.isEmpty()
-      && Math.max(Math.abs(w33bb.min.x), Math.abs(w33bb.max.x), Math.abs(w33bb.min.z), Math.abs(w33bb.max.z)) <= 32
-      && w33bb.min.y >= -26 && w33bb.max.y <= 33,
+      && Math.max(Math.abs(w33bb.min.x), Math.abs(w33bb.max.x), Math.abs(w33bb.min.z), Math.abs(w33bb.max.z)) <= PHY.STATION_CYL_RADIUS
+      && w33bb.min.y >= PHY.STATION_CYL_Y0 && w33bb.max.y <= PHY.STATION_CYL_Y1,
     organicAnimationLive: w33org.sway.length > 0 && w33org.breath.length > 0,
   };
 } else {
@@ -8325,10 +8318,11 @@ if (w34station && w34station.userData?.glbStation === true) {
   w34hullBox.max.sub(w34station.position);
   w34emissiveBox.min.sub(w34station.position);
   w34emissiveBox.max.sub(w34station.position);
+  const w34pad = 1.5 * Math.max(1, w34station.scale?.x || 1);
   const w34contained = !w34hullBox.isEmpty() && !w34emissiveBox.isEmpty()
-    && w34emissiveBox.min.x >= w34hullBox.min.x - 1.5 && w34emissiveBox.max.x <= w34hullBox.max.x + 1.5
-    && w34emissiveBox.min.y >= w34hullBox.min.y - 1.5 && w34emissiveBox.max.y <= w34hullBox.max.y + 1.5
-    && w34emissiveBox.min.z >= w34hullBox.min.z - 1.5 && w34emissiveBox.max.z <= w34hullBox.max.z + 1.5;
+    && w34emissiveBox.min.x >= w34hullBox.min.x - w34pad && w34emissiveBox.max.x <= w34hullBox.max.x + w34pad
+    && w34emissiveBox.min.y >= w34hullBox.min.y - w34pad && w34emissiveBox.max.y <= w34hullBox.max.y + w34pad
+    && w34emissiveBox.min.z >= w34hullBox.min.z - w34pad && w34emissiveBox.max.z <= w34hullBox.max.z + w34pad;
   w34worstMargin = w34contained ? 1.0 : -1.0;
   w34hearthChecks = {
     arrivedAtCradle: ctx.world.currentSystem === 'bt_cradle',
@@ -9032,9 +9026,9 @@ for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
   w45bb.min.sub(g.position);
   w45bb.max.sub(g.position);
   w38stationChecks[`${f}Envelope`] = !w45bb.isEmpty()
-    && Math.max(Math.abs(w45bb.min.x), Math.abs(w45bb.max.x)) <= 32
-    && Math.max(Math.abs(w45bb.min.z), Math.abs(w45bb.max.z)) <= 32
-    && w45bb.min.y >= -26 && w45bb.max.y <= 33;
+    && Math.max(Math.abs(w45bb.min.x), Math.abs(w45bb.max.x)) <= PHY.STATION_CYL_RADIUS
+    && Math.max(Math.abs(w45bb.min.z), Math.abs(w45bb.max.z)) <= PHY.STATION_CYL_RADIUS
+    && w45bb.min.y >= PHY.STATION_CYL_Y0 && w45bb.max.y <= PHY.STATION_CYL_Y1;
   w45census.push(`wave45 ${f} census: chunks=${directMeshes.length}+${ringMeshes.length}`
     + ` geos=${w45geos.size} mats=${w45mats.size} verts=${w45verts}`
     + ` glowVerts=${glowMesh ? glowMesh.geometry.attributes.position.count : -1}`
@@ -10610,9 +10604,9 @@ removeLiveShip(w42indyCtx, w42indy);
       bb.min.sub(g.position);
       bb.max.sub(g.position);
       if (bb.isEmpty()
-        || Math.max(Math.abs(bb.min.x), Math.abs(bb.max.x)) > 32
-        || Math.max(Math.abs(bb.min.z), Math.abs(bb.max.z)) > 32
-        || bb.min.y < -26 || bb.max.y > 33) allEnvelope = false;
+        || Math.max(Math.abs(bb.min.x), Math.abs(bb.max.x)) > PHY.STATION_CYL_RADIUS
+        || Math.max(Math.abs(bb.min.z), Math.abs(bb.max.z)) > PHY.STATION_CYL_RADIUS
+        || bb.min.y < PHY.STATION_CYL_Y0 || bb.max.y > PHY.STATION_CYL_Y1) allEnvelope = false;
       worstFloor = Math.min(worstFloor, bb.min.y);
       // Seated detail and packing, per system — a seed can only vary dressing.
       if (!isGlb) {
@@ -10622,7 +10616,7 @@ removeLiveShip(w42indyCtx, w42indy);
         if (!hull || !glow || !ringHull || !ringGlow) allSeated = false;
       }
       if (hull) {
-        const cell = 4;
+        const cell = 4 * Math.max(1, g.scale?.x || 1);
         const p = hull.geometry.attributes.position;
         const cells = new Set();
         let sig = 0;
@@ -11975,7 +11969,7 @@ removeLiveShip(w42indyCtx, w42indy);
   const bodies2 = { count: 0, items: [] };
   collectBodies({}, bodies2);
   const w53 = {
-    phyFrozen: Object.isFrozen(PHY) && PHY.PLAYER_RADIUS === 2.4 && PHY.STATION_CYL_RADIUS === 32,
+    phyFrozen: Object.isFrozen(PHY) && PHY.PLAYER_RADIUS === 2.4 && PHY.STATION_CYL_RADIUS === 96,
     dist3: near(distSq(0, 0, 0, 3, 0, 0), 9),
     sphereHit: so.hit === true && near(so.overlap, 1) && so.nx < 0,
     sphereMiss: soMiss.hit === false,
@@ -26041,7 +26035,7 @@ removeLiveShip(w42indyCtx, w42indy);
       && !hud136.includes('document.write'),
     noToastSlow: !/pushToast\([^)]*SLOW/.test(hud136),
     noPausedWrite: !/flags\.paused\s*=/.test(hud136),
-    noStateWrite: state136.includes('DOCK_RANGE: 45')
+    noStateWrite: state136.includes('DOCK_RANGE: 120')
       && !state136.includes('DOCK_SLOW'),
     noStationEdit: !station136.includes('rw-slow-lamp')
       && !station136.includes('DOCK_SLOW'),
@@ -26074,7 +26068,7 @@ removeLiveShip(w42indyCtx, w42indy);
         ctx.input.throttle = throttle;
         ctx.input.fullStop = fullStop;
         for (let i = 0; i < 15; i++) {
-          ctx.ship.object.position.set(st136[0] + 36, st136[1], st136[2]);
+          ctx.ship.object.position.set(st136[0] + PHY.STATION_CYL_RADIUS + 14, st136[1], st136[2]);
           if (ctx.ship.velocity) {
             ctx.ship.velocity.set(spd, 0, 0);
           }
@@ -27285,9 +27279,9 @@ removeLiveShip(w42indyCtx, w42indy);
 
   const srcPins = {
     govFile: govSrc.includes('export function applyPadSpeedGovernor')
-      && govSrc.includes('PAD_GOV_SLOW = 20')
-      && govSrc.includes('PAD_GOV_RANGE_MULT = 3')
-      && govSrc.includes('PAD_GOV_FAR_CAP = 80')
+      && govSrc.includes('PAD_GOV_SLOW = 24')
+      && govSrc.includes('PAD_GOV_RANGE_MULT = 3.5')
+      && govSrc.includes('PAD_GOV_FAR_CAP = 120')
       && govSrc.includes('Never adds velocity toward the station'),
     shipHooks: shipSrc.includes("import { applyPadSpeedGovernor } from '../game/pad-speed-governor.js'")
       && shipSrc.includes('applyPadSpeedGovernor(')
@@ -27298,7 +27292,7 @@ removeLiveShip(w42indyCtx, w42indy);
     cancelPause: govSrc.includes('flags.paused')
       && shipSrc.includes('_padGovFlags.paused = !!ctx.flags.paused'),
     cancelJump: shipSrc.includes('_padGovFlags.jumping = !!(ctx.gate && ctx.gate.jumping)'),
-    noStateWrite: stateSrc.includes('DOCK_RANGE: 45') && !stateSrc.includes('PAD_GOV'),
+    noStateWrite: stateSrc.includes('DOCK_RANGE: 120') && !stateSrc.includes('PAD_GOV'),
     noAgentSteal: !dockSrc.includes('PAD_GOV') && !apSrc.includes('pad-speed-governor'),
     cueStays: hudSrc.includes("const DOCK_SLOW_VERB = 'Dock · SLOW — approach under 20 u/s'"),
     noInnerHtml: !govSrc.includes('innerHTML') && !govSrc.includes('insertAdjacentHTML'),

@@ -3,16 +3,14 @@
  * Pure: no THREE, DOM, ctx writes, input, or persistence.
  */
 
-// Issue #340 (×2 extent + doubled cruise/burn): the cruise/stage braking
-// geometry is doubled so the approach has the same time budget and braking
-// profile as before. The settle/request zone and the final maneuvering speeds
-// are PHYSICAL (station cylinder, dock range, creep-scale control) and stay
-// authored: only the travel/braking distances scale.
-export const DOCK_STAGE_RANGE = 270;
-export const DOCK_CRUISE_RANGE = 200;
+// Issue #340 + 3x station scale overhaul: stage/cruise distances clear the
+// 96 u station cylinder with braking headroom from 240 u/s cruise; settle and
+// request ranges sit cleanly inside U.DOCK_RANGE (120 u) and outside the hull.
+export const DOCK_STAGE_RANGE = 340;
+export const DOCK_CRUISE_RANGE = 260;
 export const DOCK_CRUISE_START_RANGE = 1000;
-export const DOCK_SETTLE_RANGE = 40;
-export const DOCK_REQUEST_RANGE = 43;
+export const DOCK_SETTLE_RANGE = 110;
+export const DOCK_REQUEST_RANGE = 116;
 export const DOCK_STAGE_ARRIVE = 12;
 export const DOCK_STAGE_SPEED = 20;
 export const DOCK_REQUEST_SPEED = 5;

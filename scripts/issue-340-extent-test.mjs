@@ -159,7 +159,7 @@ for (const [name, baseTable] of [['solarsystem', baseSolar], ['asteroids', baseA
 }
 const solarSrc = read('src/systems/solarsystem.js');
 const astSrc = read('src/systems/asteroids.js');
-check(/const ORBIT_K = 1500;/.test(solarSrc), 'solarsystem.js ORBIT_K stays 1500');
+check(/celestial-hero-planet/.test(solarSrc), 'solarsystem.js renders scaled-space hero planet');
 check(/const ORBIT_K = 1500;/.test(astSrc), 'asteroids.js ORBIT_K stays 1500');
 check(/export const PLANET_SLOT_COUNT = SLOTS.length;/.test(solarSrc), 'planet slot count export preserved');
 

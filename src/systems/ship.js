@@ -1094,6 +1094,25 @@ export function initShip(ctx) {
                 ? 0
                 : Math.min(lockSpeed, shipCfg.maxSpeed);
             } else {
+              // Near-station local airspace scale framing: smoothly ease normal
+              // cruise down to ~50% within the 420 u station approach envelope
+              // so flying past a 192 u base feels weighty and deliberate, while
+              // open space and afterburner stay full speed.
+              let localAirspaceMult = 1;
+              if (!ship.burnerActive && !apOn && !input.dockPressed && !ctx.flags.combat && ctx.station?.position) {
+                const sp = ctx.station.position;
+                const dSt = Math.hypot(
+                  root.position.x - sp.x,
+                  root.position.y - sp.y,
+                  root.position.z - sp.z,
+                );
+                const outerR = U.DOCK_RANGE * 3.5; // 420 u
+                const innerR = U.DOCK_RANGE + 40;  // 160 u
+                if (dSt < outerR) {
+                  const t = Math.max(0, Math.min(1, (dSt - innerR) / Math.max(outerR - innerR, 1)));
+                  localAirspaceMult = 0.50 + 0.50 * t;
+                }
+              }
               fwdSpeed = (input.fullStop || helmIdle)
                 ? 0
                 : arrivalIdle
@@ -1101,7 +1120,8 @@ export function initShip(ctx) {
                   : (shipCfg.creep + throttleEff * (shipCfg.maxSpeed - shipCfg.creep)) *
                   ctx.bio.speedFactor *
                   burnMult *
-                  corridorMult;
+                  corridorMult *
+                  localAirspaceMult;
             }
             _targetVelocity
               .copy(_forward)

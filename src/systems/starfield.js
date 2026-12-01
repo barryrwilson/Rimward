@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { getCelestialLayer } from './celestial-layer.js';
+import { withoutGlobalRandom } from '../game/random-scope.js';
 
 /**
  * Deep-space backdrop: layered starfield + faint ambient light.
@@ -150,13 +152,86 @@ function buildStarLayer({ count, minRadius, maxRadius, size, opacity, texture })
 // Rim-band sparseness (§15): opacity multiplier per band — the rim feels emptier.
 const BAND_OPACITY = [1.0, 0.8, 0.55, 0.35, 0.22];
 
+// Foreground velocity-dust cube: 1:1 local optic-flow motes wrapped around the
+// camera so near-motion contrasts sharply against near-stationary celestial giants.
+const DUST_COUNT = 260;
+const DUST_BOX = 140;
+const DUST_HALF = DUST_BOX * 0.5;
+
+function makeDustRng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildForegroundDust(texture) {
+  let points;
+  withoutGlobalRandom(() => {
+    const rng = makeDustRng(0x5a17d057);
+    const positions = new Float32Array(DUST_COUNT * 3);
+    const colors = new Float32Array(DUST_COUNT * 3);
+    const baseOffsets = new Float32Array(DUST_COUNT * 3);
+    for (let i = 0; i < DUST_COUNT; i++) {
+      const i3 = i * 3;
+      const ox = (rng() - 0.5) * DUST_BOX;
+      const oy = (rng() - 0.5) * DUST_BOX;
+      const oz = (rng() - 0.5) * DUST_BOX;
+      baseOffsets[i3] = ox;
+      baseOffsets[i3 + 1] = oy;
+      baseOffsets[i3 + 2] = oz;
+      positions[i3] = ox;
+      positions[i3 + 1] = oy;
+      positions[i3 + 2] = oz;
+      const shade = 0.38 + rng() * 0.42;
+      colors[i3] = shade * 0.85;
+      colors[i3 + 1] = shade * 0.94;
+      colors[i3 + 2] = shade;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const material = new THREE.PointsMaterial({
+      size: 0.48,
+      map: texture,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    points = new THREE.Points(geometry, material);
+    points.name = 'space-dust';
+    points.frustumCulled = false;
+    points.userData.baseOffsets = baseOffsets;
+  });
+  return points;
+}
+
+function wrapCoord(v, center) {
+  let d = v - center;
+  d = ((d + DUST_HALF) % DUST_BOX + DUST_BOX) % DUST_BOX - DUST_HALF;
+  return center + d;
+}
+
 export function initStarfield(ctx) {
   const texture = createStarSprite();
+  const celestial = getCelestialLayer(ctx);
+  const skyTarget = celestial?.scene || ctx.scene;
+  // In dual-camera scaled space, place stars beyond the hero planet & distant
+  // sun (far = 60,000) so celestial bodies cleanly occlude stars behind them.
+  const radiusMult = celestial ? 2.6 : 1;
 
   const group = new THREE.Group();
   group.name = 'starfield';
-  // Issue #338: shell radius follows the current system's authored extent.
-  group.scale.setScalar(starfieldScaleFor(ctx.systems?.[ctx.world.currentSystem]));
+  // Issue #338: shell radius follows the current system's authored extent
+  // (scaled out further in dual-camera celestial space so planets occlude stars).
+  group.scale.setScalar(starfieldScaleFor(ctx.systems?.[ctx.world.currentSystem]) * radiusMult);
 
   // Depth layers with per-layer parallax response (wave-6): the nearer
   // shell counters ship velocity more strongly. Layer positions are
@@ -173,7 +248,7 @@ export function initStarfield(ctx) {
         texture,
       }),
       baseOpacity: 1.0,
-      parallax: 0.02,
+      parallax: celestial ? 0.0004 : 0.02,
     },
     {
       // Depth layer: farther, fainter, smaller dust of stars.
@@ -186,12 +261,17 @@ export function initStarfield(ctx) {
         texture,
       }),
       baseOpacity: 0.45,
-      parallax: 0.008,
+      parallax: celestial ? 0.00015 : 0.008,
     },
   ];
   for (let i = 0; i < layers.length; i++) group.add(layers[i].points);
 
-  ctx.scene.add(group);
+  skyTarget.add(group);
+
+  // Foreground 1:1 velocity dust lives in the playable scene so it streaks past
+  // the cockpit at true local speed against the near-stationary scaled sky.
+  const dust = celestial ? buildForegroundDust(texture) : null;
+  if (dust) ctx.scene.add(dust);
 
   let bandApplied = -1; // force the first opacity application
 
@@ -206,7 +286,7 @@ export function initStarfield(ctx) {
           for (let j = 0; j < layers.length; j++) layers[j].points.position.set(0, 0, 0);
           bandApplied = -1;
           // Issue #338: retune the shells to the destination system's extent.
-          group.scale.setScalar(starfieldScaleFor(ctx.systems?.[ctx.lastEvents[i].to]));
+          group.scale.setScalar(starfieldScaleFor(ctx.systems?.[ctx.lastEvents[i].to]) * radiusMult);
           break;
         }
       }
@@ -237,6 +317,30 @@ export function initStarfield(ctx) {
           continue;
         }
         pts.position.addScaledVector(vel, -layers[i].parallax * dt);
+      }
+
+      // Foreground dust wrap around live camera (zero allocations).
+      if (dust) {
+        const speed = ctx.ship?.speed || 0;
+        const showDust = !reduced && !ctx.flags?.docked && speed > 1.5;
+        dust.visible = showDust;
+        if (showDust && ctx.camera) {
+          const cx = ctx.camera.position.x;
+          const cy = ctx.camera.position.y;
+          const cz = ctx.camera.position.z;
+          const attr = dust.geometry.attributes.position;
+          const arr = attr.array;
+          const base = dust.userData.baseOffsets;
+          for (let i = 0; i < DUST_COUNT; i++) {
+            const i3 = i * 3;
+            arr[i3] = wrapCoord(base[i3], cx);
+            arr[i3 + 1] = wrapCoord(base[i3 + 1], cy);
+            arr[i3 + 2] = wrapCoord(base[i3 + 2], cz);
+          }
+          attr.needsUpdate = true;
+          const speedT = Math.min(1, speed / 260);
+          dust.material.opacity = 0.12 + 0.24 * speedT;
+        }
       }
     },
   };

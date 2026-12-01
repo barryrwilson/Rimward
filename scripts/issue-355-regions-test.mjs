@@ -129,10 +129,10 @@ pin('systems without regions carry no partial data', Object.values(SYSTEMS)
 }
 
 // ---- 3. Corridor speed bounds. ---------------------------------------------
-pin('CORRIDOR_FACTOR is the documented 2.2', R.CORRIDOR_FACTOR === 2.2);
+pin('CORRIDOR_FACTOR is the documented 2.8', R.CORRIDOR_FACTOR === 2.8);
 pin('freighter sustains >= 500 u/s in a corridor', R.corridorSustainedSpeed('freighter') >= 500,
   R.corridorSustainedSpeed('freighter'));
-pin('freighter corridor speed is the pinned 528', R.corridorSustainedSpeed('freighter') === 528);
+pin('freighter corridor speed is the pinned 672', R.corridorSustainedSpeed('freighter') === 672);
 const legTimes = systemsWithRegions.map((d) => R.maxRegionLegSecondsSlowest(d));
 pin('every region-to-region leg <= 20 s at corridor speed (slowest class)',
   legTimes.every((t) => t <= 20), Math.max(...legTimes).toFixed(2));

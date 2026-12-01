@@ -70,7 +70,7 @@ const recorded = fixture.player, body = fixture.body;
 // the recorded padding distance but place the pose on the stage side of the
 // hull, where the padding exit and the resumed progress aim agree.
 const recordedBody = new THREE.Vector3().fromArray(body.p);
-const scaledBody = new THREE.Vector3(recordedBody.x * 2, recordedBody.y, recordedBody.z * 2);
+const scaledBody = new THREE.Vector3(recordedBody.x * 2 + 70, recordedBody.y, recordedBody.z * 2);
 const stationPos = new THREE.Vector3().fromArray(binds.SYSTEMS.veridian.station.position);
 const { dockApproachPoints } = await import(pathToFileURL(resolve(runtimeRoot, 'src/game/dock-approach.js')).href);
 const stagePoint = dockApproachPoints({ x: stationPos.x, y: stationPos.y, z: stationPos.z }).stage;
