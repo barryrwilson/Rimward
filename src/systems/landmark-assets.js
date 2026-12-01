@@ -25,7 +25,20 @@ import { withoutGlobalRandom } from '../game/random-scope.js';
  * /assets/landmarks/<id>/lod{0,1,2}.glb. Wave 3 (#439 & #440) populates IDs
  * here as each hero sculpt is baked, compressed, and validated.
  */
-export const HERO_GLB_IDS = new Set();
+export const HERO_GLB_IDS = new Set([
+  'fh_shepherd',
+  'vd_hulk_row',
+  'rm_tithe_stone',
+  'hr_quiet_beacon',
+  'hr_first_wreck',
+  'th_lanes_end',
+  'th_first_garden',
+  'th_veil',
+  'vg_choir_stones',
+  'vg_unfinished',
+  'convergence',
+  'deepening',
+]);
 
 const ASSET_ROOT = '/assets/landmarks';
 const DIM_FACTOR = 0.35;

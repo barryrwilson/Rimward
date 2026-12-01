@@ -661,10 +661,10 @@ function makeBiomeFragmentShader(biome) {
           vec3 albedo = mix(oceanCol, landCol, landMask);
           albedo = mix(albedo, vec3(0.86, 0.93, 0.98), iceMask);
 
-          // Relief height: flat oceans with subtle capillary ripple, crisp mountains on land
-          float waveMicro = (noise3(p * 34.0 + vec3(uTime * 0.04, 0.0, -uTime * 0.03)) - 0.5) * 0.015;
-          float height = waterMask * waveMicro + landMask * (0.08 + landElev * 0.48 + mountain * 0.65);
-          vec3 bumpN = computeBumpedWorldNormal(p, height, 0.075, viewFacing);
+          // Relief height: continuous 0 at shoreline (avoids 2x2 dFdx/dFdy cliff stair-steps)
+          float waveMicro = (noise3(p * 34.0 + vec3(uTime * 0.04, 0.0, -uTime * 0.03)) - 0.5) * 0.012;
+          float height = waterMask * waveMicro + landMask * (landElev * 0.42 + mountain * 0.62);
+          vec3 bumpN = computeBumpedWorldNormal(p, height, 0.065, viewFacing);
 
           // Blinn-Phong specular glint strictly on unfrozen ocean (and faint glint on polar ice)
           float specMask = waterMask * (1.0 - iceMask) + iceMask * 0.22;
@@ -672,19 +672,19 @@ function makeBiomeFragmentShader(biome) {
           float specIntensity = mix(0.88, 0.28, iceMask);
           vec3 specTint = mix(vec3(1.0, 0.95, 0.88), vec3(0.85, 0.94, 1.0), iceMask);
 
-          // Coastal night-side city light webs strictly on non-frozen coastal landmasses
+          // Delicate coastal night-side city pinpoint webs strictly on non-frozen coastal landmasses
           vec3 emissive = vec3(0.0);
           if (uNightDensity > 0.01 && uEmissiveKind > 0.5) {
-            float coastBand = smoothstep(seaLevel + 0.005, seaLevel + 0.035, elev) *
-              smoothstep(seaLevel + 0.24, seaLevel + 0.06, elev);
-            float urbanZone = smoothstep(0.50 - uNightDensity * 0.16, 0.74, fbm4(p * 7.5 + uSeedOffset * 1.9));
-            float web = pow(max(1.0 - abs(noise3(p * 26.0 + uSeedOffset) * 2.0 - 1.0), 1e-4), 5.0);
-            float cores = smoothstep(0.70, 0.88, noise3(p * 42.0 - uSeedOffset));
-            float microDots = smoothstep(0.76, 0.92, noise3(p * 95.0 + uSeedOffset * 0.5));
-            float city = (web * 0.55 + cores * 0.95 + microDots * 0.65) * urbanZone * coastBand * (1.0 - iceMask);
-            vec3 warmCity = vec3(1.45, 0.96, 0.48);
-            vec3 brightHub = vec3(1.75, 1.55, 1.25);
-            emissive = mix(warmCity, brightHub, cores * 0.6) * city * (0.65 + 0.75 * uNightDensity);
+            float coastBand = smoothstep(seaLevel + 0.008, seaLevel + 0.04, elev) *
+              smoothstep(seaLevel + 0.22, seaLevel + 0.06, elev);
+            float urbanZone = smoothstep(0.56 - uNightDensity * 0.14, 0.78, fbm4(p * 11.5 + uSeedOffset * 1.9));
+            float web = pow(max(1.0 - abs(noise3(p * 78.0 + uSeedOffset) * 2.0 - 1.0), 1e-4), 10.0);
+            float cores = smoothstep(0.79, 0.93, noise3(p * 135.0 - uSeedOffset));
+            float microDots = smoothstep(0.82, 0.95, noise3(p * 240.0 + uSeedOffset * 0.5));
+            float city = (web * 0.32 + cores * 0.78 + microDots * 0.85) * urbanZone * coastBand * (1.0 - iceMask);
+            vec3 warmCity = vec3(1.18, 0.78, 0.36);
+            vec3 brightHub = vec3(1.42, 1.18, 0.86);
+            emissive = mix(warmCity, brightHub, cores * 0.55) * city * (0.48 + 0.52 * uNightDensity);
           }
 
           vec3 col = shadeOrbitalPlanet(

@@ -64,6 +64,7 @@ import { FACTION_LORE, SHIP_ROLE_NAME } from '../game/model-lore.js';
 import { configureShipAssets } from './ship-assets.js';
 import { configureStationAssets } from './station-assets.js';
 import { configureGateAssets } from './gate-assets.js';
+import { configureLandmarkAssets } from './landmark-assets.js';
 import { applyShipLighting, addShipLightRig, applyShipToneMapping } from './ship-lighting.js';
 import { createPostFx } from './postfx.js';
 import '../ui/models.css';
@@ -294,6 +295,7 @@ export function initModelsBrowser(ctx) {
     configureShipAssets(renderer);
     configureStationAssets(renderer);
     configureGateAssets(renderer);
+    configureLandmarkAssets(renderer);
     applyShipToneMapping(renderer);
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));

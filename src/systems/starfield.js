@@ -147,13 +147,13 @@ void main() {
   float r2 = dot(p, p);
   if (r2 > 0.25) discard;
 
-  float core = exp(-r2 * 26.0);
-  float halo = texture2D(uMap, gl_PointCoord).a;
-  float spikeX = exp(-abs(p.y) * 28.0) * exp(-abs(p.x) * 6.5);
-  float spikeY = exp(-abs(p.x) * 28.0) * exp(-abs(p.y) * 6.5);
-  float gleam = (spikeX + spikeY) * 0.26 * vHero;
+  float core = exp(-r2 * 36.0);
+  float halo = texture2D(uMap, gl_PointCoord).a * smoothstep(0.25, 0.06, r2);
+  float spikeX = exp(-abs(p.y) * 32.0) * exp(-abs(p.x) * 8.0);
+  float spikeY = exp(-abs(p.x) * 32.0) * exp(-abs(p.y) * 8.0);
+  float gleam = (spikeX + spikeY) * 0.22 * vHero;
 
-  float intensity = clamp(core * 0.96 + halo * 0.36 + gleam, 0.0, 1.25);
+  float intensity = clamp(core * 0.98 + halo * 0.22 + gleam, 0.0, 1.2);
   vec3 col = mix(vColor, vec3(1.0), core * (0.34 + 0.32 * vHero));
   gl_FragColor = vec4(col, clamp(vAlpha * intensity, 0.0, 1.0));
 }

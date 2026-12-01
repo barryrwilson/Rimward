@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   TAU, EMPTY, poiRand, tagPiece, makeAssembler, hullMat, emitMat,
   factionPalette, makeHalo, attachMerged, markAuthored, industrialGlow,
+  makeBeaconBeam, makeAnomalyField,
 } from './kit.js';
 import { addBeaconRig, addAnomalyCore } from './kinds.js';
 
@@ -438,6 +439,184 @@ function buildAnswer(def, h) {
   return root;
 }
 
+function buildVeil(def, h) {
+  const pal = factionPalette('unknowables');
+  const as = makeAssembler();
+  as.add('hull', torus(22.0, 1.35, 8, 28, Math.PI * 1.15), 0x1a1c28, { rx: 0.14, rz: 0.25 });
+  as.add('trim', torus(24.5, 0.95, 8, 28, Math.PI * 0.95), 0x4b4682, { rx: -0.18, rz: Math.PI + 0.35 });
+  const geos = as.build();
+  const root = markAuthored(new THREE.Group(), def, 'anomaly');
+  const mats = {
+    hull: hullMat(h, { roughness: 0.42, metalness: 0.38 }),
+    trim: hullMat(h, { roughness: 0.36, metalness: 0.42 }),
+  };
+  attachMerged(root, def, 'anomaly', geos, h, mats);
+  const halo = makeHalo(h, def, 'anomaly', industrialGlow().violet, 26, new THREE.Vector3(0, 0, 0));
+  halo.mat.opacity = 0.5;
+  root.add(halo.sprite);
+  const d = h.registerDimmable(def.id, 'visited', EMPTY, [
+    { mat: mats.hull, base: mats.hull.color.clone() },
+    { mat: mats.trim, base: mats.trim.color.clone() },
+    { mat: halo.mat, base: halo.mat.color.clone() },
+  ]);
+  const lens = makeAnomalyField(h, def, 'anomaly', {
+    coreColor: 0x6a62b8,
+    rimColor: 0x7ee2f4,
+    radius: 13.5,
+    opacity: 0.65,
+    speed: 0.55,
+    dimRef: d,
+  });
+  root.add(lens.object);
+  return root;
+}
+
+// ---- Wave 3 GLB hero metadata & runtime volumetric FX overlays (#439, #440) ----
+function attachHaloFx(group, h, def, kind, tex, scale, pos, opacity, d) {
+  const halo = makeHalo(h, def, kind, tex, scale, pos);
+  halo.mat.opacity = opacity;
+  group.add(halo.sprite);
+  d.colors.push({ mat: halo.mat, base: halo.mat.color.clone() });
+  return halo;
+}
+
+buildShepherd.glbOpts = { boundingRadius: 26, spinAxis: 'y', spinSpeed: 0.42, emissiveIntensity: 2.2 };
+buildShepherd.fx = (def, h, _glb, d) => {
+  const g = new THREE.Group();
+  const beam = makeBeaconBeam(h, def, 'beacon', {
+    color: 0xffd48a, length: 95, radiusTop: 1.6, radiusBottom: 15, opacity: 0.38,
+    sweepSpeed: 0.42, pos: [0, 40.95, 0], tilt: 1.38, dimRef: d,
+  });
+  g.add(beam.object);
+  attachHaloFx(g, h, def, 'beacon', industrialGlow().amber, 16, new THREE.Vector3(0, 40.6, 0), 0.72, d);
+  return g;
+};
+
+buildHulkRow.glbOpts = { boundingRadius: 64, emissiveIntensity: 1.9 };
+buildHulkRow.fx = (def, h, _glb, d) => {
+  const g = new THREE.Group();
+  attachHaloFx(g, h, def, 'wreck', industrialGlow().cool, 12, new THREE.Vector3(-61.5, 13.8, 14.5), 0.52, d);
+  return g;
+};
+
+buildTitheStone.glbOpts = { boundingRadius: 32, emissiveIntensity: 2.1 };
+buildTitheStone.fx = (def, h, _glb, d) => {
+  const g = new THREE.Group();
+  attachHaloFx(g, h, def, 'monument', industrialGlow().amber, 6.5, new THREE.Vector3(5.4, 27.6, 6.2), 0.30, d);
+  attachHaloFx(g, h, def, 'monument', industrialGlow().amber, 5.5, new THREE.Vector3(-5.6, 5.8, 7.2), 0.24, d);
+  return g;
+};
+
+buildQuietBeacon.glbOpts = { boundingRadius: 26, emissiveIntensity: 2.1 };
+buildQuietBeacon.fx = (def, h, _glb, d) => {
+  const g = new THREE.Group();
+  const beam = makeBeaconBeam(h, def, 'beacon', {
+    color: 0xc6a8f0, length: 78, radiusTop: 1.4, radiusBottom: 12, opacity: 0.32,
+    sweepSpeed: 0.22, pos: [5.96, 43.54, -1.60], tilt: 1.25, dimRef: d,
+  });
+  g.add(beam.object);
+  attachHaloFx(g, h, def, 'beacon', industrialGlow().violet, 14, new THREE.Vector3(5.27, 38.79, -1.42), 0.65, d);
+  return g;
+};
+
+buildFirstWreck.glbOpts = { boundingRadius: 36, emissiveIntensity: 2.0 };
+buildFirstWreck.fx = (def, h, _glb, d) => {
+  const g = new THREE.Group();
+  attachHaloFx(g, h, def, 'wreck', industrialGlow().violet, 16, new THREE.Vector3(0.64, 1.27, 0.53), 0.45, d);
+  return g;
+};
+
+buildLanesEnd.glbOpts = { boundingRadius: 28, spinAxis: 'y', spinSpeed: 0.28, emissiveIntensity: 2.1 };
+buildLanesEnd.fx = (def, h, _glb, d) => {
+  const g = new THREE.Group();
+  const beam = makeBeaconBeam(h, def, 'beacon', {
+    color: 0xdfd0f8, length: 92, radiusTop: 1.5, radiusBottom: 14, opacity: 0.34,
+    sweepSpeed: 0.28, pos: [0, 45.2, 0], tilt: 1.42, dimRef: d,
+  });
+  g.add(beam.object);
+  attachHaloFx(g, h, def, 'beacon', industrialGlow().cool, 15, new THREE.Vector3(0, 45.2, 0), 0.62, d);
+  attachHaloFx(g, h, def, 'beacon', industrialGlow().violet, 10, new THREE.Vector3(11.2, 26.5, -3.0), 0.48, d);
+  return g;
+};
+
+buildFirstGarden.glbOpts = { boundingRadius: 24, emissiveIntensity: 2.0 };
+buildFirstGarden.fx = (def, h, _glb, d) => {
+  const g = new THREE.Group();
+  const bloom = makeAnomalyField(h, def, 'monument', {
+    coreColor: 0xa2d8d0, rimColor: 0xd6c8f5, radius: 5.2, opacity: 0.45, speed: 0.48,
+    pos: [0, 5.2, 0], dimRef: d,
+  });
+  g.add(bloom.object);
+  attachHaloFx(g, h, def, 'monument', industrialGlow().cool, 15, new THREE.Vector3(0, 5.2, 0), 0.5, d);
+  return g;
+};
+
+buildVeil.glbOpts = { boundingRadius: 28, spinAxis: 'z', spinSpeed: 0.14, emissiveIntensity: 2.4 };
+buildVeil.fx = (def, h, _glb, d) => {
+  const g = new THREE.Group();
+  const lens = makeAnomalyField(h, def, 'anomaly', {
+    coreColor: 0x6a62b8, rimColor: 0x7ee2f4, radius: 13.5, opacity: 0.56, speed: 0.55,
+    pos: [0, 0, 0], dimRef: d,
+  });
+  lens.object.scale.set(1.18, 1.18, 0.20);
+  g.add(lens.object);
+  attachHaloFx(g, h, def, 'anomaly', industrialGlow().violet, 26, new THREE.Vector3(0, 0, 0), 0.46, d);
+  return g;
+};
+
+buildChoirStones.glbOpts = { boundingRadius: 28, emissiveIntensity: 2.0 };
+buildChoirStones.fx = (def, h, _glb, d) => {
+  const g = new THREE.Group();
+  const tex = industrialGlow().cool;
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * TAU + 0.35;
+    const halo = makeHalo(
+      h, def, 'monument', tex, 8.5,
+      new THREE.Vector3(Math.cos(a) * 12.5, 16 + (i % 3) * 6.5, Math.sin(a) * 12.5),
+    );
+    halo.mat.opacity = 0.34;
+    g.add(halo.sprite);
+    h.addGhost(halo.mat, 0.34, d, 0.65 + i * 0.12, i * 0.9);
+  }
+  return g;
+};
+
+buildUnfinished.glbOpts = { boundingRadius: 34, spinAxis: 'y', spinSpeed: 0.18, emissiveIntensity: 2.2 };
+buildUnfinished.fx = (def, h, _glb, d) => {
+  const g = new THREE.Group();
+  const core = makeAnomalyField(h, def, 'anomaly', {
+    coreColor: 0x9c7e58, rimColor: 0xc8b4ff, radius: 7.4, opacity: 0.58, speed: 0.6,
+    pos: [0, 18.5, 0], dimRef: d,
+  });
+  g.add(core.object);
+  attachHaloFx(g, h, def, 'anomaly', industrialGlow().violet, 22, new THREE.Vector3(0, 18.5, 0), 0.55, d);
+  return g;
+};
+
+buildConvergence.glbOpts = { boundingRadius: 30, spinAxis: 'z', spinSpeed: 0.22, emissiveIntensity: 2.2 };
+buildConvergence.fx = (def, h, _glb, d) => {
+  const g = new THREE.Group();
+  const heart = makeAnomalyField(h, def, 'anomaly', {
+    coreColor: 0xc2a064, rimColor: 0xc0a8ff, radius: 6.2, opacity: 0.62, speed: 0.68,
+    pos: [17.5, 11.2, -10.1], dimRef: d,
+  });
+  g.add(heart.object);
+  attachHaloFx(g, h, def, 'anomaly', industrialGlow().violet, 20, new THREE.Vector3(17.5, 11.2, -10.1), 0.58, d);
+  return g;
+};
+
+buildAnswer.glbOpts = { boundingRadius: 30, spinAxis: 'y', spinSpeed: 0.12, emissiveIntensity: 2.4 };
+buildAnswer.fx = (def, h, _glb, d) => {
+  const g = new THREE.Group();
+  const heart = makeAnomalyField(h, def, 'anomaly', {
+    coreColor: 0xffebc2, rimColor: 0xbfe4ff, radius: 7.8, opacity: 0.62, speed: 0.42,
+    pos: [0, 0, 0], dimRef: d,
+  });
+  g.add(heart.object);
+  attachHaloFx(g, h, def, 'anomaly', industrialGlow().cool, 28, new THREE.Vector3(0, 0, 0), 0.52, d);
+  return g;
+};
+
 export const AUTHORED = {
   fh_shepherd: buildShepherd,
   vd_hulk_row: buildHulkRow,
@@ -446,6 +625,7 @@ export const AUTHORED = {
   hr_first_wreck: buildFirstWreck,
   th_lanes_end: buildLanesEnd,
   th_first_garden: buildFirstGarden,
+  th_veil: buildVeil,
   vg_choir_stones: buildChoirStones,
   vg_unfinished: buildUnfinished,
   convergence: buildConvergence,

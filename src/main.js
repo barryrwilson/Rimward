@@ -19,6 +19,7 @@ import { initModelsBrowser } from './systems/modelsbrowser.js';
 import { configureShipAssets } from './systems/ship-assets.js';
 import { configureStationAssets } from './systems/station-assets.js';
 import { configureGateAssets } from './systems/gate-assets.js';
+import { configureLandmarkAssets } from './systems/landmark-assets.js';
 import { applyShipLighting, applyShipToneMapping } from './systems/ship-lighting.js';
 import { createPostFx } from './systems/postfx.js';
 import { createGateTransitPass } from './systems/gate-transit-pass.js';
@@ -82,6 +83,7 @@ document.getElementById('app').appendChild(renderer.domElement);
 configureShipAssets(renderer);
 configureStationAssets(renderer);
 configureGateAssets(renderer);
+configureLandmarkAssets(renderer);
 
 const scene = new THREE.Scene();
 applyShipLighting(renderer, scene);

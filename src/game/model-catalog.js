@@ -18,6 +18,7 @@ import { buildShipMesh, animateShipMesh } from '../systems/npc.js';
 import { primeShipAsset } from '../systems/ship-assets.js';
 import { isStationGlbFaction, primeStationAsset } from '../systems/station-assets.js';
 import { isGateGlbFaction, primeGateAsset } from '../systems/gate-assets.js';
+import { hasLandmarkGlb, primeLandmarkAsset } from '../systems/landmark-assets.js';
 import { makeLivingHull, makeVeinTexture } from '../systems/ship.js';
 import { buildStationModel } from '../systems/station.js';
 import { buildGateModel } from '../systems/gate.js';
@@ -251,6 +252,14 @@ for (const sys of Object.values(AUTHORED_SYSTEMS)) {
       category: 'Landmarks',
       faction: sys.faction,
       build: () => buildLandmarkModel(lm.kind, sys.faction, lm.id),
+      ...(hasLandmarkGlb(lm.id)
+        ? {
+          load: async () => {
+            await primeLandmarkAsset(lm.id);
+            return buildLandmarkModel(lm.kind, sys.faction, lm.id);
+          },
+        }
+        : {}),
     });
   }
 }
@@ -260,6 +269,14 @@ landmarks.push({
   category: 'Landmarks',
   faction: 'hollow',
   build: () => buildLandmarkModel('anomaly', 'hollow', CONVERGENCE.site.id),
+  ...(hasLandmarkGlb(CONVERGENCE.site.id)
+    ? {
+      load: async () => {
+        await primeLandmarkAsset(CONVERGENCE.site.id);
+        return buildLandmarkModel('anomaly', 'hollow', CONVERGENCE.site.id);
+      },
+    }
+    : {}),
 });
 landmarks.push({
   id: 'landmark:authored:deepening',
@@ -267,6 +284,14 @@ landmarks.push({
   category: 'Landmarks',
   faction: 'hollow',
   build: () => buildLandmarkModel('anomaly', 'hollow', DEEPENING.site.id),
+  ...(hasLandmarkGlb(DEEPENING.site.id)
+    ? {
+      load: async () => {
+        await primeLandmarkAsset(DEEPENING.site.id);
+        return buildLandmarkModel('anomaly', 'hollow', DEEPENING.site.id);
+      },
+    }
+    : {}),
 });
 
 // ---- Celestial ----
