@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SYSTEMS } from '../game/state.js';
 import { styleFor } from '../game/faction-style.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
+import { resolveCelestialProfile } from './celestial-profiles.js';
 
 /**
  * Deep field — deterministic distant scenery beyond the playable bubble
@@ -51,27 +52,54 @@ function tinted(hex, mult) {
   return c;
 }
 
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 /**
- * One soft radial sprite texture shared by every additive sprite in the
- * build (companion star + nebulae). White so each material's color owns the
- * hue; this keeps the per-build texture count at one and makes disposal a
- * single, deduped operation.
+ * One soft multi-lobe cloudy wisp sprite texture shared by every additive
+ * sprite/point in the build (companion star + beacon lights + nebulae).
+ * White so each material's color owns the hue; keeps per-build texture count
+ * at one (counts.textures === 1) for deduped single-shot disposal.
  */
 function makeSoftTexture() {
   const size = 128;
+  const half = size * 0.5;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const g = canvas.getContext('2d');
-  const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  grad.addColorStop(0.0, 'rgba(255,255,255,0.95)');
-  grad.addColorStop(0.20, 'rgba(255,255,255,0.52)');
-  grad.addColorStop(0.45, 'rgba(255,255,255,0.18)');
-  grad.addColorStop(0.72, 'rgba(255,255,255,0.035)');
-  grad.addColorStop(0.94, 'rgba(255,255,255,0)');
-  grad.addColorStop(1.0, 'rgba(255,255,255,0)');
-  g.fillStyle = grad;
+  const wispRng = makeRng(0x6e3b1a77);
+
+  // Organic multi-lobe cloud puffs strictly bounded inside the circle (zero edge seam).
+  const lobeCount = 8;
+  for (let i = 0; i < lobeCount; i++) {
+    const angle = (i / lobeCount) * Math.PI * 2 + (wispRng() - 0.5) * 0.55;
+    const offset = half * (0.14 + wispRng() * 0.24);
+    const cx = half + Math.cos(angle) * offset;
+    const cy = half + Math.sin(angle) * offset;
+    const maxR = Math.max(10, half * 0.94 - Math.hypot(cx - half, cy - half));
+    const r = maxR * (0.68 + wispRng() * 0.30);
+    const peak = 0.14 + wispRng() * 0.12;
+    const lobe = g.createRadialGradient(cx, cy, 0, cx, cy, r);
+    lobe.addColorStop(0.0, `rgba(255,255,255,${peak.toFixed(3)})`);
+    lobe.addColorStop(0.45, `rgba(255,255,255,${(peak * 0.42).toFixed(3)})`);
+    lobe.addColorStop(0.82, `rgba(255,255,255,${(peak * 0.08).toFixed(3)})`);
+    lobe.addColorStop(1.0, 'rgba(255,255,255,0)');
+    g.fillStyle = lobe;
+    g.fillRect(0, 0, size, size);
+  }
+
+  // Crisp centered luminous core so beacon lights and companion stars stay centered.
+  const core = g.createRadialGradient(half, half, 0, half, half, half * 0.62);
+  core.addColorStop(0.0, 'rgba(255,255,255,0.92)');
+  core.addColorStop(0.22, 'rgba(255,255,255,0.46)');
+  core.addColorStop(0.54, 'rgba(255,255,255,0.12)');
+  core.addColorStop(1.0, 'rgba(255,255,255,0)');
+  g.fillStyle = core;
   g.fillRect(0, 0, size, size);
+
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
@@ -122,30 +150,56 @@ function placeInBand(rng, min, max) {
 }
 
 /**
- * Planet silhouette with baked dark-side shading. Vertex colors are derived
- * from each surface normal against the direction to the sun, so the body reads
- * as a distant world instead of a flat disc while staying one MeshBasicMaterial
- * draw call (no lights, no PBR, no per-frame work).
+ * Planet silhouette with baked crescent terminator & atmospheric Fresnel rim.
+ * Vertex colors are lit against the system's resolved celestial `sunDir` so
+ * distant worlds blend seamlessly with the scaled-space celestial planets
+ * while staying one MeshBasicMaterial draw call (no lights, no PBR, no
+ * per-frame work).
  */
-function buildPlanetSilhouette(rng, style, index) {
+function buildPlanetSilhouette(rng, style, index, sunDir, atmoHex, sunsetHex) {
   const radius = 90 + rng() * 210;
-  const geometry = new THREE.SphereGeometry(radius, 16, 12);
+  const geometry = new THREE.SphereGeometry(radius, 24, 18);
   const position = placeInBand(rng, BAND_MIN, 6800);
-  const toSun = new THREE.Vector3(-position.x, -position.y, -position.z).normalize();
+  const initialRotY = rng() * Math.PI * 2;
+
+  // Transform sun & view vectors into the sphere's rotated local frame so the
+  // lit crescent and atmospheric rim align with the system's celestial star.
+  const cosR = Math.cos(-initialRotY);
+  const sinR = Math.sin(-initialRotY);
+  const localSun = new THREE.Vector3(
+    sunDir.x * cosR + sunDir.z * sinR,
+    sunDir.y,
+    -sunDir.x * sinR + sunDir.z * cosR,
+  ).normalize();
+  const toCam = new THREE.Vector3(-position.x, -position.y, -position.z).normalize();
+  const localView = new THREE.Vector3(
+    toCam.x * cosR + toCam.z * sinR,
+    toCam.y,
+    -toCam.x * sinR + toCam.z * cosR,
+  ).normalize();
+
   const baseHex = index % 2 === 0
     ? (style?.hull ?? 0x6a7076)
     : (style?.planetTint ?? style?.accent ?? 0x9aa7b8);
-  const base = tinted(baseHex, 0.34 + rng() * 0.20);
+  const base = tinted(baseHex, 0.34 + rng() * 0.22);
+  const atmo = new THREE.Color(atmoHex);
+  const sunset = new THREE.Color(sunsetHex);
 
   const normals = geometry.attributes.normal;
   const colors = new Float32Array(normals.count * 3);
   const n = new THREE.Vector3();
   for (let i = 0; i < normals.count; i++) {
     n.fromBufferAttribute(normals, i);
-    const shade = 0.08 + 0.62 * Math.max(0, n.dot(toSun));
-    colors[i * 3 + 0] = base.r * shade;
-    colors[i * 3 + 1] = base.g * shade;
-    colors[i * 3 + 2] = base.b * shade;
+    const ndotl = n.dot(localSun);
+    const lit = smoothstep(-0.14, 0.44, ndotl);
+    const shade = 0.022 + 0.72 * lit;
+    const term = Math.exp(-Math.pow((ndotl - 0.03) / 0.16, 2)) * 0.15;
+    const ndotv = Math.max(0, n.dot(localView));
+    const fresnel = Math.pow(1 - ndotv, 2.8);
+    const rimGain = fresnel * smoothstep(-0.26, 0.36, ndotl) * 0.44;
+    colors[i * 3 + 0] = base.r * shade + sunset.r * term + atmo.r * rimGain;
+    colors[i * 3 + 1] = base.g * shade + sunset.g * term + atmo.g * rimGain;
+    colors[i * 3 + 2] = base.b * shade + sunset.b * term + atmo.b * rimGain;
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
@@ -154,9 +208,53 @@ function buildPlanetSilhouette(rng, style, index) {
     new THREE.MeshBasicMaterial({ vertexColors: true }),
   );
   mesh.position.copy(position);
-  mesh.rotation.y = rng() * Math.PI * 2;
+  mesh.rotation.y = initialRotY;
   mesh.frustumCulled = true; // static world-space body; cull like any scenery
   return { mesh, radius, triangles: triangleCount(geometry) };
+}
+
+/**
+ * Sleek translucent orbital megastructure arc with vertex-colored radial and
+ * azimuthal starlight falloff (replaces harsh flat opaque toruses).
+ */
+function buildRingSilhouette(rng, baseHex, highlightHex) {
+  const ringRadius = 120 + rng() * 260;
+  const tubeRadius = 1.3 + rng() * 2.9;
+  const geometry = new THREE.TorusGeometry(ringRadius, tubeRadius, 6, 64);
+
+  const baseColor = tinted(baseHex, 0.32 + rng() * 0.14);
+  const glintColor = tinted(highlightHex, 0.56 + rng() * 0.18);
+  const glintAngle = rng() * Math.PI * 2;
+
+  const posAttr = geometry.attributes.position;
+  const colors = new Float32Array(posAttr.count * 3);
+  for (let i = 0; i < posAttr.count; i++) {
+    const x = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const theta = Math.atan2(y, x);
+    const arc = 0.5 + 0.5 * Math.cos(theta - glintAngle);
+    const azFalloff = 0.08 + 0.92 * Math.pow(arc, 2.1);
+    const r = Math.hypot(x, y);
+    const radialNorm = Math.min(1, Math.abs(r - ringRadius) / Math.max(0.5, tubeRadius));
+    const radialFalloff = 0.62 + 0.38 * (1 - radialNorm);
+    const glintMix = Math.pow(arc, 3.2) * 0.65;
+    const gain = azFalloff * radialFalloff;
+    colors[i * 3 + 0] = (baseColor.r + (glintColor.r - baseColor.r) * glintMix) * gain;
+    colors[i * 3 + 1] = (baseColor.g + (glintColor.g - baseColor.g) * glintMix) * gain;
+    colors[i * 3 + 2] = (baseColor.b + (glintColor.b - baseColor.b) * glintMix) * gain;
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const ring = new THREE.Mesh(
+    geometry,
+    new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.32 + rng() * 0.14,
+      depthWrite: false,
+    }),
+  );
+  return ring;
 }
 
 export function initDeepField(ctx) {
@@ -174,9 +272,20 @@ export function initDeepField(ctx) {
 
     const rng = makeRng(RNG_SALT + ((def.worldSeed | 0) >>> 0));
     const style = styleFor(def.faction);
+    const profile = resolveCelestialProfile(def);
+    const sunDir = new THREE.Vector3(
+      profile.star.sunDir[0],
+      profile.star.sunDir[1],
+      profile.star.sunDir[2],
+    ).normalize();
     const accent = style?.accent ?? 0x9aa7b8;
     const glow = style?.glow ?? 0xffa54a;
     const beacon = style?.beacon ?? 0xffdca0;
+    const atmoHex = profile.hero?.atmoColor ?? accent;
+    const sunsetHex = profile.hero?.sunsetColor ?? glow;
+    const skyPrimaryHex = profile.sky?.nebulaPrimary ?? accent;
+    const skySecondaryHex = profile.sky?.nebulaSecondary ?? glow;
+    const skyDensity = Number.isFinite(profile.sky?.nebulaDensity) ? profile.sky.nebulaDensity : 0.5;
     const texture = makeSoftTexture();
     const counts = {
       system: def.id,
@@ -194,7 +303,7 @@ export function initDeepField(ctx) {
     // --- 2–4 planet silhouettes -------------------------------------------
     counts.planets = 2 + Math.floor(rng() * 3);
     for (let i = 0; i < counts.planets; i++) {
-      const planet = buildPlanetSilhouette(rng, style, i);
+      const planet = buildPlanetSilhouette(rng, style, i, sunDir, atmoHex, sunsetHex);
       planet.mesh.name = 'deepfield-planet-' + i;
       root.add(planet.mesh);
       spinners.push({ mesh: planet.mesh, speed: 0.004 + rng() * 0.012 });
@@ -206,10 +315,10 @@ export function initDeepField(ctx) {
     if (rng() < 0.55 || def.band >= 2) {
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
         map: texture,
-        color: tinted(def.sunColor ?? 0xffe0b0, 1.0),
+        color: tinted(profile.star?.secondaryColor ?? def.sunColor ?? 0xffe0b0, 1.0),
         blending: THREE.AdditiveBlending,
         transparent: true,
-        opacity: 0.5,
+        opacity: 0.48,
         depthWrite: false,
       }));
       sprite.name = 'deepfield-companion';
@@ -224,10 +333,10 @@ export function initDeepField(ctx) {
     // --- 1–2 ring / megastructure silhouettes -----------------------------
     counts.rings = 1 + Math.floor(rng() * 2);
     for (let i = 0; i < counts.rings; i++) {
-      const ringRadius = 120 + rng() * 260;
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(ringRadius, 2 + rng() * 6, 6, 48),
-        new THREE.MeshBasicMaterial({ color: tinted(i % 2 ? glow : accent, 0.22 + rng() * 0.12) }),
+      const ring = buildRingSilhouette(
+        rng,
+        i % 2 ? skySecondaryHex : accent,
+        i % 2 ? glow : (profile.star?.color ?? accent),
       );
       ring.name = 'deepfield-ring-' + i;
       ring.position.copy(placeInBand(rng, 3600, 7200));
@@ -307,12 +416,15 @@ export function initDeepField(ctx) {
     // --- 3–6 low-opacity nebula sprites -----------------------------------
     counts.nebula = 3 + Math.floor(rng() * 4);
     for (let i = 0; i < counts.nebula; i++) {
+      const nebColor = new THREE.Color(i % 2 ? skySecondaryHex : skyPrimaryHex);
+      nebColor.lerp(new THREE.Color(i % 2 ? glow : accent), 0.25);
       const nebula = new THREE.Sprite(new THREE.SpriteMaterial({
         map: texture,
-        color: tinted(i % 2 ? glow : accent, 1.0),
+        color: nebColor,
         blending: THREE.AdditiveBlending,
         transparent: true,
-        opacity: 0.06 + rng() * 0.08,
+        opacity: (0.03 + rng() * 0.05) * (0.45 + skyDensity * 0.85),
+        rotation: rng() * Math.PI * 2,
         depthWrite: false,
       }));
       nebula.name = 'deepfield-nebula-' + i;

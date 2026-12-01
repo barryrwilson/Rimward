@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { getCelestialLayer } from './celestial-layer.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
+import { resolveCelestialProfile } from './celestial-profiles.js';
+import { createCosmicSkyDome } from './celestial-sky.js';
 
 /**
  * Deep-space backdrop: layered starfield + faint ambient light.
@@ -101,20 +103,92 @@ function createStarSprite() {
   return texture;
 }
 
-/** Mostly white, some blue, some warm; subtle per-star brightness falloff. */
+const STAR_VERTEX_SHADER = /* glsl */ `
+attribute float aSize;
+attribute float aMag;
+attribute float aPhase;
+
+uniform float uPixelRatio;
+uniform float uOpacity;
+uniform float uCutoff;
+uniform float uTime;
+
+varying vec3 vColor;
+varying float vAlpha;
+varying float vHero;
+
+void main() {
+  vColor = color;
+  // Barren rim systems smoothly drop only the faintest background dust stars.
+  float richVis = smoothstep(uCutoff, uCutoff + 0.22, aMag);
+  // Subtle scintillation on bright hero stars only; frozen when uTime pauses.
+  float twinkle = 1.0 + sin(uTime * 1.55 + aPhase) * (0.045 * smoothstep(0.60, 0.98, aMag));
+  vAlpha = uOpacity * richVis * twinkle;
+  vHero = smoothstep(0.84, 0.99, aMag);
+
+  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mvPosition;
+  gl_PointSize = max(1.0, aSize * uPixelRatio);
+}
+`;
+
+const STAR_FRAGMENT_SHADER = /* glsl */ `
+precision mediump float;
+
+uniform sampler2D uMap;
+
+varying vec3 vColor;
+varying float vAlpha;
+varying float vHero;
+
+void main() {
+  if (vAlpha <= 0.002) discard;
+  vec2 p = gl_PointCoord - 0.5;
+  float r2 = dot(p, p);
+  if (r2 > 0.25) discard;
+
+  float core = exp(-r2 * 26.0);
+  float halo = texture2D(uMap, gl_PointCoord).a;
+  float spikeX = exp(-abs(p.y) * 28.0) * exp(-abs(p.x) * 6.5);
+  float spikeY = exp(-abs(p.x) * 28.0) * exp(-abs(p.y) * 6.5);
+  float gleam = (spikeX + spikeY) * 0.26 * vHero;
+
+  float intensity = clamp(core * 0.96 + halo * 0.36 + gleam, 0.0, 1.25);
+  vec3 col = mix(vColor, vec3(1.0), core * (0.34 + 0.32 * vHero));
+  gl_FragColor = vec4(col, clamp(vAlpha * intensity, 0.0, 1.0));
+}
+`;
+
+/**
+ * Spectral O/B/A/F/G/K/M star color and power-law brightness roll.
+ * Returns the raw brightness roll (0..1) so size hierarchy stays coupled
+ * without drawing additional random values.
+ */
 function randomStarColor(target) {
   const r = Math.random();
-  if (r < 0.7) target.setRGB(1, 1, 1);
-  else if (r < 0.87) target.setRGB(0.7, 0.8, 1);
-  else target.setRGB(1, 0.85, 0.7);
-  return target.multiplyScalar(0.55 + Math.random() * 0.45);
+  if (r < 0.08) target.setRGB(0.68, 0.82, 1.0);
+  else if (r < 0.24) target.setRGB(0.85, 0.92, 1.0);
+  else if (r < 0.56) target.setRGB(0.99, 0.99, 1.0);
+  else if (r < 0.78) target.setRGB(1.0, 0.95, 0.84);
+  else if (r < 0.92) target.setRGB(1.0, 0.84, 0.64);
+  else target.setRGB(1.0, 0.68, 0.48);
+  const b = Math.random();
+  const mag = 0.24 + Math.pow(b, 2.35) * 0.92;
+  target.multiplyScalar(mag);
+  return b;
 }
 
 function buildStarLayer({ count, minRadius, maxRadius, size, opacity, texture }) {
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
+  const sizes = new Float32Array(count);
+  const mags = new Float32Array(count);
+  const phases = new Float32Array(count);
   const dir = new THREE.Vector3();
   const color = new THREE.Color();
+  const pixelRatio = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+    ? Math.min(window.devicePixelRatio, 2)
+    : 1;
 
   for (let i = 0; i < count; i++) {
     dir.randomDirection();
@@ -123,25 +197,38 @@ function buildStarLayer({ count, minRadius, maxRadius, size, opacity, texture })
     positions[i * 3 + 1] = dir.y * radius;
     positions[i * 3 + 2] = dir.z * radius;
 
-    randomStarColor(color);
+    const b = randomStarColor(color);
     colors[i * 3] = color.r;
     colors[i * 3 + 1] = color.g;
     colors[i * 3 + 2] = color.b;
+    // Crisp pinpoint hierarchy: mostly fine dim pinpoints + sparse luminous hero stars.
+    sizes[i] = size * (0.56 + Math.pow(b, 3.1) * 1.42);
+    mags[i] = b;
+    phases[i] = (((Math.imul(i + 1, 2654435761) >>> 0) / 4294967296)) * Math.PI * 2;
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+  geometry.setAttribute('aMag', new THREE.BufferAttribute(mags, 1));
+  geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
 
-  const material = new THREE.PointsMaterial({
-    size,
-    map: texture,
+  const material = new THREE.ShaderMaterial({
+    vertexShader: STAR_VERTEX_SHADER,
+    fragmentShader: STAR_FRAGMENT_SHADER,
+    uniforms: {
+      uMap: { value: texture },
+      uPixelRatio: { value: pixelRatio },
+      uOpacity: { value: opacity },
+      uCutoff: { value: 0.0 },
+      uTime: { value: 0.0 },
+    },
     vertexColors: true,
     transparent: true,
     opacity,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
-    sizeAttenuation: false, // constant pixel size — crisp distant stars
   });
 
   const points = new THREE.Points(geometry, material);
@@ -268,37 +355,76 @@ export function initStarfield(ctx) {
 
   skyTarget.add(group);
 
+  // Issue #436: per-system procedural cosmic sky dome (tilted Milky Way band,
+  // dark absorption dust rifts, and volumetric nebula curtains) updated in place.
+  const skyDome = withoutGlobalRandom(() => createCosmicSkyDome());
+  skyDome.mesh.scale.setScalar(celestial ? 2.8 : 1);
+  skyTarget.add(skyDome.mesh);
+
   // Foreground 1:1 velocity dust lives in the playable scene so it streaks past
   // the cockpit at true local speed against the near-stationary scaled sky.
   const dust = celestial ? buildForegroundDust(texture) : null;
   if (dust) ctx.scene.add(dust);
 
   let bandApplied = -1; // force the first opacity application
+  let skySystemApplied = null;
+
+  function applySkyForSystem(def) {
+    if (!def) return;
+    const sky = resolveCelestialProfile(def).sky;
+    skyDome.applyProfile(sky);
+    const richness = Number.isFinite(sky.starRichness) ? sky.starRichness : 1.0;
+    // Rich core systems show all faint stars (cutoff 0); barren Verge drops dimmest ~35%.
+    const cutoff = Math.max(0, Math.min(0.42, 0.78 - richness * 0.72));
+    for (let i = 0; i < layers.length; i++) {
+      layers[i].points.material.uniforms.uCutoff.value = cutoff;
+    }
+    skySystemApplied = def.id ?? null;
+  }
+
+  const initialSys = ctx.systems?.[ctx.world.currentSystem];
+  applySkyForSystem(initialSys);
 
   return {
     update(dt) {
-      group.rotation.y += DRIFT_SPEED * dt;
+      const reduced = ctx.settings?.reducedMotion === true;
+      if (!reduced) {
+        group.rotation.y += DRIFT_SPEED * dt;
+        skyDome.mesh.rotation.y += DRIFT_SPEED * dt;
+        for (let i = 0; i < layers.length; i++) {
+          layers[i].points.material.uniforms.uTime.value += dt;
+        }
+      }
 
       // System swap: reset parallax offsets (the old system's accumulated
-      // displacement is meaningless here) and re-apply band opacity.
+      // displacement is meaningless here) and re-apply band opacity + sky profile.
       for (let i = 0; i < ctx.lastEvents.length; i++) {
         if (ctx.lastEvents[i].type === 'systemLoaded') {
           for (let j = 0; j < layers.length; j++) layers[j].points.position.set(0, 0, 0);
           bandApplied = -1;
+          const destSys = ctx.systems?.[ctx.lastEvents[i].to];
           // Issue #338: retune the shells to the destination system's extent.
-          group.scale.setScalar(starfieldScaleFor(ctx.systems?.[ctx.lastEvents[i].to]) * radiusMult);
+          group.scale.setScalar(starfieldScaleFor(destSys) * radiusMult);
+          // Issue #436: retune cosmic sky dome uniforms in place (zero rebuilds).
+          applySkyForSystem(destSys);
           break;
         }
       }
 
       // Band-aware sparseness: scale star opacity on band change only.
       const sys = ctx.systems?.[ctx.world.currentSystem];
+      if (sys && sys.id !== skySystemApplied) {
+        applySkyForSystem(sys);
+      }
       const band = sys?.band ?? 0;
       if (band !== bandApplied) {
         bandApplied = band;
         const mult = BAND_OPACITY[band] ?? 1;
         for (let i = 0; i < layers.length; i++) {
-          layers[i].points.material.opacity = layers[i].baseOpacity * mult;
+          const op = layers[i].baseOpacity * mult;
+          const mat = layers[i].points.material;
+          mat.opacity = op;
+          mat.uniforms.uOpacity.value = op;
         }
       }
 
@@ -306,7 +432,6 @@ export function initStarfield(ctx) {
       // into each shell's position (offset ∝ displacement from the system
       // origin — proper, subtle backdrop parallax). reducedMotion → shells
       // stay centered, i.e. the base look.
-      const reduced = ctx.settings?.reducedMotion === true;
       const vel = ctx.ship?.velocity;
       for (let i = 0; i < layers.length; i++) {
         const pts = layers[i].points;
