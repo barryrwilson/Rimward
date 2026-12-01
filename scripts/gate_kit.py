@@ -508,51 +508,91 @@ def radial_rib_ring(parts, name, r_inner, r_outer, depth, count, tangent_w, mat,
 def radial_pylon(parts, glow_parts, name, r_base, theta, height, width, depth,
                  hull_mat, glow_mat, hull_col, trim_col, glow_col,
                  z=0.0, detail=3):
-    """Stepped radial armored bastion/pylon extending outward from the ring."""
-    c, s = math.cos(theta), math.sin(theta)
-    # 3 stepped tiers
+    """Slender stepped radial armored bastion/pylon extending outward from the ring."""
+    # 3 crisp stepped tiers with tighter bevels and narrower taper
     tiers = [
-        (0.0, 0.36, 1.0, 1.0, hull_col),
-        (0.36, 0.72, 0.76, 0.80, trim_col),
-        (0.72, 1.0, 0.50, 0.58, hull_col),
+        (0.0, 0.34, 1.0, 1.0, hull_col),
+        (0.34, 0.70, 0.72, 0.76, trim_col),
+        (0.70, 1.0, 0.44, 0.52, hull_col),
     ]
     for ti, (f0, f1, wf, df, col) in enumerate(tiers):
         rm = r_base + height * 0.5 * (f0 + f1)
-        rl = height * (f1 - f0) + 0.35
+        rl = height * (f1 - f0) + 0.22
         radial_block(parts, f'{name}-t{ti}', rm, theta, z, rl, width * wf, depth * df,
-                     hull_mat, color=col, bevel=0.18 if detail >= 2 else 0.0)
+                     hull_mat, color=col, bevel=0.08 if detail >= 2 else 0.0)
     if detail >= 2:
-        # Glowing flank strips on front and back
-        r_glow = r_base + height * 0.52
+        # Crisp narrow glowing flank strips on front and back
+        r_glow = r_base + height * 0.50
         for side_z in (depth * 0.42, -depth * 0.42):
             radial_block(glow_parts, f'{name}-gl{int(side_z*10)}', r_glow, theta, z + side_z,
-                         height * 0.48, width * 0.16, 0.35, glow_mat, color=glow_col,
+                         height * 0.46, max(0.24, width * 0.10), 0.16, glow_mat, color=glow_col,
                          role='emissive', bevel=0.0)
     if detail >= 3:
-        # Tip beacon mast extending slightly outward
-        r_tip = r_base + height + 1.4
-        radial_block(parts, f'{name}-mast', r_tip, theta, z, 3.0, 0.45, 0.45,
+        # Needle-slender tip beacon mast extending slightly outward
+        r_tip = r_base + height + 1.8
+        radial_block(parts, f'{name}-mast', r_tip, theta, z, 3.8, 0.22, 0.22,
                      hull_mat, color=trim_col, bevel=0.0)
-        radial_block(glow_parts, f'{name}-tip', r_base + height + 2.9, theta, z,
-                     0.7, 0.7, 0.7, glow_mat, color=glow_col, role='emissive', bevel=0.0)
+        radial_block(glow_parts, f'{name}-tip', r_base + height + 3.7, theta, z,
+                     0.36, 0.36, 0.36, glow_mat, color=glow_col, role='emissive', bevel=0.0)
+
+
+def open_truss_ring(parts, name, r_inner, r_outer, depth_z, bays, chord_t,
+                    mat, color=None, role='hull', z=0.0, angle_offset=0.0,
+                    detail=3, skip_fn=None):
+    """Open space-frame diagonal lattice bridging an inner and outer concentric ring.
+    Creates crisp orbital megastructure transparency instead of solid thick slabs.
+    """
+    n = max(6, int(bays)) if detail >= 2 else max(6, int(bays) // 2)
+    z_offsets = (depth_z * 0.5, -depth_z * 0.5) if (depth_z > 0.2 and detail >= 2) else (0.0,)
+    diag_t = chord_t * 0.80
+    for zi, dz in enumerate(z_offsets):
+        zz = z + dz
+        for i in range(n):
+            if skip_fn and skip_fn(i):
+                continue
+            th0 = angle_offset + (2.0 * math.pi) * (i / float(n))
+            th1 = angle_offset + (2.0 * math.pi) * ((i + 1) / float(n))
+            p_in0 = (r_inner * math.cos(th0), r_inner * math.sin(th0), zz)
+            p_out0 = (r_outer * math.cos(th0), r_outer * math.sin(th0), zz)
+            p_in1 = (r_inner * math.cos(th1), r_inner * math.sin(th1), zz)
+            p_out1 = (r_outer * math.cos(th1), r_outer * math.sin(th1), zz)
+            # Radial post
+            strut(parts, f'{name}-r-{zi}-{i}', p_in0, p_out0, chord_t, mat, color, role, sides=4)
+            # Alternating Warren-truss diagonal
+            if i % 2 == 0:
+                strut(parts, f'{name}-d-{zi}-{i}', p_in0, p_out1, diag_t, mat, color, role, sides=4)
+            else:
+                strut(parts, f'{name}-d-{zi}-{i}', p_out0, p_in1, diag_t, mat, color, role, sides=4)
+    # Axial tie-bars linking front & rear truss faces
+    if len(z_offsets) == 2 and detail >= 3:
+        for i in range(0, n, 2):
+            if skip_fn and skip_fn(i):
+                continue
+            th = angle_offset + (2.0 * math.pi) * (i / float(n))
+            r_mid = 0.5 * (r_inner + r_outer)
+            c, s = math.cos(th), math.sin(th)
+            strut(parts, f'{name}-tie-{i}',
+                  (r_mid * c, r_mid * s, z + z_offsets[0]),
+                  (r_mid * c, r_mid * s, z + z_offsets[1]),
+                  diag_t, mat, color, role, sides=4)
 
 
 def shutter_vanes(shutter_hull, shutter_glow, name, radius, count,
                   hull_mat, glow_mat, hull_col, glow_col,
-                  z=0.0, vane_len=3.2, vane_w=1.4, vane_d=1.6, detail=3):
-    """Rotating mechanical shutter ring + inner bore vanes around Z."""
-    segs = 36 if detail >= 2 else 20
-    bore_ring(shutter_hull, f'{name}-track', radius - 0.5, radius + 1.4, vane_d * 0.9,
-              hull_mat, color=hull_col, z=z, segs=segs, bevel=0.12 if detail >= 2 else 0.0)
-    n = max(4, int(count)) if detail >= 2 else max(4, int(count) // 2)
+                  z=0.0, vane_len=1.8, vane_w=0.68, vane_d=0.72, detail=3):
+    """Slender rotating mechanical shutter ring + crisp inner bore vanes around Z."""
+    segs = 44 if detail >= 2 else 22
+    bore_ring(shutter_hull, f'{name}-track', radius - 0.30, radius + 0.55, vane_d * 0.82,
+              hull_mat, color=hull_col, z=z, segs=segs, bevel=0.06 if detail >= 2 else 0.0)
+    n = max(6, int(count)) if detail >= 2 else max(4, int(count) // 2)
     for i in range(n):
         th = (2.0 * math.pi) * (i / float(n))
-        radial_block(shutter_hull, f'{name}-v{i}', radius + 0.6, th, z,
+        radial_block(shutter_hull, f'{name}-v{i}', radius + 0.35, th, z,
                      vane_len, vane_w, vane_d, hull_mat, color=hull_col,
-                     bevel=0.08 if detail >= 3 else 0.0)
+                     bevel=0.04 if detail >= 3 else 0.0)
         if detail >= 2 and i % 2 == 0:
-            radial_block(shutter_glow, f'{name}-vg{i}', radius - 0.1, th, z + vane_d * 0.48,
-                         0.55, vane_w * 0.55, 0.32, glow_mat, color=glow_col,
+            radial_block(shutter_glow, f'{name}-vg{i}', radius - 0.08, th, z + vane_d * 0.50,
+                         0.32, vane_w * 0.50, 0.16, glow_mat, color=glow_col,
                          role='emissive', bevel=0.0)
 
 
@@ -585,39 +625,40 @@ def window_strip(glow_parts, name, p0, p1, count, size, mat, color, rot_z=0.0, r
 
 def spire_up(parts, glow_parts, name, base_loc, height, base_r,
              hull_mat, glow_mat, hull_col, trim_col, glow_col, detail=3):
-    """Vertical tapered tower/cathedral spire rising along +Y from base_loc."""
+    """Slender vertical tapered tower/cathedral spire rising along +Y from base_loc."""
     bx, by, bz = base_loc
-    prism_y(parts, f'{name}-ped', (bx, by + height * 0.16, bz),
-            base_r, base_r * 0.72, height * 0.32, 8, hull_mat, color=hull_col,
-            bevel=base_r * 0.10 if detail >= 2 else 0.0)
-    prism_y(parts, f'{name}-shaft', (bx, by + height * 0.58, bz),
-            base_r * 0.58, base_r * 0.16, height * 0.64, 8, hull_mat, color=trim_col)
-    prism_y(parts, f'{name}-tip', (bx, by + height * 0.94, bz),
-            base_r * 0.16, base_r * 0.04, height * 0.18, 6, hull_mat, color=trim_col)
+    r0 = float(base_r) * 0.72
+    prism_y(parts, f'{name}-ped', (bx, by + height * 0.14, bz),
+            r0, r0 * 0.62, height * 0.28, 8, hull_mat, color=hull_col,
+            bevel=r0 * 0.08 if detail >= 2 else 0.0)
+    prism_y(parts, f'{name}-shaft', (bx, by + height * 0.54, bz),
+            r0 * 0.44, r0 * 0.12, height * 0.56, 8, hull_mat, color=trim_col)
+    prism_y(parts, f'{name}-tip', (bx, by + height * 0.91, bz),
+            r0 * 0.12, max(0.03, r0 * 0.03), height * 0.22, 6, hull_mat, color=trim_col)
     if detail >= 2:
-        prism_y(glow_parts, f'{name}-lamp', (bx, by + height * 0.85, bz),
-                base_r * 0.28, base_r * 0.28, height * 0.07, 8, glow_mat,
+        prism_y(glow_parts, f'{name}-lamp', (bx, by + height * 0.84, bz),
+                max(0.14, r0 * 0.22), max(0.14, r0 * 0.22), max(0.28, height * 0.045), 8, glow_mat,
                 color=glow_col, role='emissive')
 
 
 def gantry_crane(parts, glow_parts, name, base_loc, boom_dir, length,
                  hull_mat, glow_mat, body_col, accent_col, glow_col, detail=3):
-    """Industrial orbital gantry crane boom with counterweight & work floodlight."""
+    """Slender industrial orbital gantry crane boom with counterweight & work floodlight."""
     base = Vector(base_loc)
     d = Vector(boom_dir).normalized()
     tip = base + d * length
-    tail = base - d * (length * 0.28)
+    tail = base - d * (length * 0.26)
     # Slewing turret pedestal
-    box(parts, f'{name}-turret', tuple(base), (2.6, 2.4, 2.6), hull_mat,
-        color=accent_col, bevel=0.14 if detail >= 2 else 0.0)
-    # Truss boom
-    truss_span(parts, f'{name}-boom', tuple(base), tuple(tip), 1.4, 1.4,
-               max(3, int(length / 3.5)), 0.26, hull_mat, color=body_col, detail=detail)
+    box(parts, f'{name}-turret', tuple(base), (1.45, 1.35, 1.45), hull_mat,
+        color=accent_col, bevel=0.07 if detail >= 2 else 0.0)
+    # Open lattice truss boom
+    truss_span(parts, f'{name}-boom', tuple(base), tuple(tip), 0.85, 0.85,
+               max(4, int(length / 2.4)), 0.14, hull_mat, color=body_col, detail=detail)
     # Counterweight block
-    box(parts, f'{name}-cwt', tuple(tail), (2.2, 1.8, 2.0), hull_mat,
-        color=accent_col, bevel=0.12 if detail >= 2 else 0.0)
+    box(parts, f'{name}-cwt', tuple(tail), (1.25, 0.95, 1.15), hull_mat,
+        color=accent_col, bevel=0.06 if detail >= 2 else 0.0)
     if detail >= 2:
-        box(glow_parts, f'{name}-lamp', tuple(tip), (0.85, 0.85, 0.85), glow_mat,
+        box(glow_parts, f'{name}-lamp', tuple(tip), (0.42, 0.42, 0.42), glow_mat,
             color=glow_col, role='emissive')
 
 
