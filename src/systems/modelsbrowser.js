@@ -62,6 +62,7 @@ import { FACTIONS } from '../game/state.js';
 import { CLASS_ORDER, SHIP_SCALE, UNITS_PER_METRE } from '../game/ship-scale.js';
 import { FACTION_LORE, SHIP_ROLE_NAME } from '../game/model-lore.js';
 import { configureShipAssets } from './ship-assets.js';
+import { configureStationAssets } from './station-assets.js';
 import { applyShipLighting, addShipLightRig, applyShipToneMapping } from './ship-lighting.js';
 import { createPostFx } from './postfx.js';
 import '../ui/models.css';
@@ -290,6 +291,7 @@ export function initModelsBrowser(ctx) {
       return;
     }
     configureShipAssets(renderer);
+    configureStationAssets(renderer);
     applyShipToneMapping(renderer);
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));

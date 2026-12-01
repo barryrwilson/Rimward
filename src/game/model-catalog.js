@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 import { buildShipMesh, animateShipMesh } from '../systems/npc.js';
 import { primeShipAsset } from '../systems/ship-assets.js';
+import { isStationGlbFaction, primeStationAsset } from '../systems/station-assets.js';
 import { makeLivingHull, makeVeinTexture } from '../systems/ship.js';
 import { buildStationModel } from '../systems/station.js';
 import { buildGateModel } from '../systems/gate.js';
@@ -127,7 +128,14 @@ for (const faction of DETAIL_STATION_FACTIONS) {
     label: `${FACTIONS[faction].name} Station`,
     category: 'Stations',
     faction,
-    build: () => buildStationModel(faction),
+    ...(isStationGlbFaction(faction)
+      ? {
+        load: async () => {
+          await primeStationAsset(faction);
+          return buildStationModel(faction);
+        },
+      }
+      : { build: () => buildStationModel(faction) }),
   });
 }
 // Beautiful Ones station
@@ -136,7 +144,14 @@ stations.push({
   label: `${FACTIONS.beautiful.name} Station`,
   category: 'Stations',
   faction: 'beautiful',
-  build: () => buildStationModel('beautiful'),
+  ...(isStationGlbFaction('beautiful')
+    ? {
+      load: async () => {
+        await primeStationAsset('beautiful');
+        return buildStationModel('beautiful');
+      },
+    }
+    : { build: () => buildStationModel('beautiful') }),
 });
 // Unknowables origin — dedicated builder, not DETAIL_STATIONS (Wave 94)
 stations.push({
@@ -144,7 +159,14 @@ stations.push({
   label: `${FACTIONS.unknowables.name} Station`,
   category: 'Stations',
   faction: 'unknowables',
-  build: () => buildStationModel('unknowables'),
+  ...(isStationGlbFaction('unknowables')
+    ? {
+      load: async () => {
+        await primeStationAsset('unknowables');
+        return buildStationModel('unknowables');
+      },
+    }
+    : { build: () => buildStationModel('unknowables') }),
 });
 // Fallback placeholder sculpt
 stations.push({

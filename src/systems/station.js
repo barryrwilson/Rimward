@@ -18,6 +18,14 @@ import { contactsForSystem, bumpTrust, addFavor, spendFavor, rumorFor, recogniti
 import { portraitFor, portraitVariant } from '../game/portraits.js'; // wave 41: faction character portraits
 import { epicEffects } from '../game/epics.js';
 import { styleFor, isUnknowable } from '../game/faction-style.js'; // wave 37: per-faction station schemes
+import { withoutGlobalRandom } from '../game/random-scope.js';
+import {
+  isStationGlbFaction,
+  isStationAssetReady,
+  canLoadStationAssets,
+  primeStationAsset,
+  buildStationAsset,
+} from './station-assets.js';
 import { assembleUnknowablesStation, UNKNOWABLES_STATION_PATH } from './stations/unknowables.js'; // wave 94: dedicated Unknowables origin dock
 import { detailBuilder } from './station-detail.js'; // waves 43-45: merged-geometry detail kit
 import { freeholdStation } from './stations/freehold.js'; // wave 45: one detail sculpt module per faction
@@ -446,7 +454,53 @@ function buildUnknowablesStation(ctx, systemId, def) {
   }, kit.ringGroup, DETAIL_BEACON_Y);
 }
 
+function buildGlbStation(ctx, systemId, def) {
+  let rec;
+  withoutGlobalRandom(() => {
+    const scheme = schemeFor(def);
+    const built = buildStationAsset(def.faction, systemId);
+    built.group.position.fromArray(def.station.position);
+    const beaconMat = new THREE.MeshBasicMaterial({ color: scheme.beacon });
+    rec = stationRecord(ctx, {
+      scheme,
+      group: built.group,
+      lightMat: built.lightMat,
+      beaconMat,
+    }, built.ringGroup, built.beaconY ?? DETAIL_BEACON_Y);
+    // Keep GLB station silhouettes razor-crisp in close-ups while preserving
+    // the soft distant atmospheric glow and blinking navigation beacon.
+    for (const child of rec.group.children) {
+      if (child.isSprite) {
+        if (child.position.y > 1) child.scale.setScalar(18);
+        else child.scale.setScalar(110);
+      } else if (child.isMesh && child.material === beaconMat) {
+        child.scale.setScalar(0.75);
+      }
+    }
+    // Per-part emissive hues live in COLOR_0 on GLB stations; pulse white scalar
+    // so multi-color windows/bays/greenhouses breathe without tint squaring.
+    rec.lightColor = new THREE.Color(0xffffff);
+    rec.isGlbStation = true;
+    rec.updateLod = built.updateLod;
+    rec.releaseAsset = built.release;
+    // The Beautiful Ones sanctuary is a living xenobiology organism: give its
+    // inner lotus crown a gentle organic sway + breath (honouring reducedMotion).
+    if (isBeautiful(def.faction)) {
+      rec.group.userData.organic = true;
+      if (built.ringGroup) {
+        tagSway(built.ringGroup, { axis: 'z', amp: 0.045, hz: 0.08, phase: 0.4 });
+        tagBreath(built.ringGroup, { depth: 0.018, hz: 0.11, phase: 0.7 });
+      }
+      rec.organicParts = collectOrganic(rec.group);
+    }
+  });
+  return rec;
+}
+
 function buildStationMesh(ctx, systemId, def) {
+  if (isStationGlbFaction(def.faction) && isStationAssetReady(def.faction)) {
+    return buildGlbStation(ctx, systemId, def);
+  }
   if (isBeautiful(def.faction)) return buildBeautifulStation(ctx, systemId, def); // wave 27
   if (isUnknowable(def.faction)) return buildUnknowablesStation(ctx, systemId, def); // wave 94: dedicated, not DETAIL_STATIONS
   const spec = Object.hasOwn(DETAIL_STATIONS, def.faction) ? DETAIL_STATIONS[def.faction] : null; // wave 45: per-faction detail sculpts
@@ -1101,7 +1155,9 @@ export function buildStationModel(faction, systemId = faction) {
   const throwawayCtx = { scene: throwawayScene, elapsed: 0, settings: { reducedMotion: false } };
 
   let record;
-  if (isBeautiful(faction)) {
+  if (isStationGlbFaction(faction) && isStationAssetReady(faction)) {
+    record = buildGlbStation(throwawayCtx, systemId, def);
+  } else if (isBeautiful(faction)) {
     record = buildBeautifulStation(throwawayCtx, systemId, def);
   } else if (isUnknowable(faction)) {
     record = buildUnknowablesStation(throwawayCtx, systemId, def);
@@ -1118,7 +1174,7 @@ export function buildStationModel(faction, systemId = faction) {
 
   return {
     object: record.group,
-    update: (elapsed, reducedMotion) => {
+    update: (elapsed, reducedMotion, camera) => {
       if (!reducedMotion) {
         record.ringGroup.rotation.y = RING_SPIN * elapsed;
         _pulse.copy(record.lightColor).multiplyScalar(0.72 + 0.28 * Math.sin(elapsed * 2));
@@ -1133,15 +1189,17 @@ export function buildStationModel(faction, systemId = faction) {
         record.beaconGlowMat.opacity = 0.85;
       }
       if (record.organicParts) animateOrganic(record.organicParts, elapsed, reducedMotion);
+      if (camera && record.updateLod) record.updateLod(camera);
     },
     label,
   };
 }
 /** Remove the station mesh and release every GPU resource it holds. */
 function teardownMesh(ctx, mesh) {
+  mesh?.releaseAsset?.();
   ctx.scene.remove(mesh.group);
   mesh.group.traverse((obj) => {
-    if (obj.geometry) obj.geometry.dispose();
+    if (obj.geometry && !obj.geometry.userData?.shared) obj.geometry.dispose();
     const mat = obj.material;
     if (mat) {
       // Wave 27: cached shared organic materials (and their maps) are
@@ -6368,6 +6426,17 @@ export function initStation(ctx) {
   // six are guarded by id, so authored-system pricing is byte-identical.
   let currentService = AUTHORED_SYSTEMS[currentId] ? null : (FACTION_SERVICES[currentDef.faction] ?? null);
   let mesh = buildStationMesh(ctx, currentId, currentDef);
+  let glbSwapSeq = 0;
+  function maybePrimeGlb(sysId, def) {
+    if (!isStationGlbFaction(def?.faction) || isStationAssetReady(def.faction) || !canLoadStationAssets()) return;
+    const seq = ++glbSwapSeq;
+    primeStationAsset(def.faction).then(() => {
+      if (seq !== glbSwapSeq || currentId !== sysId || mesh?.isGlbStation) return;
+      teardownMesh(ctx, mesh);
+      mesh = buildStationMesh(ctx, currentId, currentDef);
+    }).catch((err) => console.error(`Station GLB load failed for ${def.faction}`, err));
+  }
+  maybePrimeGlb(currentId, currentDef);
   // One stable Vector3 for the station's life — hud.js may hold the ref.
   const stationPos = new THREE.Vector3().fromArray(currentDef.station.position);
 
@@ -6393,8 +6462,10 @@ export function initStation(ctx) {
     currentId = newId;
     currentDef = ctx.systems[newId];
     currentService = AUTHORED_SYSTEMS[newId] ? null : (FACTION_SERVICES[currentDef.faction] ?? null);
+    glbSwapSeq++;
     teardownMesh(ctx, mesh);
     mesh = buildStationMesh(ctx, currentId, currentDef);
+    maybePrimeGlb(currentId, currentDef);
     stationPos.fromArray(currentDef.station.position);
     ctx.station.name = currentDef.station.name;
     ctx.station.systemName = currentDef.name;
@@ -10488,6 +10559,7 @@ export function initStation(ctx) {
         }
       }
       if (mesh?.organicParts) animateOrganic(mesh.organicParts, ctx.elapsed, ctx.settings.reducedMotion);
+      if (mesh?.updateLod && ctx.camera) mesh.updateLod(ctx.camera);
 
       // Job tracking runs docked or not. Unique four keep the persist row
       // already in world.jobs (sanitize clones copy onto tracked handles).

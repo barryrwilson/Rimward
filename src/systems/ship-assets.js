@@ -222,12 +222,17 @@ function materialKey(faction, role, classKey) {
   return `${resolvedFaction}:${canonicalRole(role)}${membrane ? ':membrane' : ''}`;
 }
 
-function ensureLoader() {
+export function getSharedKtx2Loader(targetRenderer = renderer) {
   if (!ktx2Loader) {
     ktx2Loader = new KTX2Loader().setTranscoderPath('/assets/basis/');
   }
-  if (renderer) ktx2Loader.detectSupport(renderer);
-  return new GLTFLoader().setKTX2Loader(ktx2Loader).setMeshoptDecoder(MeshoptDecoder);
+  const activeRenderer = targetRenderer || renderer;
+  if (activeRenderer) ktx2Loader.detectSupport(activeRenderer);
+  return ktx2Loader;
+}
+
+function ensureLoader() {
+  return new GLTFLoader().setKTX2Loader(getSharedKtx2Loader()).setMeshoptDecoder(MeshoptDecoder);
 }
 
 // Per-faction physical hull PBR profiles calibrated for the 360-degree HDR
