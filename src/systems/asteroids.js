@@ -91,6 +91,10 @@ const ORE_HOME_SPEED = 28;
 // rocks is generous headroom for beam flicker across overlapping frames.
 const HEAT_CAP = 24;
 const ORBIT_K = 1500; // local copy of solarsystem Kepler constant; do not import
+// Stars and planets now live in scaled-space backdrops rather than at (0,0,0),
+// so belt rocks hold their seeded positions and tumble in place instead of
+// orbiting empty origin space at 50+ u/s.
+const ASTEROID_ORBIT_MULT = 0;
 const KEEP_TRIES = 8;
 const WORK_HALF = 0.7;
 const TUMBLE_RANGE2 = 1200 * 1200; // 1.5 * ENCOUNTER_BUBBLE; skip far spin only
@@ -364,8 +368,8 @@ function writeOrbitVel(out, r, inc, node, phase0, omega, time) {
 }
 
 function omegaForR(r) {
-  if (!(r > 0)) return 0;
-  return ORBIT_K * r ** -1.5;
+  if (!(r > 0) || !(ASTEROID_ORBIT_MULT > 0)) return 0;
+  return ORBIT_K * ASTEROID_ORBIT_MULT * r ** -1.5;
 }
 
 // Deterministic RNG (mulberry32, same pattern as solarsystem.js) so the
@@ -3003,36 +3007,38 @@ export function initAsteroids(ctx) {
       const tWorld = ctx.world.time;
       const tOrbit = Number.isFinite(tWorld) ? tWorld : 0;
 
-      // Closed-form orbit for every rock. Mutate the live Vector3.
+      // Closed-form orbit for every rock (skipped when belt rocks hold station).
       const pObj = ctx.ship && ctx.ship.object;
       const pPos = pObj && pObj.position;
-      for (let i = 0; i < n; i++) {
-        const rock = rocks[i];
-        writeOrbitPose(
-          rock.position,
-          rock.orbitR,
-          rock.inc,
-          rock.node,
-          rock.phase0,
-          rock.omega,
-          rock.y0,
-          tOrbit,
-        );
-        // Issue #338 range gate: keep the pose current, but skip the instance
-        // matrix write beyond 1,200 u. A denser field therefore cannot raise
-        // the per-frame matrix-write cost; distant rocks render static.
-        if (pPos) {
-          const dx = rock.position.x - pPos.x;
-          const dy = rock.position.y - pPos.y;
-          const dz = rock.position.z - pPos.z;
-          if (dx * dx + dy * dy + dz * dz > TUMBLE_RANGE2) continue;
+      if (ASTEROID_ORBIT_MULT > 0) {
+        for (let i = 0; i < n; i++) {
+          const rock = rocks[i];
+          writeOrbitPose(
+            rock.position,
+            rock.orbitR,
+            rock.inc,
+            rock.node,
+            rock.phase0,
+            rock.omega,
+            rock.y0,
+            tOrbit,
+          );
+          // Issue #338 range gate: keep the pose current, but skip the instance
+          // matrix write beyond 1,200 u. A denser field therefore cannot raise
+          // the per-frame matrix-write cost; distant rocks render static.
+          if (pPos) {
+            const dx = rock.position.x - pPos.x;
+            const dy = rock.position.y - pPos.y;
+            const dz = rock.position.z - pPos.z;
+            if (dx * dx + dy * dy + dz * dz > TUMBLE_RANGE2) continue;
+          }
+          _quat.setFromAxisAngle(rock.axis, rock.angle).multiply(rock.tilt);
+          _scale.copy(rock.scaleVec).multiplyScalar(rock.radius);
+          _mat4.compose(rock.position, _quat, _scale);
+          rock.mesh.setMatrixAt(rock.instanceIndex, _mat4);
+          matrixWritesFrame += 1;
+          markDirty(rock);
         }
-        _quat.setFromAxisAngle(rock.axis, rock.angle).multiply(rock.tilt);
-        _scale.copy(rock.scaleVec).multiplyScalar(rock.radius);
-        _mat4.compose(rock.position, _quat, _scale);
-        rock.mesh.setMatrixAt(rock.instanceIndex, _mat4);
-        matrixWritesFrame += 1;
-        markDirty(rock);
       }
 
       // Slow tumble, round-robin ~1/4. Skip far rocks. Orbit already posed.

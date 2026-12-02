@@ -1468,6 +1468,15 @@ function dockTick(ctx) {
           trafficDetour = true;
         }
       }
+      if (!trafficBlocked) {
+        const exit = dockCruiseKeepExitAim(p, _aim, planningBodies, _cruiseKeepExitAim, true);
+        if (exit === 'clear') {
+          _aim.set(_cruiseKeepExitAim.x, _cruiseKeepExitAim.y, _cruiseKeepExitAim.z);
+          trafficDetour = true;
+        } else if (exit === 'blocked') {
+          trafficBlocked = true;
+        }
+      }
     }
     const stageDistance = dockDistance(p, points.stage);
     if (stageDistance === null) {

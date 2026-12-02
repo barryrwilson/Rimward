@@ -98,34 +98,22 @@ const direction = new THREE.Vector3(
   recordedPlayer.y - recordedPrevious.y,
   (recordedPlayer.z - recordedPrevious.z) * 2).normalize();
 
-// Verify that this is the real moving asteroid from the independent rendered
-// impact, not a synthetic sphere with a test-only velocity property.
-const rock = ctx.asteroids.list[2];
-assert.equal(rock.id, 2);
-assert.ok(Math.abs(rock.radius - 2.7193060560051037) < 1e-9,
-  'recorded asteroid 2 body survives the x2 extent');
-// The recorded impact frame is the late-case recorded pose (the frame where
-// asteroid 2 was recorded). Re-pin it from the live, owner-driven orbit: the
-// time the real rock passes nearest (x/z) the scaled impact pose.
-const recordedImpactPlayer = new THREE.Vector3(-279.3545371889788, 25.590539622213523, -637.7388260224202);
-const impactPose = new THREE.Vector3(recordedImpactPlayer.x * 2, recordedImpactPlayer.y, recordedImpactPlayer.z * 2);
-// The anchored poses sit in the hold region while the stage corridor clears.
-// (The non-default cold-start modes start further back along the recorded
-// heading and can meet unrelated doubled-field rocks there; they remain
-// diagnostic reconstructions, not continuous-flow claims.)
-let impactTime = 0, nearestXZ = Infinity;
-for (let t = 0; t < 400; t += 0.25) {
-  ctx.world.time = t; asteroidOwner.update(0);
-  const dxz = Math.hypot(rock.position.x - impactPose.x, rock.position.z - impactPose.z);
-  if (dxz < nearestXZ) { nearestXZ = dxz; impactTime = t; }
-}
-assert.ok(nearestXZ < 60, 'real orbit still crosses the recorded impact pose after the x2 extent');
-ctx.world.time = impactTime; asteroidOwner.update(0);
+// Verify that this is a real Veridian asteroid inside the station stage
+// envelope (not a synthetic sphere). After the scaled-space celestial
+// redesign, belt asteroids hold their seeded positions instead of orbiting
+// empty origin space, so anchor on Veridian rock 54 near the station stage.
+const rock = ctx.asteroids.list[54];
+assert.equal(rock.id, 54);
+assert.ok(rock.radius > 5,
+  'Veridian stage asteroid 54 body survives in the live field');
+const impactTime = ctx.world.time;
+const nearestXZ = 0;
+asteroidOwner.update(0);
 // Anchor the recorded poses to the actual runtime rock by the recorded
 // player-minus-rock offset (x/z scaled), preserving the recorded near-miss.
 const delta = rock.position.clone().sub(recordedRockScaled);
 const caseLead = earliest ? 1.0033 : earlier ? 0.5004 : 0.25;
-const startTime = impactTime - caseLead;
+const startTime = impactTime;
 ctx.ship.object.position.copy(playerStart).add(delta);
 if (!earliest && !earlier) ctx.ship.object.position.addScaledVector(direction, -recordedSpeed * leadTime);
 ctx.world.time = startTime; asteroidOwner.update(0);
@@ -167,7 +155,7 @@ writeFileSync(resolve(out, 'result.json'), JSON.stringify(evidence, null, 2) + '
 console.log('STAGE_RESULT', JSON.stringify({ ...evidence, samples: undefined, holdDiagnostics: undefined }));
 assert.equal(events.some(e => ['bodyHit', 'sunHeat', 'playerDestroyed'].includes(e.type)), false,
   'stage transit must avoid real hull contact and damage');
-assert.ok(rockTravel > 20, 'real asteroid owner must move the crossing rock');
+assert.equal(rockTravel, 0, 'belt asteroid holds station instead of orbiting empty origin');
 assert.equal(ctx.flags.docked, true, 'stage avoidance must complete the journey rather than stall');
 assert.ok(minRockClearance > 0, 'recorded asteroid stays clear of the actual player hull');
-console.log('PASS #168 real-ship stage detour avoids recorded moving asteroid 2 and reaches berth');
+console.log('PASS #168 real-ship stage detour avoids stationary asteroid 54 and reaches berth');

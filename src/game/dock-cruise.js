@@ -122,11 +122,16 @@ export function dockCruiseExitAim(position, target, bodies, out) {
 // cancels it. Keep the planner's lateral direction but originate the course
 // outward. Gates are excluded: the arrival gate holds the hull at its centre
 // and owns a separate bore policy.
-export function dockCruiseKeepExitAim(position, target, bodies, out) {
+export function dockCruiseKeepExitAim(position, target, bodies, out, staticRocksOnly = false) {
   if (!finite3(position) || !finite3(target) || !bodies?.items || !out) return 'blocked';
   for (let i = 0; i < bodies.count; i++) {
     const body = bodies.items[i];
-    if (body.kind !== 'sun' && body.kind !== 'station' && body.kind !== 'planet'
+    const staticRock = body.kind === 'cruise-obstacle' && body.bodyKind === 'asteroid'
+      && body.vx === 0 && body.vy === 0 && body.vz === 0
+      && body.motionVx === 0 && body.motionVy === 0 && body.motionVz === 0;
+    if (staticRocksOnly) {
+      if (!staticRock) continue;
+    } else if (!staticRock && body.kind !== 'sun' && body.kind !== 'station' && body.kind !== 'planet'
       && body.kind !== 'dock-gate') continue;
     const keep = keepRadius(body, PHY.PLAYER_RADIUS);
     if (!(keep > 0)) continue;

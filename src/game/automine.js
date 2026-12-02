@@ -9,7 +9,11 @@ import { miningLaserFor } from './state.js';
 const STEER_BREAK = 0.65;
 const FACE_DOT = 0.92;
 const INSIDE_PAD = 8;
-const STEER_GAIN = 1.35;
+const STEER_GAIN = 1.8;
+const ALIGN_MIN = 0.55;
+const ALIGN_FULL = 0.92;
+const BRAKE_SPAN = 260;
+const HOLD_PAD = 8;
 
 const CHANNEL_KEYS = Object.freeze([
   'engaged', 'yaw', 'pitch', 'throttle', 'wantMine', 'reason',
@@ -280,12 +284,10 @@ function flyAim(ctx, am, dt) {
   minerHoldPoint(obj.position, _rockPos, stand, _hold);
 
   const distRock = obj.position.distanceTo(_rockPos);
-  const holdDist = obj.position.distanceTo(_hold);
   const inRange = distRock <= range;
 
-  // Inside laser range, point at the rock so the beam can hit. Else fly the hold.
-  if (inRange) _aim.copy(_rockPos);
-  else _aim.copy(_hold);
+  // Point cleanly at the rock so steering never flip-flops across the hold shell.
+  _aim.copy(_rockPos);
 
   _inv.copy(obj.quaternion).invert();
   _dir.copy(_aim).sub(obj.position);
@@ -295,19 +297,25 @@ function flyAim(ctx, am, dt) {
   am.yaw = clamp(yawErr * STEER_GAIN, -1, 1);
   am.pitch = clamp(pitchErr * STEER_GAIN, -1, 1);
 
-  let throttle = 0;
-  if (distRock < stand * 0.85) {
-    throttle = 0;
-  } else {
-    const far = Math.max(40, stand);
-    throttle = clamp(holdDist / far, 0, 1);
-  }
-  am.throttle = throttle;
-
   _fwd.set(0, 0, -1).applyQuaternion(obj.quaternion);
   _toRock.copy(_rockPos).sub(obj.position);
   const toLen = _toRock.length();
   const facing = toLen > 1e-8 ? _fwd.dot(_toRock) / toLen : 0;
+
+  // Alignment-gated braking approach: cut throttle to 0 when off-nose so the
+  // ship pivots cleanly in place instead of circling at full cruise speed,
+  // then brake smoothly into standoff range and hold station to cut.
+  const gap = distRock - stand;
+  const alignScale = clamp((facing - ALIGN_MIN) / (ALIGN_FULL - ALIGN_MIN), 0, 1);
+  let throttle = 0;
+  if (gap <= 0 || (inRange && gap <= HOLD_PAD && facing > 0.88)) {
+    throttle = 0;
+  } else if (alignScale > 0) {
+    throttle = clamp((gap / BRAKE_SPAN) * alignScale, 0, 1);
+    if (gap > 4 && alignScale > 0.5 && throttle < 0.03) throttle = 0.03;
+  }
+  am.throttle = throttle;
+
   const outside = distRock > radius + INSIDE_PAD;
   am.wantMine = !!(
     inRange
