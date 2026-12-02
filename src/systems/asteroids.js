@@ -110,6 +110,219 @@ const _keepOut = { hit: false, nx: 0, ny: 1, nz: 0, overlap: 0 };
 const SHARD_CAP = 96;
 const SHARDS_PER_BURST = 12;
 const _shardQuat = new THREE.Quaternion();
+const _shardWhite = new THREE.Color(0xfff4dd);
+
+// Pooled extraction / shatter FX & belt atmosphere constants (zero per-frame allocs).
+const SHOCK_RING_POOL = 6;
+const IMPACT_FLASH_POOL = 6;
+const BELT_DUST_COUNT = 220;
+const _fxColor = new THREE.Color();
+const _fxPos = new THREE.Vector3();
+const _fxDir = new THREE.Vector3();
+const _fxUp = new THREE.Vector3(0, 0, 1);
+const _fxQuat = new THREE.Quaternion();
+const _fxTilt = new THREE.Quaternion();
+const _fxAxis = new THREE.Vector3();
+
+const SHOCK_RING_VERT = /* glsl */ `
+varying vec2 vRingXY;
+void main() {
+  vRingXY = position.xy;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const SHOCK_RING_FRAG = /* glsl */ `
+uniform vec3 uColor;
+uniform float uProgress;
+uniform float uIntensity;
+uniform float uSeed;
+varying vec2 vRingXY;
+void main() {
+  float r = length(vRingXY);
+  // RingGeometry(0.42, 1.0): normalize radial band to [0, 1]
+  float u = clamp((r - 0.42) / 0.58, 0.0, 1.0);
+  float outerFade = 1.0 - smoothstep(0.84, 1.0, u);
+  float innerFade = smoothstep(0.0, 0.52, u);
+  float crest = exp(-pow((u - 0.78) * 5.4, 2.0));
+  float skirt = innerFade * outerFade * 0.44;
+  float ang = atan(vRingXY.y, vRingXY.x);
+  float dust = 0.78 + 0.22 * sin(ang * 7.0 + uSeed) * cos(ang * 13.0 - uSeed * 1.7);
+  float lifeFade = pow(max(0.0, 1.0 - uProgress), 1.55);
+  float alpha = (crest * 0.95 + skirt) * dust * outerFade * lifeFade;
+  if (alpha < 0.004) discard;
+  float hotCore = crest * max(0.0, 1.0 - uProgress * 2.2) * 0.55;
+  vec3 col = mix(uColor, vec3(1.0, 0.96, 0.88), hotCore) * uIntensity;
+  gl_FragColor = vec4(col * alpha, alpha);
+}
+`;
+
+const BELT_DUST_VERT = /* glsl */ `
+attribute vec3 aDustMeta;
+uniform float uTime;
+uniform float uReducedMotion;
+uniform float uPixelRatio;
+varying vec3 vColor;
+varying float vAlpha;
+varying float vGlint;
+void main() {
+  vColor = color;
+  vGlint = aDustMeta.z;
+  float motion = 1.0 - uReducedMotion;
+  vec3 pos = position;
+  pos.x += sin(uTime * 0.22 + aDustMeta.y) * 0.9 * motion;
+  pos.y += cos(uTime * 0.17 + aDustMeta.y * 1.37) * 0.65 * motion;
+  pos.z += sin(uTime * 0.19 - aDustMeta.y * 0.83) * 0.9 * motion;
+  vec4 worldPos = modelMatrix * vec4(pos, 1.0);
+  vec4 mvPosition = viewMatrix * worldPos;
+  float dist = max(-mvPosition.z, 1.0);
+  float nearFade = smoothstep(5.0, 26.0, dist);
+  float farFade = 1.0 - smoothstep(340.0, 920.0, dist);
+  vec3 toCam = normalize(cameraPosition - worldPos.xyz);
+  vec3 fromSun = normalize(worldPos.xyz + vec3(0.0001));
+  float sunCatch = 0.72 + 0.28 * abs(dot(toCam, fromSun));
+  float shimmer = mix(0.84, 0.58 + 0.42 * sin(uTime * (1.4 + aDustMeta.z * 1.8) + aDustMeta.y * 3.1), motion);
+  float baseOp = mix(0.30, 0.54, aDustMeta.z);
+  vAlpha = nearFade * farFade * sunCatch * shimmer * baseOp;
+  gl_PointSize = clamp(aDustMeta.x * uPixelRatio * (260.0 / max(dist, 14.0)), 1.0, 12.0);
+  gl_Position = projectionMatrix * mvPosition;
+}
+`;
+
+const BELT_DUST_FRAG = /* glsl */ `
+varying vec3 vColor;
+varying float vAlpha;
+varying float vGlint;
+void main() {
+  vec2 p = gl_PointCoord - vec2(0.5);
+  float r2 = dot(p, p) * 4.0;
+  if (r2 > 1.0) discard;
+  float puff = exp(-r2 * 4.8) * (1.0 - r2);
+  float core = exp(-r2 * 22.0) * vGlint * 0.85;
+  float crossGlint = exp(-abs(p.x) * 26.0) * exp(-abs(p.y) * 5.0)
+                   + exp(-abs(p.y) * 26.0) * exp(-abs(p.x) * 5.0);
+  float glintBoost = crossGlint * vGlint * 0.28 * (1.0 - r2);
+  float a = (puff + core + glintBoost) * vAlpha;
+  if (a < 0.003) discard;
+  vec3 col = mix(vColor, vec3(1.0, 0.98, 0.93), clamp(core * 0.7, 0.0, 0.7));
+  gl_FragColor = vec4(col * a, a);
+}
+`;
+
+/**
+ * Watertight fractured-rock shard geometry (single OctahedronGeometry,
+ * deterministically perturbed so shared corners stay sealed). Same 1 UUID
+ * draw as the legacy TetrahedronGeometry so initAsteroids RNG is unchanged.
+ */
+function makeShardGeometry() {
+  const geo = new THREE.OctahedronGeometry(1, 0);
+  const pos = geo.attributes.position;
+  const rng = makeRng(0x5a4d91c3);
+  const offsets = new Map();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const key = x.toFixed(4) + ',' + y.toFixed(4) + ',' + z.toFixed(4);
+    let o = offsets.get(key);
+    if (!o) {
+      const k = 0.72 + rng() * 0.46;
+      o = [
+        x * k + (rng() - 0.5) * 0.16,
+        y * k + (rng() - 0.5) * 0.16,
+        z * k + (rng() - 0.5) * 0.16,
+      ];
+      offsets.set(key, o);
+    }
+    pos.setXYZ(i, o[0], o[1], o[2]);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Faceted PBR shard material with molten emissive core glow driven by HDR
+ * per-instance colour excess above cooling slag threshold. Zero extra buffers,
+ * zero extra draw calls; cools smoothly into dark sun-lit mineral slag.
+ */
+function makeShardMaterial() {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.74,
+    metalness: 0.22,
+    flatShading: true,
+  });
+  mat.customProgramCacheKey = () => 'rimward-molten-shard-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        diffuseColor.rgb = min(diffuseColor.rgb, vec3(1.0));`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        #if defined( USE_COLOR )
+          vec3 shardExcess = max(vColor.rgb - vec3(0.42), vec3(0.0));
+          totalEmissiveRadiance += shardExcess * 1.45;
+        #endif`,
+      );
+  };
+  return mat;
+}
+
+/** Soft additive radial thermal flare texture with subtle cross-diffraction glint. */
+function makeImpactFlashTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const g = canvas.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0.0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.16, 'rgba(255,250,240,0.92)');
+  grad.addColorStop(0.42, 'rgba(255,235,210,0.34)');
+  grad.addColorStop(0.74, 'rgba(255,220,190,0.08)');
+  grad.addColorStop(1.0, 'rgba(255,220,190,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  // Subtle cross-glint streaks for high-energy fracture readability
+  g.save();
+  g.translate(32, 32);
+  const streakH = g.createRadialGradient(0, 0, 0, 0, 0, 28);
+  streakH.addColorStop(0.0, 'rgba(255,255,255,0.55)');
+  streakH.addColorStop(0.5, 'rgba(255,245,230,0.14)');
+  streakH.addColorStop(1.0, 'rgba(255,245,230,0)');
+  g.fillStyle = streakH;
+  g.save();
+  g.scale(1.0, 0.11);
+  g.fillRect(-28, -28, 56, 56);
+  g.restore();
+  g.save();
+  g.scale(0.11, 1.0);
+  g.fillRect(-28, -28, 56, 56);
+  g.restore();
+  g.restore();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeShockRingMaterial() {
+  return new THREE.ShaderMaterial({
+    vertexShader: SHOCK_RING_VERT,
+    fragmentShader: SHOCK_RING_FRAG,
+    uniforms: {
+      uColor: { value: new THREE.Color(0xffb066) },
+      uProgress: { value: 0 },
+      uIntensity: { value: 1 },
+      uSeed: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
 
 function kindFromDef(def) {
   const k = def && def.field && def.field.kind;
@@ -1594,13 +1807,15 @@ export function initAsteroids(ctx) {
   for (let k = 0; k < SHARD_CAP; k++) {
     shards.push({
       pos: new THREE.Vector3(), vel: new THREE.Vector3(), axis: new THREE.Vector3(0, 1, 0),
-      spin: 0, angle: 0, size: 1, t: 0, life: 1, color: new THREE.Color(),
+      aspect: new THREE.Vector3(1, 1, 1),
+      spin: 0, angle: 0, size: 1, t: 0, life: 1,
+      color: new THREE.Color(), slagColor: new THREE.Color(),
     });
   }
   let shardCount = 0;
   const shardMesh = new THREE.InstancedMesh(
-    new THREE.TetrahedronGeometry(1, 0),
-    new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    makeShardGeometry(),
+    makeShardMaterial(),
     SHARD_CAP,
   );
   shardMesh.name = 'asteroid-shards';
@@ -1609,6 +1824,66 @@ export function initAsteroids(ctx) {
   // Colour buffer exists from the start so setColorAt never reallocates mid-frame.
   shardMesh.setColorAt(0, _color.set(0xffffff));
   ctx.scene.add(shardMesh);
+  // Deterministic FX PRNG & pooled extraction/depletion visual bursts (built
+  // inside withoutGlobalRandom so Math.random draw order stays byte-identical).
+  const fxRng = makeRng(0xf1a54000);
+  const shockRings = [];
+  const impactFlashes = [];
+  let activeFxCount = 0;
+  withoutGlobalRandom(() => {
+    const fxGroup = new THREE.Group();
+    fxGroup.name = 'asteroid-fx-pool';
+    const shockRingGeo = new THREE.RingGeometry(0.42, 1.0, 44, 1);
+    shockRingGeo.userData.shared = true;
+    for (let k = 0; k < SHOCK_RING_POOL; k++) {
+      const mat = makeShockRingMaterial();
+      const mesh = new THREE.Mesh(shockRingGeo, mat);
+      mesh.name = 'asteroid-shock-ring-' + k;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      fxGroup.add(mesh);
+      shockRings.push({
+        mesh,
+        mat,
+        active: false,
+        t: 0,
+        life: 0.5,
+        startScale: 1,
+        endScale: 4,
+        vel: new THREE.Vector3(),
+      });
+    }
+    const flashTex = makeImpactFlashTexture();
+    flashTex.userData.shared = true;
+    for (let k = 0; k < IMPACT_FLASH_POOL; k++) {
+      const mat = new THREE.SpriteMaterial({
+        map: flashTex,
+        color: 0xffffff,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.name = 'asteroid-impact-flash-' + k;
+      sprite.visible = false;
+      sprite.frustumCulled = false;
+      fxGroup.add(sprite);
+      impactFlashes.push({
+        sprite,
+        mat,
+        active: false,
+        t: 0,
+        life: 0.3,
+        startScale: 1,
+        endScale: 3,
+        peakOpacity: 0.9,
+        baseColor: new THREE.Color(0xffb066),
+        vel: new THREE.Vector3(),
+      });
+    }
+    ctx.scene.add(fxGroup);
+  });
   // Teardown list: every live per-ore InstancedMesh for THIS ctx. rebuild()
   // disposes and empties it, so no mesh leaks across a system jump. This is
   // per-ctx closure state, NOT module state: the boot harness builds several
@@ -1617,6 +1892,8 @@ export function initAsteroids(ctx) {
   const fieldMeshes = [];
   // Issue #338: one presentation-only Points layer for the far belt.
   let farLayer = null;
+  // Subtle sunlit micro-dust / mineral glint layer localized to the active belt.
+  let beltDust = null;
 
   function writeFieldOre(sys, index, remaining, seeded) {
     if (typeof sys !== 'string' || !Object.hasOwn(SYSTEMS, sys)) return;
@@ -2049,8 +2326,230 @@ export function initAsteroids(ctx) {
     });
   }
 
+  function disposeBeltDust() {
+    if (!beltDust) return;
+    ctx.scene.remove(beltDust.points);
+    beltDust.geometry.dispose();
+    beltDust.material.dispose();
+    beltDust = null;
+  }
+
+  /**
+   * Subtle sunlit asteroid belt micro-dust and crystalline mineral glints
+   * localized to the active mining belt (1 Points draw call, 0 triangles,
+   * 0 matrix writes, deterministic per system seed, disposed on jump).
+   */
+  function buildBeltDust(def, band) {
+    const field = def && def.field;
+    if (!field || !field.center) return;
+    withoutGlobalRandom(() => {
+      const rng = makeRng(0xd057000 + ((def.worldSeed | 0) >>> 0));
+      const [cx, cy, cz] = field.center;
+      const radius = Math.max(40, field.radius || 120);
+      const kind = kindFromDef(def);
+      const beltR = Math.hypot(cx, cz);
+      const oreKeys = oreKeysForBand(band);
+      const sunTint = new THREE.Color(def.sunColor ?? 0xffe6c0);
+      const oreTint = new THREE.Color();
+      const positions = new Float32Array(BELT_DUST_COUNT * 3);
+      const colors = new Float32Array(BELT_DUST_COUNT * 3);
+      const meta = new Float32Array(BELT_DUST_COUNT * 3);
+      const localCount = Math.floor(BELT_DUST_COUNT * 0.78);
+      const vSpread = kind === 'cloud' ? radius * 0.55 : Math.max(24, radius * 0.24);
+      for (let i = 0; i < BELT_DUST_COUNT; i++) {
+        if (i < localCount || beltR < 40) {
+          const a = rng() * Math.PI * 2;
+          const r = Math.sqrt(rng()) * radius * 1.18;
+          positions[i * 3 + 0] = cx + Math.cos(a) * r;
+          positions[i * 3 + 1] = cy + (rng() - 0.5) * 2 * vSpread;
+          positions[i * 3 + 2] = cz + Math.sin(a) * r;
+        } else {
+          const a = rng() * Math.PI * 2;
+          const r = Math.max(30, beltR + (rng() - 0.5) * 2 * radius);
+          positions[i * 3 + 0] = Math.cos(a) * r;
+          positions[i * 3 + 1] = cy + (rng() - 0.5) * 2 * vSpread;
+          positions[i * 3 + 2] = Math.sin(a) * r;
+        }
+        const isGlint = rng() < 0.24;
+        const oreKey = oreKeys[i % oreKeys.length] ?? 'rawOre';
+        const ore = ORE_TYPES[oreKey];
+        oreTint.set(ore ? ore.sparkColor : 0xffd2a0);
+        // Subtle warm sunlit mineral dust, with cooler crisp glints on mineral flecks
+        oreTint.lerp(sunTint, isGlint ? 0.55 : 0.72);
+        const lum = isGlint ? (0.85 + rng() * 0.3) : (0.55 + rng() * 0.3);
+        colors[i * 3 + 0] = oreTint.r * lum;
+        colors[i * 3 + 1] = oreTint.g * lum;
+        colors[i * 3 + 2] = oreTint.b * lum;
+        meta[i * 3 + 0] = isGlint ? (1.9 + rng() * 1.9) : (1.2 + rng() * 1.6);
+        meta[i * 3 + 1] = rng() * Math.PI * 2;
+        meta[i * 3 + 2] = isGlint ? 1.0 : 0.0;
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geometry.setAttribute('aDustMeta', new THREE.BufferAttribute(meta, 3));
+      const pixelRatio = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+        ? Math.min(window.devicePixelRatio, 2)
+        : 1;
+      const material = new THREE.ShaderMaterial({
+        vertexShader: BELT_DUST_VERT,
+        fragmentShader: BELT_DUST_FRAG,
+        uniforms: {
+          uTime: { value: 0 },
+          uReducedMotion: { value: ctx.settings.reducedMotion ? 1 : 0 },
+          uPixelRatio: { value: pixelRatio },
+        },
+        vertexColors: true,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const points = new THREE.Points(geometry, material);
+      points.name = 'asteroid-belt-dust';
+      points.frustumCulled = false;
+      ctx.scene.add(points);
+      beltDust = { points, geometry, material };
+    });
+  }
+
+  function resetFxPool() {
+    for (let k = 0; k < shockRings.length; k++) {
+      const r = shockRings[k];
+      r.active = false;
+      r.t = 0;
+      r.mesh.visible = false;
+    }
+    for (let k = 0; k < impactFlashes.length; k++) {
+      const f = impactFlashes[k];
+      f.active = false;
+      f.t = 0;
+      f.sprite.visible = false;
+      f.mat.opacity = 0;
+    }
+    activeFxCount = 0;
+  }
+
+  function acquireShockRing() {
+    let best = shockRings[0];
+    let bestAge = -1;
+    for (let k = 0; k < shockRings.length; k++) {
+      const r = shockRings[k];
+      if (!r.active) return r;
+      const age = r.t / r.life;
+      if (age > bestAge) {
+        bestAge = age;
+        best = r;
+      }
+    }
+    return best;
+  }
+
+  function acquireImpactFlash() {
+    let best = impactFlashes[0];
+    let bestAge = -1;
+    for (let k = 0; k < impactFlashes.length; k++) {
+      const f = impactFlashes[k];
+      if (!f.active) return f;
+      const age = f.t / f.life;
+      if (age > bestAge) {
+        bestAge = age;
+        best = f;
+      }
+    }
+    return best;
+  }
+
+  function spawnShockRing(pos, vel, colorHex, startScale, endScale, life, intensity, normalDir) {
+    const slot = acquireShockRing();
+    if (!slot.active) activeFxCount += 1;
+    slot.active = true;
+    slot.t = 0;
+    slot.life = life;
+    slot.startScale = startScale;
+    slot.endScale = endScale;
+    slot.vel.copy(vel).multiplyScalar(0.45);
+    slot.mesh.position.copy(pos);
+    slot.mesh.scale.setScalar(startScale);
+    if (normalDir && normalDir.lengthSq() > 1e-6) {
+      _fxDir.copy(normalDir).normalize();
+      _fxQuat.setFromUnitVectors(_fxUp, _fxDir);
+      // Slight deterministic oblique tilt so ring reads in 3D from any angle
+      _fxAxis.set(fxRng() - 0.5, fxRng() - 0.5, fxRng() - 0.5);
+      if (_fxAxis.lengthSq() < 1e-6) _fxAxis.set(1, 0, 0);
+      _fxAxis.normalize();
+      _fxTilt.setFromAxisAngle(_fxAxis, (fxRng() - 0.5) * 0.55);
+      slot.mesh.quaternion.copy(_fxQuat).multiply(_fxTilt);
+    } else {
+      _fxAxis.set(fxRng() - 0.5, fxRng() - 0.5, fxRng() - 0.5);
+      if (_fxAxis.lengthSq() < 1e-6) _fxAxis.set(0, 1, 0);
+      _fxAxis.normalize();
+      slot.mesh.quaternion.setFromAxisAngle(_fxAxis, fxRng() * Math.PI * 2);
+    }
+    slot.mat.uniforms.uColor.value.set(colorHex);
+    slot.mat.uniforms.uProgress.value = 0;
+    slot.mat.uniforms.uIntensity.value = intensity;
+    slot.mat.uniforms.uSeed.value = fxRng() * 20.0;
+    slot.mesh.visible = true;
+  }
+
+  function spawnImpactFlash(pos, vel, colorHex, startScale, endScale, life, peakOpacity, hdrBoost) {
+    const slot = acquireImpactFlash();
+    if (!slot.active) activeFxCount += 1;
+    slot.active = true;
+    slot.t = 0;
+    slot.life = life;
+    slot.startScale = startScale;
+    slot.endScale = endScale;
+    slot.peakOpacity = peakOpacity;
+    slot.vel.copy(vel).multiplyScalar(0.45);
+    slot.baseColor.set(colorHex).multiplyScalar(hdrBoost);
+    slot.mat.color.copy(slot.baseColor);
+    slot.mat.opacity = peakOpacity;
+    slot.sprite.position.copy(pos);
+    slot.sprite.scale.setScalar(startScale);
+    slot.sprite.visible = true;
+  }
+
+  /** Subtle tight crack-pop flash + small expanding mineral ring on ore break-loose. */
+  function triggerExtractPop(rock, vel) {
+    if (ctx.settings.reducedMotion) return;
+    const ore = ORE_TYPES[rock.oreKey];
+    const sparkHex = ore ? ore.sparkColor : 0xffb066;
+    if (rock.hitPoint) {
+      _fxPos.copy(rock.hitPoint);
+      _fxDir.subVectors(rock.hitPoint, rock.position);
+    } else {
+      _fxPos.copy(rock.position);
+      _fxDir.set(0, 0, 0);
+    }
+    const s = Math.max(2, rock.baseScale);
+    spawnImpactFlash(_fxPos, vel, sparkHex, s * 0.52, s * 1.35, 0.24, 0.85, 1.35);
+    spawnShockRing(_fxPos, vel, sparkHex, s * 0.22, s * 0.96, 0.34, 0.95, _fxDir);
+  }
+
+  /** Bright shatter core flash + wide dual-plane shockwave dust rings on rock depletion. */
+  function triggerDepleteShatter(rock) {
+    if (ctx.settings.reducedMotion) return;
+    const ore = ORE_TYPES[rock.oreKey];
+    const sparkHex = ore ? ore.sparkColor : 0xffb066;
+    const s = Math.max(2, rock.baseScale);
+    writeOrbitVel(_rockVel, rock.orbitR, rock.inc, rock.node, rock.phase0, rock.omega, worldNow());
+    // Primary shatter core flash
+    spawnImpactFlash(rock.position, _rockVel, sparkHex, s * 1.55, s * 4.3, 0.48, 1.0, 1.85);
+    // Primary wide shockwave dust ring (tilted obliquely toward camera when available)
+    if (ctx.camera && ctx.camera.position) {
+      _fxDir.subVectors(ctx.camera.position, rock.position);
+    } else {
+      _fxDir.set(0, 1, 0.4);
+    }
+    spawnShockRing(rock.position, _rockVel, sparkHex, s * 0.55, s * 3.45, 0.78, 1.65, _fxDir);
+    // Secondary crisp crossed mineral ring for 3D depth from every angle
+    spawnShockRing(rock.position, _rockVel, sparkHex, s * 0.42, s * 2.45, 0.56, 1.25, null);
+  }
+
   function build(def) {
     disposeFarLayer();
+    disposeBeltDust();
     const field = def.field;
     const count = Math.min(Math.max(0, field.count | 0), 160);
     const [cx, cy, cz] = field.center;
@@ -2356,6 +2855,7 @@ export function initAsteroids(ctx) {
     }
 
     buildFarLayer(def, band);
+    buildBeltDust(def, band);
 
     // Replace (never mutate) so combat.js drops stale entries immediately.
     ctx.asteroids = { list };
@@ -2368,6 +2868,7 @@ export function initAsteroids(ctx) {
     pendingList.length = 0;
     shardCount = 0;
     shardMesh.count = 0;
+    resetFxPool();
     overlayFieldOre(builtSys);
 
     // Tumble budget: recompose ~1/4 of instances per frame (full sweep ≈
@@ -2380,6 +2881,7 @@ export function initAsteroids(ctx) {
 
   function rebuild(to) {
     disposeFarLayer();
+    disposeBeltDust();
     // Wave 51 teardown rule: remove AND dispose every per-ore mesh
     // (geometry + material) before building the new field — leaking a mesh
     // across a jump is a hard failure.
@@ -2431,6 +2933,13 @@ export function initAsteroids(ctx) {
       sh.t = 0;
       sh.life = ASTEROID_RESPAWN.shardSeconds * (0.7 + Math.random() * 0.5);
       sh.color.set(ore ? ore.sparkColor : 0xffb066);
+      sh.slagColor.copy(rock.baseColor).multiplyScalar(0.34);
+      // Deterministic angular chunk aspect variance (never touches global Math.random).
+      const ax = 0.68 + fxRng() * 0.64;
+      const ay = 0.68 + fxRng() * 0.64;
+      const az = 0.68 + fxRng() * 0.64;
+      const invMax = 1 / Math.max(ax, ay, az);
+      sh.aspect.set(ax * invMax, ay * invMax, az * invMax);
     }
   }
 
@@ -2452,8 +2961,9 @@ export function initAsteroids(ctx) {
       // Accessibility / restore: no break-up animation — the rock is gone.
       removeRock(i, rock);
     } else {
-      // Ease-out collapse to nothing plus a shard burst, driven by update().
+      // Ease-out collapse to nothing plus heated shards & shatter shockwave.
       spawnShards(rock);
+      triggerDepleteShatter(rock);
       rock.collapseT = 0;
       if (!rock.collapseListed) {
         rock.collapseListed = true;
@@ -2616,7 +3126,7 @@ export function initAsteroids(ctx) {
         markDirty(rock);
       }
 
-      // --- Shard bursts: fly out, tumble, shrink to nothing ---
+      // --- Shard bursts: fly out, tumble, cool from molten glow to dark slag ---
       if (shardCount > 0) {
         for (let k = shardCount - 1; k >= 0; k--) {
           const sh = shards[k];
@@ -2633,19 +3143,79 @@ export function initAsteroids(ctx) {
         }
         for (let k = 0; k < shardCount; k++) {
           const sh = shards[k];
-          const fade = 1 - sh.t / sh.life;
+          const age = Math.min(1, sh.t / sh.life);
+          const cool = 1 - age;
+          const heat = cool * cool;
+          const sizeFade = age < 0.7 ? 1 - age * 0.25 : Math.max(0, (1 - age) / 0.3) * 0.825;
           _shardQuat.setFromAxisAngle(sh.axis, sh.angle);
-          _scale.setScalar(sh.size * fade);
+          _scale.copy(sh.aspect).multiplyScalar(sh.size * sizeFade);
           _mat4.compose(sh.pos, _shardQuat, _scale);
           shardMesh.setMatrixAt(k, _mat4);
           matrixWritesFrame += 1;
-          shardMesh.setColorAt(k, sh.color);
+          // Smooth molten cooling: incandescent HDR spark on fresh shatter → dark cooled slag.
+          _color.copy(sh.slagColor).lerp(sh.color, heat);
+          const whiteKick = Math.max(0, 1 - age * 5.5);
+          if (whiteKick > 0) _color.lerp(_shardWhite, whiteKick * 0.35);
+          _color.multiplyScalar(1 + heat * 0.72);
+          shardMesh.setColorAt(k, _color);
         }
         shardMesh.count = shardCount;
         shardMesh.instanceMatrix.needsUpdate = true;
         if (shardMesh.instanceColor) shardMesh.instanceColor.needsUpdate = true;
       } else if (shardMesh.count !== 0) {
         shardMesh.count = 0;
+      }
+
+      // --- Belt micro-dust / glint atmosphere (shader-driven, 0 matrix writes) ---
+      if (beltDust) {
+        beltDust.material.uniforms.uReducedMotion.value = reduced ? 1 : 0;
+        if (!reduced) beltDust.material.uniforms.uTime.value += dt;
+      }
+
+      // --- Pooled extraction / shatter shockwave rings & impact flashes ---
+      if (activeFxCount > 0) {
+        if (reduced) {
+          resetFxPool();
+        } else {
+          let liveFx = 0;
+          for (let k = 0; k < shockRings.length; k++) {
+            const r = shockRings[k];
+            if (!r.active) continue;
+            r.t += dt;
+            if (r.t >= r.life) {
+              r.active = false;
+              r.mesh.visible = false;
+              continue;
+            }
+            const p = r.t / r.life;
+            const ease = 1 - (1 - p) * (1 - p);
+            r.mesh.position.addScaledVector(r.vel, dt);
+            r.mesh.scale.setScalar(r.startScale + (r.endScale - r.startScale) * ease);
+            r.mat.uniforms.uProgress.value = p;
+            liveFx += 1;
+          }
+          for (let k = 0; k < impactFlashes.length; k++) {
+            const f = impactFlashes[k];
+            if (!f.active) continue;
+            f.t += dt;
+            if (f.t >= f.life) {
+              f.active = false;
+              f.sprite.visible = false;
+              f.mat.opacity = 0;
+              continue;
+            }
+            const p = f.t / f.life;
+            const ease = 1 - (1 - p) * (1 - p);
+            const fade = (1 - p) * (1 - p);
+            f.sprite.position.addScaledVector(f.vel, dt);
+            f.sprite.scale.setScalar(f.startScale + (f.endScale - f.startScale) * ease);
+            f.mat.opacity = f.peakOpacity * fade;
+            _fxColor.copy(f.baseColor).multiplyScalar(0.55 + 0.45 * fade);
+            f.mat.color.copy(_fxColor);
+            liveFx += 1;
+          }
+          activeFxCount = liveFx;
+        }
       }
 
       // Flush per-mesh matrix dirtiness accumulated this frame.
@@ -2701,7 +3271,9 @@ export function initAsteroids(ctx) {
           && !(contractedOres && contractedOres.has('rawOre'))
           ? MINING_FALLBACK.uncontractedRawOreDeplete
           : 1;
+        let extractedAny = false;
         while (rock.extract >= 1 && rock.ore > 0) {
+          extractedAny = true;
           rock.extract -= 1;
           rock.ore = Math.max(0, rock.ore - rawDepleteStep);
           list[i].ore = rock.ore;
@@ -2746,6 +3318,9 @@ export function initAsteroids(ctx) {
           const pod = spawnPod(ctx, [{ commodity: rock.oreKey, units: yieldUnits }], _podPos, _drift, ORE_TYPES[rock.oreKey].podTint);
           if (pod && home) pod.home = true;
           if (rock.ore <= 0) deplete(i, rock);
+        }
+        if (extractedAny && rock.ore > 0) {
+          triggerExtractPop(rock, _rockVel);
         }
       }
 

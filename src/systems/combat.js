@@ -12,6 +12,7 @@ import { prefersEngine } from '../game/subsys-aim.js';
 import { berthHeld } from './overlay-policy.js';
 import { scareDamageTotal, recordScareDamage } from '../game/first-scare.js';
 import { escapePublicIdentity } from '../game/npc-escape.js';
+import { withoutGlobalRandom } from '../game/random-scope.js';
 import {
   HULL_MARK_POOL,
   HULL_MARK_SIZE,
@@ -155,6 +156,9 @@ const _away = new THREE.Vector3();
 const _dustDir = new THREE.Vector3();
 const _pvel = new THREE.Vector3();
 const _pcol = new THREE.Color();
+const _mineQuat = new THREE.Quaternion();
+const _mineZAxis = new THREE.Vector3(0, 0, 1);
+const _mineCutPos = new THREE.Vector3();
 // mineBlocked throttle: mining touches one rock at a time, so a pair of
 // scalars (not a Map) caps the refusal at one emit/second per asteroid id.
 // Reset on 'systemLoaded' — a fresh field reuses ids.
@@ -385,6 +389,181 @@ function makeBeamRibbon() {
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearFilter;
   return tex;
+}
+
+// --- Mining HDR plasma-lance, sheath, cut-ring & spark/vapor shader patches ---
+// All shaders stay additive HDR (UnrealBloomPass threshold 1.45), freeze
+// cleanly under ctx.settings.reducedMotion (uTime pinned to 0, uReduced = 1),
+// and keep mine-beam.material.map === ribbonTex intact for wave51h.
+const MINE_BEAM_FRAG_INJECT = /* glsl */ `
+{
+  float across = abs(vBeamUv.x - 0.5) * 2.0;
+  float hotCore = exp(-across * across * 16.0);
+  float body = exp(-across * across * 4.5);
+  float axial = vBeamUv.y * max(uBeamLen, 4.0);
+  float w1 = 0.5 + 0.5 * sin(axial * 0.65 - uTime * 22.0);
+  float w2 = 0.5 + 0.5 * sin(axial * 1.55 - uTime * 37.0 + across * 2.5);
+  float shimmer = 0.5 + 0.5 * sin(axial * 3.8 - uTime * 54.0) * cos(axial * 1.9 + uTime * 19.0);
+  float pulse = mix(0.76 + 0.28 * pow(max(w1, 0.0), 1.6) + 0.16 * w2 + 0.10 * shimmer, 1.0, uReduced);
+  float endHot = 1.0 + 0.35 * exp(-vBeamUv.y * 8.0) + 0.45 * exp(-(1.0 - vBeamUv.y) * 9.0);
+  float tipFade = smoothstep(0.0, 0.025, vBeamUv.y) * smoothstep(1.0, 0.985, vBeamUv.y);
+  vec3 coreGlow = mix(diffuse, uCoreColor, 0.72) * (hotCore * (1.25 + 0.35 * pulse) * uBoost);
+  outgoingLight = (outgoingLight * (0.75 + 0.45 * body) * pulse * endHot * uBoost) + coreGlow;
+  diffuseColor.a *= tipFade;
+}
+`;
+
+function patchMineBeamMaterial(material, uniforms) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uBoost = uniforms.uBoost;
+    shader.uniforms.uCoreColor = uniforms.uCoreColor;
+    shader.uniforms.uBeamLen = uniforms.uBeamLen;
+    shader.uniforms.uReduced = uniforms.uReduced;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vBeamUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBeamUv = uv;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform float uTime;\nuniform float uBoost;\nuniform vec3 uCoreColor;\nuniform float uBeamLen;\nuniform float uReduced;\nvarying vec2 vBeamUv;',
+      )
+      .replace('#include <opaque_fragment>', `${MINE_BEAM_FRAG_INJECT}\n#include <opaque_fragment>`);
+  };
+  material.customProgramCacheKey = () => 'rimward-mine-beam-v1';
+}
+
+const MINE_SHEATH_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const MINE_SHEATH_FRAG = /* glsl */ `
+uniform vec3 uColor;
+uniform vec3 uCoreColor;
+uniform float uTime;
+uniform float uIntensity;
+uniform float uBeamLen;
+uniform float uReduced;
+varying vec2 vUv;
+void main() {
+  float across = abs(vUv.x - 0.5) * 2.0;
+  float aura = pow(max(0.0, 1.0 - across), 2.35);
+  float axial = vUv.y * max(uBeamLen, 4.0);
+  float phase = axial * 0.52 - uTime * 15.0;
+  float hxA = vUv.x - (0.5 + 0.24 * sin(phase));
+  float hxB = vUv.x - (0.5 - 0.24 * sin(phase + 1.5707963));
+  float helixA = exp(-hxA * hxA * 68.0);
+  float helixB = exp(-hxB * hxB * 68.0);
+  float filaments = (helixA + helixB) * (0.45 + 0.55 * (1.0 - uReduced)) * smoothstep(1.0, 0.22, across);
+  float streamWave = mix(0.80 + 0.28 * sin(axial * 0.42 - uTime * 18.0), 1.0, uReduced);
+  float tipFade = smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.94, vUv.y);
+  vec3 col = uColor * (aura * 0.62 * streamWave) + mix(uColor, uCoreColor, 0.5) * (filaments * 0.72);
+  col *= uIntensity * tipFade;
+  gl_FragColor = vec4(col, 1.0);
+  #include <colorspace_fragment>
+}
+`;
+
+const MINE_CUT_RING_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const MINE_CUT_RING_FRAG = /* glsl */ `
+uniform float uTime;
+uniform vec3 uColor;
+uniform vec3 uCoreColor;
+uniform float uBlocked;
+uniform float uBoost;
+uniform float uReduced;
+varying vec2 vUv;
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+  float a = (r > 1e-4) ? atan(p.y, p.x) : 0.0;
+  float edgeMask = smoothstep(1.0, 0.70, r);
+
+  // Extracting: crackling molten plasma cut-ring, inner heat scar & radial wisps.
+  float crackle = (0.052 * sin(a * 7.0 + uTime * 9.5) + 0.032 * sin(a * 13.0 - uTime * 16.0)) * (1.0 - 0.65 * uReduced);
+  float ringDist = r - (0.42 + crackle);
+  float moltenRing = exp(-ringDist * ringDist * 135.0);
+  float heatScar = exp(-r * r * 10.5);
+  float coreFlash = exp(-r * r * 36.0);
+  float w1 = sin(a * 9.0 - uTime * 12.0 + r * 6.0) * 0.5 + 0.5;
+  float w2 = sin(a * 15.0 + uTime * 18.0 - r * 9.0) * 0.5 + 0.5;
+  float rStream = mix(sin(r * 16.0 - uTime * 22.0) * 0.5 + 0.5, 0.75, uReduced);
+  float wisps = pow(max(0.0, w1 * 0.65 + w2 * 0.35), 2.1) * (0.52 + 0.48 * rStream)
+    * smoothstep(0.18, 0.46, r) * smoothstep(1.0, 0.40, r);
+  vec3 extractCol = uColor * (moltenRing * 1.45 + heatScar * 0.85 + wisps * 1.15)
+    + mix(uColor, uCoreColor, 0.75) * (coreFlash * 1.35 + moltenRing * 0.55);
+  extractCol *= uBoost * edgeMask;
+
+  // Blocked: sharp sputtering icy-blue ricochet/deflection ring glancing off armor-hard ore.
+  vec3 iceBlue = mix(uColor, vec3(0.36, 0.86, 1.0), 0.78);
+  vec3 iceWhite = vec3(0.86, 0.97, 1.0);
+  float seg = smoothstep(0.18, 0.64, sin(a * 6.0 + uTime * 19.0) * 0.5 + 0.5);
+  float seg2 = smoothstep(0.24, 0.72, sin(a * 11.0 - uTime * 27.0) * 0.5 + 0.5);
+  float dr1 = r - 0.52;
+  float dr2 = r - 0.28;
+  float deflRing = exp(-dr1 * dr1 * 260.0) * (0.35 + 0.85 * seg);
+  float innerArc = exp(-dr2 * dr2 * 320.0) * (0.30 + 0.70 * seg2);
+  float spikes = pow(max(0.0, sin(a * 12.0 - uTime * 24.0)), 6.0)
+    * smoothstep(0.24, 0.52, r) * smoothstep(0.98, 0.56, r);
+  float tickHash = fract(sin(floor(uTime * 28.0) * 12.9898) * 43758.5453);
+  float sputter = mix(0.55 + 0.55 * step(0.22, tickHash), 0.90, uReduced);
+  float glanceCore = exp(-r * r * 42.0);
+  vec3 blockCol = iceBlue * (deflRing * 1.65 + innerArc * 1.10 + spikes * 1.45)
+    + iceWhite * (deflRing * 0.55 + glanceCore * 1.10)
+    + uColor * (glanceCore * 0.65);
+  blockCol *= sputter * (uBoost * 0.95) * edgeMask;
+
+  vec3 finalCol = mix(extractCol, blockCol, uBlocked);
+  gl_FragColor = vec4(finalCol, 1.0);
+  #include <colorspace_fragment>
+}
+`;
+
+const MINE_SPARK_FRAG_INJECT = /* glsl */ `
+{
+  vec2 pOff = gl_PointCoord - vec2(0.5);
+  float r2 = dot(pOff, pOff) * 4.0;
+  float hotSpot = exp(-r2 * 5.2);
+  float sparkMask = smoothstep(1.0, 0.06, r2);
+  float lum = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));
+  outgoingLight = (outgoingLight * (1.35 + 1.55 * hotSpot) + vec3(hotSpot * lum * 0.65)) * sparkMask;
+}
+`;
+
+const MINE_DUST_FRAG_INJECT = /* glsl */ `
+{
+  vec2 pOff = gl_PointCoord - vec2(0.5);
+  float r2 = dot(pOff, pOff) * 4.0;
+  float puff = exp(-r2 * 2.4) * smoothstep(1.0, 0.12, r2);
+  float backlit = smoothstep(0.15, 0.72, r2) * smoothstep(1.0, 0.45, r2);
+  float lum = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));
+  outgoingLight = (outgoingLight * (0.62 + 0.32 * puff) + mix(outgoingLight, vec3(lum), 0.35) * (backlit * 0.42)) * smoothstep(1.0, 0.04, r2);
+  diffuseColor.a *= 0.78;
+}
+`;
+
+function patchMinePointsMaterial(material, kind) {
+  const inject = kind === 'spark' ? MINE_SPARK_FRAG_INJECT : MINE_DUST_FRAG_INJECT;
+  const key = kind === 'spark' ? 'rimward-mine-sparks-hdr-v1' : 'rimward-mine-dust-vapor-v1';
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `${inject}\n#include <opaque_fragment>`,
+    );
+  };
+  material.customProgramCacheKey = () => key;
 }
 
 /** Soft dark scorch atlas. Material tint supplies the brown; alpha is the chip. */
@@ -765,29 +944,147 @@ export function initCombat(ctx) {
   beamGlow.visible = false;
   scene.add(beamGlow);
 
+  // Upgrade mining beam with animated HDR plasma-lance shader + pooled sheath,
+  // muzzle charge flare, and surface-aligned cut-ring. All new Three.js objects,
+  // materials, and geometries are scoped inside withoutGlobalRandom so boot
+  // RNG draw counts stay byte-identical, and tagged userData.shared = true so
+  // resource-delta teardown guards never see leaks.
+  const {
+    beamUniforms,
+    beamSheathGeo,
+    beamSheathArr,
+    sheathUniforms,
+    beamSheath,
+    muzzleFlare,
+    cutRingUniforms,
+    cutRing,
+  } = withoutGlobalRandom(() => {
+    const _beamUniforms = {
+      uTime: { value: 0 },
+      uBoost: { value: 1.6 },
+      uCoreColor: { value: new THREE.Color(MINING_LASERS[0].coreColor) },
+      uBeamLen: { value: 40 },
+      uReduced: { value: 0 },
+    };
+    patchMineBeamMaterial(beamMesh.material, _beamUniforms);
+
+    // Tier-scaled outer plasma sheath (separate ribbon so mine-beam's lanceThin
+    // quad vertices stay untouched).
+    const _sheathGeo = new THREE.BufferGeometry();
+    const _sheathArr = new Float32Array(12);
+    _sheathGeo.setAttribute('position', new THREE.BufferAttribute(_sheathArr, 3));
+    _sheathGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([
+      0, 0, 1, 0, 0, 1, 1, 1,
+    ]), 2));
+    _sheathGeo.setIndex([0, 2, 1, 1, 2, 3]);
+    _sheathGeo.userData.shared = true;
+    const _sheathUniforms = {
+      uColor: { value: new THREE.Color(MINING_LASERS[0].beamColor) },
+      uCoreColor: { value: new THREE.Color(MINING_LASERS[0].coreColor) },
+      uTime: { value: 0 },
+      uIntensity: { value: 0.24 },
+      uBeamLen: { value: 40 },
+      uReduced: { value: 0 },
+    };
+    const _sheathMat = new THREE.ShaderMaterial({
+      name: 'RIMWARD_MINE_BEAM_SHEATH',
+      vertexShader: MINE_SHEATH_VERT,
+      fragmentShader: MINE_SHEATH_FRAG,
+      uniforms: _sheathUniforms,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+    });
+    _sheathMat.userData.shared = true;
+    const _sheathMesh = new THREE.Mesh(_sheathGeo, _sheathMat);
+    _sheathMesh.name = 'mine-beam-sheath';
+    _sheathMesh.visible = false;
+    _sheathMesh.frustumCulled = false;
+    _sheathMesh.userData.shared = true;
+    scene.add(_sheathMesh);
+
+    // Muzzle charge flare: tight HDR additive emitter glow at player nose.
+    const _muzzleMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: MINING_LASERS[0].coreColor,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    _muzzleMat.userData.shared = true;
+    const _muzzleSprite = new THREE.Sprite(_muzzleMat);
+    _muzzleSprite.name = 'mine-muzzle-flare';
+    _muzzleSprite.scale.set(0.7, 0.7, 1);
+    _muzzleSprite.visible = false;
+    _muzzleSprite.frustumCulled = false;
+    _muzzleSprite.userData.shared = true;
+    scene.add(_muzzleSprite);
+
+    // Surface-aligned molten cut-ring / icy-blue blocked ricochet ring.
+    const _ringGeo = new THREE.PlaneGeometry(1, 1);
+    _ringGeo.userData.shared = true;
+    const _ringUniforms = {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(ORE_TYPES.rawOre.sparkColor) },
+      uCoreColor: { value: new THREE.Color(MINING_LASERS[0].coreColor) },
+      uBlocked: { value: 0 },
+      uBoost: { value: 1.7 },
+      uReduced: { value: 0 },
+    };
+    const _ringMat = new THREE.ShaderMaterial({
+      name: 'RIMWARD_MINE_CUT_RING',
+      vertexShader: MINE_CUT_RING_VERT,
+      fragmentShader: MINE_CUT_RING_FRAG,
+      uniforms: _ringUniforms,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+    });
+    _ringMat.userData.shared = true;
+    const _ringMesh = new THREE.Mesh(_ringGeo, _ringMat);
+    _ringMesh.name = 'mine-cut-ring';
+    _ringMesh.visible = false;
+    _ringMesh.frustumCulled = false;
+    _ringMesh.userData.shared = true;
+    scene.add(_ringMesh);
+
+    return {
+      beamUniforms: _beamUniforms,
+      beamSheathGeo: _sheathGeo,
+      beamSheathArr: _sheathArr,
+      sheathUniforms: _sheathUniforms,
+      beamSheath: _sheathMesh,
+      muzzleFlare: _muzzleSprite,
+      cutRingUniforms: _ringUniforms,
+      cutRing: _ringMesh,
+    };
+  });
+
   // Mining particle pools: single THREE.Points rings with position + color
   // attributes (per-particle fade multiplies toward black — under additive
   // blending black is gone). All buffers preallocated; a ring cursor hands
   // out slots. `drag` is the per-second velocity decay; `live` gates the
   // tick and the visible flag.
-  function makeMinePoints(count, size, drag) {
+  function makeMinePoints(count, size, drag, kind) {
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(count * 3);
     const col = new Float32Array(count * 3);
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const pts = new THREE.Points(
-      geo,
-      new THREE.PointsMaterial({
-        size,
-        map: glowTex,
-        vertexColors: true,
-        blending: THREE.AdditiveBlending,
-        transparent: true,
-        depthWrite: false,
-        sizeAttenuation: true,
-      }),
-    );
+    const mat = new THREE.PointsMaterial({
+      size,
+      map: glowTex,
+      vertexColors: true,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    patchMinePointsMaterial(mat, kind);
+    const pts = new THREE.Points(geo, mat);
     pts.visible = false;
     pts.frustumCulled = false; // particles can sit anywhere; skip stale culling
     scene.add(pts);
@@ -802,11 +1099,12 @@ export function initCombat(ctx) {
       live: 0,
       cursor: 0,
       drag,
+      kind,
     };
   }
-  const mineSparks = makeMinePoints(MINE_SPARKS, 0.9, 2.8); // fast chips
+  const mineSparks = makeMinePoints(MINE_SPARKS, 0.95, 2.8, 'spark'); // fast HDR chips
   mineSparks.pts.name = 'mine-sparks';
-  const mineDust = makeMinePoints(MINE_DUST, 2.4, 0.6); // big slow powder
+  const mineDust = makeMinePoints(MINE_DUST, 3.0, 0.6, 'dust'); // backlit mineral vapor
   mineDust.pts.name = 'mine-dust';
   // Emission clocks ride the contact; primed to the interval so the first
   // contact frame bursts immediately. Reset by hideMiningFx().
@@ -817,6 +1115,7 @@ export function initCombat(ctx) {
   function emitMineParticles(pool, point, dir, count, colorHex, speed, spread, ttl) {
     _pcol.setHex(colorHex);
     const n = pool.ttl.length;
+    const isSpark = pool.kind === 'spark';
     for (let k = 0; k < count; k++) {
       const i = pool.cursor;
       pool.cursor = (pool.cursor + 1) % n;
@@ -835,9 +1134,17 @@ export function initCombat(ctx) {
       pool.base[i3] = _pcol.r;
       pool.base[i3 + 1] = _pcol.g;
       pool.base[i3 + 2] = _pcol.b;
-      pool.col[i3] = _pcol.r;
-      pool.col[i3 + 1] = _pcol.g;
-      pool.col[i3 + 2] = _pcol.b;
+      if (isSpark) {
+        // White-hot flash at birth; cools toward ore sparkColor in tickMinePool.
+        pool.col[i3] = _pcol.r + (1.0 - _pcol.r) * 0.85;
+        pool.col[i3 + 1] = _pcol.g + (0.98 - _pcol.g) * 0.85;
+        pool.col[i3 + 2] = _pcol.b + (0.94 - _pcol.b) * 0.80;
+      } else {
+        // Soft initial puff for backlit mineral vapor.
+        pool.col[i3] = _pcol.r * 0.35;
+        pool.col[i3 + 1] = _pcol.g * 0.35;
+        pool.col[i3 + 2] = _pcol.b * 0.35;
+      }
       pool.life[i] = ttl;
       pool.ttl[i] = ttl;
     }
@@ -853,6 +1160,7 @@ export function initCombat(ctx) {
       pool.pts.visible = false;
       return;
     }
+    const isSpark = pool.kind === 'spark';
     let live = 0;
     for (let i = 0; i < pool.life.length; i++) {
       if (pool.life[i] <= 0) continue;
@@ -872,9 +1180,24 @@ export function initCombat(ctx) {
       pool.vel[i3 + 1] *= dragK;
       pool.vel[i3 + 2] *= dragK;
       const f = pool.life[i] / pool.ttl[i];
-      pool.col[i3] = pool.base[i3] * f;
-      pool.col[i3 + 1] = pool.base[i3 + 1] * f;
-      pool.col[i3 + 2] = pool.base[i3 + 2] * f;
+      if (isSpark) {
+        const hot = f > 0.55 ? (f - 0.55) / 0.45 : 0;
+        const hot2 = hot * hot;
+        const fade = Math.pow(f, 1.35);
+        const br = pool.base[i3];
+        const bg = pool.base[i3 + 1];
+        const bb = pool.base[i3 + 2];
+        pool.col[i3] = (br + (1.0 - br) * hot2 * 0.85) * fade;
+        pool.col[i3 + 1] = (bg + (0.98 - bg) * hot2 * 0.85) * fade;
+        pool.col[i3 + 2] = (bb + (0.94 - bb) * hot2 * 0.80) * fade;
+      } else {
+        const age = 1 - f;
+        const rise = age < 0.18 ? 0.35 + (age / 0.18) * 0.65 : 1.0;
+        const env = rise * f * f;
+        pool.col[i3] = pool.base[i3] * env;
+        pool.col[i3 + 1] = pool.base[i3 + 1] * env;
+        pool.col[i3 + 2] = pool.base[i3 + 2] * env;
+      }
     }
     pool.live = live;
     pool.pts.visible = !hide && live > 0;
@@ -891,12 +1214,38 @@ export function initCombat(ctx) {
     beamGlow.visible = true;
   }
 
+  /** Surface-aligned molten cut-ring (extracting) or icy-blue deflection ring (blocked). */
+  function paintCutRing(colorHex, coreHex, blocked, reduced, tierNorm, boost) {
+    _away.copy(_dir).negate();
+    _mineCutPos.copy(_beamEnd).addScaledVector(_away, 0.08);
+    _mineQuat.setFromUnitVectors(_mineZAxis, _away);
+    cutRing.position.copy(_mineCutPos);
+    cutRing.quaternion.copy(_mineQuat);
+    let rs;
+    if (blocked) {
+      rs = (1.45 + tierNorm * 0.30) * (reduced ? 1.0 : (0.94 + 0.16 * Math.abs(Math.sin(ctx.elapsed * 41))));
+    } else {
+      rs = (1.65 + tierNorm * 0.45) * (reduced ? 1.0 : (1.0 + 0.09 * Math.sin(ctx.elapsed * 22)));
+    }
+    cutRing.scale.set(rs, rs, 1);
+    cutRingUniforms.uTime.value = reduced ? 0 : ctx.elapsed;
+    cutRingUniforms.uColor.value.setHex(colorHex);
+    cutRingUniforms.uCoreColor.value.setHex(coreHex);
+    cutRingUniforms.uBlocked.value = blocked ? 1 : 0;
+    cutRingUniforms.uBoost.value = boost;
+    cutRingUniforms.uReduced.value = reduced ? 1 : 0;
+    cutRing.visible = true;
+  }
+
   /** Beam off: hide every beam-layer visual and re-prime the emission
    * clocks. Particle pools are NOT touched — live bursts finish naturally. */
   function hideMiningFx() {
     beamMesh.visible = false;
     beamCore.visible = false;
     beamGlow.visible = false;
+    beamSheath.visible = false;
+    muzzleFlare.visible = false;
+    cutRing.visible = false;
     mineSparkClock = MINE_SPARK_INTERVAL;
     mineDustClock = MINE_DUST_INTERVAL;
   }
@@ -1536,6 +1885,9 @@ export function initCombat(ctx) {
     // Working-frequency breathing. The thin lance leans on the bright core
     // so it still reads at range. reducedMotion pins both to midpoints.
     const reduced = ctx.settings?.reducedMotion === true;
+    const tierNorm = Math.min(1, Math.max(0, ((laser.tier ?? 1) - 1) / 3));
+    const beamBoost = 1.60 + tierNorm * 0.80; // selective HDR bloom: 1.6× Mk I → 2.4× Mk IV
+    const fxTime = reduced ? 0 : ctx.elapsed;
     if (reduced) {
       beamMesh.material.opacity = 0.68;
       beamCore.material.opacity = 0.95;
@@ -1543,8 +1895,46 @@ export function initCombat(ctx) {
       beamMesh.material.opacity = 0.62 + 0.16 * Math.sin(ctx.elapsed * 26);
       beamCore.material.opacity = 0.92 + 0.08 * Math.sin(ctx.elapsed * 31);
     }
+    beamUniforms.uTime.value = fxTime;
+    beamUniforms.uBoost.value = beamBoost;
+    beamUniforms.uCoreColor.value.setHex(laser.coreColor);
+    beamUniforms.uBeamLen.value = bestT;
+    beamUniforms.uReduced.value = reduced ? 1 : 0;
     beamMesh.visible = true;
     beamCore.visible = true;
+
+    // Tier-scaled outer plasma sheath: separate quad ribbon so mine-beam's
+    // lanceThin quad vertices stay untouched.
+    const sw0 = w0 * (2.15 + tierNorm * 0.90);
+    const sw1 = w1 * (2.25 + tierNorm * 1.20);
+    beamSheathArr[0] = _nose.x + _beamRight.x * sw0;
+    beamSheathArr[1] = _nose.y + _beamRight.y * sw0;
+    beamSheathArr[2] = _nose.z + _beamRight.z * sw0;
+    beamSheathArr[3] = _nose.x - _beamRight.x * sw0;
+    beamSheathArr[4] = _nose.y - _beamRight.y * sw0;
+    beamSheathArr[5] = _nose.z - _beamRight.z * sw0;
+    beamSheathArr[6] = _beamEnd.x + _beamRight.x * sw1;
+    beamSheathArr[7] = _beamEnd.y + _beamRight.y * sw1;
+    beamSheathArr[8] = _beamEnd.z + _beamRight.z * sw1;
+    beamSheathArr[9] = _beamEnd.x - _beamRight.x * sw1;
+    beamSheathArr[10] = _beamEnd.y - _beamRight.y * sw1;
+    beamSheathArr[11] = _beamEnd.z - _beamRight.z * sw1;
+    beamSheathGeo.attributes.position.needsUpdate = true;
+    sheathUniforms.uColor.value.setHex(laser.beamColor);
+    sheathUniforms.uCoreColor.value.setHex(laser.coreColor);
+    sheathUniforms.uTime.value = fxTime;
+    sheathUniforms.uIntensity.value = (0.24 + tierNorm * 0.62) * (reduced ? 1.0 : (0.92 + 0.12 * Math.sin(ctx.elapsed * 21)));
+    sheathUniforms.uBeamLen.value = bestT;
+    sheathUniforms.uReduced.value = reduced ? 1 : 0;
+    beamSheath.visible = true;
+
+    // Muzzle charge flare: tight HDR emitter glow anchored to _nose.
+    muzzleFlare.position.copy(_nose);
+    const ms = laser.beamWidth * 3.1 * (reduced ? 1.0 : (1.0 + 0.14 * Math.sin(ctx.elapsed * 29)));
+    muzzleFlare.scale.set(ms, ms, 1);
+    muzzleFlare.material.color.setHex(laser.coreColor).multiplyScalar(1.55 + tierNorm * 0.25);
+    muzzleFlare.material.opacity = reduced ? 0.85 : (0.78 + 0.16 * Math.sin(ctx.elapsed * 23 + 1.1));
+    muzzleFlare.visible = true;
 
     if (bestShip) {
       const now = ctx.world.time;
@@ -1575,6 +1965,7 @@ export function initCombat(ctx) {
         else if (ev.type === 'destroyed') ctx.emit('npcDestroyed', { ship: bestShip });
       }
       paintContactGlow(laser.coreColor, reduced, laser.beamWidth);
+      paintCutRing(laser.coreColor, laser.coreColor, false, reduced, tierNorm, beamBoost);
       addHeat(laser.heatPerShot * WEAPONS.mining.rof * dt);
     } else if (bestEntry) {
       const oreKey = bestEntry.oreKey ?? 'rawOre';
@@ -1582,6 +1973,7 @@ export function initCombat(ctx) {
       const oreDef = ORE_TYPES[oreKey];
       const blocked = hardness > laser.tier; // wave-51 hardness gate
       paintContactGlow(blocked ? BLOCKED_TINT : oreDef.sparkColor, reduced, laser.beamWidth);
+      paintCutRing(blocked ? BLOCKED_TINT : oreDef.sparkColor, laser.coreColor, blocked, reduced, tierNorm, beamBoost);
       addHeat(laser.heatPerShot * WEAPONS.mining.rof * dt); // tiny continuous heat while on rock
 
       if (blocked) {
@@ -1634,6 +2026,7 @@ export function initCombat(ctx) {
       }
     } else {
       beamGlow.visible = false;
+      cutRing.visible = false;
       mineSparkClock = MINE_SPARK_INTERVAL; // primed: first contact frame bursts
       mineDustClock = MINE_DUST_INTERVAL;
     }

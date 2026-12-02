@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { COMMODITIES, U } from './state.js';
 import { copyDataCargoEntry, dataRowsMatch, isDataCargo } from './data-trade.js';
+import { withoutGlobalRandom } from './random-scope.js';
 
 /**
  * Cargo pods — shared infrastructure (orchestrator-owned).
@@ -47,7 +48,9 @@ const CELL = 256;
 const ATLAS_W = ATLAS_COLS * CELL;
 const ATLAS_H = ATLAS_ROWS * CELL;
 const POD_STEEL = 0x8e939b;
-const POD_STEEL_EMIT = 0x2a2c30;
+const POD_STEEL_EMIT = 0xb8cce0;
+const POD_EMISSIVE_BASE = 1.85;
+const POD_EMISSIVE_PULSE = 0.35;
 // Muted cabin cyan — not an ore podTint, still readable against space.
 const SURVIVOR_POD_TINT = 0x4a6e82;
 const SURVIVOR_COMMODITY = 'survivor';
@@ -123,8 +126,8 @@ function faceProfile(face) {
   return 'beat';
 }
 
-/** One unique plate. Rivet layout is shared; dings and dirt use `seed`. */
-function paintPlateCell(albedo, bump, rough, ox, oy, seed, profile) {
+/** One unique plate. Rivet layout is shared; dings, dirt, vents, and beacons use `seed`. */
+function paintPlateCell(albedo, bump, rough, emissive, ox, oy, seed, profile) {
   const toPx = (uv) => [ox + uv[0] * (CELL - 1), oy + (1 - uv[1]) * (CELL - 1)];
   const [ax, ay] = toPx(UV_A);
   const [bx, by] = toPx(UV_B);
@@ -143,6 +146,42 @@ function paintPlateCell(albedo, bump, rough, ox, oy, seed, profile) {
       rivets.push([x0 + (x1 - x0) * t + nx * rivetR * 1.55, y0 + (y1 - y0) * t + ny * rivetR * 1.55]);
     }
   }
+  const microR = CELL * 0.015;
+  const microRivets = [
+    baryPoint(ax, ay, bx, by, cx, cy, 0.84, 0.08, 0.08),
+    baryPoint(ax, ay, bx, by, cx, cy, 0.08, 0.84, 0.08),
+    baryPoint(ax, ay, bx, by, cx, cy, 0.08, 0.08, 0.84),
+  ];
+
+  // Recessed containment vent housing parallel to one plate edge (varied per face).
+  const ventEdgeIdx = (seed - 1) % 3;
+  const [vx0, vy0, vx1, vy1, vox, voy] = edges[ventEdgeIdx];
+  const [vnx, vny] = inward(vx0, vy0, vx1, vy1, vox, voy);
+  const vLen = Math.hypot(vx1 - vx0, vy1 - vy0) || 1;
+  const vtx = (vx1 - vx0) / vLen;
+  const vty = (vy1 - vy0) / vLen;
+  const ventCx = (vx0 + vx1) * 0.5 + vnx * (CELL * 0.124);
+  const ventCy = (vy0 + vy1) * 0.5 + vny * (CELL * 0.124);
+  const ventHL = CELL * 0.135;
+  const ventHW = CELL * 0.039;
+  const slitOffset = ventHW * 0.45;
+  const slitHL = ventHL * 0.85;
+  const slitHW = CELL * 0.0125;
+
+  // Status beacon pips tucked near plate corners (1 primary opposite vent + 1 compact secondary).
+  const cornerWeights = [
+    [0.66, 0.17, 0.17],
+    [0.17, 0.66, 0.17],
+    [0.17, 0.17, 0.66],
+  ];
+  const primaryCorner = (ventEdgeIdx + 2) % 3;
+  const secondaryCorner = (ventEdgeIdx + (seed & 1)) % 3;
+  const [bp0x, bp0y] = baryPoint(ax, ay, bx, by, cx, cy, ...cornerWeights[primaryCorner]);
+  const [bp1x, bp1y] = baryPoint(ax, ay, bx, by, cx, cy, ...cornerWeights[secondaryCorner]);
+  const beacons = [
+    { x: bp0x, y: bp0y, r: CELL * 0.036 },
+    { x: bp1x, y: bp1y, r: CELL * 0.024 },
+  ];
 
   const h = (a, b) => hash21(seed * 19 + a, b);
   let dingTries = 0;
@@ -209,6 +248,7 @@ function paintPlateCell(albedo, bump, rough, ox, oy, seed, profile) {
 
   const nxOff = seed * 13.7;
   const nyOff = seed * 9.3;
+  const seamW = CELL * 0.036;
 
   for (let ly = 0; ly < CELL; ly++) {
     for (let lx = 0; lx < CELL; lx++) {
@@ -223,21 +263,24 @@ function paintPlateCell(albedo, bump, rough, ox, oy, seed, profile) {
         const d = distToSeg(x, y, x0, y0, x1, y1);
         if (d < edgeD) edgeD = d;
       }
-      const seamW = CELL * 0.038;
-      const seam = inside ? Math.max(0, 1 - edgeD / seamW) : 1;
+      const seam = inside ? Math.max(0, 1 - edgeD / (seamW * 0.72)) : 1;
+      const bevel = inside ? Math.max(0, 1 - Math.abs(edgeD - seamW * 0.94) / (seamW * 0.46)) : 0;
       const corner = inside ? Math.max(0, 0.22 - Math.min(w0, w1, w2)) / 0.22 : 0;
       const grain = valueNoise(x * 0.09 + nxOff, y * 0.09 + nyOff) * 0.55
         + valueNoise(x * 0.31 + nxOff, y * 0.28 + nyOff) * 0.45;
       const dirt = valueNoise(x * 0.04 + 9 + nxOff, y * 0.055 + 4 + nyOff);
       const streak = valueNoise(x * 0.025 + 2 + nxOff, y * 0.14 + nyOff);
+      const bevelScuff = 0.65 + 0.55 * grain;
 
-      let alb = inside ? 164 + grain * 28 : 70;
-      alb -= seam * 52;
+      // Satin-coated armor panel body vs deep recessed seam vs scuffed bare-metal chamfer bevel.
+      let alb = inside ? 158 + grain * 26 : 64;
+      alb -= seam * 62;
+      alb += bevel * 34 * bevelScuff;
       alb -= corner * 18 * grimeGain;
       alb -= dirt * 18 * dirtGain;
       alb -= Math.max(0, streak - 0.58) * 26 * streakGain;
-      let bmp = inside ? 128 + grain * 18 - seam * 48 : 60;
-      let rgh = inside ? 140 + dirt * 40 * dirtGain + seam * 35 : 200;
+      let bmp = inside ? 128 + grain * 18 - seam * 58 + bevel * 28 : 54;
+      let rgh = inside ? 132 + dirt * 46 * dirtGain + seam * 44 - bevel * 66 * bevelScuff : 204;
       let cr = alb;
       let cg = alb;
       let cb = alb;
@@ -245,6 +288,10 @@ function paintPlateCell(albedo, bump, rough, ox, oy, seed, profile) {
       cr += grime * 14;
       cg += grime * 4;
       cb -= grime * 10;
+      // Cool bare-metal tint along the chamfer crest.
+      cr += bevel * 4;
+      cg += bevel * 5;
+      cb += bevel * 8;
 
       for (const ding of dings) {
         const ddx = x - ding.x;
@@ -262,10 +309,11 @@ function paintPlateCell(albedo, bump, rough, ox, oy, seed, profile) {
         bmp -= fall * 70;
         rgh += fall * 28;
         if (d > 0.72) {
-          cr += 10;
-          cg += 10;
-          cb += 8;
-          bmp += 12;
+          cr += 12;
+          cg += 12;
+          cb += 10;
+          bmp += 15;
+          rgh -= 18;
         }
       }
 
@@ -274,11 +322,11 @@ function paintPlateCell(albedo, bump, rough, ox, oy, seed, profile) {
         if (d >= sc.w + 0.8) continue;
         const n = d / (sc.w + 0.8);
         if (n < 0.45) {
-          cr += 22;
-          cg += 22;
-          cb += 18;
-          bmp += 16;
-          rgh -= 50;
+          cr += 28;
+          cg += 28;
+          cb += 24;
+          bmp += 18;
+          rgh -= 62;
         } else {
           cr -= 16;
           cg -= 18;
@@ -292,24 +340,110 @@ function paintPlateCell(albedo, bump, rough, ox, oy, seed, profile) {
         const d = Math.hypot(x - rx, y - ry);
         if (d > rivetR + 1.2) continue;
         const n = d / rivetR;
-        if (n < 0.38) {
-          cr = 186; cg = 184; cb = 178;
-          bmp = 188;
-          rgh = 110;
-        } else if (n < 0.72) {
-          cr = 92; cg = 90; cb = 86;
-          bmp = 82;
-          rgh = 165;
+        if (n < 0.42) {
+          cr = 198; cg = 198; cb = 196;
+          bmp = 212;
+          rgh = 82;
+        } else if (n < 0.76) {
+          cr = 76; cg = 75; cb = 74;
+          bmp = 56;
+          rgh = 178;
         } else if (n < 1) {
-          cr = 138; cg = 136; cb = 130;
-          bmp = 112;
-          rgh = 140;
+          cr = 148; cg = 148; cb = 144;
+          bmp = 122;
+          rgh = 126;
         }
-        const hx = x - (rx - rivetR * 0.28);
-        const hy = y - (ry - rivetR * 0.28);
-        if (Math.hypot(hx, hy) < rivetR * 0.2) {
-          cr = 200; cg = 198; cb = 190;
-          bmp = 200;
+        const hx = x - (rx - rivetR * 0.26);
+        const hy = y - (ry - rivetR * 0.26);
+        if (Math.hypot(hx, hy) < rivetR * 0.22) {
+          cr = 226; cg = 226; cb = 222;
+          bmp = 232;
+          rgh = 62;
+        }
+      }
+
+      for (const [mx, my] of microRivets) {
+        const d = Math.hypot(x - mx, y - my);
+        if (d > microR + 1.0) continue;
+        const n = d / microR;
+        if (n < 0.45) {
+          cr = 194; cg = 194; cb = 192;
+          bmp = 204;
+          rgh = 84;
+        } else if (n < 0.82) {
+          cr = 78; cg = 78; cb = 76;
+          bmp = 62;
+          rgh = 172;
+        } else if (n < 1) {
+          cr = 146; cg = 146; cb = 142;
+          bmp = 120;
+          rgh = 128;
+        }
+      }
+
+      // Emissive mask: strictly 0 on metal hull; lit ONLY inside recessed vent slits & beacon pips.
+      let emit = 0;
+
+      if (inside) {
+        // Recessed containment vent housing + twin segmented emissive slits.
+        const vdx = x - ventCx;
+        const vdy = y - ventCy;
+        const du = vdx * vtx + vdy * vty;
+        const dv = vdx * vnx + vdy * vny;
+        const adu = Math.abs(du);
+        const adv = Math.abs(dv);
+        if (adu <= ventHL + 3.0 && adv <= ventHW + 3.0) {
+          if (adu > ventHL || adv > ventHW) {
+            // Raised machined bare-metal vent bezel lip.
+            cr += 20; cg += 22; cb += 24;
+            bmp = 178;
+            rgh = 84;
+          } else {
+            // Dark recessed housing trough.
+            cr = 60; cg = 62; cb = 66;
+            bmp = 46;
+            rgh = 112;
+            const inRib = adu < 2.2 || Math.abs(adu - slitHL * 0.54) < 1.8;
+            if (!inRib && adu <= slitHL) {
+              const dSlit = Math.min(Math.abs(dv - slitOffset), Math.abs(dv + slitOffset));
+              if (dSlit < slitHW) {
+                const across = 1 - Math.pow(dSlit / slitHW, 1.6);
+                const endFade = Math.min(1, (slitHL - adu) / 3.0);
+                const core = across * endFade;
+                emit = Math.max(emit, Math.round(255 * core));
+                cr = 60 + 165 * core;
+                cg = 62 + 165 * core;
+                cb = 66 + 165 * core;
+                bmp = 34;
+                rgh = 70;
+              }
+            }
+          }
+        }
+
+        // Recessed corner status beacon pips.
+        for (const b of beacons) {
+          const d = Math.hypot(x - b.x, y - b.y);
+          if (d > b.r * 1.5) continue;
+          if (d < b.r) {
+            const core = Math.pow(1 - d / b.r, 0.65);
+            emit = Math.max(emit, Math.round(255 * core));
+            cr = 70 + 165 * core;
+            cg = 72 + 165 * core;
+            cb = 76 + 165 * core;
+            bmp = 164;
+            rgh = 68;
+          } else if (d < b.r * 1.24) {
+            // Dark recessed emitter socket.
+            cr = 58; cg = 60; cb = 64;
+            bmp = 52;
+            rgh = 152;
+          } else {
+            // Crisp machined bare-metal collar rim.
+            cr = 186; cg = 188; cb = 192;
+            bmp = 192;
+            rgh = 82;
+          }
         }
       }
 
@@ -317,26 +451,30 @@ function paintPlateCell(albedo, bump, rough, ox, oy, seed, profile) {
       cg = Math.max(40, Math.min(255, cg));
       cb = Math.max(40, Math.min(255, cb));
       bmp = Math.max(28, Math.min(255, bmp));
-      rgh = Math.max(70, Math.min(230, rgh));
+      rgh = Math.max(58, Math.min(230, rgh));
+      emit = Math.max(0, Math.min(255, emit));
       setPx(albedo, ATLAS_W, ATLAS_H, x, y, cr, cg, cb, 255);
       setPx(bump, ATLAS_W, ATLAS_H, x, y, bmp, bmp, bmp, 255);
       setPx(rough, ATLAS_W, ATLAS_H, x, y, rgh, rgh, rgh, 255);
+      setPx(emissive, ATLAS_W, ATLAS_H, x, y, emit, emit, emit, 255);
     }
   }
 }
 
-function paintAtlas(albedo, bump, rough) {
+function paintAtlas(albedo, bump, rough, emissive) {
   albedo.fill(58);
   for (let i = 3; i < albedo.length; i += 4) albedo[i] = 255;
   bump.fill(48);
   for (let i = 3; i < bump.length; i += 4) bump[i] = 255;
   rough.fill(200);
   for (let i = 3; i < rough.length; i += 4) rough[i] = 255;
+  emissive.fill(0);
+  for (let i = 3; i < emissive.length; i += 4) emissive[i] = 255;
 
   for (let face = 0; face < FACE_COUNT; face++) {
     const col = face % ATLAS_COLS;
     const row = (face / ATLAS_COLS) | 0;
-    paintPlateCell(albedo, bump, rough, col * CELL, row * CELL, face + 1, faceProfile(face));
+    paintPlateCell(albedo, bump, rough, emissive, col * CELL, row * CELL, face + 1, faceProfile(face));
   }
 }
 
@@ -391,11 +529,13 @@ function ensurePodMaps() {
   const albedo = new Uint8ClampedArray(ATLAS_W * ATLAS_H * 4);
   const bump = new Uint8ClampedArray(ATLAS_W * ATLAS_H * 4);
   const rough = new Uint8ClampedArray(ATLAS_W * ATLAS_H * 4);
-  paintAtlas(albedo, bump, rough);
+  const emissive = new Uint8ClampedArray(ATLAS_W * ATLAS_H * 4);
+  paintAtlas(albedo, bump, rough, emissive);
   podMaps = {
     albedo: makeTex(albedo, ATLAS_W, ATLAS_H, true),
     bump: makeTex(bump, ATLAS_W, ATLAS_H, false),
     rough: makeTex(rough, ATLAS_W, ATLAS_H, false),
+    emissive: withoutGlobalRandom(() => makeTex(emissive, ATLAS_W, ATLAS_H, true)),
   };
   return podMaps;
 }
@@ -443,17 +583,17 @@ function podMaterialFor(tint) {
     color: POD_STEEL,
     map: maps.albedo,
     bumpMap: maps.bump,
-    bumpScale: 0.055,
+    bumpScale: 0.068,
     roughnessMap: maps.rough,
     emissive: POD_STEEL_EMIT,
-    roughness: 0.58,
-    metalness: 0.72,
+    emissiveMap: maps.emissive,
+    emissiveIntensity: POD_EMISSIVE_BASE,
+    roughness: 0.52,
+    metalness: 0.78,
   });
   if (tint != null) {
     mat.color.setHex(tint);
-    // Dimmer emissive matched to the tint — same half-brightness relationship
-    // the default keeps between color and emissive.
-    mat.emissive.setHex(tint).multiplyScalar(0.5);
+    mat.emissive.setHex(tint);
   }
   podMats.set(tint, mat);
   return mat;
@@ -605,15 +745,15 @@ export function buildPodModel(tint = null) {
   function update(elapsed, reducedMotion) {
     if (reducedMotion) {
       spin = 0;
-      browserMat.emissiveIntensity = 0.8;
+      browserMat.emissiveIntensity = POD_EMISSIVE_BASE;
       return;
     }
-    // Live path: spin accumulates per-frame (line 46), each pod gets offset rotation.
+    // Live path: spin accumulates per-frame, each pod gets offset rotation.
     // We mirror index 0: spin * 0.7 + 0 for x, spin * 1.1 + 0 for y, z always 0.
     spin += 0.016; // dt ≈ 0.016 at 60fps
     object.rotation.set(spin * 0.7, spin * 1.1, 0);
-    // Glitter: same math as line 52 for index 0 (spin * 3 + 0).
-    browserMat.emissiveIntensity = 0.8 + 0.4 * Math.sin(spin * 3);
+    // Glitter: steady HDR shimmer on containment vents and status beacons.
+    browserMat.emissiveIntensity = POD_EMISSIVE_BASE + POD_EMISSIVE_PULSE * Math.sin(spin * 3);
   }
 
   return { object, update, label: 'Cargo pod' };
@@ -626,7 +766,8 @@ export function initPods(ctx) {
 
   return {
     update(dt) {
-      spin += dt;
+      const reducedMotion = !!ctx.settings?.reducedMotion;
+      if (!reducedMotion) spin += dt;
       const playerObj = ctx.ship.object;
       _shipDelta.set(0, 0, 0);
       if (playerObj && shipLastOk) {
@@ -641,8 +782,18 @@ export function initPods(ctx) {
       }
       for (let i = ctx.pods.length - 1; i >= 0; i--) {
         const pod = ctx.pods[i];
-        pod.mesh.rotation.set(spin * 0.7 + i, spin * 1.1 + i * 2, 0);
-        pod.mesh.material.emissiveIntensity = 0.8 + 0.4 * Math.sin(spin * 3 + i); // glitter
+        if (reducedMotion) {
+          pod.mesh.scale.setScalar(1);
+          pod.mesh.material.emissiveIntensity = POD_EMISSIVE_BASE;
+        } else if (pod.home === true) {
+          pod.mesh.rotation.set(spin * 2.1 + i, spin * 3.3 + i * 2, spin * 0.9 + i * 0.5);
+          pod.mesh.scale.setScalar(1.0 + 0.06 * Math.sin(spin * 11 + i * 1.7));
+          pod.mesh.material.emissiveIntensity = POD_EMISSIVE_BASE + 0.25 + 0.45 * Math.sin(spin * 9 + i);
+        } else {
+          pod.mesh.rotation.set(spin * 0.7 + i, spin * 1.1 + i * 2, 0);
+          pod.mesh.scale.setScalar(1);
+          pod.mesh.material.emissiveIntensity = POD_EMISSIVE_BASE + POD_EMISSIVE_PULSE * Math.sin(spin * 3 + i); // glitter
+        }
 
         if (ctx.world.time - pod.bornAt > pod.ttl || ctx.world.time >= pod.recoveryDeadline) {
           ctx.scene.remove(pod.mesh);

@@ -68,46 +68,38 @@ import * as THREE from 'three';
  * metalness/normal/late snippets plus a cache-key tail), so adding a style
  * later is data, not surgery:
  *
- *   regolith  rawOre — the approved pilot look; the aggressive base stack
- *             verbatim. Its generated shader is FROZEN: the regolith
- *             descriptor is empty and the calm variant is skipped, so its
- *             program stays byte-identical to the pilot.
- *   metal     slagIron / voidPlatinum — coherent oxidation patches: a
- *             thresholded low-frequency domain-warped field covers ~20-30%
- *             of the surface with soft but definite edges; inside a patch
- *             albedo goes to rustColor, roughness toward 0.9, metalness
- *             toward 0.15; outside, bare metal keeps the material's own
- *             response and dominates.
- *   ice       brineIce — pale, near-white ice: the surface sits at the
- *             light end of the recipe pair, fine crystalline frost speckle
- *             (9x recipe scale) textures albedo and bump, and the blue
- *             darkColor appears only in the low-frequency cavity troughs
- *             (deep ice absorbs — light travels further). Roughness is
- *             bimodal over a low-frequency facet field: broad polished
- *             facets (0.10-0.20, hard specular) vs frosted patches
- *             (0.75-0.95). No soft blue blobs.
- *   facet     chromeSalt — a Worley-style cell field over the 27
- *             neighbouring lattice cells at 1.2x the recipe scale: packed
- *             salt grains, dark rough boundaries, bright smooth interiors,
- *             and a bump that follows the cells, not the fBm.
- *   vein      gildvein — connected narrow gold bands: a level-set band of
- *             a domain-warped low-frequency field (~12-14% coverage, mean
- *             great-circle run length ~14x sample spacing — bands, not
- *             dots); albedo to veinColor, metalness toward 1.0, roughness
- *             to 0.25, no emissive, so the metal reads as enclosed in the
- *             rock.
- *   ember     emberglass — thin bright crack lines (width ~crackWidth,
- *             coverage ~7%) on nearly black glass: emissive crackColor *
- *             crackGlow only inside the crack cores, a faint darkened halo
- *             around them, smooth dark glass elsewhere (tone squash 0.3).
- *   bloom     livingRock — soft organic mottle plus a faint darker net of
- *             growth seams (level-set band, ~10% coverage) so the body has
- *             structure, plus a faint rim-ward brightening centred on its
- *             spherical mean so the albedo mean holds.
- *   wake      wakeglass — deep violet glass with narrow luminous filaments
- *             (level-set band of width ~glowWidth, coverage ~10%, emissive
- *             only), low roughness, faint fresnel-ish edge lift (mean-
- *             centred) so the dark body stays readable at the silhouette.
+ *   regolith  rawOre — the approved pilot albedo/bump look preserved, plus
+ *             subtle high-frequency crystalline quartz micro-glints (tiny
+ *             specular roughness dips on sunlit ridges) and a very restrained
+ *             dusty grazing rim for sharp silhouette separation in deep space.
+ *   metal     slagIron / voidPlatinum — coherent oxidation patches (~20-30%
+ *             coverage): oxidized crust goes to rustColor, roughness ~0.92,
+ *             metalness 0.10; bare exposed metal ridges drop to roughness 0.18
+ *             with a crisp metallic rim sheen, plus subtle micro-faceted
+ *             specular sparkle on high-metalness voidPlatinum.
+ *   ice       brineIce — pale spalled comet ice: near-white frost faces, blue
+ *             only in deep troughs with sapphire internal fracture glow,
+ *             bimodal polish/frost roughness with sharp polished facet glints,
+ *             and vivid glacial Fresnel cyan-white subsurface rim scatter.
+ *   facet     chromeSalt — Worley cell field over 27 neighbouring lattice
+ *             cells at 1.2x recipe scale: sharp specular contrast (roughness
+ *             down to 0.08 on smooth crystal faces vs 0.85 on dark rough
+ *             cleavage borders), cell-driven bump, and crisp pale prismatic
+ *             edge glints along grazing crystal bevels.
+ *   vein      gildvein — connected narrow gold bands inside dark stone:
+ *             metalness 1.0, roughness 0.14, plus a sharp sunlit golden
+ *             Fresnel glint along the gold seams so veins visibly flash as
+ *             the rock tumbles.
+ *   ember     emberglass — selective HDR bloom volcanic fissures: razor-thin
+ *             white-hot molten inner filament (2.2x) surrounded by deep
+ *             glowing crimson-orange crack walls cutting through glossy
+ *             pitch-obsidian volcanic glass (roughness ~0.12).
+ *   bloom     livingRock — soft organic mottle with recessed growth seams
+ *             infused with a living bioluminescent emerald-mint inner glow
+ *             and a delicate pearlescent subsurface Fresnel rim.
+ *   wake      wakeglass — razor-sharp obsidian-violet glass (roughness ~0.08)
+ *             with narrow luminous filaments boosted into selective HDR bloom
+ *             (1.85x) and a vivid ultraviolet-cyan Fresnel rim silhouette.
  *
  * Contract: profile.surface is OPTIONAL. When it is falsy the material is
  * returned untouched. When present, the material is patched in place via
@@ -125,15 +117,14 @@ import * as THREE from 'three';
  *   fragment `#include <roughnessmap_fragment>` ± roughVar (roughnessFactor
  *                                              declared by the chunk itself)
  *   fragment `#include <metalnessmap_fragment>` style metalness edits
- *                                              (metal/vein only;
+ *                                              (metal/facet/vein;
  *                                              metalnessFactor declared by
  *                                              the chunk itself)
  *   fragment `#include <normal_fragment_maps>` bump via grain gradient
  *                                              (`normal` declared by
  *                                              normal_fragment_begin above it)
- *   fragment `#include <emissivemap_fragment>`  style emissive/rim edits
- *                                              (ember/wake/bloom;
- *                                              totalEmissiveRadiance and the
+ *   fragment `#include <emissivemap_fragment>`  style emissive/rim/glint edits
+ *                                              (totalEmissiveRadiance and the
  *                                              perturbed `normal` are both in
  *                                              scope here, diffuseColor is
  *                                              still unconsumed by lighting)
@@ -215,17 +206,39 @@ function emissiveColorLit(hex) {
  * rust 22-26%, veins ~14%, ember cracks ~7%, wake filaments ~10%.
  */
 const SURFACE_STYLES = {
-  // rawOre — the approved pilot look. Empty on purpose: the shared base IS
-  // the regolith style, and an empty descriptor keeps its generated shader
-  // byte-identical to what the user approved.
-  regolith: {},
+  // rawOre — crisp rocky pilot albedo/bump look preserved, upgraded with
+  // high-frequency quartz micro-glints on sunlit ridges and a very restrained
+  // dusty grazing rim for crisp 3D silhouette separation against deep space.
+  regolith: {
+    pars: () => /* glsl */`
+
+// --- regolith: quartz micro-glints + restrained dusty rim ---
+const vec3 ROCK_QUARTZ_OFF = vec3( 83.1, 19.7, 41.3 );
+`,
+    roughness: () => /* glsl */`
+// Subtle high-frequency crystalline quartz micro-glints: tiny specular
+// roughness dips on raised sunlit ridges (suppressed inside dark cavities).
+float rockQuartzN = rockNoise( rockP * 11.5 + ROCK_QUARTZ_OFF );
+float rockQuartzGlint = smoothstep( 0.84, 0.95, rockQuartzN )
+	* smoothstep( 0.58, 0.88, rockTone )
+	* ( 1.0 - rockCavity * 0.85 );
+roughnessFactor = clamp( mix( roughnessFactor, 0.24, rockQuartzGlint * 0.82 ), 0.22, 1.0 );
+`,
+    late: () => /* glsl */`
+// Very restrained dusty grazing rim: subtle albedo-tinted silhouette lift so
+// raw ore separates cleanly from deep space without glowing or shifting albedo.
+float rockDustRim = rockFresnel( normal, vViewPosition, 3.6 );
+totalEmissiveRadiance += diffuseColor.rgb * ( rockDustRim * 0.085 );
+`,
+    key: () => '',
+  },
 
   // slagIron / voidPlatinum — fractured metal slab with coherent oxidation.
   metal: {
     toneSquash: 0.85,
     pars: (s, L) => /* glsl */`
 
-// --- metal: coherent oxidation patches ---
+// --- metal: coherent oxidation patches + bare-ridge sheen + platinum sparkle ---
 // The patch field is a low-frequency domain-warped fBm thresholded through
 // a smoothstep band, so oxidation forms large coherent patches with soft
 // but definite edges — never per-pixel speckle. ROCK_RUST is channel-mean
@@ -233,6 +246,7 @@ const SURFACE_STYLES = {
 // albedo mean.
 const vec3 ROCK_RUST = ${L.rust};
 const vec3 ROCK_RUST_OFF = vec3( 7.3, 29.1, 13.7 );
+const vec3 ROCK_PLAT_SPARK_OFF = vec3( 91.7, 13.3, 67.1 );
 `,
     color: () => /* glsl */`
 // Oxidation patches: threshold the warped low-frequency field; ~20-30%
@@ -240,34 +254,50 @@ const vec3 ROCK_RUST_OFF = vec3( 7.3, 29.1, 13.7 );
 // mean-neutral per channel average, so the factor bypasses
 // rockApplyAlbedo's clamp: the rust hue saturation IS the feature.
 vec3 rockRustP = rockP * 0.45 + ROCK_RUST_OFF + vec3( 0.31, -0.23, 0.37 ) * ( ( rockLow - 0.5 ) * 1.1 );
-float rockRust = smoothstep( 0.56, 0.64, rockFbm2( rockRustP ) );
-vec3 rockRustFactor = mix( vec3( 1.0 ), ROCK_RUST, rockRust * 0.9 );
+float rockRust = smoothstep( 0.54, 0.63, rockFbm2( rockRustP ) );
+float rockBare = 1.0 - rockRust;
+// Exposed bare-metal ridges and clean veins (strongest on raised flanks).
+float rockBareRidge = rockBare * smoothstep( 0.46, 0.82, rockTone );
+vec3 rockRustFactor = mix( vec3( 1.0 ), ROCK_RUST, rockRust * 0.92 );
 rockMult *= rockRustFactor;
 diffuseColor.rgb *= rockRustFactor;
 `,
     roughness: () => /* glsl */`
-// Inside a patch oxidation is rough (~0.9); outside, the bare metal keeps
-// the material's own low roughness (relaxed below the shared 0.35 floor),
-// so it still reads as metal, not stone.
-roughnessFactor = clamp( mix( roughnessFactor - 0.15, 0.9, rockRust ), 0.15, 1.0 );
+// Bare-metal vs oxidized-crust contrast: rust/slag crust sits at rough ~0.92;
+// exposed clean iron/platinum veins drop down to 0.18. High-metalness
+// voidPlatinum adds fine micro-faceted specular sparkle dips down to 0.10.
+float rockIsPlat = smoothstep( 0.55, 0.85, metalness );
+float rockBareR = mix( clamp( roughnessFactor * 0.58, 0.26, 0.58 ), 0.18, rockBareRidge );
+float rockCrustR = 0.92 + ( rockG - 0.5 ) * 0.08;
+float rockPlatSpark = rockIsPlat * rockBare
+	* smoothstep( 0.76, 0.94, rockNoise( rockP * 14.0 + ROCK_PLAT_SPARK_OFF ) );
+roughnessFactor = clamp( mix( rockBareR, rockCrustR, rockRust ) - rockPlatSpark * 0.14, 0.10, 1.0 );
 `,
     metalness: () => /* glsl */`
-// Rust is an oxide: the metallic response drops toward 0.15 in patches.
-metalnessFactor = mix( metalnessFactor, 0.15, rockRust );
+// Exposed clean metal ridges gleam brightly; oxidized crust drops to matte oxide (0.10).
+float rockBareM = mix( max( metalnessFactor, 0.52 ), 0.96, rockBareRidge * 0.75 + rockIsPlat * 0.25 );
+metalnessFactor = clamp( mix( rockBareM, 0.10, rockRust ), 0.0, 1.0 );
+`,
+    late: () => /* glsl */`
+// Crisp metallic rim sheen on exposed iron/platinum ridges (suppressed on
+// oxidized crust) plus subtle micro-faceted specular sparkle on voidPlatinum.
+float rockMetalFres = rockFresnel( normal, vViewPosition, 3.2 );
+vec3 rockSheenTint = mix( vec3( 0.78, 0.82, 0.88 ), vec3( 0.84, 0.90, 1.0 ), rockIsPlat );
+float rockSheenMask = rockBare * ( 0.35 + 0.65 * rockBareRidge );
+totalEmissiveRadiance += rockSheenTint * ( rockMetalFres * rockSheenMask * ( 0.14 + 0.14 * rockIsPlat ) );
+totalEmissiveRadiance += vec3( 0.88, 0.94, 1.0 ) * ( rockPlatSpark * ( 0.18 + 0.32 * rockMetalFres ) );
 `,
     key: (s) => `|rust:${s.rustColor}`,
   },
 
-  // brineIce — pale spalled ice: near-white frost faces, blue only in the
-  // deep troughs where light travels further, bimodal polish/frost
-  // roughness. toneSquash 0.95 and cavCap 0.08 are baked into brineIce's
-  // copy of the calm base only.
+  // brineIce — gleaming comet ice: pale frost faces, sapphire depth & fracture
+  // glow in troughs, sharp polished facet glints, vivid cyan-white Fresnel rim.
   ice: {
     toneSquash: 0.95,
     cavCap: 0.08,
     pars: (s, L) => /* glsl */`
 
-// --- ice: pale frost, blue depth, bimodal polish ---
+// --- ice: pale frost, sapphire depth, polished facet glints & glacial rim ---
 // Three fields, three scales, no mid-frequency blob field anywhere:
 //   - SPECKLE at 9x the recipe scale (~117 cells across the body, far above
 //     ROCK_SCALE): fine crystalline frost grain for albedo and bump.
@@ -286,6 +316,9 @@ const float ROCK_ICE_DEEP = 0.30;
 const float ROCK_ICE_POLISH_FREQ = 0.45;
 const vec3 ROCK_FROST_OFF = vec3( 61.7, 23.3, 41.9 );
 const vec3 ROCK_POLISH_OFF = vec3( 5.3, 47.1, 29.9 );
+const vec3 ROCK_ICE_GLINT_OFF = vec3( 19.3, 83.7, 31.1 );
+const vec3 ROCK_ICE_RIM_COLOR = vec3( 0.42, 0.88, 1.0 );
+const vec3 ROCK_ICE_CORE_COLOR = vec3( 0.04, 0.28, 0.72 );
 // Speckle bump: ROCK_ICE_SPECK_EPS is a quarter speckle cell in rockP
 // units (small enough to resolve the grain, large enough for fp32), and
 // the gain mirrors the shared grain-bump derivation: the measured mean
@@ -315,16 +348,13 @@ rockIceFactor *= 1.0 + ( rockSpeck - 0.5 ) * ROCK_ICE_SPECK_AMP;
 rockApplyAlbedo( rockMult, diffuseColor.rgb, rockIceFactor );
 `,
     roughness: () => /* glsl */`
-// Bimodal roughness: the polish mask follows a LOW-frequency field, so the
-// surface splits into broad polished facets and frosted patches with
-// coherent boundaries — never per-pixel sparkle. Polished facets sit at
-// 0.10-0.20 (a hard specular highlight can catch); frosted patches at
-// 0.75-0.95. The grain field adds micro variation inside each mode. The
-// shared [0.35, 1.0] floor is deliberately re-opened for the polish mode.
-float rockPolish = smoothstep( 0.50, 0.60, rockFbm2( rockP * ROCK_ICE_POLISH_FREQ + ROCK_POLISH_OFF ) );
-float rockFrostR = 0.85 + ( rockG - 0.5 ) * 0.20;
-float rockPolishR = 0.15 + ( rockG - 0.5 ) * 0.10;
-roughnessFactor = clamp( mix( rockFrostR, rockPolishR, rockPolish ), 0.08, 1.0 );
+// Bimodal roughness: broad polished comet-ice facets (0.05-0.16 with sharp
+// crystalline facet glints) vs frosted patches (0.74-0.94).
+float rockPolish = smoothstep( 0.48, 0.58, rockFbm2( rockP * ROCK_ICE_POLISH_FREQ + ROCK_POLISH_OFF ) );
+float rockFrostR = 0.84 + ( rockG - 0.5 ) * 0.20;
+float rockIceGlint = rockPolish * smoothstep( 0.74, 0.92, rockNoise( rockP * 10.5 + ROCK_ICE_GLINT_OFF ) );
+float rockPolishR = 0.12 + ( rockG - 0.5 ) * 0.08 - rockIceGlint * 0.07;
+roughnessFactor = clamp( mix( rockFrostR, rockPolishR, rockPolish ), 0.05, 1.0 );
 `,
     normal: () => /* glsl */`
 {
@@ -348,14 +378,26 @@ roughnessFactor = clamp( mix( rockFrostR, rockPolishR, rockPolish ), 0.08, 1.0 )
 	normal = normalize( normal - rockSpeckTilt );
 }
 `,
+    late: () => /* glsl */`
+// Vivid glacial Fresnel cyan-white subsurface rim scatter along grazing angles
+// + deep sapphire internal fracture glow in cavity troughs + facet glints.
+float rockIceRimSoft = rockFresnel( normal, vViewPosition, 2.4 );
+float rockIceRimSharp = rockFresnel( normal, vViewPosition, 4.4 );
+vec3 rockIceScatter = ROCK_ICE_RIM_COLOR * ( rockIceRimSoft * 0.34 )
+	+ vec3( 0.78, 0.96, 1.0 ) * ( rockIceRimSharp * 0.48 );
+float rockIceFrac = smoothstep( 0.45, 0.88, rockRidge );
+vec3 rockSapphireGlow = ROCK_ICE_CORE_COLOR * ( rockDeep * ( 0.24 + 0.32 * rockIceFrac ) );
+vec3 rockFacetSpark = vec3( 0.80, 0.96, 1.0 ) * ( rockIceGlint * ( 0.22 + 0.45 * rockIceRimSoft ) );
+totalEmissiveRadiance += rockIceScatter + rockSapphireGlow + rockFacetSpark;
+`,
     key: () => '',
   },
 
-  // chromeSalt — packed salt-grain cluster from a Worley-style cell field.
+  // chromeSalt — packed crystal facets from a Worley-style cell field.
   facet: {
     pars: (s, L) => /* glsl */`
 
-// --- facet: packed-grain cell field ---
+// --- facet: packed-grain cell field + prismatic edge glint ---
 // Nearest (F1) and second-nearest (F2) feature distances over the 27
 // neighbouring lattice cells, feature points jittered inside their cells by
 // the float-only hash. F2-F1 vanishes at grain boundaries. The offset
@@ -377,6 +419,7 @@ vec3 rockCellF = fract( rockCellP );
 float rockF1 = 8.0;
 float rockF2 = 8.0;
 vec3 rockR1 = vec3( 0.0 );
+vec3 rockBestId = vec3( 0.0 );
 for ( int rockCx = -1; rockCx <= 1; rockCx ++ ) {
 	for ( int rockCy = -1; rockCy <= 1; rockCy ++ ) {
 		for ( int rockCz = -1; rockCz <= 1; rockCz ++ ) {
@@ -392,22 +435,29 @@ for ( int rockCx = -1; rockCx <= 1; rockCx ++ ) {
 				rockF2 = rockF1;
 				rockF1 = rockD;
 				rockR1 = rockR;
+				rockBestId = rockCellId;
 			} else if ( rockD < rockF2 ) {
 				rockF2 = rockD;
 			}
 		}
 	}
 }
-// Grain boundaries darken slightly, grain interiors brighten into a rounded
-// dome — kept shallow so the packed grains read as one salt material.
-float rockEdge = 1.0 - smoothstep( 0.0, 0.05, rockF2 - rockF1 );
+float rockCellHash = rockHash( rockBestId + vec3( 3.1, 17.7, 29.3 ) );
+// Dark cleavage borders frame brighter polished crystal interiors.
+float rockEdge = 1.0 - smoothstep( 0.0, 0.055, rockF2 - rockF1 );
 float rockDome = 1.0 - clamp( rockF1 * 2.6, 0.0, 1.0 );
-rockApplyAlbedo( rockMult, diffuseColor.rgb, vec3( 0.98 + 0.10 * rockDome - 0.06 * rockEdge ) );
+rockApplyAlbedo( rockMult, diffuseColor.rgb, vec3( 0.99 + 0.11 * rockDome - 0.12 * rockEdge ) );
 `,
     roughness: () => /* glsl */`
-// Grain boundaries roughen; interiors stay smooth salt faces below the
-// shared 0.35 floor.
-roughnessFactor = clamp( roughnessFactor + rockEdge * 0.5 - ( 1.0 - rockEdge ) * 0.18, 0.10, 1.0 );
+// Sharp Worley crystal facet specular contrast: mirror-smooth crystal faces
+// down to 0.08 vs dark rough cleavage borders at 0.85.
+float rockFaceR = 0.08 + ( rockG - 0.5 ) * 0.06;
+float rockBorderR = 0.85 + ( rockG - 0.5 ) * 0.10;
+roughnessFactor = clamp( mix( rockFaceR, rockBorderR, rockEdge ), 0.08, 1.0 );
+`,
+    metalness: () => /* glsl */`
+// Smooth crystal faces keep crisp chrome-mineral specular; cleavage seams drop matte.
+metalnessFactor = clamp( mix( max( metalnessFactor, 0.64 ), 0.14, rockEdge ), 0.0, 1.0 );
 `,
     normal: () => /* glsl */`
 {
@@ -423,19 +473,36 @@ roughnessFactor = clamp( roughnessFactor + rockEdge * 0.5 - ( 1.0 - rockEdge ) *
 	normal = normalize( normal - rockCellTilt );
 }
 `,
+    late: () => /* glsl */`
+// Crisp pale prismatic edge glint along grazing crystal edges and facet bevels.
+float rockSaltFres = rockFresnel( normal, vViewPosition, 3.0 );
+float rockSaltRim = rockFresnel( normal, vViewPosition, 4.6 );
+float rockBevel = smoothstep( 0.015, 0.075, rockF2 - rockF1 )
+	* ( 1.0 - smoothstep( 0.075, 0.22, rockF2 - rockF1 ) );
+float rockPrismPhase = rockCellHash * 6.283185 + rockSaltFres * 4.2;
+vec3 rockPrism = vec3( 0.82, 0.88, 0.96 ) + 0.18 * vec3(
+	sin( rockPrismPhase ),
+	sin( rockPrismPhase + 2.094395 ),
+	sin( rockPrismPhase + 4.188790 )
+);
+float rockEdgeGlint = ( rockBevel * ( 0.20 + 0.55 * rockSaltFres ) + rockSaltRim * 0.42 ) * ( 1.0 - rockEdge * 0.7 );
+totalEmissiveRadiance += rockPrism * ( rockEdgeGlint * 0.62 );
+`,
     key: () => '',
   },
 
-  // gildvein — connected gold-bearing bands inside dark stone.
+  // gildvein — gleaming enclosed gold-bearing bands inside dark stone.
   vein: {
     toneSquash: 0.6,
     pars: (s, L) => /* glsl */`
 
-// --- vein: connected gold bands inside stone ---
+// --- vein: gleaming connected gold bands inside dark stone ---
 // ROCK_VEIN is channel-mean balanced (see balancedColorLit), so vein
-// coverage cannot shift the albedo mean; the veins read as gold through
-// their MATERIAL response (metalness ~1, roughness ~0.25), not brightness.
+// coverage cannot shift the albedo mean; the veins gleam as real native gold
+// through metallic PBR (metalness 1.0, roughness ~0.14) and a sharp golden
+// Fresnel glint along the seams.
 const vec3 ROCK_VEIN = ${L.vein};
+const vec3 ROCK_VEIN_GLINT = ${L.veinEmissive};
 const float ROCK_VEIN_WIDTH = ${glslFloat(s.veinWidth)};
 const vec3 ROCK_VEIN_OFF = vec3( 17.3, 43.1, 5.9 );
 const vec3 ROCK_VEIN_WARP_OFF = vec3( 41.3, 9.7, 63.1 );
@@ -451,28 +518,40 @@ float rockVeinWarp = rockFbm2( rockP * 0.20 + ROCK_VEIN_WARP_OFF );
 vec3 rockVeinP = rockP * 0.26 + ROCK_VEIN_OFF + vec3( 0.27, -0.33, 0.41 ) * ( ( rockVeinWarp - 0.5 ) * 0.7 );
 float rockVeinDist = abs( rockFbm2( rockVeinP ) - 0.5 );
 float rockVein = 1.0 - smoothstep( ROCK_VEIN_WIDTH * 0.17, ROCK_VEIN_WIDTH * 0.31, rockVeinDist );
+float rockVeinCore = 1.0 - smoothstep( ROCK_VEIN_WIDTH * 0.04, ROCK_VEIN_WIDTH * 0.18, rockVeinDist );
 vec3 rockVeinFactor = mix( vec3( 1.0 ), ROCK_VEIN, rockVein );
 rockMult *= rockVeinFactor;
 diffuseColor.rgb *= rockVeinFactor;
 `,
     roughness: () => /* glsl */`
-// Polished metal veins run smooth (~0.25) against the rough stone.
-roughnessFactor = mix( roughnessFactor, 0.25, rockVein );
+// Polished native gold veins run mirror-crisp (~0.14) against rough dark stone.
+float rockGoldR = clamp( 0.14 + ( rockG - 0.5 ) * 0.06, 0.10, 0.20 );
+roughnessFactor = mix( roughnessFactor, rockGoldR, rockVein );
 `,
     metalness: () => /* glsl */`
-// Veins are metal; the stone between them keeps the material's response.
-metalnessFactor = mix( metalnessFactor, 1.0, rockVein );
+// Gold bands hit full 1.0 metallic response; host stone stays quiet matte rock.
+metalnessFactor = mix( metalnessFactor * 0.65, 1.0, rockVein );
+`,
+    late: () => /* glsl */`
+// Sharp sunlit golden Fresnel glint along gold seams so veins visibly flash
+// as the asteroid tumbles.
+float rockGoldFres = rockFresnel( normal, vViewPosition, 2.6 );
+float rockGoldRim = rockFresnel( normal, vViewPosition, 4.5 );
+float rockGoldFlake = smoothstep( 0.60, 0.88, rockG );
+vec3 rockGoldFlash = mix( ROCK_VEIN_GLINT, vec3( 1.0, 0.88, 0.42 ), rockVeinCore * 0.65 );
+float rockGoldAmp = rockVein * ( 0.18 + rockGoldFres * 0.68 + rockGoldRim * 0.55 + rockVeinCore * rockGoldFlake * 0.48 );
+totalEmissiveRadiance += rockGoldFlash * rockGoldAmp;
 `,
     key: (s) => `|vein:${s.veinColor}:${s.veinWidth}`,
   },
 
-  // emberglass — thin glowing crack lines on nearly black glass.
+  // emberglass — selective HDR molten fissures cutting glossy pitch-obsidian glass.
   ember: {
     toneSquash: 0.3,
     cavCap: 0.05,
     pars: (s, L) => /* glsl */`
 
-// --- ember: glowing crack network ---
+// --- ember: selective HDR molten fissures in pitch-obsidian glass ---
 // ROCK_CRACK is an emissive colour (light, not albedo), so it is baked
 // unnormalised. The crack field uses its own warp direction so the fissures
 // are decorrelated from the base albedo's crevice lines.
@@ -482,93 +561,119 @@ const float ROCK_CRACK_GLOW = ${glslFloat(s.crackGlow)};
 const vec3 ROCK_CRACK_OFF = vec3( 51.7, 3.1, 29.3 );
 `,
     color: () => /* glsl */`
-// Crack mask: the median level-set band of a warped mid-frequency field,
-// narrowed to a bright core of width ~ROCK_CRACK_WIDTH (measured coverage
-// ~7%). rockCrack is the glowing core (consumed at the emissive anchor
-// below); rockHalo darkens the glass immediately around each fissure so
-// the glow reads as light escaping from a crack. The glass between cracks
-// stays dark and unbroken.
+// Crack mask: median level-set band of a warped mid-frequency field, split into
+// a razor-thin white-hot molten inner filament (rockCrackCore), glowing
+// crimson-orange crack walls (rockCrack, ~7% coverage), and a darkened scorched
+// halo (rockHalo) bordering glossy pitch-obsidian glass.
 vec3 rockCrackP = rockP * 0.9 + ROCK_CRACK_OFF + vec3( -0.41, 0.33, -0.27 ) * ( ( rockLow - 0.5 ) * 1.4 );
 float rockCrackDist = abs( rockFbm3( rockCrackP ) - 0.5 );
-float rockCrack = 1.0 - smoothstep( ROCK_CRACK_WIDTH * 0.07, ROCK_CRACK_WIDTH * 0.18, rockCrackDist );
-float rockHalo = ( 1.0 - smoothstep( ROCK_CRACK_WIDTH * 0.18, ROCK_CRACK_WIDTH * 0.6, rockCrackDist ) ) * ( 1.0 - rockCrack );
-rockApplyAlbedo( rockMult, diffuseColor.rgb, vec3( 1.0 - rockHalo * 0.06 ) );
+float rockCrack = 1.0 - smoothstep( ROCK_CRACK_WIDTH * 0.07, ROCK_CRACK_WIDTH * 0.20, rockCrackDist );
+float rockCrackCore = 1.0 - smoothstep( ROCK_CRACK_WIDTH * 0.015, ROCK_CRACK_WIDTH * 0.075, rockCrackDist );
+float rockHalo = ( 1.0 - smoothstep( ROCK_CRACK_WIDTH * 0.20, ROCK_CRACK_WIDTH * 0.60, rockCrackDist ) ) * ( 1.0 - rockCrack );
+rockApplyAlbedo( rockMult, diffuseColor.rgb, vec3( 1.0 - rockHalo * 0.08 ) );
 `,
     roughness: () => /* glsl */`
-// Unbroken glass stays dark, smooth and low-roughness; crack edges are
-// physically rough.
-roughnessFactor = clamp( mix( roughnessFactor * 0.35, 0.85, rockCrack ), 0.08, 1.0 );
+// Glossy pitch-obsidian volcanic glass (~0.12) cut by rough molten fissure walls.
+float rockGlassR = clamp( 0.12 + ( rockG - 0.5 ) * 0.06, 0.08, 0.18 );
+roughnessFactor = clamp( mix( rockGlassR, 0.84, rockCrack ), 0.08, 1.0 );
 `,
     late: () => /* glsl */`
-// Fissure glow: emissive crackColor * crackGlow ONLY inside the crack
-// cores — thin bright lines on black glass, not an all-over amber wash.
-totalEmissiveRadiance += ROCK_CRACK * ( rockCrack * ROCK_CRACK_GLOW );
+// Selective HDR bloom on volcanic fissures: razor-thin white-hot molten inner
+// filament (* 2.2, pushing cleanly over bloom threshold 1.45) framed by deep
+// crimson-orange crack walls (ROCK_CRACK) in dark glossy obsidian glass.
+totalEmissiveRadiance *= mix( 0.25, 1.0, max( rockCrack, rockHalo ) );
+vec3 rockWallCol = mix( vec3( 0.92, 0.10, 0.01 ), ROCK_CRACK, 0.68 );
+vec3 rockCoreCol = mix( ROCK_CRACK, vec3( 1.0, 0.92, 0.72 ), 0.78 );
+totalEmissiveRadiance += rockWallCol * ( rockCrack * ROCK_CRACK_GLOW * 1.25 );
+totalEmissiveRadiance += rockCoreCol * ( rockCrackCore * ROCK_CRACK_GLOW * 2.2 );
+float rockObsFres = rockFresnel( normal, vViewPosition, 4.2 ) * ( 1.0 - rockCrack );
+totalEmissiveRadiance += vec3( 0.35, 0.14, 0.08 ) * ( rockObsFres * 0.16 );
 `,
     key: (s) => `|crack:${s.crackColor}:${s.crackWidth}:${s.crackGlow}`,
   },
 
-  // livingRock — soft organic growth with faint growth seams, translucent
-  // at the rim.
+  // livingRock — alien xenobiology: soft organic mottle, bioluminescent
+  // emerald-mint growth seams, and delicate pearlescent subsurface Fresnel rim.
   bloom: {
     toneSquash: 0.8,
     cavCap: 0.08,
     pars: (s, L) => /* glsl */`
 
-// --- bloom: organic mottle + growth seams ---
+// --- bloom: organic mottle, bioluminescent seams & pearlescent subsurface rim ---
 const vec3 ROCK_MOTTLE_OFF = vec3( 71.3, 13.1, 47.9 );
 const vec3 ROCK_SEAM_OFF = vec3( 33.7, 11.1, 57.3 );
+const vec3 ROCK_BIO_SEAM_COLOR = vec3( 0.12, 0.92, 0.56 );
+const vec3 ROCK_BIO_CORE_COLOR = vec3( 0.52, 1.0, 0.80 );
+const vec3 ROCK_BIO_PEARL_COLOR = vec3( 0.42, 0.92, 0.78 );
 `,
     color: () => /* glsl */`
 // Soft organic mottle at 0.6x base frequency: broad grown lobes swaying
 // gently around the mean — no hard ridges, no crevices.
 float rockMottle = rockFbm2( rockP * 0.6 + ROCK_MOTTLE_OFF );
 rockApplyAlbedo( rockMult, diffuseColor.rgb, vec3( 1.0 + ( rockMottle - 0.5 ) * 0.12 ) );
-// Growth seams: a faint darker net (level-set band of a warped
-// low-frequency field, ~10% coverage) so the surface has structure instead
-// of reading as a uniform pale egg.
+// Recessed growth seams: a warped organic net (~10% coverage) carrying the
+// bioluminescent inner glow in the late pass.
 vec3 rockSeamP = rockP * 0.7 + ROCK_SEAM_OFF + vec3( 0.22, 0.31, -0.26 ) * ( ( rockLow - 0.5 ) * 1.0 );
-float rockSeam = 1.0 - smoothstep( 0.010, 0.028, abs( rockFbm2( rockSeamP ) - 0.5 ) );
-rockApplyAlbedo( rockMult, diffuseColor.rgb, vec3( 1.0 - rockSeam * 0.06 ) );
+float rockSeamDist = abs( rockFbm2( rockSeamP ) - 0.5 );
+float rockSeam = 1.0 - smoothstep( 0.010, 0.032, rockSeamDist );
+float rockSeamCore = 1.0 - smoothstep( 0.002, 0.012, rockSeamDist );
+rockApplyAlbedo( rockMult, diffuseColor.rgb, vec3( 1.0 - rockSeam * 0.08 ) );
+`,
+    roughness: () => /* glsl */`
+// Organic lobes keep a waxy living sheen; recessed seams read moist and smooth.
+roughnessFactor = clamp( mix( roughnessFactor, 0.26, rockSeam * 0.75 ), 0.22, 0.85 );
 `,
     late: () => /* glsl */`
-// Rim-ward brightening: dot(normal, viewDir) falls toward the silhouette,
-// so a pow-2 rim lifts the edges faintly — translucent growth, not stone.
-// Centred on the rim's spherical mean (1/3) so the albedo mean stays 1.0.
-float rockRim = pow( 1.0 - abs( dot( normal, normalize( vViewPosition ) ) ), 2.0 );
+// Translucent rim brightening (centred on spherical mean 1/3) + living
+// bioluminescent emerald-mint growth seams + pearlescent subsurface Fresnel rim.
+float rockRim = rockFresnel( normal, vViewPosition, 2.0 );
+float rockRimSharp = rockFresnel( normal, vViewPosition, 3.8 );
 rockApplyAlbedo( rockMult, diffuseColor.rgb, vec3( 1.0 + ( rockRim - 0.3333 ) * 0.18 ) );
+float rockBioPulse = 0.72 + 0.28 * rockMottle;
+totalEmissiveRadiance += ROCK_BIO_SEAM_COLOR * ( rockSeam * rockBioPulse * 0.62 )
+	+ ROCK_BIO_CORE_COLOR * ( rockSeamCore * rockBioPulse * 0.85 );
+vec3 rockPearlTint = mix( ROCK_BIO_PEARL_COLOR, vec3( 0.76, 0.94, 1.0 ), rockRimSharp );
+totalEmissiveRadiance += rockPearlTint * ( rockRim * 0.16 + rockRimSharp * 0.26 );
 `,
     key: () => '',
   },
 
-  // wakeglass — deep violet glass with narrow luminous filaments.
+  // wakeglass — obsidian-violet mirror glass with selective HDR luminous
+  // filaments and a vivid ultraviolet-cyan Fresnel rim silhouette.
   wake: {
     toneSquash: 0.7,
     pars: (s, L) => /* glsl */`
 
-// --- wake: luminous filaments in glass ---
+// --- wake: selective HDR luminous filaments in obsidian-violet glass ---
 // ROCK_GLOW is an emissive colour (light, not albedo), baked unnormalised.
 const vec3 ROCK_GLOW = ${L.glow};
 const float ROCK_GLOW_WIDTH = ${glslFloat(s.glowWidth)};
 const vec3 ROCK_FIL_OFF = vec3( 3.7, 59.1, 23.3 );
+const vec3 ROCK_WAKE_CORE = vec3( 0.78, 0.68, 1.0 );
+const vec3 ROCK_WAKE_RIM_UV = vec3( 0.52, 0.18, 1.0 );
+const vec3 ROCK_WAKE_RIM_CYAN = vec3( 0.28, 0.90, 1.0 );
 `,
     roughness: () => /* glsl */`
-// Deep glassy body: pull the shared roughness floor down so the unlit glass
-// stays glossy; the filaments' glow carries the detail instead.
-roughnessFactor = clamp( roughnessFactor * 0.5, 0.07, 1.0 );
+// Razor-sharp obsidian-violet glassy reflections (~0.08): mirror finish
+// carries the dark body while luminous filaments drive selective HDR bloom.
+roughnessFactor = clamp( 0.08 + ( rockG - 0.5 ) * 0.06, 0.06, 0.14 );
 `,
     late: () => /* glsl */`
-// Narrow luminous filaments: the median level-set band of a domain-warped
-// low-frequency field, width ~ROCK_GLOW_WIDTH, measured coverage ~10% —
-// thin bright lines over dark violet glass, not an all-over glow. The
-// fresnel-ish edge lift keeps the dark body readable at the silhouette; it
-// is centred on its spherical mean (1/4) so the albedo mean stays 1.0.
+// Narrow luminous filaments boosted into selective HDR bloom (1.85x) +
+// vivid ultraviolet-cyan Fresnel rim silhouette. Mean-centred albedo lift
+// preserves overall albedo balance for instance modulation.
 vec3 rockFilP = rockP * 0.55 + ROCK_FIL_OFF + vec3( 0.38, -0.24, 0.30 ) * ( ( rockLow - 0.5 ) * 1.5 );
 float rockFilDist = abs( rockFbm2( rockFilP ) - 0.5 );
-float rockFil = 1.0 - smoothstep( ROCK_GLOW_WIDTH * 0.10, ROCK_GLOW_WIDTH * 0.17, rockFilDist );
-totalEmissiveRadiance += ROCK_GLOW * ( rockFil * 0.9 );
-float rockFres = pow( 1.0 - abs( dot( normal, normalize( vViewPosition ) ) ), 3.0 );
+float rockFil = 1.0 - smoothstep( ROCK_GLOW_WIDTH * 0.10, ROCK_GLOW_WIDTH * 0.18, rockFilDist );
+float rockFilCore = 1.0 - smoothstep( ROCK_GLOW_WIDTH * 0.02, ROCK_GLOW_WIDTH * 0.09, rockFilDist );
+totalEmissiveRadiance *= mix( 0.55, 1.0, rockFil );
+totalEmissiveRadiance += ROCK_GLOW * ( rockFil * 1.85 )
+	+ ROCK_WAKE_CORE * ( rockFilCore * 1.85 );
+float rockFres = rockFresnel( normal, vViewPosition, 2.8 );
+float rockFresSharp = rockFresnel( normal, vViewPosition, 4.6 );
 rockApplyAlbedo( rockMult, diffuseColor.rgb, vec3( 1.0 + ( rockFres - 0.25 ) * 0.15 ) );
-totalEmissiveRadiance += ROCK_GLOW * rockFres * 0.15;
+vec3 rockWakeRim = mix( ROCK_WAKE_RIM_UV, ROCK_WAKE_RIM_CYAN, rockFresSharp );
+totalEmissiveRadiance += rockWakeRim * ( rockFres * 0.42 + rockFresSharp * 0.62 );
 `,
     key: (s) => `|glow:${s.glowColor}:${s.glowWidth}`,
   },
@@ -606,7 +711,10 @@ export function applyRockSurface(material, profile) {
   // key. L.deep reuses the recipe-mean-normalised dark colour (ice).
   const L = { deep: darkLit };
   if (s.rustColor != null) L.rust = balancedColorLit(s.rustColor);
-  if (s.veinColor != null) L.vein = balancedColorLit(s.veinColor);
+  if (s.veinColor != null) {
+    L.vein = balancedColorLit(s.veinColor);
+    L.veinEmissive = emissiveColorLit(s.veinColor);
+  }
   if (s.crackColor != null) L.crack = emissiveColorLit(s.crackColor);
   if (s.glowColor != null) L.glow = emissiveColorLit(s.glowColor);
 
@@ -743,6 +851,12 @@ float rockFbm2( vec3 p ) {
 // The independent high-frequency grain field: 4x base, offset domain.
 float rockGrain( vec3 p ) {
 	return rockFbm3( p * ROCK_GRAIN_MULT + ROCK_GRAIN_OFF );
+}
+
+// Guarded grazing Fresnel term (0 face-on, 1 at silhouette); ES 1.00 safe.
+float rockFresnel( vec3 n, vec3 viewPos, float power ) {
+	float ndv = clamp( abs( dot( n, normalize( viewPos ) ) ), 0.0, 1.0 );
+	return pow( max( 1.0 - ndv, 1e-4 ), power );
 }
 `;
 
@@ -887,9 +1001,10 @@ roughnessFactor = clamp( roughnessFactor + ( rockG - 0.5 ) * 2.0 * ROCK_ROUGHVAR
 `;
 
   // Style dispatch: each snippet is concatenated onto its shared injection
-  // (empty for regolith, so the approved rawOre program is byte-identical).
-  // The metalness and late snippets carry their own anchor lines because
-  // those injections only exist for styles that ask for them.
+  // (regolith keeps the pilot albedo/bump stack verbatim while appending
+  // quartz micro-glints and a restrained dusty rim). The metalness and late
+  // snippets carry their own anchor lines because those injections only exist
+  // for styles that ask for them.
   const parsExtra = style.pars ? style.pars(s, L) : '';
   const colorExtra = style.color ? style.color(s, L) : '';
   const roughnessExtra = style.roughness ? style.roughness(s, L) : '';
@@ -916,10 +1031,10 @@ roughnessFactor = clamp( roughnessFactor + ( rockG - 0.5 ) * 2.0 * ROCK_ROUGHVAR
     }
   };
 
-  // Program cache identity: style name + the full recipe + every
+  // Program cache identity: version tag + style name + full recipe + every
   // style-specific literal, so one compiled program is never shared across
-  // differently-parameterised rock materials.
-  const cacheKey = `rock-surface|${styleName}|${s.scale}|${s.contrast}|${s.bump}|${s.roughVar}|${s.darkColor}|${s.lightColor}${style.key ? style.key(s) : ''}`;
+  // differently-parameterised rock materials or stale pre-HDR caches.
+  const cacheKey = `rock-surface-v2|${styleName}|${s.scale}|${s.contrast}|${s.bump}|${s.roughVar}|${s.darkColor}|${s.lightColor}${style.key ? style.key(s) : ''}`;
   material.customProgramCacheKey = () => cacheKey;
 
   return material;
