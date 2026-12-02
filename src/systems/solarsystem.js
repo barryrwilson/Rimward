@@ -137,7 +137,7 @@ export function initSolarSystem(ctx) {
 
       // 1. Primary Star / Exotic Phenomenon (7 distinct GLSL classes)
       const sunScaleNorm = THREE.MathUtils.clamp(((def?.sunRadius || 45) - 26) / 36, 0, 1);
-      const baseRadius = 1380 + sunScaleNorm * 720;
+      const baseRadius = 690 + sunScaleNorm * 360;
       const starAsm = buildStarAssembly(profile.star, {
         dist: 14500,
         baseRadius,
