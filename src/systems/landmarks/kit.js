@@ -6,7 +6,7 @@ import { weather } from '../station-detail.js';
 
 export const TAU = Math.PI * 2;
 export const DIM = 0.35;
-export const EMPTY = [];
+export const EMPTY = Object.freeze([]);
 
 export function hashSeed(str) {
   let h = 2166136261;
@@ -93,7 +93,15 @@ export function helpersFor(session) {
     return geo;
   }
   function registerDimmable(id, list, mats, colors) {
-    const d = { id, list, dim: 1, mats, colors, shaders: [], onDim: [] };
+    const d = {
+      id,
+      list,
+      dim: 1,
+      mats: Array.isArray(mats) ? mats.slice() : [],
+      colors: Array.isArray(colors) ? colors.slice() : [],
+      shaders: [],
+      onDim: [],
+    };
     session.dimmables.push(d);
     return d;
   }

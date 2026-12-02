@@ -201,8 +201,9 @@ export function initSolarSystem(ctx) {
     }
     for (let i = 0; i < timeUniforms.length; i++) {
       const t = timeUniforms[i];
-      if (t?.uniform) {
-        t.uniform.value += dt * (t.scale ?? 1);
+      const u = t?.uniform ?? t;
+      if (u && typeof u.value === 'number') {
+        u.value += dt * (t?.scale ?? 1);
       }
     }
   }
