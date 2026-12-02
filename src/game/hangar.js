@@ -727,6 +727,7 @@ export function switchTo(ctx, id) {
     applyFlightEnvelope(ctx, row.classKey);
     callRemount(ctx);
     applyAbominationStanding(ctx);
+    requestAutosave(ctx);
     return { ok: true };
   } catch {
     restoreSwitch(ctx, snap);

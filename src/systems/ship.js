@@ -282,6 +282,9 @@ function livingRestScale(classKey) {
 function livingSilhouette(classKey) {
   if (classKey === 'cutter') return { x: 0.88, y: 0.78, z: 1.16 };
   if (classKey === 'heavy') return { x: 1.10, y: 1.32, z: 1.06 };
+  if (classKey === 'ace') return { x: 0.82, y: 0.72, z: 1.24 };
+  if (classKey === 'frigate') return { x: 1.16, y: 1.28, z: 1.24 };
+  if (classKey === 'freighter') return { x: 1.28, y: 1.38, z: 1.18 };
   return { x: 1, y: 1, z: 1 };
 }
 
@@ -495,12 +498,12 @@ function buildLivingVisual(classKey = 'light') {
   };
 }
 
-function buildBuiltVisual(classKey, faction) {
+function buildBuiltVisual(classKey, faction, kind = 'built') {
   const root = new THREE.Object3D();
   const flesh = new THREE.Object3D();
   root.add(flesh);
   const wrap = new THREE.Group();
-  wrap.name = 'player-plated';
+  wrap.name = kind === 'living' ? 'player-living-asset' : 'player-plated';
   let inner = buildPlayerPlatedMesh(classKey, faction);
   let platedIsAsset = false;
   if (inner) {
@@ -513,7 +516,7 @@ function buildBuiltVisual(classKey, faction) {
   wrap.add(inner);
   flesh.add(wrap);
   return {
-    kind: 'built',
+    kind,
     root,
     flesh,
     hull: wrap,
@@ -638,7 +641,7 @@ function disposeRig(ctx, rig) {
   rig.disposed = true;
   if (rig.platedIsAsset && rig.plated) releaseShipAsset(rig.plated);
   ctx.scene?.remove(rig.root);
-  if (rig.kind === 'living') {
+  if (rig.geo) {
     rig.geo?.dispose();
     rig.veinTex?.dispose();
     rig.fleshMat?.dispose();
@@ -660,6 +663,19 @@ function meshKindFor(ctx) {
   return 'living';
 }
 
+function effectiveFaction(ctx) {
+  const hangar = ctx.world?.hangar;
+  if (hangar && Array.isArray(hangar.hulls) && typeof hangar.mountedId === 'string') {
+    const row = hangar.hulls.find((h) => h && h.id === hangar.mountedId);
+    if (row && typeof row.faction === 'string' && row.faction) return row.faction;
+  }
+  return ctx.player?.faction || 'independent';
+}
+
+function usesLivingAsset(faction) {
+  return faction === 'beautiful' || faction === 'unknowables';
+}
+
 /**
  * Replace the player mesh. Keep dock transform. Zero velocity.
  * Unknowables force living before this branch.
@@ -676,9 +692,11 @@ export function remountPlayerHull(ctx) {
   const pos = oldRoot.position;
   const quat = oldRoot.quaternion;
 
-  const next = kind === 'built'
-    ? buildBuiltVisual(ctx.player?.classKey || 'light', ctx.player?.faction || 'independent')
-    : buildLivingVisual(ctx.player?.classKey || 'light');
+  const classKey = ctx.player?.classKey || 'light';
+  const faction = effectiveFaction(ctx);
+  const next = (kind === 'built' || usesLivingAsset(faction))
+    ? buildBuiltVisual(classKey, faction, kind)
+    : buildLivingVisual(classKey);
 
   next.root.position.copy(pos);
   next.root.quaternion.copy(quat);
@@ -698,7 +716,7 @@ export function remountPlayerHull(ctx) {
   // Cold cache: the rig is wearing the grey fallback. Fetch the real GLB and
   // swap it in without touching the flight root. Started after the old rig is
   // disposed so the staleness guard sees the settled hullRig.
-  if (next.kind === 'built' && !next.platedIsAsset) loadPlatedAsset(ctx, next);
+  if (next.plated && !next.platedIsAsset) loadPlatedAsset(ctx, next);
 }
 
 export function initShip(ctx) {
@@ -1325,10 +1343,10 @@ export function initShip(ctx) {
           (ship.burnerActive ? shipCfg.afterburner.multiplier : 1);
         fleshMat.emissiveIntensity += 0.6 * Math.min(thrust, 1);
         underLight.intensity = 5 + thrust * 22 + heart * 5;
-      } else if (rig.kind === 'built' && rig.plated) {
-        // Built hull: LOD + the velocity-driven drive plume (thruster-fx.js).
-        // ship.speed is the current velocity magnitude, so the afterburner and
-        // a vector-hold drift both read truthfully off the plume.
+      } else if (rig.plated) {
+        // GLB hull (built or faction living): LOD + drive plume / GPU swim.
+        // ship.speed is the current velocity magnitude, so the afterburner,
+        // vector-hold drift, and living swim cadence all read truthfully.
         animateShipMesh(rig.plated, t, ctx.settings?.reducedMotion === true, camera, ship.speed);
       }
 

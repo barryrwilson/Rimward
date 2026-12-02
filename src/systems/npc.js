@@ -4430,7 +4430,9 @@ export function initNpc(ctx) {
         syncEscapeLive(ctx, live);
         // Combat contribution stays near-only: the mid/far presentation tiers
         // never fly, and a live hull in the hysteresis band is not a fight.
-        if (nearPlayer && ai.intent && playerObj && live.object.position.distanceTo(playerObj.position) < U.ENCOUNTER_BUBBLE) {
+        // While safely berthed inside a station, outside hostiles do not hold
+        // the player in combat (which otherwise blocks shipyard swaps).
+        if (!ctx.flags.docked && nearPlayer && ai.intent && playerObj && live.object.position.distanceTo(playerObj.position) < U.ENCOUNTER_BUBBLE) {
           combat = true;
         }
       }

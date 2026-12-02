@@ -157,26 +157,23 @@ function heavyTarget() {
   return Number.isFinite(n) && n > 0 ? n : 17;
 }
 
+function usesLivingAsset(spec) {
+  return spec?.hullKind === 'living'
+    && (spec?.faction === 'beautiful' || spec?.faction === 'unknowables');
+}
+
 /** Shared well scale so class size is visible. Do not fill each mesh. */
 function familyFrameSpan(spec, ownLongest) {
   const heavy = heavyTarget();
   const classTarget = scaleFor(spec?.classKey).target;
   const own = ownLongest > 0 ? ownLongest : (Number.isFinite(classTarget) ? classTarget : heavy);
-  if (spec?.hullKind === 'living') {
-    let span = heavy;
-    for (const [key, entry] of meshCache) {
-      if (!key.startsWith('living:') || entry.fallback || !entry.object) continue;
-      const n = measureLongest(entry.object);
-      if (n > span) span = n;
-    }
-    return Math.max(span, own, heavy);
-  }
   if (Number.isFinite(classTarget) && classTarget > heavy) {
     return Math.max(own, classTarget);
   }
+  const prefix = spec?.hullKind === 'living' ? 'living:' : 'built:';
   let span = heavy;
   for (const [key, entry] of meshCache) {
-    if (!key.startsWith('built:') || entry.fallback || !entry.object) continue;
+    if (!key.startsWith(prefix) || entry.fallback || !entry.object) continue;
     const ck = key.split(':')[2];
     if (scaleFor(ck).target > heavy) continue;
     const n = measureLongest(entry.object);
@@ -235,7 +232,7 @@ function putCache(key, entry) {
 function ensureCached(key, spec) {
   try {
     const hit = meshCache.get(key);
-    if (spec.hullKind === 'living') {
+    if (spec.hullKind === 'living' && !usesLivingAsset(spec)) {
       if (hit && !hit.fallback) return hit;
       const living = makeLivingPreview(spec.classKey);
       putCache(key, living);
@@ -256,13 +253,13 @@ function ensureCached(key, spec) {
   } catch {
     const box = makeFallbackBox();
     putCache(key, box);
-    if (spec.hullKind !== 'living') requestPlated(key, spec);
+    if (spec.hullKind !== 'living' || usesLivingAsset(spec)) requestPlated(key, spec);
     return box;
   }
 }
 
 function requestPlated(key, spec) {
-  if (spec.hullKind === 'living') return;
+  if (spec.hullKind === 'living' && !usesLivingAsset(spec)) return;
   if (priming.has(key)) return;
   const job = Promise.resolve()
     .then(() => primeShipAsset(spec.faction, spec.classKey, 'trader'))
