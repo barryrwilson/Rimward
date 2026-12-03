@@ -22,6 +22,7 @@ import { configureGateAssets } from './systems/gate-assets.js';
 import { configureLandmarkAssets } from './systems/landmark-assets.js';
 import { applyShipLighting, applyShipToneMapping } from './systems/ship-lighting.js';
 import { createPostFx } from './systems/postfx.js';
+import { createGateTransitTunnel } from './systems/gate-transit-tunnel.js';
 import { createGateTransitPass } from './systems/gate-transit-pass.js';
 import { attachGateTransitPostFx } from './systems/gate-transit.js';
 import { attachCelestialLayer, syncCelestialCamera } from './systems/celestial-layer.js';
@@ -110,13 +111,15 @@ attachCelestialLayer(ctx, {
   camera: celestialCamera,
   parallax: 0.002,
 });
+const transitTunnel = createGateTransitTunnel();
 const transitPass = createGateTransitPass();
 const postfx = createPostFx(renderer, scene, camera, {
   bgScene: celestialScene,
   bgCamera: celestialCamera,
+  tunnel: transitTunnel,
   transitPass,
 });
-attachGateTransitPostFx(transitPass, postfx);
+attachGateTransitPostFx(transitPass, postfx, ctx, transitTunnel);
 ctx.systems = SYSTEMS; // star system definitions (state.js), read-only
 window.__ctx = ctx; // debug/test handle (read-only inspection + harness drives)
 
@@ -201,6 +204,7 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   celestialCamera.aspect = camera.aspect;
   celestialCamera.updateProjectionMatrix();
+  transitTunnel.syncLens(camera);
   renderer.setSize(window.innerWidth, window.innerHeight);
   postfx.setSize(window.innerWidth, window.innerHeight);
 });
@@ -234,6 +238,7 @@ renderer.setAnimationLoop(() => {
     ctx.events = [];             // fresh queue for this frame
   }
   syncCelestialCamera(ctx);
+  if (transitTunnel.active) transitTunnel.syncLens(camera);
   if (ctx.perf) {
     ctx.perf.beginRender();
     postfx.render();

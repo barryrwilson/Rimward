@@ -12,16 +12,45 @@ import { styleFor } from '../game/faction-style.js';
  */
 
 // Shared postfx binding set by main.js when WebGL2 EffectComposer is active.
-let _boundPass = null;
-let _boundPostFx = null;
+// Stored on globalThis via Symbol.for so duplicate module instances (e.g. Vite
+// dev server resolving `/src/...` and `/@fs/...` under mixed Windows path
+// casing, or HMR) still share the live ShaderPass + PostFX handle without
+// adding fields to ctx.
+const GATE_TRANSIT_POSTFX_KEY = Symbol.for('rimward.gateTransitPostFx');
+
+function getPostFxSlot() {
+  let slot = globalThis[GATE_TRANSIT_POSTFX_KEY];
+  if (!slot) {
+    slot = { pass: null, postfx: null, tunnel: null, byCtx: new WeakMap() };
+    globalThis[GATE_TRANSIT_POSTFX_KEY] = slot;
+  }
+  return slot;
+}
 
 /**
- * Bind the live main.js transit ShaderPass + PostFX handle so gate.js can drive
- * HDR uniforms & dynamic bloom without adding fields to ctx.
+ * Bind the live main.js transit ShaderPass, PostFX handle, and 3D warp tunnel
+ * so gate.js can drive HDR uniforms, 3D wormhole flight & dynamic bloom
+ * without adding fields to ctx.
  */
-export function attachGateTransitPostFx(transitPass, postfx) {
-  _boundPass = transitPass || null;
-  _boundPostFx = postfx || null;
+export function attachGateTransitPostFx(transitPass, postfx, ctx = null, tunnel = null) {
+  const slot = getPostFxSlot();
+  const entry = { pass: transitPass || null, postfx: postfx || null, tunnel: tunnel || null };
+  slot.pass = entry.pass;
+  slot.postfx = entry.postfx;
+  slot.tunnel = entry.tunnel;
+  if (ctx && typeof ctx === 'object') {
+    if (entry.pass || entry.postfx || entry.tunnel) slot.byCtx.set(ctx, entry);
+    else slot.byCtx.delete(ctx);
+  }
+}
+
+function resolveBoundPostFx(ctx) {
+  const slot = getPostFxSlot();
+  if (ctx && typeof ctx === 'object') {
+    const byCtx = slot.byCtx.get(ctx);
+    if (byCtx) return byCtx;
+  }
+  return slot;
 }
 
 function hexToCss(hex, alpha = 1) {
@@ -73,8 +102,9 @@ function ensureTransitStyles() {
   position: fixed;
   inset: 0;
   display: none;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
+  padding-bottom: clamp(28px, 6.5vh, 72px);
   z-index: 40;
   pointer-events: none;
   overflow: hidden;
@@ -91,8 +121,9 @@ function ensureTransitStyles() {
 }
 .rw-transit-reticle {
   position: absolute;
-  width: min(560px, 86vw);
-  height: min(320px, 52vh);
+  inset: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
   will-change: transform, opacity;
 }
@@ -101,44 +132,46 @@ function ensureTransitStyles() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 28px 48px;
+  gap: 6px;
+  padding: 14px 42px 16px;
   text-align: center;
-  max-width: min(680px, 92vw);
-  background: radial-gradient(ellipse 56% 52% at center, rgba(2, 6, 14, 0.58) 0%, rgba(2, 6, 14, 0.22) 52%, rgba(2, 6, 14, 0) 96%);
+  max-width: min(620px, 90vw);
+  background: linear-gradient(90deg, rgba(2, 7, 15, 0) 0%, rgba(2, 7, 15, 0.72) 18%, rgba(2, 7, 15, 0.78) 50%, rgba(2, 7, 15, 0.72) 82%, rgba(2, 7, 15, 0) 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
   will-change: transform, opacity;
 }
 .rw-transit-eyebrow {
-  font-size: 11px;
-  letter-spacing: 0.34em;
+  font-size: 10px;
+  letter-spacing: 0.30em;
   text-transform: uppercase;
-  color: rgba(226, 240, 250, 0.84);
-  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95);
+  color: rgba(214, 232, 246, 0.80);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.95);
 }
 .rw-transit-title {
-  font-size: clamp(22px, 3.6vw, 38px);
+  font-size: clamp(18px, 2.6vw, 28px);
   font-weight: 500;
-  letter-spacing: 0.38em;
-  text-indent: 0.38em;
+  letter-spacing: 0.34em;
+  text-indent: 0.34em;
   text-transform: uppercase;
   color: #f8fcff;
-  text-shadow: 0 0 24px var(--rw-transit-glow, rgba(255, 184, 77, 0.9)), 0 2px 14px rgba(0, 0, 0, 0.95);
+  text-shadow: 0 0 20px var(--rw-transit-glow, rgba(255, 184, 77, 0.85)), 0 2px 12px rgba(0, 0, 0, 0.95);
   line-height: 1.15;
 }
 .rw-transit-sub {
-  font-size: 11px;
-  letter-spacing: 0.24em;
+  font-size: 10px;
+  letter-spacing: 0.22em;
   text-transform: uppercase;
   color: var(--rw-transit-beacon, #ffe0b0);
-  opacity: 0.94;
-  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.95);
+  opacity: 0.92;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95);
 }
 .rw-transit-rail-wrap {
   display: flex;
   align-items: center;
   gap: 12px;
-  width: min(340px, 72vw);
-  margin-top: 6px;
+  width: min(360px, 76vw);
+  margin-top: 4px;
 }
 .rw-transit-phase {
   flex: 0 0 auto;
@@ -236,48 +269,37 @@ export function createGateTransitController(ctx) {
   const overlay = document.createElement('div');
   overlay.className = 'rw-transit-overlay';
   overlay.style.cssText =
-    'position:fixed;inset:0;display:none;align-items:center;justify-content:center;' +
+    'position:fixed;inset:0;display:none;align-items:flex-end;justify-content:center;' +
     'opacity:0;z-index:40;pointer-events:none;';
   overlay.setAttribute('aria-hidden', 'true');
 
-  // WebGL1 fallback canvas (kept display:none whenever HDR ShaderPass is active).
+  // WebGL1 fallback canvas (kept display:none whenever live 3D tunnel is active).
   const fbCanvas = document.createElement('canvas');
   fbCanvas.className = 'rw-transit-canvas';
   overlay.appendChild(fbCanvas);
   const fbCtx = typeof fbCanvas.getContext === 'function' ? fbCanvas.getContext('2d') : null;
 
-  // Minimal geometric aperture reticle brackets (SVG).
+  // Peripheral viewport corner brackets (leaves central 3D wormhole 100% open).
   const svgNS = 'http://www.w3.org/2000/svg';
   const reticle = document.createElementNS(svgNS, 'svg');
   reticle.setAttribute('class', 'rw-transit-reticle');
-  reticle.setAttribute('viewBox', '0 0 560 320');
+  reticle.setAttribute('viewBox', '0 0 1000 560');
+  reticle.setAttribute('preserveAspectRatio', 'none');
   reticle.setAttribute('aria-hidden', 'true');
 
   const bracketPath = document.createElementNS(svgNS, 'path');
   bracketPath.setAttribute(
     'd',
-    'M 42 74 L 42 36 L 96 36 ' +
-    'M 464 36 L 518 36 L 518 74 ' +
-    'M 42 246 L 42 284 L 96 284 ' +
-    'M 464 284 L 518 284 L 518 246 ' +
-    'M 12 160 L 34 160 M 526 160 L 548 160',
+    'M 46 86 L 46 38 L 106 38 ' +
+    'M 894 38 L 954 38 L 954 86 ' +
+    'M 46 474 L 46 522 L 106 522 ' +
+    'M 894 522 L 954 522 L 954 474',
   );
   bracketPath.setAttribute('fill', 'none');
   bracketPath.setAttribute('stroke', 'currentColor');
-  bracketPath.setAttribute('stroke-width', '1.25');
-  bracketPath.setAttribute('stroke-opacity', '0.58');
+  bracketPath.setAttribute('stroke-width', '1.4');
+  bracketPath.setAttribute('stroke-opacity', '0.42');
   reticle.appendChild(bracketPath);
-
-  const ringEl = document.createElementNS(svgNS, 'circle');
-  ringEl.setAttribute('cx', '280');
-  ringEl.setAttribute('cy', '160');
-  ringEl.setAttribute('r', '118');
-  ringEl.setAttribute('fill', 'none');
-  ringEl.setAttribute('stroke', 'currentColor');
-  ringEl.setAttribute('stroke-width', '0.75');
-  ringEl.setAttribute('stroke-dasharray', '6 10');
-  ringEl.setAttribute('stroke-opacity', '0.32');
-  reticle.appendChild(ringEl);
   overlay.appendChild(reticle);
 
   const card = document.createElement('div');
@@ -334,8 +356,14 @@ export function createGateTransitController(ctx) {
   let fbW = 0;
   let fbH = 0;
 
+  function hasLiveTunnel() {
+    const bound = resolveBoundPostFx(ctx);
+    return !!(bound.tunnel && bound.postfx);
+  }
+
   function hasLiveWebGLPass() {
-    return !!(_boundPass && _boundPostFx && _boundPostFx.enabled === true);
+    const bound = resolveBoundPostFx(ctx);
+    return !!(bound.pass && bound.postfx && bound.postfx.enabled === true);
   }
 
   function setHudOpacity(val) {
@@ -365,15 +393,15 @@ export function createGateTransitController(ctx) {
     const bandText = destPal.band > 0 ? (' · BAND ' + destPal.band) : ' · CORE LANE';
     sub.textContent = destPal.factionName + ' Space' + bandText;
 
-    if (_boundPass && _boundPass.uniforms) {
-      const u = _boundPass.uniforms;
+    const bound = resolveBoundPostFx(ctx);
+    if (bound.tunnel && typeof bound.tunnel.setPalette === 'function') {
+      bound.tunnel.setPalette(originPal, destPal);
+    }
+    if (bound.pass && bound.pass.uniforms) {
+      const u = bound.pass.uniforms;
       u.uOriginGlow.value.setHex(originPal.glow);
-      u.uOriginAccent.value.setHex(originPal.accent);
-      u.uOriginSun.value.setHex(originPal.sunColor);
       u.uDestGlow.value.setHex(destPal.glow);
-      u.uDestAccent.value.setHex(destPal.accent);
       u.uDestSun.value.setHex(destPal.sunColor);
-      u.uBand.value = destPal.band;
     }
   }
 
@@ -414,42 +442,59 @@ export function createGateTransitController(ctx) {
       ? smoothstep(0.0, 0.42, p)
       : (p > 0.58 ? 1 - smoothstep(0.58, 0.96, p) : 1);
 
-    fbCtx.fillStyle = `rgba(2,5,12,${alpha.toFixed(3)})`;
+    fbCtx.fillStyle = `rgba(2,5,12,${(alpha * 0.96).toFixed(3)})`;
     fbCtx.fillRect(0, 0, w, h);
 
-    const glowCol = lerpHexCss(originPal.glow, destPal.glow, handoff, alpha * 0.36);
-    const rad = fbCtx.createRadialGradient(cx, cy, maxR * 0.08, cx, cy, maxR * 0.68);
-    rad.addColorStop(0, 'rgba(2,4,10,0)');
-    rad.addColorStop(0.22, glowCol);
+    // Volumetric radial tunnel wash (dark throat -> glowing plasma wall -> deep edge).
+    const rad = fbCtx.createRadialGradient(cx, cy, maxR * 0.06, cx, cy, maxR * 0.85);
+    rad.addColorStop(0, `rgba(2,4,10,${(alpha * 0.95).toFixed(3)})`);
+    rad.addColorStop(0.16, lerpHexCss(originPal.glow, destPal.glow, handoff, alpha * 0.52));
+    rad.addColorStop(0.45, lerpHexCss(originPal.accent, destPal.accent, handoff, alpha * 0.30));
     rad.addColorStop(1, 'rgba(2,5,12,0)');
     fbCtx.fillStyle = rad;
     fbCtx.fillRect(0, 0, w, h);
 
     fbCtx.save();
-    fbCtx.lineWidth = 1.5;
-    for (let i = 0; i < 9; i++) {
-      const phase = ((i / 9) + travel * 0.42) % 1;
-      const rr = Math.pow(phase, 2.2) * maxR;
-      const ringA = Math.sin(phase * Math.PI) * alpha * 0.68;
+    fbCtx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 11; i++) {
+      const phase = ((i / 11) + travel * 0.52) % 1;
+      const rr = (0.09 + Math.pow(phase, 2.3) * 0.91) * maxR;
+      const ringA = Math.sin(phase * Math.PI) * alpha * 0.65;
       if (ringA <= 0.01) continue;
-      fbCtx.strokeStyle = lerpHexCss(originPal.glow, destPal.glow, handoff, ringA);
+      // Soft halo + crisp glowing core for each receding tunnel ring.
+      fbCtx.lineWidth = 4 + phase * 12;
+      fbCtx.strokeStyle = lerpHexCss(originPal.glow, destPal.glow, handoff, ringA * 0.28);
+      fbCtx.beginPath();
+      fbCtx.arc(cx, cy, rr, 0, Math.PI * 2);
+      fbCtx.stroke();
+
+      fbCtx.lineWidth = 1.2 + phase * 2.8;
+      fbCtx.strokeStyle = lerpHexCss(originPal.sunColor, destPal.sunColor, handoff, ringA * 0.72);
       fbCtx.beginPath();
       fbCtx.arc(cx, cy, rr, 0, Math.PI * 2);
       fbCtx.stroke();
     }
 
+    // Event horizon rim hugging the central throat.
+    const throatR = Math.min(w, h) * 0.16;
+    fbCtx.lineWidth = 3;
+    fbCtx.strokeStyle = lerpHexCss(originPal.glow, destPal.glow, handoff, alpha * 0.75);
+    fbCtx.beginPath();
+    fbCtx.arc(cx, cy, throatR, 0, Math.PI * 2);
+    fbCtx.stroke();
+
     for (let i = 0; i < FALLBACK_STREAKS.length; i++) {
       const st = FALLBACK_STREAKS[i];
-      const t = (st.phase + travel * 0.55 * st.speed) % 1;
-      const r0 = Math.pow(t, 2.1) * maxR;
-      const len = (16 + t * 130) * Math.min(2, speed);
-      const r1 = Math.max(maxR * 0.09, r0 - len);
-      const sa = Math.sin(t * Math.PI) * alpha * 0.8;
+      const t = (st.phase + travel * 0.58 * st.speed) % 1;
+      const r0 = (0.11 + Math.pow(t, 2.15) * 0.89) * maxR;
+      const len = (24 + t * 170) * Math.min(2, speed);
+      const r1 = Math.max(throatR * 0.92, r0 - len);
+      const sa = Math.sin(t * Math.PI) * alpha * 0.85;
       if (sa <= 0.01 || r0 <= r1) continue;
-      fbCtx.strokeStyle = st.mix > 0.65
+      fbCtx.strokeStyle = st.mix > 0.62
         ? lerpHexCss(originPal.sunColor, destPal.sunColor, handoff, sa)
         : lerpHexCss(originPal.glow, destPal.glow, handoff, sa);
-      fbCtx.lineWidth = st.width;
+      fbCtx.lineWidth = st.width * (0.7 + t * 1.1);
       fbCtx.beginPath();
       fbCtx.moveTo(cx + Math.cos(st.angle) * r1, cy + Math.sin(st.angle) * r1);
       fbCtx.lineTo(cx + Math.cos(st.angle) * r0, cy + Math.sin(st.angle) * r0);
@@ -473,11 +518,15 @@ export function createGateTransitController(ctx) {
       fbVisible = false;
     }
     setHudOpacity('');
-    if (_boundPass) {
-      _boundPass.enabled = false;
+    const bound = resolveBoundPostFx(ctx);
+    if (bound.tunnel && typeof bound.tunnel.setActive === 'function') {
+      bound.tunnel.setActive(false);
     }
-    if (_boundPostFx && _boundPostFx.bloomPass && typeof _boundPostFx.baseBloomStrength === 'number') {
-      _boundPostFx.bloomPass.strength = _boundPostFx.baseBloomStrength;
+    if (bound.pass) {
+      bound.pass.enabled = false;
+    }
+    if (bound.postfx && bound.postfx.bloomPass && typeof bound.postfx.baseBloomStrength === 'number') {
+      bound.postfx.bloomPass.strength = bound.postfx.baseBloomStrength;
     }
   }
 
@@ -509,14 +558,35 @@ export function createGateTransitController(ctx) {
     const speed = reducedMotion ? 0 : transitSpeedAt(p);
     travel += (Number.isFinite(dt) ? Math.max(0, dt) : 0) * speed;
 
-    // 1. Drive WebGL2 HDR ShaderPass + subtle selective Bloom swell (or 2D fallback).
-    if (hasLiveWebGLPass()) {
+    // 1. Drive true 3D curving wormhole tunnel + optical speed-warp ShaderPass
+    //    (or 2D canvas fallback only when headless / no WebGL tunnel attached).
+    const bound = resolveBoundPostFx(ctx);
+    const liveTunnel = hasLiveTunnel();
+    const livePass = hasLiveWebGLPass();
+
+    if (liveTunnel) {
       if (fbVisible) {
         fbCanvas.style.display = 'none';
         fbVisible = false;
       }
-      _boundPass.enabled = true;
-      const u = _boundPass.uniforms;
+      bound.tunnel.setActive(true);
+      bound.tunnel.update({
+        progress: p,
+        travel,
+        speed,
+        time: ctx.elapsed || 0,
+        reducedMotion,
+        camera: ctx.camera,
+      });
+    }
+
+    if (livePass) {
+      if (fbVisible) {
+        fbCanvas.style.display = 'none';
+        fbVisible = false;
+      }
+      bound.pass.enabled = true;
+      const u = bound.pass.uniforms;
       u.uProgress.value = p;
       u.uTravel.value = travel;
       u.uSpeed.value = speed;
@@ -526,14 +596,16 @@ export function createGateTransitController(ctx) {
       u.uAspect.value = w / h;
       u.uReducedMotion.value = reducedMotion ? 1 : 0;
 
-      if (_boundPostFx.bloomPass && typeof _boundPostFx.baseBloomStrength === 'number') {
-        const base = _boundPostFx.baseBloomStrength;
+      if (bound.postfx.bloomPass && typeof bound.postfx.baseBloomStrength === 'number') {
+        const base = bound.postfx.baseBloomStrength;
         const swell = reducedMotion
           ? 0
-          : Math.exp(-Math.pow((p - 0.46) * 5.8, 2)) * 0.18;
-        _boundPostFx.bloomPass.strength = base + swell;
+          : Math.exp(-Math.pow((p - 0.50) * 4.5, 2)) * 0.10;
+        bound.postfx.bloomPass.strength = base + swell;
       }
-    } else {
+    }
+
+    if (!liveTunnel && !livePass) {
       if (!fbVisible) {
         fbCanvas.style.display = 'block';
         fbVisible = true;
@@ -558,22 +630,22 @@ export function createGateTransitController(ctx) {
     }
 
     if (!reducedMotion) {
-      const lockScale = p < 0.42
-        ? 1.18 - 0.18 * smoothstep(0.0, 0.42, p)
-        : 1.0 + 0.24 * smoothstep(0.58, 0.96, p);
+      const lockScale = p < 0.34
+        ? 1.05 - 0.05 * smoothstep(0.0, 0.34, p)
+        : 1.0 + 0.04 * smoothstep(0.68, 0.96, p);
       reticle.style.transform = `scale(${lockScale.toFixed(4)})`;
       const cardLift = p < 0.20
-        ? (1 - smoothstep(0.0, 0.20, p)) * 10
-        : (p > 0.78 ? -smoothstep(0.78, 0.98, p) * 8 : 0);
+        ? (1 - smoothstep(0.0, 0.20, p)) * 12
+        : (p > 0.78 ? smoothstep(0.78, 0.98, p) * 10 : 0);
       card.style.transform = `translate3d(0,${cardLift.toFixed(1)}px,0)`;
     } else {
       reticle.style.transform = 'scale(1)';
       card.style.transform = 'none';
     }
 
-    const phaseText = p < 0.36
+    const phaseText = p < 0.28
       ? 'APERTURE LOCK'
-      : (p < 0.60 ? 'SLIPSTREAM FOLD' : 'EMERGENCE');
+      : (p < 0.68 ? 'SLIPSTREAM TRANSIT' : 'EMERGENCE');
     if (phaseText !== lastPhase) {
       lastPhase = phaseText;
       phaseEl.textContent = phaseText;

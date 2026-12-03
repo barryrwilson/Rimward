@@ -32,19 +32,33 @@ export const BLOOM_TUNING = Object.freeze({
 export function createPostFx(renderer, scene, camera, opts = {}) {
   const bgScene = opts.bgScene || null;
   const bgCamera = opts.bgCamera || null;
+  const tunnel = opts.tunnel || null;
   const hasDualPass = !!(bgScene && bgCamera);
 
   const renderDirect = () => {
+    const prevAutoClear = renderer.autoClear;
     if (!hasDualPass) {
-      renderer.render(scene, camera);
+      if (tunnel && tunnel.active) {
+        renderer.autoClear = false;
+        renderer.clear(true, true, true);
+        renderer.render(scene, camera);
+        renderer.clearDepth();
+        renderer.render(tunnel.scene, tunnel.camera);
+        renderer.autoClear = prevAutoClear;
+      } else {
+        renderer.render(scene, camera);
+      }
       return;
     }
-    const prevAutoClear = renderer.autoClear;
     renderer.autoClear = false;
     renderer.clear(true, true, true);
     renderer.render(bgScene, bgCamera);
     renderer.clearDepth();
     renderer.render(scene, camera);
+    if (tunnel && tunnel.active) {
+      renderer.clearDepth();
+      renderer.render(tunnel.scene, tunnel.camera);
+    }
     renderer.autoClear = prevAutoClear;
   };
 
@@ -97,6 +111,10 @@ export function createPostFx(renderer, scene, camera, opts = {}) {
       } else {
         const renderPass = new RenderPass(scene, camera);
         composer.addPass(renderPass);
+      }
+
+      if (tunnel && tunnel.renderPass) {
+        composer.addPass(tunnel.renderPass);
       }
 
       if (opts.transitPass) {
