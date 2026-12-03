@@ -2447,6 +2447,12 @@ export function initHud(ctx) {
       applyClassKeyAttr(root, last, classKeyToken(ctx, last.family));
       applyTgtClassKeyAttr(tgtRail, last, shipTgt ? lockClassToken(target) : '');
 
+      const camNow = ctx.flags?.camera || (ctx.flags?.firstPerson ? 'first' : 'chase');
+      if (camNow !== last.camera) {
+        last.camera = camNow;
+        root.dataset.camera = camNow;
+      }
+
       const tsNow = ctx.settings ? ctx.settings.textScale : 1;
       if (tsNow !== last.textScale) {
         last.textScale = tsNow;

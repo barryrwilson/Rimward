@@ -193,6 +193,7 @@ export function initSettings(ctx) {
   });
 
   const panel = document.createElement('div');
+  panel.className = 'rw-settings-panel';
   panel.style.cssText =
     'pointer-events:auto;min-width:340px;max-width:92vw;max-height:82vh;overflow-y:auto;' +
     'padding:18px 22px 16px;background:linear-gradient(180deg,#101826 0%,#0a101b 100%);' +
@@ -257,8 +258,9 @@ export function initSettings(ctx) {
       'letter-spacing:0.06em;' + (rowExtra || '');
     const input = document.createElement('input');
     input.type = 'checkbox';
+    input.className = 'rw-settings-check';
     input.checked = !!s[key];
-    input.style.cssText = 'accent-color:#6fd2e0;width:15px;height:15px;cursor:pointer;';
+    input.style.cssText = 'accent-color:#6fd2e0;width:16px;height:16px;cursor:pointer;flex-shrink:0;';
     input.setAttribute('aria-label', label);
     input.addEventListener('change', () => {
       s[key] = input.checked;
@@ -329,8 +331,9 @@ export function initSettings(ctx) {
       'letter-spacing:0.06em;';
     const input = document.createElement('input');
     input.type = 'checkbox';
+    input.className = 'rw-settings-check';
     input.checked = !!s[key];
-    input.style.cssText = 'accent-color:#6fd2e0;width:15px;height:15px;cursor:pointer;';
+    input.style.cssText = 'accent-color:#6fd2e0;width:16px;height:16px;cursor:pointer;flex-shrink:0;';
     input.setAttribute('aria-label', label);
     input.addEventListener('change', () => {
       s[key] = input.checked;

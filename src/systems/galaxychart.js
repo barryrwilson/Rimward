@@ -448,6 +448,32 @@ export function initGalaxyChart(ctx) {
   legend.appendChild(legendHub);
   legend.appendChild(legendPlot);
 
+  // Compact faction color key for every faction represented on the chart.
+  const chartedFactions = new Set();
+  for (let i = 0; i < ids.length; i++) {
+    const sys = SYSTEMS[ids[i]];
+    if (sys && Array.isArray(sys.chart) && typeof sys.faction === 'string' && Object.hasOwn(FACTIONS, sys.faction)) {
+      chartedFactions.add(sys.faction);
+    }
+  }
+  const facSep = document.createElement('span');
+  facSep.className = 'rw-galaxy-legend-sep';
+  facSep.setAttribute('aria-hidden', 'true');
+  legend.appendChild(facSep);
+  for (let fi = 0; fi < factionKeys.length; fi++) {
+    const fk = factionKeys[fi];
+    if (!chartedFactions.has(fk)) continue;
+    const item = document.createElement('span');
+    item.className = 'rw-galaxy-legend-faction';
+    const dot = document.createElement('span');
+    dot.className = 'rw-galaxy-legend-dot';
+    dot.style.backgroundColor = hexColor(FACTIONS[fk]?.color);
+    dot.setAttribute('aria-hidden', 'true');
+    item.appendChild(dot);
+    item.appendChild(document.createTextNode(factionDisplayName(fk)));
+    legend.appendChild(item);
+  }
+
   // In-system view host: rendered by systems/systemchart.js into this same
   // dialog. Presentation-only DOM/SVG — no THREE objects, no renderer cost.
   const systemHost = document.createElement('div');
@@ -1106,6 +1132,7 @@ export function initGalaxyChart(ctx) {
     }
     systemHost.classList.toggle('is-hidden', !isSystem);
     systemHost.setAttribute('aria-hidden', String(!isSystem));
+    title.textContent = isSystem ? 'System Chart' : 'Galaxy Chart';
     desc.textContent = isSystem ? systemDescText : galaxyDescText;
     if (isSystem) {
       clearHover();

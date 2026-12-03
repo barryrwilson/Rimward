@@ -70,6 +70,85 @@ body {
   display: none;
 }
 
+/* Settings modal dark custom scrollbars & dark checkboxes (matches cold frontier UI). */
+.rw-settings-panel {
+  scrollbar-width: thin;
+  scrollbar-color: #31445c #0a101b;
+}
+
+.rw-settings-panel::-webkit-scrollbar {
+  width: 8px;
+}
+
+.rw-settings-panel::-webkit-scrollbar-track {
+  background: #0a101b;
+}
+
+.rw-settings-panel::-webkit-scrollbar-thumb {
+  background: #2c3d52;
+  border-radius: 2px;
+  border: 1px solid #0a101b;
+}
+
+.rw-settings-panel::-webkit-scrollbar-thumb:hover {
+  background: #466180;
+}
+
+.rw-settings-check {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  margin: 0;
+  background: #09111f;
+  border: 1px solid #3c5470;
+  border-radius: 2px;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.rw-settings-check:hover {
+  border-color: #6fd2e0;
+}
+
+.rw-settings-check:focus-visible {
+  outline: 2px solid #6fd2e0;
+  outline-offset: 2px;
+}
+
+.rw-settings-check::after {
+  content: '';
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid #040912;
+  border-bottom: 2px solid #040912;
+  transform: translateY(-1px) rotate(-45deg) scale(0);
+  transition: transform 0.1s ease;
+}
+
+.rw-settings-check:checked {
+  background: #6fd2e0;
+  border-color: #6fd2e0;
+}
+
+.rw-settings-check:checked::after {
+  transform: translateY(-1px) rotate(-45deg) scale(1);
+}
+
+body.rw-colorblind .rw-settings-check:checked {
+  background: #56B4E9;
+  border-color: #56B4E9;
+}
+
+body.rw-contrast .rw-settings-check {
+  background: #02050a;
+  border-color: #a0cdf5;
+}
+
+body.rw-reduced-motion .rw-settings-check,
+body.rw-reduced-motion .rw-settings-check::after {
+  transition: none !important;
+}
+
 .rw-agent-badge-status {
   display: flex;
   flex-direction: column;

@@ -537,9 +537,9 @@ export function renderSystemChart(host, ctx) {
   }
 
   const extent = model.extent;
-  const labelSize = Math.max(18, Math.round(extent * 0.022));
-  const minorSize = Math.max(15, Math.round(extent * 0.016));
-  const markerR = Math.max(18, Math.round(extent * 0.012));
+  const labelSize = Math.max(24, Math.round(extent * 0.028));
+  const minorSize = Math.max(19, Math.round(extent * 0.021));
+  const markerR = Math.max(20, Math.round(extent * 0.013));
   const R = model.viewRadius;
 
   const section = document.createElement('section');
@@ -736,16 +736,24 @@ export function renderSystemChart(host, ctx) {
     trafficFarEl.textContent = 'far >' + MID_RANGE + ' u (' + counts.far + ')';
   };
 
-  // Player marker.
-  playerLayer.appendChild(svgEl('circle', {
+  // Player marker: distinct high-contrast amber-ringed white beacon + live label.
+  const playerRing = svgEl('circle', {
     class: 'rw-system-player',
     cx: model.player.x,
     cy: model.player.z,
-    r: markerR,
-    fill: 'none',
-  }));
-  labelLayer.appendChild(textEl('rw-system-label rw-system-player-label', model.player.x,
-    model.player.z + markerR + labelSize * 0.9, 'You', { 'text-anchor': 'middle' }, labelSize));
+    r: markerR * 1.45,
+  });
+  const playerCore = svgEl('circle', {
+    class: 'rw-system-player-core',
+    cx: model.player.x,
+    cy: model.player.z,
+    r: markerR * 0.6,
+  });
+  playerLayer.appendChild(playerRing);
+  playerLayer.appendChild(playerCore);
+  const playerLabel = textEl('rw-system-label rw-system-player-label', model.player.x,
+    model.player.z + markerR * 1.6 + labelSize * 0.9, 'You', { 'text-anchor': 'middle' }, labelSize);
+  labelLayer.appendChild(playerLabel);
 
   // Scale bar (400 u) at the bottom edge.
   const barY = R - 30;
@@ -776,6 +784,7 @@ export function renderSystemChart(host, ctx) {
 
   const legend = document.createElement('div');
   legend.className = 'rw-system-chart-legend';
+  legend.appendChild(legendItem('rw-system-legend-player', 'you'));
   legend.appendChild(trafficNearEl);
   legend.appendChild(trafficMidEl);
   legend.appendChild(trafficFarEl);
@@ -810,6 +819,15 @@ export function renderSystemChart(host, ctx) {
       if (playerCircle) {
         playerCircle.setAttribute('cx', String(player.x));
         playerCircle.setAttribute('cy', String(player.z));
+      }
+      const playerCoreEl = playerLayer.children && playerLayer.children[1];
+      if (playerCoreEl) {
+        playerCoreEl.setAttribute('cx', String(player.x));
+        playerCoreEl.setAttribute('cy', String(player.z));
+      }
+      if (playerLabel) {
+        playerLabel.setAttribute('x', String(player.x));
+        playerLabel.setAttribute('y', String(player.z + markerR * 1.6 + labelSize * 0.9));
       }
       const bodies = Array.isArray(nextCtx.planetBodies) ? nextCtx.planetBodies : null;
       if (bodies && bodies.length === model.planets.length) {
