@@ -8025,14 +8025,21 @@ export function initStation(ctx) {
     syncRecoveryJob(ctx, currentId);
     const salvage = ctx.world.jobs.some(j => j.kind === 'recovery' && j.originSystem === currentId
       && (j.state === 'offered' || j.state === 'accepted'));
-    h('div', 'screen-note', panel, salvage
+    // Collapse static salvage & rep policy copy into an expandable disclosure
+    // so live contract postings sit above the fold while preserving every
+    // .screen-note node in both DOM and peekView().rows.
+    const policy = h('details', 'jobs-policy', panel);
+    h('summary', 'jobs-policy-summary', policy, salvage
+      ? 'Board & salvage rules · Recovery work posted below'
+      : 'Board & salvage rules');
+    h('div', 'screen-note', policy, salvage
       ? 'SALVAGE — Recovery work below: accept, follow the Recovery pod flight marker, scoop with 2 free hold units, return to the issuing dock.'
       : 'SALVAGE — No confirmed local recovery is posted. Recent real wrecks qualify; the board updates when one exists.');
-    h('div', 'screen-note', panel, 'Search pods and traffic on a station-to-gate trip; check Jobs at the next dock. This is a search route, not a wreck report. If none appears, take other work.');
-    h('div', 'screen-note', panel, 'Scoop slowly with room for the whole pod. Sell cargo at Market; eligible People desks take survivors. No salvage income or wait time is guaranteed.');
+    h('div', 'screen-note', policy, 'Search pods and traffic on a station-to-gate trip; check Jobs at the next dock. This is a search route, not a wreck report. If none appears, take other work.');
+    h('div', 'screen-note', policy, 'Scoop slowly with room for the whole pod. Sell cargo at Market; eligible People desks take survivors. No salvage income or wait time is guaranteed.');
     // Wave 24: the faction's jobs line (same note-line precedent as the market).
-    if (currentService?.jobPayMult) h('div', 'screen-note', panel, currentService.line);
-    h('div', 'screen-note', panel,
+    if (currentService?.jobPayMult) h('div', 'screen-note', policy, currentService.line);
+    h('div', 'screen-note', policy,
       `Mining, hunt, passenger, spy, and war credit the dock flag (+${MINING_REP}); explore surveys credit +${EXPLORE_REP}. Patrol credits ${factionDisplayName('freehold') || 'Freehold'} (+${PATROL_REP}).`);
     syncPirateBounties(ctx, currentId);
     syncMiningJobs(ctx, currentId);
@@ -8065,6 +8072,9 @@ export function initStation(ctx) {
     boardJobs(ctx, currentId).forEach((job, i) => {
       trackJob(job);
       const card = h('div', 'job-card', panel);
+      if (typeof card.setAttribute === 'function' && typeof job.kind === 'string' && job.kind) {
+        card.setAttribute('data-kind', job.kind);
+      }
       const dossier = isShadowJob(job) ? peekShadow(job) : null;
       let title = job.title;
       let detail = job.detail;
@@ -8678,8 +8688,10 @@ export function initStation(ctx) {
   // ---- outfitting ----
   function renderOutfitting(panel) {
     h('div', 'screen-sub', panel, 'OUTFITTING — hull work & instruments');
+    const credits = Number.isFinite(ctx.world?.credits) ? ctx.world.credits : 0;
+    const outfitBtnCls = (cost) => (credits < cost ? 'screen-btn outfit-btn-unaffordable' : 'screen-btn');
     const used = Math.round((ctx.cargoCapacity - cargoHoldFor(ctx.player?.classKey)) / CARGO_UPGRADE_STEP);
-    const row1 = h('div', 'screen-btnrow', panel);
+    const row1 = h('div', 'screen-btnrow outfit-card', panel);
     if (used >= CARGO_UPGRADE_MAX) {
       h('div', 'screen-note', row1, `Hold racks maxed out at ${ctx.cargoCapacity} units.`);
       // Issue #186: the racks are spent, but a larger hull already exists in
@@ -8695,32 +8707,42 @@ export function initStation(ctx) {
           : `A freighter hull carries ${bigHold} units stock. This yard does not stock one — look for a Shipyard Yard pane at another dock.`);
       }
     } else {
-      btn(row1, `1 — Expand hold +${CARGO_UPGRADE_STEP} (${CARGO_UPGRADE_COST} UU) [${used}/${CARGO_UPGRADE_MAX}]`, act.buyCargoRack);
+      btn(row1, `1 — Expand hold +${CARGO_UPGRADE_STEP} (${CARGO_UPGRADE_COST} UU) [${used}/${CARGO_UPGRADE_MAX}]`, act.buyCargoRack, outfitBtnCls(CARGO_UPGRADE_COST));
     }
-    const row2 = h('div', 'screen-btnrow', panel);
+    const row2 = h('div', 'screen-btnrow outfit-card', panel);
     if (ctx.world.scanner >= 1) {
       h('div', 'screen-note', row2, 'Wolfeye Mk I installed — target resolve reads numerically; nearby ships sit on a bottom arc.');
     } else {
-      btn(row2, `2 — Wolfeye Mk I scanner (${SCANNER_COST} UU)`, act.buyScanner);
-      for (const line of scannerDossierPitch(1)) h('div', 'screen-note', panel, line);
+      btn(row2, `2 — Wolfeye Mk I scanner (${SCANNER_COST} UU)`, act.buyScanner, outfitBtnCls(SCANNER_COST));
+      for (const line of scannerDossierPitch(1)) {
+        const spec = h('div', 'screen-note', row2, line);
+        if (typeof spec.setAttribute === 'function') spec.setAttribute('data-outfit-role', 'spec');
+      }
     }
     // Wave 30: concealed mounts (§29) — the Q-ship bluff enabler, bought once.
-    const row3 = h('div', 'screen-btnrow', panel);
+    const row3 = h('div', 'screen-btnrow outfit-card', panel);
     if (ctx.world.concealedMounts === true) {
       h('div', 'screen-note', row3, 'Concealed mounts fitted — her guns sleep where a manifest can\'t see them.');
     } else {
-      btn(row3, `3 — Concealed mounts — guns that don't show on a manifest (${HIDDEN_MOUNTS.cost} UU)`, act.buyConcealedMounts);
+      btn(row3, `3 — Concealed mounts — guns that don't show on a manifest (${HIDDEN_MOUNTS.cost} UU)`, act.buyConcealedMounts, outfitBtnCls(HIDDEN_MOUNTS.cost));
     }
     // Wave 31: Mk II eye (§30) — reads the masks back, needs the Mk I socket.
-    const row4 = h('div', 'screen-btnrow', panel);
+    const row4 = h('div', 'screen-btnrow outfit-card', panel);
     if (ctx.world.scanner >= 2) {
       h('div', 'screen-note', row4, 'Wolfeye Mk II installed — hidden gunports read on the bracket. Longer contacts; lock shows closure.');
     } else if (ctx.world.scanner === 1) {
-      btn(row4, `4 — Wolfeye Mk II scanner (${SCANNER2_COST} UU)`, act.buyScanner2);
-      for (const line of scannerDossierPitch(2)) h('div', 'screen-note', panel, line);
+      btn(row4, `4 — Wolfeye Mk II scanner (${SCANNER2_COST} UU)`, act.buyScanner2, outfitBtnCls(SCANNER2_COST));
+      for (const line of scannerDossierPitch(2)) {
+        const spec = h('div', 'screen-note', row4, line);
+        if (typeof spec.setAttribute === 'function') spec.setAttribute('data-outfit-role', 'spec');
+      }
     } else {
-      h('div', 'screen-note', row4, 'Wolfeye Mk II needs the Mk I eye in the socket first.');
-      for (const line of scannerDossierPitch(2)) h('div', 'screen-note', panel, line);
+      const lockNote = h('div', 'screen-note', row4, 'Wolfeye Mk II needs the Mk I eye in the socket first.');
+      if (typeof lockNote.setAttribute === 'function') lockNote.setAttribute('data-slot', '4 · LOCKED');
+      for (const line of scannerDossierPitch(2)) {
+        const spec = h('div', 'screen-note', row4, line);
+        if (typeof spec.setAttribute === 'function') spec.setAttribute('data-outfit-role', 'spec');
+      }
     }
     // Wave 51: mining-head ladder (§51) — one row per purchasable head
     // (indices 1..3 of MINING_LASERS; 0 is the stock head). Bought in order:
@@ -8729,13 +8751,14 @@ export function initStation(ctx) {
     // persisted ladder index; hardness gating lives in combat.js.
     for (let i = 1; i < MINING_LASERS.length; i++) {
       const head = MINING_LASERS[i];
-      const row = h('div', 'screen-btnrow', panel);
+      const row = h('div', 'screen-btnrow outfit-card', panel);
       if (i <= ctx.world.miningLaser) {
         h('div', 'screen-note', row, `${head.name} fitted — cuts hardness ${head.tier} rock at ${head.extractPerSec} units/s.`);
       } else if (i === ctx.world.miningLaser + 1) {
-        btn(row, `${i + 4} — ${head.name} (${head.cost} UU)`, () => act.buyMiningLaser(i));
+        btn(row, `${i + 4} — ${head.name} (${head.cost} UU)`, () => act.buyMiningLaser(i), outfitBtnCls(head.cost));
       } else {
-        h('div', 'screen-note', row, `${head.name} needs the ${MINING_LASERS[i - 1].name} in the mount first.`);
+        const lockNote = h('div', 'screen-note', row, `${head.name} needs the ${MINING_LASERS[i - 1].name} in the mount first.`);
+        if (typeof lockNote.setAttribute === 'function') lockNote.setAttribute('data-slot', `${i + 4} · LOCKED`);
       }
     }
     const classKey = mountedClassKey(ctx);
@@ -9261,10 +9284,36 @@ export function initStation(ctx) {
     if (ui.level === 1) {
       const menu = h('div', 'station-menu', panel);
       const labels = ['Market', 'Jobs board', 'Bar', 'Feed & tend', 'Repair', 'Outfitting', 'People', 'Launch', 'Standing', 'Shipyard'];
+      // Compact right-aligned status pills rendered via data-badge CSS ::after
+      // so button.textContent and peekView() action labels remain untouched.
+      const usedHold = cargoUsed(ctx);
+      const jobsList = Array.isArray(ctx.world?.jobs) ? ctx.world.jobs : [];
+      const activeJobs = jobsList.filter(j => j && j.state === 'accepted').length;
+      const hullMax = Math.max(1, ctx.player?.hullMax || 100);
+      const hullPct = Math.round(((ctx.player?.hull ?? hullMax) / hullMax) * 100);
+      const needsRepair = hullPct < 100
+        || (ctx.player?.engine ?? 1) < (ctx.player?.engineMax ?? 1)
+        || (ctx.bio?.wounds ?? 0) > 0.05;
+      const hunger = ctx.bio?.hunger ?? 0;
+      const mood = typeof ctx.bio?.mood === 'string' && ctx.bio.mood ? ctx.bio.mood.toUpperCase() : 'SERENE';
+      const hullCount = Array.isArray(ctx.world?.hangar?.hulls) ? ctx.world.hangar.hulls.length : 1;
+      const badges = {
+        market: { text: `Hold ${usedHold}/${ctx.cargoCapacity}`, tone: usedHold > 0 ? 'good' : '' },
+        jobs: { text: activeJobs > 0 ? `${activeJobs} active` : 'Postings', tone: activeJobs > 0 ? 'accent' : '' },
+        feed: { text: hunger > 0.45 ? `${mood} · hungry` : mood, tone: hunger > 0.45 ? 'warn' : '' },
+        repair: { text: needsRepair ? `${hullPct}% · service needed` : `${hullPct}% hull`, tone: needsRepair ? 'warn' : '' },
+        shipyard: { text: `${hullCount} ${hullCount === 1 ? 'hull' : 'hulls'}`, tone: '' },
+        launch: { text: 'Esc / B', tone: '' },
+      };
       DOCK_KEY_SERVICES.forEach((key, i) => {
         const hot = i === DOCK_KEY_SERVICES.length - 1 ? 0 : i + 1;
-        btn(menu, `${hot} — ${labels[i]}`, () => selectService(key),
-          key === 'launch' ? 'screen-btn screen-btn-warm' : 'screen-btn');
+        const b = btn(menu, `${hot} — ${labels[i]}`, () => selectService(key),
+          key === 'launch' ? 'screen-btn screen-btn-warm station-launch-btn' : 'screen-btn');
+        const tag = badges[key];
+        if (tag && typeof b?.setAttribute === 'function') {
+          b.setAttribute('data-badge', tag.text);
+          if (tag.tone) b.setAttribute('data-badge-tone', tag.tone);
+        }
       });
       // Rank surface: how this dock's faction reads you right now (§12.x).
       const rep = standingRead(ctx.world?.reputation, currentDef.faction);

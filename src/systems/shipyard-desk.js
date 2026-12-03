@@ -693,19 +693,29 @@ function renderHangarPane(h, btn, panel, ctx, ui, redraw) {
     return;
   }
   hulls.forEach((row, i) => {
-    const card = h('div', 'shipyard-hull', panel);
+    const isMounted = row.id === mountedId;
+    const card = h('div', isMounted ? 'shipyard-hull is-mounted' : 'shipyard-hull', panel);
     const name = row.name || SHIP_CLASSES[row.classKey]?.role || 'hull';
-    const mounted = row.id === mountedId ? ' · mounted' : '';
+    const mounted = isMounted ? ' · mounted' : '';
     h('div', 'shipyard-hull-name', card, name);
     const hot = row.hot === true ? ' · hot' : '';
     h('div', 'shipyard-hull-meta', card,
       `${classLabel(row.classKey)} · ${factionLabel(row.faction)}${hot}${mounted}`);
+    const hullCur = Math.round(row.hull ?? 0);
+    const hullMax = Math.round(row.hullMax ?? 0);
+    const shieldMax = Math.round((row.screenMax ?? 0) + (row.shellMax ?? 0));
+    const holdCap = Math.round(row.cargoCapacity ?? 0);
+    h('div', 'shipyard-hull-stats', card,
+      `Hull ${hullCur}/${hullMax} · Shields ${shieldMax} · Hold ${holdCap}`);
     if (i <= 7) {
-      btn(card, `${hullDigitLabel(i)} — Mount`, () => {
+      const mountBtn = btn(card, `${hullDigitLabel(i)} — Mount`, () => {
         const result = switchTo(ctx, row.id);
         ui.notice = result.ok ? `Mounted ${name}.` : switchRefuseLine(result.reason);
         redraw();
-      });
+      }, isMounted ? 'screen-btn shipyard-btn-mounted' : 'screen-btn');
+      if (isMounted && typeof mountBtn?.setAttribute === 'function') {
+        mountBtn.setAttribute('data-badge', 'ACTIVE');
+      }
     }
     // Issue #158: the yard buys any unmounted row it will trade.
     if (row.id === mountedId) return;

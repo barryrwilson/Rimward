@@ -417,6 +417,7 @@ body.rw-colorblind .rw-facing-end.is-dim {
   top: -30px;
   width: 60px;
   height: 60px;
+  filter: drop-shadow(0 0 2px rgba(2, 6, 13, 0.92));
 }
 
 .rw-corner {
@@ -446,17 +447,23 @@ body.rw-colorblind .rw-facing-end.is-dim {
    band/data-state rules in this file handle state color. */
 .rw-target.ore-blocked .rw-target-meta { color: var(--amber); }
 
+/* Anchored above the lock bracket so close-range target cards & Automine
+   clear the 57% combat rails and player ship silhouette below center. */
 .rw-target-info {
   position: absolute;
-  top: 36px;
+  top: auto;
+  bottom: 34px;
   left: 50%;
   transform: translateX(-50%);
   text-align: center;
   white-space: nowrap;
-  background: rgba(2, 6, 13, 0.72); /* anti-bloom scrim */
-  border: 1px solid rgba(96, 150, 196, 0.2);
-  border-radius: 2px;
-  padding: 3px 8px;
+  background: rgba(4, 9, 18, 0.82); /* anti-bloom scrim */
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  border: 1px solid rgba(96, 150, 196, 0.26);
+  border-radius: 3px;
+  box-shadow: 0 2px 10px rgba(2, 6, 13, 0.65);
+  padding: 4px 9px;
 }
 
 #hud .rw-automine-rock {
@@ -861,16 +868,17 @@ body.rw-colorblind .rw-facing-end.is-dim {
 /* ---------- context prompt (§13.4): one verb, bottom-center ---------- */
 .rw-prompt {
   position: absolute;
-  bottom: 20%;
+  bottom: 13%;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 5px 12px;
-  background: rgba(2, 6, 13, 0.8);
-  border: 1px solid rgba(111, 242, 224, 0.4);
+  background: rgba(2, 6, 13, 0.84);
+  border: 1px solid rgba(111, 242, 224, 0.44);
   border-radius: 2px;
+  box-shadow: 0 2px 12px rgba(2, 6, 13, 0.65);
 }
 
 .rw-prompt-key {

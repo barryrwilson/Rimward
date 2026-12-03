@@ -185,9 +185,24 @@ function animateAssembly(a, elapsed, dt, reducedMotion, charging = false, jumpPr
   a.beacon.scale.setScalar(gateShared().beaconBaseScale * pulse);
 
   // Glow: gentle breathing at rest, intensifies with jump progress.
+  // Near-camera proximity attenuation prevents the additive bore sprite from
+  // washing out the entire viewport, passing traffic, and HUD at close range.
   const charge = charging ? 1 + jumpProgress * 1.6 : 1;
+  let proxScale = 1;
+  let glowOpacity = 1;
+  if (camera && camera.position && a.group && a.group.position) {
+    const dist = camera.position.distanceTo(a.group.position);
+    const nearStart = RING_RADIUS * 1.15;
+    const nearEnd = RING_RADIUS * 4.6;
+    const tProx = Math.max(0, Math.min(1, (dist - nearStart) / (nearEnd - nearStart)));
+    const sProx = tProx * tProx * (3 - 2 * tProx);
+    const restOpacity = 0.22 + 0.78 * sProx;
+    glowOpacity = charging ? Math.min(1, restOpacity + jumpProgress * 0.85) : restOpacity;
+    proxScale = charging ? 1 : 0.66 + 0.34 * sProx;
+  }
+  a.glow.material.opacity = glowOpacity;
   a.glow.scale.setScalar(
-    gateShared().glowBaseScale * (reducedMotion ? 1.0 : 0.95 + 0.05 * Math.sin(elapsed * 2.1)) * charge
+    gateShared().glowBaseScale * (reducedMotion ? 1.0 : 0.95 + 0.05 * Math.sin(elapsed * 2.1)) * charge * proxScale
   );
   if (a.emissiveMat) {
     a.emissiveMat.emissiveIntensity = a.baseEmissiveIntensity + (charging ? jumpProgress * 2.4 : 0);

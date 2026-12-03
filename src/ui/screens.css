@@ -38,6 +38,26 @@
     0 12px 48px rgba(0, 0, 0, 0.65);
   font-size: 14px;
   line-height: 1.45;
+  scrollbar-width: thin;
+  scrollbar-color: #31445c #0a101b;
+}
+
+.screen-panel::-webkit-scrollbar {
+  width: 8px;
+}
+
+.screen-panel::-webkit-scrollbar-track {
+  background: #0a101b;
+}
+
+.screen-panel::-webkit-scrollbar-thumb {
+  background: #2c3d52;
+  border-radius: 2px;
+  border: 1px solid #0a101b;
+}
+
+.screen-panel::-webkit-scrollbar-thumb:hover {
+  background: #466180;
 }
 
 /* ---------- shared widgets ---------- */
@@ -156,6 +176,165 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.station-menu .screen-btn[data-badge],
+.shipyard-btn-mounted[data-badge] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.station-menu .screen-btn[data-badge]::after,
+.shipyard-btn-mounted[data-badge]::after {
+  content: attr(data-badge);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #7d93ab;
+  white-space: nowrap;
+}
+
+.station-menu .screen-btn[data-badge-tone='warn']::after {
+  color: var(--rw-warm);
+}
+
+.station-menu .screen-btn[data-badge-tone='good']::after {
+  color: var(--rw-good);
+}
+
+.station-menu .screen-btn[data-badge-tone='accent']::after {
+  color: var(--rw-accent);
+}
+
+/* Visually separate Launch at the foot of the menu while keeping key 8 & DOM order intact. */
+.station-menu .station-launch-btn {
+  order: 10;
+  margin-top: 8px;
+}
+
+/* Collapsible board policy disclosure on Jobs Board so postings sit above the fold. */
+.jobs-policy {
+  margin: 0 0 12px;
+  padding: 6px 10px;
+  background: rgba(13, 21, 34, 0.72);
+  border: 1px solid #22303f;
+  border-radius: 2px;
+}
+
+.jobs-policy-summary {
+  cursor: pointer;
+  color: #8ea5bc;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  user-select: none;
+}
+
+.jobs-policy-summary:hover,
+.jobs-policy-summary:focus-visible {
+  color: var(--rw-accent);
+}
+
+.jobs-policy .screen-note {
+  font-size: 12px;
+  margin: 6px 0;
+}
+
+/* Job card category accents */
+.job-card[data-kind='bounty'],
+.job-card[data-kind='war'] {
+  border-left-color: #d95d52;
+}
+
+.job-card[data-kind='hunt'],
+.job-card[data-kind='patrol'] {
+  border-left-color: var(--rw-warm);
+}
+
+.job-card[data-kind='mining'],
+.job-card[data-kind='explore'],
+.job-card[data-kind='recovery'] {
+  border-left-color: var(--rw-good);
+}
+
+.job-card[data-kind='trade'],
+.job-card[data-kind='passenger'],
+.job-card[data-kind='ferry'] {
+  border-left-color: var(--rw-accent);
+}
+
+/* Outfitter card hierarchy, affordability dimming, and locked slot indicators */
+.outfit-card {
+  margin: 8px 0;
+  padding: 8px 10px;
+  background: #0d1522;
+  border: 1px solid #22303f;
+  border-radius: 2px;
+}
+
+.outfit-btn-unaffordable {
+  opacity: 0.62;
+  border-color: #253447;
+}
+
+.outfit-btn-unaffordable:hover,
+.outfit-btn-unaffordable:focus-visible {
+  opacity: 0.92;
+}
+
+.outfit-card .screen-note[data-outfit-role='spec'] {
+  margin: 4px 0 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #7d93ab;
+}
+
+.outfit-card .screen-note[data-slot] {
+  margin: 2px 0;
+  color: #7d93ab;
+  font-size: 13px;
+}
+
+.outfit-card .screen-note[data-slot]::before {
+  content: attr(data-slot);
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 6px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: #8a9db2;
+  border: 1px solid #2c3d52;
+  border-radius: 2px;
+  vertical-align: 1px;
+}
+
+/* Shipyard active hull highlight & specs */
+.shipyard-mounted {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #6b7f94;
+}
+
+.shipyard-hull.is-mounted {
+  border-left-color: var(--rw-accent);
+}
+
+.shipyard-hull-stats {
+  font-size: 12px;
+  color: #9fb2c6;
+  letter-spacing: 0.05em;
+  margin: 2px 0 8px;
+}
+
+.shipyard-btn-mounted {
+  opacity: 0.64;
+  border-color: #26384d;
+  color: #9fb2c6;
+}
+
+.shipyard-btn-mounted[data-badge]::after {
+  color: var(--rw-accent);
 }
 
 .station-back {
