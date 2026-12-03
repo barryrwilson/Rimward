@@ -781,6 +781,10 @@ export function initShip(ctx) {
   let shakePhase = 0; // steps on each impulse so hits do not share a waveform
   let recoilZ = 0; // remaining flesh kick, local +Z (backward)
   let recoilY = 0; // remaining flesh kick, local +Y (up)
+  let hullJoltAmp = 0; // unshielded hull-hit shudder on player visual hull
+  let hullJoltRoll = 0; // decaying roll kick on bare-hull hits
+  let hullJoltPitch = 0; // decaying pitch kick on bare-hull hits
+  let hullJoltSign = 1; // alternates roll kick side across hits
   let swimPhase = 0; // accumulated (frequency varies with speed + mood)
   let bankAngle = 0; // smoothed auto-bank visual roll
   let agentBurnerOwned = false;
@@ -1539,6 +1543,10 @@ export function initShip(ctx) {
         shakeAmp = 0;
         recoilZ = 0;
         recoilY = 0;
+        hullJoltAmp = 0;
+        hullJoltRoll = 0;
+        hullJoltPitch = 0;
+        flesh.rotation.x = 0;
         if (!reducedMotion && !docked && ctx.gate.jumping) {
           // Subtle harmonic aperture-charge micro-rumble before the fold (p = 0.06..0.44).
           const jp = ctx.gate.progress || 0;
@@ -1570,8 +1578,16 @@ export function initShip(ctx) {
           const ev = evs[i];
           if (ev.type === 'playerHit') {
             const dmg = ev.damage || 0;
-            const a = Math.min(dmg * SHAKE_HIT_PER_DMG, SHAKE_CHASE_MAX);
+            const bareHull = ev.shielded === false;
+            const a = Math.min(dmg * SHAKE_HIT_PER_DMG * (bareHull ? 1.35 : 1), SHAKE_CHASE_MAX);
             if (a > impulse) impulse = a;
+            if (bareHull) {
+              const w = Math.max(0.5, Math.min(1.6, dmg / 10));
+              hullJoltSign = -hullJoltSign;
+              hullJoltAmp = Math.min(0.28, Math.max(hullJoltAmp, 0.16 * w));
+              hullJoltRoll = Math.max(-0.26, Math.min(0.26, hullJoltRoll + hullJoltSign * 0.17 * w));
+              hullJoltPitch = Math.max(-0.18, Math.min(0.18, (ev.fromAft ? 0.11 : -0.11) * w));
+            }
           } else if (ev.type === 'bodyHit') {
             const dmg = ev.damage || 0;
             const spd = ev.speed || 0;
@@ -1613,6 +1629,19 @@ export function initShip(ctx) {
         if (recoilY < 1e-4) recoilY = 0;
         flesh.position.z += recoilZ;
         flesh.position.y += recoilY;
+        const joltDecay = Math.exp(-9.5 * dt);
+        hullJoltAmp *= joltDecay;
+        hullJoltRoll *= joltDecay;
+        hullJoltPitch *= joltDecay;
+        if (hullJoltAmp < 1e-4) hullJoltAmp = 0;
+        if (Math.abs(hullJoltRoll) < 1e-4) hullJoltRoll = 0;
+        if (Math.abs(hullJoltPitch) < 1e-4) hullJoltPitch = 0;
+        if (hullJoltAmp > 0) {
+          flesh.position.x += Math.sin(t * 89.3 + shakePhase) * hullJoltAmp;
+          flesh.position.y += Math.cos(t * 77.1 + shakePhase * 1.3) * hullJoltAmp * 0.72;
+        }
+        flesh.rotation.x = hullJoltPitch;
+        flesh.rotation.z += hullJoltRoll;
         const peak = camMode === 'first' ? SHAKE_FIRST_MAX : SHAKE_CHASE_MAX;
         const amp = shakeAmp > peak ? peak : shakeAmp;
         if (amp > 0) {

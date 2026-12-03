@@ -22,6 +22,13 @@ import {
   liftLocalOffset,
   nextMarkSlot,
 } from '../game/hull-marks.js';
+import {
+  createCombatFx,
+  makeStarFlareTex,
+  patchBoltCoreMaterial,
+  patchBoltStreakMaterial,
+  patchCombatSparkMaterial,
+} from './combat-fx.js';
 
 /**
  * Combat system — player weapons + ALL projectile simulation (player & NPC).
@@ -636,13 +643,18 @@ export function initCombat(ctx) {
       depthWrite: false,
     }),
   };
-  // Additive glow sprites: two shared family materials, one sprite child per
+  // Additive glow sprites: shared family materials, one sprite child per
   // pooled bolt (built at init; visible iff the bolt is live via the parent).
   const glowTex = makeGlowDot();
+  const starTex = makeStarFlareTex();
+  const fx = createCombatFx(ctx, glowTex, starTex);
+  for (const fam of Object.keys(projMats)) {
+    patchBoltCoreMaterial(projMats[fam], fam, fx.boltUniforms);
+  }
   const glowMats = {
     energy: new THREE.SpriteMaterial({
       map: glowTex,
-      color: FAMILY_COLORS.energy,
+      color: new THREE.Color(FAMILY_COLORS.energy).multiplyScalar(1.55),
       blending: THREE.AdditiveBlending,
       transparent: true,
       opacity: 0.95,
@@ -650,7 +662,7 @@ export function initCombat(ctx) {
     }),
     disruptor: new THREE.SpriteMaterial({
       map: glowTex,
-      color: FAMILY_COLORS.disruptor,
+      color: new THREE.Color(FAMILY_COLORS.disruptor).multiplyScalar(1.65),
       blending: THREE.AdditiveBlending,
       transparent: true,
       opacity: 0.95,
@@ -658,7 +670,7 @@ export function initCombat(ctx) {
     }),
     missile: new THREE.SpriteMaterial({
       map: glowTex,
-      color: FAMILY_COLORS.missile,
+      color: new THREE.Color(FAMILY_COLORS.missile).multiplyScalar(1.75),
       blending: THREE.AdditiveBlending,
       transparent: true,
       opacity: 0.95,
@@ -666,7 +678,7 @@ export function initCombat(ctx) {
     }),
     psionic: new THREE.SpriteMaterial({
       map: glowTex,
-      color: FAMILY_COLORS.psionic,
+      color: new THREE.Color(FAMILY_COLORS.psionic).multiplyScalar(1.65),
       blending: THREE.AdditiveBlending,
       transparent: true,
       opacity: 0.95,
@@ -681,7 +693,7 @@ export function initCombat(ctx) {
       color: FAMILY_COLORS.energy,
       blending: THREE.AdditiveBlending,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.92,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
@@ -689,7 +701,7 @@ export function initCombat(ctx) {
       color: FAMILY_COLORS.disruptor,
       blending: THREE.AdditiveBlending,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.94,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
@@ -697,7 +709,7 @@ export function initCombat(ctx) {
       color: FAMILY_COLORS.missile,
       blending: THREE.AdditiveBlending,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.95,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
@@ -705,11 +717,14 @@ export function initCombat(ctx) {
       color: FAMILY_COLORS.psionic,
       blending: THREE.AdditiveBlending,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.94,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
   };
+  for (const fam of Object.keys(streakMats)) {
+    patchBoltStreakMaterial(streakMats[fam], fam, fx.boltUniforms);
+  }
   const pool = [];
   for (let i = 0; i < POOL_SIZE; i++) {
     const mesh = new THREE.Mesh(projGeo, projMats.energy);
@@ -781,6 +796,7 @@ export function initCombat(ctx) {
   const flashes = [];
   for (let i = 0; i < FLASH_POOL; i++) {
     const mat = new THREE.SpriteMaterial({
+      map: starTex,
       color: FAMILY_COLORS.energy,
       blending: THREE.AdditiveBlending,
       transparent: true,
@@ -789,11 +805,11 @@ export function initCombat(ctx) {
     const sprite = new THREE.Sprite(mat);
     sprite.visible = false;
     scene.add(sprite);
-    flashes.push({ sprite, t: 0, ttl: 0.18 });
+    flashes.push({ sprite, t: 0, ttl: 0.2, s0: 2.2, s1: 6.4 });
   }
 
   // --- Muzzle flash pool (wave 54): short family-tinted pop at the nose.
-  const muzzleTex = glowTex;
+  const muzzleTex = starTex;
   const muzzles = [];
   for (let i = 0; i < MUZZLE_POOL; i++) {
     const mat = new THREE.SpriteMaterial({
@@ -806,7 +822,7 @@ export function initCombat(ctx) {
     const sprite = new THREE.Sprite(mat);
     sprite.visible = false;
     scene.add(sprite);
-    muzzles.push({ sprite, t: 0, ttl: MUZZLE_TTL, snap: false, seen: false, base: 2.4, grow: 3.2 });
+    muzzles.push({ sprite, t: 0, ttl: MUZZLE_TTL, snap: false, seen: false, base: 2.6, grow: 3.8 });
   }
 
   // --- Shield ripple pool (wave 54): expanding ring, shielded hits only.
@@ -836,12 +852,13 @@ export function initCombat(ctx) {
     geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
     const mat = new THREE.PointsMaterial({
       color: FAMILY_COLORS.energy,
-      size: SPARK_SIZE,
+      size: SPARK_SIZE * 1.25,
       map: glowTex,
       blending: THREE.AdditiveBlending,
       transparent: true,
       depthWrite: false,
     });
+    patchCombatSparkMaterial(mat);
     const pts = new THREE.Points(geo, mat);
     pts.visible = false;
     pts.frustumCulled = false; // burst can sit anywhere; skip stale culling
@@ -1286,11 +1303,26 @@ export function initCombat(ctx) {
       p.mesh.material = projMats[w.family] ?? projMats.energy;
       p.glow.material = glowMats[w.family] ?? glowMats.energy;
       p.streak.material = streakMats[w.family] ?? streakMats.energy;
-      const gs = w.family === 'disruptor' ? GLOW_SCALE_DISRUPTOR
-        : w.family === 'missile' ? GLOW_SCALE_MISSILE
+      const isTurret = wkey === 'turret';
+      const gs = isTurret ? GLOW_SCALE_ENERGY * 0.72
+        : w.family === 'disruptor' ? GLOW_SCALE_DISRUPTOR * 1.15
+        : w.family === 'missile' ? GLOW_SCALE_MISSILE * 1.1
+        : w.family === 'psionic' ? GLOW_SCALE_DISRUPTOR
         : GLOW_SCALE_ENERGY;
       p.glow.scale.set(gs, gs, 1);
-      p.streak.scale.set(w.family === 'disruptor' ? 1.2 : 1, w.family === 'disruptor' ? 1.2 : 1, w.family === 'disruptor' ? 0.78 : 1);
+      if (isTurret) {
+        p.mesh.scale.set(0.58, 0.58, 1.75);
+        p.streak.scale.set(0.75, 0.75, 1.05);
+      } else if (w.family === 'disruptor') {
+        p.mesh.scale.set(1.42, 1.42, 1.42);
+        p.streak.scale.set(1.5, 1.5, 0.88);
+      } else if (w.family === 'psionic') {
+        p.mesh.scale.set(1.15, 1.15, 1.9);
+        p.streak.scale.set(1.35, 1.35, 1.15);
+      } else {
+        p.mesh.scale.set(0.85, 0.85, 2.25);
+        p.streak.scale.set(1.08, 1.08, 1.35);
+      }
       p.mesh.position.copy(origin);
       orientBolt(p);
       p.mesh.visible = true;
@@ -1343,14 +1375,23 @@ export function initCombat(ctx) {
     }
   }
 
-  function spawnFlash(pos, family) {
+  function spawnFlash(pos, family, shielded = true) {
     for (let i = 0; i < flashes.length; i++) {
       const f = flashes[i];
       if (f.sprite.visible) continue;
       f.t = 0;
-      f.sprite.material.color.set(FAMILY_COLORS[family] ?? FAMILY_COLORS.energy);
+      const isMissile = family === 'missile';
+      f.ttl = isMissile ? 0.28 : (shielded ? 0.19 : 0.24);
+      f.s0 = isMissile ? 3.8 : (shielded ? 2.2 : 2.8);
+      f.s1 = isMissile ? 12.5 : (shielded ? 6.2 : 8.4);
+      // Distinct visual read: shielded hits flash cool weapon/shield hue;
+      // unshielded hull hits blaze hot white-orange armor-breach fire!
+      const hex = shielded
+        ? (FAMILY_COLORS[family] ?? FAMILY_COLORS.energy)
+        : (isMissile ? 0xff7b22 : 0xffad42);
+      f.sprite.material.color.setHex(hex).multiplyScalar(shielded ? 1.85 : 2.35);
       f.sprite.material.opacity = 1; // reset — the fade mutates this per-sprite material
-      f.sprite.scale.set(1.5, 1.5, 1);
+      f.sprite.scale.set(f.s0, f.s0, 1);
       f.sprite.position.copy(pos);
       f.sprite.visible = true;
       return;
@@ -1371,9 +1412,9 @@ export function initCombat(ctx) {
       f.ttl = MUZZLE_TTL;
       f.snap = reduced;
       f.seen = false;
-      f.base = fp ? 1.15 : 2.4;
-      f.grow = fp ? 1.5 : 3.2;
-      f.sprite.material.color.set(FAMILY_COLORS[family] ?? FAMILY_COLORS.energy);
+      f.base = fp ? 1.2 : 2.7;
+      f.grow = fp ? 1.6 : 4.2;
+      f.sprite.material.color.setHex(FAMILY_COLORS[family] ?? FAMILY_COLORS.energy).multiplyScalar(1.95);
       f.sprite.material.opacity = reduced ? 0.85 : 1;
       const s = reduced ? f.base + f.grow * 0.35 : f.base;
       f.sprite.scale.set(s, s, 1);
@@ -1464,7 +1505,7 @@ export function initCombat(ctx) {
 
   /** Ship impact: ripple if shielded, hull sparks + lasting mark otherwise. */
   function spawnHitFx(pos, family, shielded, host) {
-    spawnFlash(pos, family);
+    spawnFlash(pos, family, shielded);
     if (shielded) spawnRipple(pos, family, host);
     else {
       spawnSparks(pos, family);
@@ -1523,12 +1564,15 @@ export function initCombat(ctx) {
       if (e.type === 'npcDestroyed' && e.ship?.object) {
         parkMarksOnHost(e.ship.object);
         parkRipplesOnHost(e.ship.object);
+        fx.parkOnHost(e.ship.object);
       } else if (e.type === 'playerDestroyed') {
         parkMarksOnHost(ctx.ship?.object);
         parkRipplesOnHost(ctx.ship?.object);
+        fx.parkOnHost(ctx.ship?.object);
       } else if (e.type === 'systemLoaded') {
         parkAllHullMarks();
         parkAllRipples();
+        fx.parkAll();
       }
     }
   }
@@ -1549,6 +1593,7 @@ export function initCombat(ctx) {
     if (ctx.player?.destroyed) {
       parkMarksOnHost(ctx.ship?.object);
       parkRipplesOnHost(ctx.ship?.object);
+      fx.parkOnHost(ctx.ship?.object);
     }
   }
 
@@ -1617,7 +1662,9 @@ export function initCombat(ctx) {
       p.mesh.material = projMats[w.family] ?? projMats.missile;
       p.glow.material = glowMats[w.family] ?? glowMats.missile;
       p.streak.material = streakMats[w.family] ?? streakMats.missile;
-      p.glow.scale.set(GLOW_SCALE_MISSILE, GLOW_SCALE_MISSILE, 1);
+      p.glow.scale.set(GLOW_SCALE_MISSILE * 1.15, GLOW_SCALE_MISSILE * 1.15, 1);
+      p.mesh.scale.set(0.95, 0.95, 2.55);
+      p.streak.scale.set(1.3, 1.3, 1.25);
       p.mesh.position.copy(origin);
       orientBolt(p);
       p.mesh.visible = true;
@@ -1939,6 +1986,7 @@ export function initCombat(ctx) {
     if (bestShip) {
       const now = ctx.world.time;
       const dmg = laser.damage * dt * (WEAPONS.mining.rof || 4);
+      const bestShielded = bestShip.state.screen > 0 || bestShip.state.shell > 0;
       _targetFwd.set(0, 0, -1).applyQuaternion(bestShip.object.quaternion);
       _tmp.subVectors(playerObj.position, bestShip.object.position);
       const facet = _targetFwd.dot(_tmp) < 0 ? 'aft' : 'fore';
@@ -1958,12 +2006,20 @@ export function initCombat(ctx) {
         bestShip.ai.lastAttacker = 'player';
       }
       ctx.emit('npcHit', { ship: bestShip, damage: dmg, ...playerAttacker() });
+      let beamShieldBroke = null;
       for (const ev of events) {
-        if (ev.type === 'shieldDown') emitShieldDown(ev.layer, { ship: bestShip });
-        else if (ev.type === 'engineOut') ctx.emit('engineOut', { ship: bestShip });
+        if (ev.type === 'shieldDown') {
+          emitShieldDown(ev.layer, { ship: bestShip });
+          beamShieldBroke = ev.layer;
+        } else if (ev.type === 'engineOut') ctx.emit('engineOut', { ship: bestShip });
         else if (ev.type === 'disabled') ctx.emit('npcDisabled', { ship: bestShip });
         else if (ev.type === 'destroyed') ctx.emit('npcDestroyed', { ship: bestShip });
       }
+      if (bestShielded && now - (bestShip._lastBeamShieldFx || -1e9) >= 0.18) {
+        bestShip._lastBeamShieldFx = now;
+        fx.triggerShieldHit(bestShip.object, bestShip.state, _beamEnd, laser.beamColor, false);
+      }
+      if (beamShieldBroke) fx.triggerShieldBreak(bestShip.object, bestShip.state, beamShieldBroke, false);
       paintContactGlow(laser.coreColor, reduced, laser.beamWidth);
       paintCutRing(laser.coreColor, laser.coreColor, false, reduced, tierNorm, beamBoost);
       addHeat(laser.heatPerShot * WEAPONS.mining.rof * dt);
@@ -2151,16 +2207,29 @@ export function initCombat(ctx) {
       // explicit unknown marker instead of a guess.
       const npcWho = p.fromPlayer ? playerAttacker() : attackerIdentity(p.shooter);
       ctx.emit('npcHit', { ship: s, damage: p.damage, ...(npcWho || { attackerUnknown: true }) });
+      let shieldBrokeLayer = null;
       for (const ev of events) {
-        if (ev.type === 'shieldDown') emitShieldDown(ev.layer, { ship: s });
-        else if (ev.type === 'engineOut') ctx.emit('engineOut', { ship: s });
+        if (ev.type === 'shieldDown') {
+          emitShieldDown(ev.layer, { ship: s });
+          shieldBrokeLayer = ev.layer;
+        } else if (ev.type === 'engineOut') ctx.emit('engineOut', { ship: s });
         else if (ev.type === 'disabled') ctx.emit('npcDisabled', { ship: s });
         else if (ev.type === 'destroyed') ctx.emit('npcDestroyed', { ship: s });
       }
       spawnHitFx(p.mesh.position, p.family, shielded, s.object);
+      const famHex = FAMILY_COLORS[p.family] ?? FAMILY_COLORS.energy;
+      if (shielded) {
+        fx.triggerShieldHit(s.object, s.state, p.mesh.position, famHex, false);
+        if (shieldBrokeLayer) fx.triggerShieldBreak(s.object, s.state, shieldBrokeLayer, false);
+        if (p.family === 'missile') fx.triggerMissileDetonation(p.mesh.position, true);
+      } else {
+        fx.triggerHullFlinch(s.object, s.state, p.mesh.position, p.vel, p.damage);
+        fx.triggerHullBreach(p.mesh.position, p.vel, s.object, p.family, p.damage, p.family === 'missile');
+      }
       if (s.state.destroyed) {
         parkMarksOnHost(s.object);
         parkRipplesOnHost(s.object);
+        fx.parkOnHost(s.object);
       }
       return true;
     }
@@ -2262,9 +2331,22 @@ export function initCombat(ctx) {
     ctx.emit('playerHit', { damage: p.damage, family: p.family, fromAft, shielded, ...(who || {}) });
     emitPlayerApplyHits(events);
     spawnHitFx(p.mesh.position, p.family, shielded, playerObj);
+    const famHex = FAMILY_COLORS[p.family] ?? FAMILY_COLORS.energy;
+    let shieldBrokeLayer = null;
+    for (let i = 0; i < events.length; i++) {
+      if (events[i].type === 'shieldDown') shieldBrokeLayer = events[i].layer;
+    }
+    if (shielded) {
+      fx.triggerShieldHit(playerObj, player, p.mesh.position, famHex, true);
+      if (shieldBrokeLayer) fx.triggerShieldBreak(playerObj, player, shieldBrokeLayer, true);
+      if (p.family === 'missile') fx.triggerMissileDetonation(p.mesh.position, true);
+    } else {
+      fx.triggerHullBreach(p.mesh.position, p.vel, playerObj, p.family, p.damage, p.family === 'missile');
+    }
     if (player.destroyed) {
       parkMarksOnHost(playerObj);
       parkRipplesOnHost(playerObj);
+      fx.parkOnHost(playerObj);
     }
     return true;
   }
@@ -2286,6 +2368,7 @@ export function initCombat(ctx) {
           _lastPlayerAttacker = null;
           parkAllHullMarks();
           parkAllRipples();
+          fx.parkAll();
           break;
         }
       }
@@ -2319,18 +2402,28 @@ export function initCombat(ctx) {
           const shielded = player.screen > 0 || player.shell > 0;
           const events = applyHit(player, { damage, family: 'impact', facet: 'fore', now });
           e.damage = damage;
-          ctx.emit('playerHit', { damage, family: 'impact', fromAft: false });
+          ctx.emit('playerHit', { damage, family: 'impact', fromAft: false, shielded });
           emitPlayerApplyHits(events);
           const host = playerObj;
           const pos = host && host.position;
           if (host && pos && isFiniteVec3(pos.x, pos.y, pos.z)) {
-            try { spawnHitFx(pos, 'impact', shielded, host); }
-            catch { /* skip FX; never freeze */ }
+            try {
+              spawnHitFx(pos, 'impact', shielded, host);
+              if (shielded) {
+                fx.triggerShieldHit(host, player, pos, FAMILY_COLORS.energy, true);
+                for (let j = 0; j < events.length; j++) {
+                  if (events[j].type === 'shieldDown') fx.triggerShieldBreak(host, player, events[j].layer, true);
+                }
+              } else {
+                fx.triggerHullBreach(pos, null, host, 'impact', damage, false);
+              }
+            } catch { /* skip FX; never freeze */ }
           }
           if (player.destroyed) {
             try {
               parkMarksOnHost(host);
               parkRipplesOnHost(host);
+              fx.parkOnHost(host);
             } catch { /* skip FX; never freeze */ }
           }
           _lastImpactAt = now;
@@ -2484,9 +2577,9 @@ export function initCombat(ctx) {
           f.sprite.visible = false;
           continue;
         }
-        const s = 1.5 + 3 * k;
+        const s = f.s0 + (f.s1 - f.s0) * (1 - (1 - k) * (1 - k));
         f.sprite.scale.set(s, s, 1);
-        f.sprite.material.opacity = 1 - k;
+        f.sprite.material.opacity = (1 - k) * (1 - k);
       }
 
       // 5b. Muzzle pops + shield ripples. reducedMotion snaps one frame.
@@ -2564,6 +2657,10 @@ export function initCombat(ctx) {
       const hideMineFx = ctx.settings?.reducedMotion === true;
       tickMinePool(mineSparks, dt, hideMineFx);
       tickMinePool(mineDust, dt, hideMineFx);
+
+      // 8. Volumetric 3D shields, HDR weapon shader clocks, hull flinch springs,
+      // molten armor burns, shockwave rings, missile trails & damage plumes.
+      fx.update(dt, missilePool, npcMissilePool);
     },
   };
 }

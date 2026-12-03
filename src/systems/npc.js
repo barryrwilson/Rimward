@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { withoutGlobalRandom } from '../game/random-scope.js';
 import {
   SHIP_CLASSES,
   COURIER_SHADOW,
@@ -4030,10 +4031,78 @@ function hash01(n) {
   return x - Math.floor(x);
 }
 
+const DEATH_FIREBALL_VERT = /* glsl */ `
+varying vec3 vLocal;
+varying vec3 vNormalV;
+varying vec3 vViewV;
+void main() {
+  vLocal = normalize(position);
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vNormalV = normalize(normalMatrix * normal);
+  vViewV = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}
+`;
+
+const DEATH_FIREBALL_FRAG = /* glsl */ `
+uniform float uProgress;
+uniform float uReduced;
+varying vec3 vLocal;
+varying vec3 vNormalV;
+varying vec3 vViewV;
+void main() {
+  float ndv = clamp(abs(dot(normalize(vNormalV), normalize(vViewV))), 0.0, 1.0);
+  // Soft volumetric cloud silhouette: zero hard sphere edge!
+  float softCloud = pow(ndv, 1.65);
+  float coreHot = pow(ndv, 4.2);
+  float n1 = 0.5 + 0.5 * sin(vLocal.x * 7.5 + uProgress * 6.0) * cos(vLocal.y * 8.5 - uProgress * 5.0);
+  float n2 = 0.5 + 0.5 * sin(vLocal.z * 11.0 + vLocal.x * 5.0 - uProgress * 9.0);
+  float turb = mix(0.62 + 0.38 * n1 + 0.24 * n2, 0.90, uReduced);
+  float fade = pow(max(0.0, 1.0 - uProgress), 1.45);
+  vec3 whiteCore = vec3(1.0, 0.96, 0.80);
+  vec3 plasmaMid = vec3(1.0, 0.56, 0.16);
+  vec3 emberEdge = vec3(0.92, 0.18, 0.03);
+  vec3 col = mix(emberEdge, plasmaMid, smoothstep(0.08, 0.65, ndv * turb));
+  col = mix(col, whiteCore, smoothstep(0.35, 0.92, coreHot * (1.2 - uProgress * 0.7)));
+  float intensity = (1.65 * softCloud + 1.45 * coreHot * (1.0 - uProgress * 0.5)) * turb * fade;
+  col *= intensity;
+  if (max(col.r, max(col.g, col.b)) < 0.004) discard;
+  gl_FragColor = vec4(col, clamp(intensity, 0.0, 1.0));
+  #include <colorspace_fragment>
+}
+`;
+
+const DEATH_RING_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const DEATH_RING_FRAG = /* glsl */ `
+uniform float uProgress;
+varying vec2 vUv;
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+  float targetR = mix(0.18, 0.94, uProgress);
+  float dr = r - targetR;
+  float ring = exp(-dr * dr * mix(180.0, 82.0, uProgress));
+  float inner = exp(-pow(r - targetR * 0.82, 2.0) * 160.0) * 0.32;
+  float fade = pow(max(0.0, 1.0 - uProgress), 1.55);
+  vec3 col = mix(vec3(1.0, 0.95, 0.76), vec3(1.0, 0.48, 0.14), uProgress) * ((ring * 2.5 + inner) * fade);
+  if (max(col.r, max(col.g, col.b)) < 0.004) discard;
+  gl_FragColor = vec4(col, 1.0);
+  #include <colorspace_fragment>
+}
+`;
+
 /** Fixed chip + flash meshes. Built once; visibility toggled, never spliced. */
 function makeDeathBurstPool(scene) {
   const chipGeo = new THREE.BoxGeometry(1, 0.5, 0.12);
-  const flashGeo = new THREE.SphereGeometry(1, 10, 8);
+  const flashGeo = new THREE.SphereGeometry(1, 20, 14);
   const chips = [];
   const nChips = DEATH_BURST_SLOTS * DEATH_CHIP_COUNT;
   for (let i = 0; i < nChips; i++) {
@@ -4061,22 +4130,53 @@ function makeDeathBurstPool(scene) {
   }
   const flashes = [];
   for (let i = 0; i < DEATH_BURST_SLOTS; i++) {
-    const mesh = new THREE.Mesh(
-      flashGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xffc080,
-        transparent: true,
-        opacity: 0.9,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
+    const uniforms = {
+      uProgress: { value: 0 },
+      uReduced: { value: 0 },
+    };
+    const mat = new THREE.ShaderMaterial({
+      name: 'RIMWARD_DEATH_FIREBALL',
+      vertexShader: DEATH_FIREBALL_VERT,
+      fragmentShader: DEATH_FIREBALL_FRAG,
+      uniforms,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    mat.userData.shared = true;
+    const mesh = new THREE.Mesh(flashGeo, mat);
     mesh.visible = false;
     mesh.frustumCulled = false;
+    mesh.userData.shared = true;
     scene.add(mesh);
-    flashes.push({ mesh, age: 0, life: 0, motion: true, s0: 2, s1: 10 });
+    flashes.push({ mesh, uniforms, age: 0, life: 0, motion: true, s0: 2, s1: 10 });
   }
-  return { chips, flashes, chipCursor: 0, flashCursor: 0 };
+  const rings = [];
+  withoutGlobalRandom(() => {
+    const ringGeo = new THREE.PlaneGeometry(1, 1);
+    ringGeo.userData.shared = true;
+    for (let i = 0; i < DEATH_BURST_SLOTS; i++) {
+      const ringUniforms = { uProgress: { value: 0 } };
+      const ringMat = new THREE.ShaderMaterial({
+        name: 'RIMWARD_DEATH_RING',
+        vertexShader: DEATH_RING_VERT,
+        fragmentShader: DEATH_RING_FRAG,
+        uniforms: ringUniforms,
+        side: THREE.DoubleSide,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      ringMat.userData.shared = true;
+      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+      ringMesh.visible = false;
+      ringMesh.frustumCulled = false;
+      ringMesh.userData.shared = true;
+      scene.add(ringMesh);
+      rings.push({ mesh: ringMesh, uniforms: ringUniforms, age: 0, life: 0, motion: true, s0: 4, s1: 30 });
+    }
+  });
+  return { chips, flashes, rings, chipCursor: 0, flashCursor: 0 };
 }
 
 /** Visible death-flash size at typical chase-cam range, keyed to hull size. */
@@ -4104,17 +4204,32 @@ function emitDeathBurst(pool, live, reducedMotion) {
   const origin = live.object.position;
   const sc = deathBurstScale(live, reducedMotion);
 
-  const f = pool.flashes[pool.flashCursor];
+  const idx = pool.flashCursor;
   pool.flashCursor = (pool.flashCursor + 1) % pool.flashes.length;
+  const f = pool.flashes[idx];
   f.mesh.position.copy(origin);
   f.mesh.scale.setScalar(sc.flash0);
-  f.mesh.material.opacity = 0.95;
+  f.uniforms.uProgress.value = 0;
+  f.uniforms.uReduced.value = reducedMotion ? 1 : 0;
   f.mesh.visible = true;
   f.age = 0;
-  f.life = reducedMotion ? 0.45 : 0.32;
+  f.life = reducedMotion ? 0.45 : 0.44;
   f.motion = !reducedMotion;
   f.s0 = sc.flash0;
-  f.s1 = sc.flash1;
+  f.s1 = sc.flash1 * 1.15;
+
+  const r = pool.rings[idx];
+  if (r) {
+    r.mesh.position.copy(origin);
+    r.s0 = sc.flash0 * 1.4;
+    r.s1 = sc.flash1 * 2.9;
+    r.mesh.scale.set(reducedMotion ? (r.s0 + r.s1) * 0.5 : r.s0, reducedMotion ? (r.s0 + r.s1) * 0.5 : r.s0, 1);
+    r.uniforms.uProgress.value = reducedMotion ? 0.4 : 0;
+    r.mesh.visible = true;
+    r.age = 0;
+    r.life = reducedMotion ? 0.35 : 0.52;
+    r.motion = !reducedMotion;
+  }
 
   if (reducedMotion) return;
 
@@ -4136,7 +4251,7 @@ function emitDeathBurst(pool, live, reducedMotion) {
     c.mesh.position.copy(origin).addScaledVector(_v3, sc.hullR * (0.2 + h1 * 0.55));
     c.mesh.rotation.set(h1 * 6.2832, h2 * 6.2832, h3 * 6.2832);
     c.mesh.scale.setScalar(chipSize * (0.7 + h2 * 0.6));
-    c.mesh.material.color.setRGB(1, 0.55 + h2 * 0.25, 0.3 + h3 * 0.2);
+    c.mesh.material.color.setRGB(1.55, (0.58 + h2 * 0.32) * 1.5, (0.24 + h3 * 0.22) * 1.35);
     c.mesh.material.opacity = 1;
     c.mesh.visible = true;
     c.age = 0;
@@ -4147,7 +4262,7 @@ function emitDeathBurst(pool, live, reducedMotion) {
   }
 }
 
-function tickDeathBurst(pool, dt, reducedMotion) {
+function tickDeathBurst(pool, dt, reducedMotion, camera) {
   const chips = pool.chips;
   for (let i = 0; i < chips.length; i++) {
     const c = chips[i];
@@ -4181,12 +4296,35 @@ function tickDeathBurst(pool, dt, reducedMotion) {
       continue;
     }
     const k = f.age / f.life;
+    const ease = 1 - (1 - k) * (1 - k);
     if (!reducedMotion && f.motion) {
       const s0 = f.s0 ?? 2;
       const s1 = f.s1 ?? 10;
-      f.mesh.scale.setScalar(s0 + k * (s1 - s0));
+      f.mesh.scale.setScalar(s0 + ease * (s1 - s0));
     }
-    f.mesh.material.opacity = 0.95 * (1 - k);
+    f.uniforms.uProgress.value = k;
+    f.uniforms.uReduced.value = reducedMotion ? 1 : 0;
+  }
+  const rings = pool.rings;
+  if (rings) {
+    for (let i = 0; i < rings.length; i++) {
+      const r = rings[i];
+      if (r.life <= 0) continue;
+      r.age += dt;
+      if (r.age >= r.life) {
+        r.life = 0;
+        r.mesh.visible = false;
+        continue;
+      }
+      const k = r.age / r.life;
+      const ease = 1 - (1 - k) * (1 - k);
+      if (!reducedMotion && r.motion) {
+        const s = r.s0 + ease * (r.s1 - r.s0);
+        r.mesh.scale.set(s, s, 1);
+      }
+      r.uniforms.uProgress.value = reducedMotion ? 0.45 : ease;
+      if (camera?.quaternion) r.mesh.quaternion.copy(camera.quaternion);
+    }
   }
 }
 
@@ -4478,7 +4616,7 @@ export function initNpc(ctx) {
         ctx.targets.current = null;
       }
 
-      tickDeathBurst(burst, dt, reducedMotion === true);
+      tickDeathBurst(burst, dt, reducedMotion === true, ctx.camera);
       tickPoliceLeave(ctx);
       tickPoliceCover(ctx);
     },

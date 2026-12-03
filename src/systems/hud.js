@@ -1058,6 +1058,10 @@ export function initHud(ctx) {
   }
   ensureW2Styles();
 
+  // ---------- subtle screen-edge hit vignette (shield vs hull vs break) ----------
+  const hitVignette = el('div', 'rw-hit-vignette', root);
+  hitVignette.setAttribute('aria-hidden', 'true');
+
   // ---------- center: alien-iris reticle (§14.9) + subtle crosshair ----------
   const reticle = el('div', 'rw-reticle', root);
   el('div', 'rw-reticle-pupil', reticle);
@@ -1595,6 +1599,12 @@ export function initHud(ctx) {
   let textAccum = TEXT_UPDATE_INTERVAL; // refresh text on first frame
   let selfHitFlashUntil = 0;
   let selfHitFlashAft = false;
+  let vignetteMode = '';
+  let vignetteUntil = 0;
+  let lastVignette = '';
+  let reticleHitMode = '';
+  let reticleHitUntil = 0;
+  let lastReticleHit = '';
 
   function pushToast(text, cls, keyOverride) {
     if (!text) return;
@@ -1635,20 +1645,54 @@ export function initHud(ctx) {
 
       // --- consume this frame's events → toasts (hud runs last; queue is
       // cleared by main.js right after us) ---
+      const nowReal = ctx.elapsed;
       mem.frameLines.length = 0; // per-frame clue/landmark dedupe scratch
       const evs = ctx.events;
       for (let i = 0; i < evs.length; i++) {
         const ev = evs[i];
         considerNavEvent(ev);
         if (ev.type === 'playerHit') {
-          selfHitFlashUntil = ctx.elapsed + 0.4;
+          selfHitFlashUntil = nowReal + 0.4;
           selfHitFlashAft = !!ev.fromAft;
+          if (ev.shielded === false) {
+            vignetteMode = 'hull';
+            vignetteUntil = nowReal + 0.42;
+          } else if (vignetteMode !== 'break' || nowReal >= vignetteUntil) {
+            vignetteMode = ctx.player && ctx.player.screen <= 0 ? 'shell' : 'shield';
+            vignetteUntil = nowReal + 0.30;
+          }
+        } else if (ev.type === 'shieldDown') {
+          if (ev.player === true) {
+            vignetteMode = 'break';
+            vignetteUntil = nowReal + 0.48;
+          } else if (ev.actor === 'npc') {
+            reticleHitMode = 'hit-break';
+            reticleHitUntil = nowReal + 0.24;
+          }
+        } else if (ev.type === 'npcHit' && ev.attackerId === 'player') {
+          if (reticleHitMode !== 'hit-break' || nowReal >= reticleHitUntil) {
+            const st = ev.ship?.state;
+            const shieldedNow = !!(st && (st.screen > 0 || st.shell > 0));
+            reticleHitMode = shieldedNow ? 'hit-shield' : 'hit-hull';
+            reticleHitUntil = nowReal + (shieldedNow ? 0.16 : 0.18);
+          }
         }
         const t = toastForEvent(ev, ctx, mem);
         if (t) pushToast(t.text, t.cls, t.key);
       }
+      // Update screen-edge hit vignette & reticle hit-confirm classes (DOM writes on change only)
+      const activeVig = (!ctx.flags.docked && nowReal < vignetteUntil) ? vignetteMode : '';
+      if (activeVig !== lastVignette) {
+        lastVignette = activeVig;
+        hitVignette.className = activeVig ? ('rw-hit-vignette is-' + activeVig) : 'rw-hit-vignette';
+      }
+      const activeRetHit = (!ctx.flags.docked && nowReal < reticleHitUntil) ? reticleHitMode : '';
+      if (activeRetHit !== lastReticleHit) {
+        if (lastReticleHit) reticle.classList.remove(lastReticleHit);
+        if (activeRetHit) reticle.classList.add(activeRetHit);
+        lastReticleHit = activeRetHit;
+      }
       // expire toasts
-      const nowReal = ctx.elapsed;
       for (const s of toastSlots) {
         if (s.until > 0 && nowReal > s.until) {
           s.until = 0;

@@ -204,6 +204,76 @@
   border: 2px solid rgba(111, 242, 224, 0.85);
 }
 
+/* Instant visual hit-confirmation pulse on the existing reticle (shield vs hull vs break) */
+.rw-reticle.hit-shield::before {
+  border: 2px solid #5ef4ff;
+  box-shadow: 0 0 12px rgba(83, 242, 255, 0.72), inset 0 0 8px rgba(83, 242, 255, 0.35);
+}
+
+.rw-reticle.hit-hull::before {
+  border: 2px solid #ff9c38;
+  box-shadow: 0 0 14px rgba(255, 138, 42, 0.82), inset 0 0 10px rgba(255, 92, 32, 0.42);
+}
+
+.rw-reticle.hit-break::before {
+  border: 2.5px solid #fff0a8;
+  box-shadow: 0 0 18px rgba(100, 245, 255, 0.92), inset 0 0 12px rgba(255, 178, 66, 0.65);
+}
+
+body:not(.rw-reduced-motion) .rw-reticle.hit-hull::after {
+  border-color: rgba(255, 152, 54, 0.95);
+}
+
+body:not(.rw-reduced-motion) .rw-reticle.hit-break::after {
+  border-color: rgba(255, 240, 168, 0.98);
+}
+
+/* Subtle screen-edge combat hit vignette (HUD owns pixels; zero gauges) */
+.rw-hit-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease-out;
+}
+
+.rw-hit-vignette.is-shield {
+  opacity: 1;
+  box-shadow: inset 0 0 90px rgba(68, 228, 255, 0.30), inset 0 0 26px rgba(110, 245, 255, 0.24);
+}
+
+.rw-hit-vignette.is-shell {
+  opacity: 1;
+  box-shadow: inset 0 0 105px rgba(110, 150, 255, 0.34), inset 0 0 32px rgba(255, 168, 64, 0.28);
+}
+
+.rw-hit-vignette.is-hull {
+  opacity: 1;
+  box-shadow: inset 0 0 125px rgba(255, 72, 36, 0.44), inset 0 0 38px rgba(255, 138, 42, 0.34);
+}
+
+.rw-hit-vignette.is-break {
+  opacity: 1;
+  box-shadow: inset 0 0 130px rgba(83, 242, 255, 0.36), inset 0 0 42px rgba(255, 122, 46, 0.46);
+}
+
+body.rw-reduced-motion .rw-hit-vignette {
+  transition: none;
+}
+
+body.rw-reduced-motion .rw-hit-vignette.is-shield {
+  box-shadow: inset 0 0 0 3px rgba(83, 242, 255, 0.45);
+}
+
+body.rw-reduced-motion .rw-hit-vignette.is-shell {
+  box-shadow: inset 0 0 0 3px rgba(255, 178, 72, 0.50);
+}
+
+body.rw-reduced-motion .rw-hit-vignette.is-hull,
+body.rw-reduced-motion .rw-hit-vignette.is-break {
+  box-shadow: inset 0 0 0 4px rgba(255, 92, 56, 0.55);
+}
+
 .rw-reticle-range {
   display: none;
   position: absolute;
