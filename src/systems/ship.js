@@ -153,12 +153,17 @@ const RECOIL_CANNON_Y = 0.07;
 const RECOIL_DISRUPTOR_Z = 0.22;
 const RECOIL_DISRUPTOR_Y = 0.1;
 const _shakeWorld = new THREE.Vector3(); // last applied world offset (un-applied before lerp)
-// Third: above and behind, steeper than the first (7.2, 8.4, 15) 29° follow.
-// ~61° elevation. Look-at ahead so the hull sits in the bottom 25% (NDC y ≈ −0.70).
-const THIRD_HEIGHT = 18;
-const THIRD_BACK = 10;
-const THIRD_LOOK_AHEAD = 16;
-const THIRD_SHIP_SCALE = 0.55; // visual only — root / flight stay 1
+// Third: wide tactical follow (Everspace 2 / No Man's Sky style) — shallow
+// ~18° elevation, far downrange look-ahead (~3.5° pitch down) so distant
+// horizons and stations stay aligned with the reticle, true 1:1 hull scale,
+// +6° peripheral FOV, and softer spring-arm follow with subtle speed pullback.
+const THIRD_HEIGHT = 7.2;
+const THIRD_BACK = 22;
+const THIRD_LOOK_AHEAD = 95;
+const THIRD_FOV_BONUS = 6;
+const THIRD_LERP_RATE = 4.2;
+const THIRD_SPEED_PULLBACK = 3.5;
+const THIRD_STRAFE_LEAD = 1.6;
 const FOV_LERP_RATE = 5; // 1/s — afterburner FOV kick easing (§5.4)
 
 // Flight feel (§5.1/§5.3). Live yaw/pitch/roll: hoverTurnRateFor in flight-feel.js.
@@ -1428,7 +1433,11 @@ export function initShip(ctx) {
           jumpFovKick = 26 * (1 - k * k * (3 - 2 * k));
         }
       }
-      const fovTarget = baseFov + (ship.burnerActive ? shipCfg.fovKick : 0) + jumpFovKick;
+      // --- Camera mode (C cycles chase → third → first) read before FOV so
+      // wide third-person eases smoothly into its +6° peripheral FOV bonus.
+      const camMode = ctx.flags.camera || (ctx.flags.firstPerson ? 'first' : 'chase');
+      const thirdFov = camMode === 'third' ? THIRD_FOV_BONUS : 0;
+      const fovTarget = baseFov + thirdFov + (ship.burnerActive ? shipCfg.fovKick : 0) + jumpFovKick;
       if (Math.abs(camera.fov - fovTarget) > 0.01) {
         const fovRate = ctx.gate.jumping ? FOV_LERP_RATE * 1.45 : FOV_LERP_RATE;
         camera.fov += (fovTarget - camera.fov) * (1 - Math.exp(-fovRate * dt));
@@ -1445,9 +1454,8 @@ export function initShip(ctx) {
       }
 
       // --- Camera: C cycles chase → third → first.
-      // Chase: on-axis follow. Third: above and behind at a steeper angle
-      // than the first attempt; hull sits in the bottom 25%. First: nose.
-      const camMode = ctx.flags.camera || (ctx.flags.firstPerson ? 'first' : 'chase');
+      // Chase: tight on-axis follow. Third: wide tactical follow at true 1:1
+      // scale with shallow elevation and far downrange aim. First: nose.
       if (camMode !== lastCamMode) {
         lastCamMode = camMode;
         cameraSnapped = false;
@@ -1456,8 +1464,7 @@ export function initShip(ctx) {
         cameraSnapped = false;
         ship.camSnap = false;
       }
-      const viewScale = camMode === 'third' ? THIRD_SHIP_SCALE : 1;
-      flesh.scale.setScalar(breathScale * viewScale);
+      flesh.scale.setScalar(breathScale);
       if (camMode === 'first') {
         flesh.visible = false;
         hull.visible = false;
@@ -1479,9 +1486,19 @@ export function initShip(ctx) {
         _up.set(0, 1, 0).applyQuaternion(root.quaternion);
         camera.up.copy(_up);
         if (camMode === 'third') {
+          const speedFrac = reducedMotion
+            ? 0
+            : Math.min(1.25, Math.max(0, ship.speed / Math.max(1, shipCfg.maxSpeed || 120)));
+          const backDist = (THIRD_BACK + THIRD_SPEED_PULLBACK * speedFrac) * restScale;
           _camAnchor.copy(root.position)
             .addScaledVector(_up, THIRD_HEIGHT * restScale)
-            .addScaledVector(_forward, -THIRD_BACK * restScale);
+            .addScaledVector(_forward, -backDist);
+          if (!reducedMotion && (input.strafeX || input.strafeY)) {
+            _right.set(1, 0, 0).applyQuaternion(root.quaternion);
+            _camAnchor
+              .addScaledVector(_right, -input.strafeX * THIRD_STRAFE_LEAD * restScale)
+              .addScaledVector(_up, -input.strafeY * THIRD_STRAFE_LEAD * 0.65 * restScale);
+          }
           _lookTarget.copy(root.position).addScaledVector(_forward, THIRD_LOOK_AHEAD * restScale);
         } else {
           _camAnchor.copy(_camOffset).multiplyScalar(restScale)
@@ -1507,8 +1524,9 @@ export function initShip(ctx) {
           cameraSnapped = true;
         } else {
           // Strip last frame's shake so the follow lerp does not smear it.
+          const camLerpRate = camMode === 'third' ? THIRD_LERP_RATE : CAMERA_LERP_RATE;
           camera.position.sub(_shakeWorld);
-          camera.position.lerp(_camAnchor, 1 - Math.exp(-CAMERA_LERP_RATE * dt));
+          camera.position.lerp(_camAnchor, 1 - Math.exp(-camLerpRate * dt));
         }
         camera.lookAt(_lookTarget);
       }
