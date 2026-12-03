@@ -489,7 +489,13 @@ export function makeNavHelpers({ ctx, SYSTEMS, tick, dispatchKey, onRouteError }
     }
     const gate = (SYSTEMS[from].gates ?? []).find((g) => g.to === hop);
     if (gate) {
-      ctx.ship.object.position.set(...gate.position);
+      const gp = gate.position;
+      const len = Math.hypot(gp[0], gp[1], gp[2]) || 1;
+      ctx.ship.object.position.set(
+        gp[0] - (gp[0] / len) * 110,
+        gp[1] - (gp[1] / len) * 110,
+        gp[2] - (gp[2] / len) * 110,
+      );
       ctx.ship.velocity.set(0, 0, 0);
       tick(5, `at ${hop} gate (${label})`);
     }

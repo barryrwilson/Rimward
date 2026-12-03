@@ -89,7 +89,7 @@ export const COMMANDS = Object.freeze([
     helpLine: '{key} — engine on lock (after shields)',
   }),
   Object.freeze({ id: 'hail', defaultCode: 'KeyH', label: 'Hail', helpLine: '{key} — hail' }),
-  Object.freeze({ id: 'dock', defaultCode: 'KeyJ', label: 'Dock / jump', helpLine: '{key} — dock / jump' }),
+  Object.freeze({ id: 'dock', defaultCode: 'KeyJ', label: 'Dock', helpLine: '{key} — dock' }),
   Object.freeze({
     id: 'camera',
     defaultCode: 'KeyC',

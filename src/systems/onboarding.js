@@ -71,7 +71,7 @@ const HINTS = [
     text: 'M — galaxy chart' },
   { id: 'gate',
     when: (ctx) => ctx.gate.inZone === true,
-    text: 'J — jump the gate' },
+    text: 'Fly through the gate to jump' },
   { id: 'combat',
     when: (ctx) => ctx.flags.combat === true,
     text: 'T — target · H — hail · a surrendered rival pays better than a dead one' },

@@ -4,6 +4,9 @@ import { removeLiveShip } from '../systems/npc.js';
 import { standingRead } from './data-trade.js';
 import { berthHeld } from '../systems/overlay-policy.js';
 
+/** Slipstream progress point where multi-destination gates hold while the pilot picks a destination. */
+export const SELECT_HOLD_PROGRESS = 0.36;
+
 /** Exact commLine / toast copy (Wave 104 REP-05). */
 export const JUMP_REFUSE_LINE = 'No passage.';
 
@@ -114,10 +117,22 @@ export function initJump(ctx) {
       }
       return;
     }
+    const fromSelect = ctx.gate.jumping === true && !ctx.gate.destination;
     ctx.gate.jumping = true;
-    ctx.gate.progress = 0;
+    ctx.gate.selecting = false;
+    ctx.gate.selectRoutes = null;
     ctx.gate.destination = to;
-    timer = 0;
+    if (fromSelect) {
+      const holdCap = SELECT_HOLD_PROGRESS * JUMP.chargeTime;
+      const curTimer = Number.isFinite(ctx.gate.progress)
+        ? Math.max(0, Math.min(holdCap, ctx.gate.progress * JUMP.chargeTime))
+        : Math.max(0, Math.min(holdCap, timer));
+      timer = curTimer;
+      ctx.gate.progress = timer / JUMP.chargeTime;
+    } else {
+      ctx.gate.progress = 0;
+      timer = 0;
+    }
     swapped = false;
   }
 
@@ -192,6 +207,8 @@ export function initJump(ctx) {
 
   function endJump() {
     ctx.gate.jumping = false;
+    ctx.gate.selecting = false;
+    ctx.gate.selectRoutes = null;
     ctx.gate.progress = 0;
     ctx.gate.destination = null;
     timer = 0;
@@ -212,8 +229,8 @@ export function initJump(ctx) {
   function update(dt) {
     consumeVisitReset();
     if (berthHeld(ctx)) return;
-    if (!ctx.gate.jumping) {
-      // Same-frame consumption of gate.js's request.
+    if (!ctx.gate.jumping || ctx.gate.selecting === true) {
+      // Same-frame consumption of gate.js's request (including destination pick from multi-route gate).
       for (let i = 0; i < ctx.events.length; i++) {
         const e = ctx.events[i];
         if (e.type === 'jumpRequested') {
@@ -221,7 +238,20 @@ export function initJump(ctx) {
           break;
         }
       }
-      if (!ctx.gate.jumping) return;
+      if (!ctx.gate.jumping) {
+        timer = 0;
+        swapped = false;
+        return;
+      }
+    }
+
+    // Multi-destination gate hold: punch smoothly into the slipstream tunnel
+    // and hold just before midpoint until the pilot selects a destination.
+    if (ctx.gate.selecting === true && !ctx.gate.destination) {
+      const holdMax = SELECT_HOLD_PROGRESS * JUMP.chargeTime;
+      timer = Math.min(timer + dt, holdMax);
+      ctx.gate.progress = timer / JUMP.chargeTime;
+      return;
     }
 
     // Flag without a live dest is not in-flight. Do not finish leftover timer.

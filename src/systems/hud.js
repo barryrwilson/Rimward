@@ -884,7 +884,7 @@ function hailMissToast(e, ctx, mem) {
     else if (reason === 'no-answer') text = `${name} — no terms offered`;
     else if (reason === 'no-hail') text = `${name} — no hail`;
     else if (reason === 'dock-range') text = `${name} — dock out of range${rangeBit}`;
-    else if (reason === 'jump-zone') text = `${name} — jump not in zone`;
+    else if (reason === 'jump-zone') text = `${name} — fly through the gate to jump`;
     else return null;
     if (mem && Array.isArray(mem.frameLines)) {
       if (mem.frameLines.includes(text)) return null;
@@ -2879,11 +2879,11 @@ export function initHud(ctx) {
         const destDef = SYSTEMS[ctx.gate.nearTo];
         const destName = destDef ? destDef.name : String(ctx.gate.nearTo);
         if (ctx.gate.nearHub) {
-          pKey = promptKeyFor('hubCycle', 'G');
-          pVerb = 'route ' + (ctx.gate.nearRouteIndex + 1) + '/' + ctx.gate.nearRouteCount
-            + ' · ' + promptKeyFor('dock', 'J') + ' — Jump to ' + destName;
+          pKey = 'FLY IN';
+          pVerb = 'Junction · ' + ctx.gate.nearRouteCount + ' destinations';
         } else {
-          pKey = promptKeyFor('dock', 'J'); pVerb = 'Jump to ' + destName;
+          pKey = 'FLY IN';
+          pVerb = 'Jump to ' + destName;
         }
       } else if (target && !kind && target.state && !target.state.destroyed) {
         // Issue #67: prompt only what the key really does. The old branch

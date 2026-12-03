@@ -33,6 +33,79 @@ import {
 import { berthHeld, settingsOwnsScreen } from './overlay-policy.js';
 import { decodeKeyCode } from './key-code.js';
 import { codeOf } from './bindings.js';
+import { destJumpRefused, JUMP_REFUSE_LINE } from '../game/jump.js';
+import { pendingDockDest } from '../game/dock-queue.js';
+
+/** Physical gate bore trigger radius (inside the ring tube). */
+export const GATE_BORE_TRIGGER_RADIUS = RING_RADIUS - RING_TUBE;
+
+/** Axial half-depth of the gate bore trigger slab around the ring plane. */
+export const GATE_BORE_TRIGGER_HALF_DEPTH = 48;
+
+/**
+ * True when world point (px, py, pz) sits inside the open bore aperture of
+ * the gate centered at (gx, gy, gz) facing the system origin.
+ */
+export function pointInGateBore(px, py, pz, gx, gy, gz, pad = 0) {
+  let ax = -gx;
+  let ay = -gy;
+  let az = -gz;
+  const aLen = Math.hypot(ax, ay, az);
+  if (aLen <= 1e-8) {
+    ax = 0;
+    ay = 0;
+    az = 1;
+  } else {
+    ax /= aLen;
+    ay /= aLen;
+    az /= aLen;
+  }
+  const qx = px - gx;
+  const qy = py - gy;
+  const qz = pz - gz;
+  const axial = qx * ax + qy * ay + qz * az;
+  const maxAxial = GATE_BORE_TRIGGER_HALF_DEPTH + pad;
+  if (Math.abs(axial) > maxAxial) return false;
+  const rx = qx - ax * axial;
+  const ry = qy - ay * axial;
+  const rz = qz - az * axial;
+  const radial = Math.hypot(rx, ry, rz);
+  return radial <= GATE_BORE_TRIGGER_RADIUS + pad;
+}
+
+/**
+ * True when the motion segment p0 -> p1 crossed the gate ring plane inside
+ * the bore radius (guards high-speed / lag-spike fly-throughs).
+ */
+function segmentCrossedGateBore(p0x, p0y, p0z, p1x, p1y, p1z, gx, gy, gz) {
+  const step2 = (p1x - p0x) ** 2 + (p1y - p0y) ** 2 + (p1z - p0z) ** 2;
+  if (!(step2 > 1e-6) || step2 > 500 * 500) return false;
+  let ax = -gx;
+  let ay = -gy;
+  let az = -gz;
+  const aLen = Math.hypot(ax, ay, az);
+  if (aLen <= 1e-8) {
+    ax = 0;
+    ay = 0;
+    az = 1;
+  } else {
+    ax /= aLen;
+    ay /= aLen;
+    az /= aLen;
+  }
+  const a0 = (p0x - gx) * ax + (p0y - gy) * ay + (p0z - gz) * az;
+  const a1 = (p1x - gx) * ax + (p1y - gy) * ay + (p1z - gz) * az;
+  if ((a0 > 0 && a1 > 0) || (a0 < 0 && a1 < 0)) return false;
+  const denom = a1 - a0;
+  if (Math.abs(denom) <= 1e-8) return false;
+  const t = -a0 / denom;
+  if (t < 0 || t > 1) return false;
+  const cx = p0x + (p1x - p0x) * t - gx;
+  const cy = p0y + (p1y - p0y) * t - gy;
+  const cz = p0z + (p1z - p0z) * t - gz;
+  const r2 = cx * cx + cy * cy + cz * cz;
+  return r2 <= GATE_BORE_TRIGGER_RADIUS * GATE_BORE_TRIGGER_RADIUS;
+}
 
 /**
  * Jump gates — one live assembly per system gate plus one hub junction
@@ -624,6 +697,17 @@ export function initGate(ctx) {
   _liveReady = false;
   let glbSwapSeq = 0;
 
+  // Fly-through latch + multi-destination selection state.
+  let boreLatch = null;
+  let selectingHub = null;
+  let hasPrevPos = false;
+  let prevX = 0;
+  let prevY = 0;
+  let prevZ = 0;
+  const abortGatePos = new THREE.Vector3();
+  const abortTowardCenter = new THREE.Vector3();
+  const abortLookTarget = new THREE.Vector3();
+
   function maybePrimeGlb(sysId, faction) {
     if (!isGateGlbFaction(faction) || isGateAssetReady(faction) || !canLoadGateAssets()) return;
     const seq = ++glbSwapSeq;
@@ -640,6 +724,14 @@ export function initGate(ctx) {
     _liveReady = false;
     _liveAssemblies = assemblies; // this instance owns lookup after rebuild
     glbSwapSeq++;
+    boreLatch = null;
+    selectingHub = null;
+    hasPrevPos = false;
+    if (ctx.gate) {
+      ctx.gate.selecting = false;
+      ctx.gate.selectRoutes = null;
+      ctx.gate.inBore = false;
+    }
     for (let i = 0; i < assemblies.length; i++) {
       const a = assemblies[i];
       a.releaseAsset?.();
@@ -706,10 +798,64 @@ export function initGate(ctx) {
   }
   rebuild();
 
-  // Gate transit cinematic controller (HDR slipstream pass + telemetry overlay).
-  const transit = createGateTransitController(ctx);
+  function selectDestination(destId) {
+    if (!ctx.gate || ctx.gate.selecting !== true) return { ok: false, reason: 'inactive' };
+    if (typeof destId !== 'string' || !destId || !Object.hasOwn(SYSTEMS, destId)) {
+      return { ok: false, reason: 'unknown' };
+    }
+    const routes = Array.isArray(ctx.gate.selectRoutes) ? ctx.gate.selectRoutes : null;
+    const idx = routes ? routes.indexOf(destId) : -1;
+    if (idx < 0) return { ok: false, reason: 'unlisted' };
+    if (destJumpRefused(destId, ctx.world?.reputation)) {
+      if (typeof ctx.emit === 'function') {
+        ctx.emit('commLine', { text: JUMP_REFUSE_LINE });
+      }
+      return { ok: false, refused: true, reason: 'refused' };
+    }
+    if (selectingHub && Array.isArray(selectingHub.routes) && idx < selectingHub.routes.length) {
+      selectingHub.routeIndex = idx;
+      selectingHub.to = destId;
+    }
+    selectingHub = null;
+    ctx.emit('jumpRequested', { to: destId });
+    return { ok: true };
+  }
 
-  // Junction route cycling.
+  function abortSelection() {
+    if (!ctx.gate || ctx.gate.selecting !== true) return false;
+    const hub = selectingHub;
+    selectingHub = null;
+    ctx.gate.selecting = false;
+    ctx.gate.selectRoutes = null;
+    ctx.gate.jumping = false;
+    ctx.gate.progress = 0;
+    ctx.gate.destination = null;
+    ctx.gate.inBore = false;
+    hasPrevPos = false;
+    boreLatch = hub || null;
+    const shipObj = ctx.ship && ctx.ship.object;
+    if (hub && shipObj) {
+      abortGatePos.set(hub.x, hub.y, hub.z);
+      abortTowardCenter.copy(abortGatePos).negate();
+      if (abortTowardCenter.lengthSq() <= 1e-8) abortTowardCenter.set(0, 0, 1);
+      else abortTowardCenter.normalize();
+      shipObj.position.copy(abortGatePos).addScaledVector(abortTowardCenter, JUMP.arrivalOffset);
+      abortLookTarget.copy(shipObj.position).sub(abortTowardCenter);
+      shipObj.lookAt(abortLookTarget);
+      ctx.ship.velocity.set(0, 0, -1).applyQuaternion(shipObj.quaternion)
+        .multiplyScalar(JUMP.arrivalDrift);
+      ctx.ship.postJumpHold = true;
+    }
+    return true;
+  }
+
+  // Gate transit cinematic controller (HDR slipstream pass + telemetry + multi-route selector).
+  const transit = createGateTransitController(ctx, {
+    onSelectDestination: selectDestination,
+    onAbortSelection: abortSelection,
+  });
+
+  // Junction route cycling (optional pre-alignment in approach zone).
   let zoneHub = null;
   function liveHubCode() {
     try {
@@ -762,13 +908,25 @@ export function initGate(ctx) {
     }
     if (needRebuild) rebuild();
 
+    if (!ctx.gate.selecting && selectingHub) {
+      selectingHub = null;
+    }
+    if (ctx.flags.docked && ctx.gate.selecting) {
+      selectingHub = null;
+      ctx.gate.selecting = false;
+      ctx.gate.selectRoutes = null;
+    }
+
     const jumping = ctx.gate.jumping;
     const reducedMotion = ctx.settings?.reducedMotion === true;
 
     // Per-assembly visual animation.
     for (let i = 0; i < assemblies.length; i++) {
       const a = assemblies[i];
-      const charging = jumping && a.to === ctx.gate.destination;
+      const charging = jumping && (
+        a.to === ctx.gate.destination
+        || (ctx.gate.selecting === true && a === selectingHub)
+      );
       const jumpProgress = charging ? ctx.gate.progress : 0;
       animateAssembly(a, ctx.elapsed, dt, reducedMotion, charging, jumpProgress, ctx.camera);
 
@@ -778,7 +936,7 @@ export function initGate(ctx) {
       }
     }
 
-    // Zone check per gate.
+    // Zone and physical bore check per gate.
     const shipObj = ctx.ship.object;
     let nearIdx = -1;
     let nearD2 = JUMP.zone * JUMP.zone;
@@ -790,12 +948,24 @@ export function initGate(ctx) {
         const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 <= nearD2) { nearD2 = d2; nearIdx = i; }
       }
+      if (boreLatch && !pointInGateBore(p.x, p.y, p.z, boreLatch.x, boreLatch.y, boreLatch.z, 12)) {
+        boreLatch = null;
+      }
     }
     const inZone = nearIdx >= 0;
     const near = inZone ? assemblies[nearIdx] : null;
     const nearIsHub = !!(near && near.isHub);
+    const inBore = !!(near && shipObj && (
+      pointInGateBore(shipObj.position.x, shipObj.position.y, shipObj.position.z, near.x, near.y, near.z)
+      || (hasPrevPos && segmentCrossedGateBore(
+        prevX, prevY, prevZ,
+        shipObj.position.x, shipObj.position.y, shipObj.position.z,
+        near.x, near.y, near.z,
+      ))
+    ));
     zoneHub = nearIsHub ? near : null;
     ctx.gate.inZone = inZone;
+    ctx.gate.inBore = inBore;
     ctx.gate.nearTo = near ? near.to : null;
     ctx.gate.nearHub = nearIsHub;
     ctx.gate.nearRouteIndex = nearIsHub ? near.routeIndex : -1;
@@ -803,18 +973,16 @@ export function initGate(ctx) {
 
     const nav = ctx.world && ctx.world.nav;
     const nextHop = nav && Array.isArray(nav.path) && nav.path.length >= 2 ? nav.path[1] : null;
-    const apJump = !!(
-      nav && ctx.world.nav.autopilot === true
-      && ctx.autopilot && ctx.autopilot.wantJump === true
-      && near && near.to === nextHop
-    );
-    if (inZone && !ctx.flags.docked && !jumping && !berthHeld(ctx) && (ctx.input.dockPressed || apJump)) {
-      ctx.emit('jumpRequested', { to: near.to });
-    }
+    const apRouteActive = !!(nav && ctx.world.nav.autopilot === true);
+    const apDockActive = !!(ctx.autopilot && ctx.autopilot.engaged === true && ctx.autopilot.mode === 'dock');
+    const apDockPending = !!pendingDockDest();
+    const postJumpHold = !!(ctx.ship && ctx.ship.postJumpHold === true);
 
+    // Autopilot hub route alignment: when route autopilot approaches/enters a hub
+    // that serves nextHop, align directly to nextHop so it flies straight through
+    // without opening the manual destination selector.
     if (
-      nav && nav.autopilot === true
-      && ctx.autopilot && ctx.autopilot.cycleHub === true
+      apRouteActive
       && zoneHub
       && nextHop
       && zoneHub.to !== nextHop
@@ -825,13 +993,66 @@ export function initGate(ctx) {
     ) {
       const routes = zoneHub.routes;
       if (Array.isArray(routes) && routes.length) {
-        zoneHub.routeIndex = (zoneHub.routeIndex + 1) % routes.length;
-        zoneHub.to = routes[zoneHub.routeIndex];
-        ctx.gate.nearTo = zoneHub.to;
+        const directIdx = routes.indexOf(nextHop);
+        if (directIdx >= 0) {
+          zoneHub.routeIndex = directIdx;
+          zoneHub.to = routes[directIdx];
+          ctx.gate.nearTo = zoneHub.to;
+          ctx.gate.nearRouteIndex = directIdx;
+        } else if (ctx.autopilot && ctx.autopilot.cycleHub === true) {
+          zoneHub.routeIndex = (zoneHub.routeIndex + 1) % routes.length;
+          zoneHub.to = routes[zoneHub.routeIndex];
+          ctx.gate.nearTo = zoneHub.to;
+          ctx.gate.nearRouteIndex = zoneHub.routeIndex;
+        }
       }
     }
 
-    // Gate transit visual animation (HDR slipstream shader + diegetic telemetry).
+    const apJump = !!(
+      nav && ctx.world.nav.autopilot === true
+      && ctx.autopilot && ctx.autopilot.wantJump === true
+      && inBore
+      && near && near.to === nextHop
+    );
+    const manualFlyIn = !!(
+      inZone && inBore
+      && near && near !== boreLatch
+      && !apRouteActive && !apDockActive && !apDockPending && !postJumpHold
+      && !ctx.flags.docked && !ctx.flags.paused
+      && !jumping && !berthHeld(ctx)
+    );
+
+    if (inZone && !ctx.flags.docked && !jumping && !berthHeld(ctx) && apJump) {
+      boreLatch = near;
+      ctx.emit('jumpRequested', { to: near.to });
+    } else if (manualFlyIn) {
+      const multiRoutes = nearIsHub && Array.isArray(near.routes) && near.routes.length > 1
+        ? near.routes
+        : null;
+      if (multiRoutes) {
+        boreLatch = near;
+        selectingHub = near;
+        ctx.gate.jumping = true;
+        ctx.gate.selecting = true;
+        ctx.gate.selectRoutes = multiRoutes.slice();
+        ctx.gate.destination = null;
+        ctx.gate.progress = 0;
+      } else if (near.to) {
+        boreLatch = near;
+        ctx.emit('jumpRequested', { to: near.to });
+      }
+    }
+
+    if (!ctx.gate.jumping && !ctx.flags.docked && shipObj) {
+      prevX = shipObj.position.x;
+      prevY = shipObj.position.y;
+      prevZ = shipObj.position.z;
+      hasPrevPos = true;
+    } else {
+      hasPrevPos = false;
+    }
+
+    // Gate transit visual animation (HDR slipstream shader + diegetic telemetry + hub selector).
     transit.update(dt);
   }
 

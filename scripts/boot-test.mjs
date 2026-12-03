@@ -376,22 +376,27 @@ console.log(`save present: ${store.has('rimward-save-v1')}`);
 
 // -- 1. Lamplighter hub junction, flown through REAL input -----------------
 // The shared hub contract: gate.js builds a junction assembly at
-// SYSTEMS[id].hub.position carrying hub.routes; KeyG cycles the selection
-// (wrapping, authored order) while the junction is the nearest zone; J —
-// the same dockPressed edge a physical-gate jump uses — emits
-// jumpRequested for the selected route. jump.js arrives at the
-// destination's return-pointing physical gate, and coming HOME through a
-// route target's physical back-gate lands at the hub junction (the
-// wave-21 hub-arrival rule) instead of the gates[0] fallback.
+// SYSTEMS[id].hub.position carrying hub.routes; approaching within JUMP.zone
+// exposes hub state (and KeyG cycles the lantern preview), and flying INTO
+// the multi-destination hub bore starts the slipstream travel animation and
+// opens the destination selector UI (Digit1 / click selects the route and
+// emits jumpRequested). Single-destination gates (such as fh_hearth's back
+// gate home) jump immediately on flying into the bore, landing at the hub
+// junction (the wave-21 hub-arrival rule) instead of the gates[0] fallback.
+const gateApproachPos21 = (pos, dist = 110) => {
+  const len = Math.hypot(pos[0], pos[1], pos[2]) || 1;
+  return [pos[0] - (pos[0] / len) * dist, pos[1] - (pos[1] / len) * dist, pos[2] - (pos[2] / len) * dist];
+};
 const fhHub = SYSTEMS.freehold.hub;
 const fhRoutes = fhHub?.routes ?? [];
 // Phase 3 (#340): the hub/back-gate arrival offset is JUMP.arrivalOffset (100).
 // Allow the arrival drift before asserting the ship landed at the junction.
 const { JUMP: jump21 } = await import('../src/game/state.js');
 const arrivalTol21 = jump21.arrivalOffset + 30;
-ctx.ship.object.position.set(...(fhHub?.position ?? [0, 0, 0]));
+ctx.ship.postJumpHold = false;
+ctx.ship.object.position.set(...gateApproachPos21(fhHub?.position ?? [0, 0, 0]));
 ctx.ship.velocity.set(0, 0, 0);
-tick(5, 'wave21 at freehold junction');
+tick(5, 'wave21 approaching freehold junction');
 const w21hubChecks = {
   hubDataOk: Array.isArray(fhHub?.position) && fhHub.position.length === 3
     && fhRoutes.length > 0 && fhRoutes[0] === 'fh_hearth',
@@ -400,7 +405,7 @@ const w21hubChecks = {
   routeCount: ctx.gate.nearRouteCount === fhRoutes.length && fhRoutes.length > 0,
   initialSelection: ctx.gate.nearRouteIndex === 0 && ctx.gate.nearTo === fhRoutes[0],
 };
-// Wave 22: junction lantern silhouette hooks, while parked at the hub.
+// Wave 22: junction lantern silhouette hooks, while parked in the hub approach zone.
 const w22junctionsAt = () => {
   const found = [];
   ctx.scene.traverse((o) => { if (o.name === 'lamplighter-junction') found.push(o); });
@@ -442,15 +447,24 @@ const w22hubChecks = {
   w22hubChecks.routeIndexTracks = w22junction.length === 1 && routeIndexTracks;
   w22hubChecks.routeIndexWraps = w22junction.length === 1 && routeIndexWraps;
 }
-// J on the wrapped selection (routes[0] === fh_hearth): controls.js turns
-// the keydown into dockPressed one tick after the keydown; gate.js emits
-// and jump.js consumes on the tick after that — the request rides
-// lastEvents exactly like a physical-gate J press.
-dispatchKey('KeyJ');
-tick(2, 'wave21 junction J');
+// Fly into the multi-destination hub bore: travel animation starts immediately
+// and the destination selector opens with all connected routes; Digit1 picks
+// routes[0] (fh_hearth) and emits jumpRequested without KeyJ.
+ctx.ship.postJumpHold = false;
+ctx.ship.object.position.set(...(fhHub?.position ?? [0, 0, 0]));
+ctx.ship.velocity.set(0, 0, 0);
+tick(3, 'wave21 fly into junction bore');
+w21hubChecks.hubOpensSelector = ctx.gate.jumping === true
+  && ctx.gate.selecting === true
+  && Array.isArray(ctx.gate.selectRoutes)
+  && ctx.gate.selectRoutes.length === fhRoutes.length;
+dispatchKey('Digit1');
+tick(1, 'wave21 junction select Digit1');
 const w21jumpEv = ctx.lastEvents.find((e) => e.type === 'jumpRequested') ?? null;
 w21hubChecks.dEmitsRouteJump = w21jumpEv?.to === fhRoutes[0] && fhRoutes[0] === 'fh_hearth';
-w21hubChecks.jumpBegun = ctx.gate.jumping === true && ctx.gate.destination === 'fh_hearth';
+w21hubChecks.jumpBegun = ctx.gate.jumping === true
+  && ctx.gate.selecting === false
+  && ctx.gate.destination === 'fh_hearth';
 const w21hearthOk = tickUntilJumpDone('fh_hearth', 'wave21 junction jump');
 w21hubChecks.arrivedAtHearth = w21hearthOk && ctx.world.currentSystem === 'fh_hearth';
 // Arrival: just past fh_hearth's physical back-gate to freehold (the
@@ -464,16 +478,16 @@ w21hubChecks.nearHearthBackGate = !!hearthBack && hearthBack.to === 'freehold'
   && Math.hypot(p21a.x - hearthBack.position[0], p21a.y - hearthBack.position[1], p21a.z - hearthBack.position[2]) < arrivalTol21;
 // Wave 22: fh_hearth is hub-less — no junction group may survive the rebuild.
 w22hubChecks.goneInHearth = w22junctionsAt().length === 0;
-// Home through the physical back-gate — the real J path again. The
-// hub-arrival rule must land the ship at the freehold JUNCTION (~50u off
-// hub.position), never at the gates[0] fallback (~145u away — 80u
-// discriminates; the junction sits ~145u from freehold's veridian gate).
-ctx.ship.object.position.set(...(hearthBack?.position ?? [0, 0, 0]));
+// Home through the physical back-gate — fly into the bore directly (no KeyJ).
+// The hub-arrival rule must land the ship at the freehold JUNCTION (~arrivalOffset
+// off hub.position), never at the gates[0] fallback.
+ctx.ship.postJumpHold = false;
+ctx.ship.object.position.set(...gateApproachPos21(hearthBack?.position ?? [0, 0, 0]));
 ctx.ship.velocity.set(0, 0, 0);
-tick(5, 'wave21 at hearth back-gate');
+tick(5, 'wave21 approaching hearth back-gate');
 w21hubChecks.backGateZone = ctx.gate.inZone === true && ctx.gate.nearHub === false && ctx.gate.nearTo === 'freehold';
-dispatchKey('KeyJ');
-tick(2, 'wave21 back-gate J');
+ctx.ship.object.position.set(...(hearthBack?.position ?? [0, 0, 0]));
+tick(2, 'wave21 fly into back-gate bore');
 const w21homeOk = tickUntilJumpDone('freehold', 'wave21 junction return');
 const p21b = ctx.ship.object.position;
 w21hubChecks.returnedToFreehold = w21homeOk && ctx.world.currentSystem === 'freehold';
@@ -692,8 +706,8 @@ const settlePrices = (label) => {
   }
   for (let i = 0; i < 300; i++) tickPrices(ctx, 0.5);
 };
-// Park at the computed gate toward veridian: zone check should flip.
-ctx.ship.object.position.set(...gateToward('freehold', 'veridian').position);
+// Park in the approach zone of the computed gate toward veridian: zone check should flip.
+ctx.ship.object.position.set(...gateApproachPos21(gateToward('freehold', 'veridian').position));
 ctx.ship.velocity.set(0, 0, 0);
 tick(5, 'at gate');
 console.log(`gate inZone (expect true): ${ctx.gate.inZone}`);
@@ -742,9 +756,9 @@ console.log(`veridian: ships=${ctx.ships.length} station=${ctx.station ? 'presen
 }
 
 // ---- Wave 3: second hop veridian → redmarch ----
-// Park at the computed gate toward redmarch and jump.
+// Park in the approach zone of the computed gate toward redmarch and jump.
 const redGate = gateToward('veridian', 'redmarch');
-ctx.ship.object.position.set(...redGate.position);
+ctx.ship.object.position.set(...gateApproachPos21(redGate.position));
 ctx.ship.velocity.set(0, 0, 0);
 tick(5, 'at redmarch gate');
 console.log(`gate inZone (expect true): ${ctx.gate.inZone} nearTo (expect redmarch): ${ctx.gate.nearTo}`);
@@ -1142,7 +1156,7 @@ while (ctx.world.currentSystem !== 'hollowreach' && nextHop(ctx.world.currentSys
 const hrFrom = ctx.world.currentSystem; // the last intermediate system
 const hrGate = gateToward(hrFrom, 'hollowreach');
 const hrReturnGate = returnGate('hollowreach', hrFrom);
-ctx.ship.object.position.set(...hrGate.position);
+ctx.ship.object.position.set(...gateApproachPos21(hrGate.position));
 ctx.ship.velocity.set(0, 0, 0);
 tick(5, 'at hollowreach gate');
 const hrGateInZone = ctx.gate.inZone === true && ctx.gate.nearTo === 'hollowreach';
@@ -1694,7 +1708,7 @@ if (!Object.values(w6saveChecks).every(Boolean)) { console.log('WAVE6 SAVE FIELD
 undockStation(); // leave Hollow Anchorage (wave-6 save dock)
 const hushGate = gateToward('hollowreach', 'hush');
 const hushReturnGate = returnGate('hush', 'hollowreach');
-ctx.ship.object.position.set(...hushGate.position);
+ctx.ship.object.position.set(...gateApproachPos21(hushGate.position));
 ctx.ship.velocity.set(0, 0, 0);
 tick(5, 'at hush gate');
 const hushGateInZone = ctx.gate.inZone === true && ctx.gate.nearTo === 'hush';
@@ -2009,7 +2023,7 @@ if (!Object.values(w7restoreChecks).every(Boolean)) { console.log('WAVE7 RESTORE
 undockStation(); // leave Threshold (wave-7 restore dock)
 const vergeGate = gateToward('hush', 'verge');
 const vergeReturnGate = returnGate('verge', 'hush');
-ctx.ship.object.position.set(...vergeGate.position);
+ctx.ship.object.position.set(...gateApproachPos21(vergeGate.position));
 ctx.ship.velocity.set(0, 0, 0);
 tick(5, 'at verge gate');
 const vergeGateInZone = ctx.gate.inZone === true && ctx.gate.nearTo === 'verge';

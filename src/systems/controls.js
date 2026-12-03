@@ -183,6 +183,7 @@ function physicalFireBlocked(ctx) {
   const f = ctx.flags;
   return f.paused === true || f.docked === true || f.berthHold === true
     || f.chartOpen === true || f.berthOpen === true
+    || (ctx.gate && ctx.gate.selecting === true)
     || playSurfaceBlocked(ctx) || settingsOwnsScreen();
 }
 
@@ -766,6 +767,7 @@ function shouldSkipWeaponGroupDigits(ctx) {
       if (typeof settingsOwnsScreen === 'function' && settingsOwnsScreen() === true) return true;
     } catch { /* */ }
     if (f && (f.paused === true || f.chartOpen === true || f.berthOpen === true)) return true;
+    if (ctx && ctx.gate && ctx.gate.selecting === true) return true;
     if (shouldSkipDockPulse(ctx)) return true;
     return false;
   } catch {

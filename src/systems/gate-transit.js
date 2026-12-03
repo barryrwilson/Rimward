@@ -1,5 +1,8 @@
 import { SYSTEMS, FACTIONS } from '../game/state.js';
 import { styleFor } from '../game/faction-style.js';
+import { destJumpRefused } from '../game/jump.js';
+import { berthHeld, settingsOwnsScreen } from './overlay-policy.js';
+import { decodeKeyCode } from './key-code.js';
 
 /**
  * Gate Transit Visual Controller — drives the WebGL2 HDR ShaderPass (bound by
@@ -206,6 +209,180 @@ function ensureTransitStyles() {
   text-align: left;
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.95);
 }
+.rw-transit-overlay.is-selecting {
+  align-items: center;
+  padding-bottom: 0;
+  pointer-events: auto;
+}
+.rw-transit-select {
+  position: relative;
+  display: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  width: min(460px, 90vw);
+  padding: 22px 24px 18px;
+  background: rgba(4, 10, 20, 0.82);
+  border: 1px solid var(--rw-transit-glow, rgba(255, 184, 77, 0.55));
+  box-shadow: 0 0 36px rgba(0, 0, 0, 0.72), inset 0 0 24px rgba(255, 190, 96, 0.06);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #eef6ff;
+  pointer-events: auto;
+}
+.rw-transit-select-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(210, 232, 248, 0.14);
+}
+.rw-transit-select-eyebrow {
+  font-size: 10px;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--rw-transit-beacon, #ffe0b0);
+  opacity: 0.9;
+}
+.rw-transit-select-title {
+  font-size: clamp(16px, 2.2vw, 22px);
+  font-weight: 500;
+  letter-spacing: 0.26em;
+  text-indent: 0.26em;
+  text-transform: uppercase;
+  color: #f8fcff;
+  text-shadow: 0 0 18px var(--rw-transit-glow, rgba(255, 184, 77, 0.7));
+}
+.rw-transit-select-hint {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(196, 218, 236, 0.68);
+}
+.rw-transit-routes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rw-transit-route {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 14px;
+  background: rgba(10, 20, 34, 0.72);
+  border: 1px solid rgba(200, 224, 244, 0.18);
+  color: #f4f9ff;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+.rw-transit-route:hover,
+.rw-transit-route:focus-visible,
+.rw-transit-route.is-focused {
+  outline: none;
+  background: rgba(18, 34, 54, 0.88);
+  border-color: var(--rw-route-glow, #ffb454);
+  box-shadow: 0 0 18px rgba(0, 0, 0, 0.45), inset 0 0 14px rgba(255, 255, 255, 0.05);
+  transform: translateX(3px);
+}
+.rw-transit-route.is-refused {
+  opacity: 0.56;
+  border-color: rgba(232, 98, 92, 0.35);
+}
+.rw-transit-route-key {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #f8fcff;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(214, 232, 248, 0.28);
+}
+.rw-transit-route-pip {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--rw-route-glow, #ffb454);
+  box-shadow: 0 0 10px var(--rw-route-glow, #ffb454);
+}
+.rw-transit-route-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rw-transit-route-name {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #f8fcff;
+}
+.rw-transit-route-meta {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(196, 220, 238, 0.74);
+}
+.rw-transit-route-tag {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  border: 1px solid rgba(114, 214, 178, 0.55);
+  color: #9bf0d0;
+  background: rgba(20, 68, 56, 0.45);
+}
+.rw-transit-route-tag.is-refused {
+  border-color: rgba(235, 108, 102, 0.58);
+  color: #ffaaa5;
+  background: rgba(88, 22, 22, 0.52);
+}
+.rw-transit-select-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(210, 232, 248, 0.12);
+}
+.rw-transit-select-msg {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #ffaaa5;
+  min-height: 14px;
+}
+.rw-transit-abort {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(214, 232, 246, 0.82);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(214, 232, 246, 0.24);
+  cursor: pointer;
+}
+.rw-transit-abort:hover,
+.rw-transit-abort:focus-visible {
+  outline: none;
+  color: #ffffff;
+  border-color: rgba(214, 232, 246, 0.62);
+  background: rgba(255, 255, 255, 0.10);
+}
 `;
   const mount = document.head || document.body;
   if (mount && typeof mount.appendChild === 'function') {
@@ -260,10 +437,17 @@ const FALLBACK_STREAKS = buildFallbackStreaks(140);
 
 /**
  * Controller mounted inside initGate(ctx). Drives both the WebGL2 HDR ShaderPass
- * (when available) and the crisp diegetic telemetry overlay (+ 2D fallback).
+ * (when available), the crisp diegetic telemetry overlay (+ 2D fallback), and
+ * the multi-destination slipstream destination picker.
  */
-export function createGateTransitController(ctx) {
+export function createGateTransitController(ctx, callbacks = {}) {
   ensureTransitStyles();
+  const onSelectDestination = typeof callbacks.onSelectDestination === 'function'
+    ? callbacks.onSelectDestination
+    : null;
+  const onAbortSelection = typeof callbacks.onAbortSelection === 'function'
+    ? callbacks.onAbortSelection
+    : null;
 
   // --- Diegetic Transit Telemetry DOM (text-safe: textContent only) ---
   const overlay = document.createElement('div');
@@ -338,12 +522,63 @@ export function createGateTransitController(ctx) {
   card.appendChild(railWrap);
   overlay.appendChild(card);
 
+  // --- Multi-destination slipstream destination picker (text-safe DOM) ---
+  const selectPanel = document.createElement('div');
+  selectPanel.className = 'rw-transit-select';
+  selectPanel.setAttribute('role', 'dialog');
+  selectPanel.setAttribute('aria-modal', 'true');
+  selectPanel.setAttribute('aria-label', 'Select gate destination');
+
+  const selectHead = document.createElement('div');
+  selectHead.className = 'rw-transit-select-head';
+  const selectEyebrow = document.createElement('div');
+  selectEyebrow.className = 'rw-transit-select-eyebrow';
+  const selectTitle = document.createElement('div');
+  selectTitle.className = 'rw-transit-select-title';
+  selectTitle.textContent = 'SELECT DESTINATION';
+  const selectHint = document.createElement('div');
+  selectHint.className = 'rw-transit-select-hint';
+  selectHead.appendChild(selectEyebrow);
+  selectHead.appendChild(selectTitle);
+  selectHead.appendChild(selectHint);
+  selectPanel.appendChild(selectHead);
+
+  const routesList = document.createElement('div');
+  routesList.className = 'rw-transit-routes';
+  selectPanel.appendChild(routesList);
+
+  const selectFoot = document.createElement('div');
+  selectFoot.className = 'rw-transit-select-foot';
+  const selectMsg = document.createElement('div');
+  selectMsg.className = 'rw-transit-select-msg';
+  const abortBtn = document.createElement('button');
+  abortBtn.type = 'button';
+  abortBtn.className = 'rw-transit-abort';
+  abortBtn.textContent = 'EXIT GATE [ESC]';
+  if (typeof abortBtn.addEventListener === 'function') {
+    abortBtn.addEventListener('click', (e) => {
+      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (ctx.flags?.paused || settingsMutexOwns()) return;
+      if (onAbortSelection) onAbortSelection();
+    });
+  }
+  selectFoot.appendChild(selectMsg);
+  selectFoot.appendChild(abortBtn);
+  selectPanel.appendChild(selectFoot);
+  overlay.appendChild(selectPanel);
+
   if (document.body && typeof document.body.appendChild === 'function') {
     document.body.appendChild(overlay);
   }
 
   // Runtime state (zero per-frame heap allocations).
   let active = false;
+  let selectingUi = false;
+  let renderedSelectKey = '';
+  let selectRoutes = [];
+  let routeButtons = [];
+  let focusedIndex = 0;
+  let previewDestId = null;
   let travel = 0;
   let originPal = resolveSystemPalette('freehold');
   let destPal = resolveSystemPalette('veridian');
@@ -355,6 +590,196 @@ export function createGateTransitController(ctx) {
   let fbVisible = false;
   let fbW = 0;
   let fbH = 0;
+
+  function settingsMutexOwns() {
+    try {
+      if (settingsOwnsScreen()) return true;
+      if (ctx.settingsApi && typeof ctx.settingsApi.isOpen === 'function' && ctx.settingsApi.isOpen() === true) {
+        return true;
+      }
+    } catch {
+      /* fail open */
+    }
+    return false;
+  }
+
+  function updateFocusedRow(nextIdx) {
+    if (!selectRoutes.length) return;
+    const len = selectRoutes.length;
+    focusedIndex = ((nextIdx % len) + len) % len;
+    for (let i = 0; i < routeButtons.length; i++) {
+      routeButtons[i].classList?.toggle('is-focused', i === focusedIndex);
+    }
+    const id = selectRoutes[focusedIndex];
+    if (id && id !== previewDestId) {
+      previewDestId = id;
+      applyPalette(ctx.world?.currentSystem, id);
+    }
+  }
+
+  function triggerPick(destId) {
+    if (!onSelectDestination || !destId) return;
+    if (ctx.flags?.paused || berthHeld(ctx) || settingsMutexOwns()) return;
+    const res = onSelectDestination(destId);
+    if (res && res.refused) {
+      const pal = resolveSystemPalette(destId);
+      selectMsg.textContent = pal.name + ' — NO PASSAGE';
+    }
+  }
+
+  function renderSelectRoutes(originId, routes) {
+    const originInfo = resolveSystemPalette(originId);
+    selectEyebrow.textContent = 'JUNCTION SLIPSTREAM · ' + originInfo.name;
+    selectHint.textContent = routes.length <= 9
+      ? 'CLICK OR PRESS 1–' + routes.length + ' · ESC TO EXIT'
+      : 'CLICK A DESTINATION · ESC TO EXIT';
+    selectMsg.textContent = '';
+
+    while (routesList.firstChild) routesList.removeChild(routesList.firstChild);
+    selectRoutes = routes.slice();
+    routeButtons = [];
+
+    const nav = ctx.world && ctx.world.nav;
+    const plottedHop = nav && Array.isArray(nav.path) && nav.path.length >= 2 ? nav.path[1] : null;
+    let initialIdx = 0;
+
+    for (let i = 0; i < routes.length; i++) {
+      const destId = routes[i];
+      const pal = resolveSystemPalette(destId);
+      const refused = destJumpRefused(destId, ctx.world?.reputation);
+      const isNextHop = plottedHop === destId;
+      if (isNextHop) initialIdx = i;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rw-transit-route' + (refused ? ' is-refused' : '');
+      btn.dataset.dest = destId;
+      btn.dataset.routeIndex = String(i);
+      if (typeof btn.style?.setProperty === 'function') {
+        btn.style.setProperty('--rw-route-glow', hexToCss(pal.glow, 0.92));
+      }
+
+      const keyBadge = document.createElement('span');
+      keyBadge.className = 'rw-transit-route-key';
+      keyBadge.textContent = i < 9 ? String(i + 1) : '·';
+      btn.appendChild(keyBadge);
+
+      const pip = document.createElement('span');
+      pip.className = 'rw-transit-route-pip';
+      btn.appendChild(pip);
+
+      const body = document.createElement('span');
+      body.className = 'rw-transit-route-body';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'rw-transit-route-name';
+      nameEl.textContent = pal.name;
+      const metaEl = document.createElement('span');
+      metaEl.className = 'rw-transit-route-meta';
+      const bandLabel = pal.band > 0 ? ('BAND ' + pal.band) : 'CORE LANE';
+      metaEl.textContent = pal.factionName + ' · ' + bandLabel;
+      body.appendChild(nameEl);
+      body.appendChild(metaEl);
+      btn.appendChild(body);
+
+      if (refused) {
+        const tag = document.createElement('span');
+        tag.className = 'rw-transit-route-tag is-refused';
+        tag.textContent = 'NO PASSAGE';
+        btn.appendChild(tag);
+      } else if (isNextHop) {
+        const tag = document.createElement('span');
+        tag.className = 'rw-transit-route-tag';
+        tag.textContent = 'ROUTE';
+        btn.appendChild(tag);
+      }
+
+      const rowIndex = i;
+      if (typeof btn.addEventListener === 'function') {
+        btn.addEventListener('mouseenter', () => updateFocusedRow(rowIndex));
+        btn.addEventListener('focus', () => updateFocusedRow(rowIndex));
+        btn.addEventListener('click', (e) => {
+          if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+          triggerPick(destId);
+        });
+      }
+
+      routesList.appendChild(btn);
+      routeButtons.push(btn);
+    }
+
+    previewDestId = null;
+    updateFocusedRow(initialIdx);
+  }
+
+  function hideSelectPanel() {
+    if (!selectingUi) return;
+    selectingUi = false;
+    renderedSelectKey = '';
+    selectRoutes = [];
+    routeButtons = [];
+    previewDestId = null;
+    selectPanel.style.display = 'none';
+    card.style.display = '';
+    overlay.classList?.remove('is-selecting');
+    overlay.style.alignItems = 'flex-end';
+    overlay.style.pointerEvents = 'none';
+    overlay.setAttribute('aria-hidden', 'true');
+  }
+
+  function onSelectKeyDown(e) {
+    try {
+      if (!ctx.gate || ctx.gate.selecting !== true) return;
+      if (e.repeat) return;
+      if (ctx.flags?.paused || berthHeld(ctx) || settingsMutexOwns()) return;
+      const code = decodeKeyCode(e);
+      if (!code) return;
+      if (code === 'Escape') {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        if (onAbortSelection) onAbortSelection();
+        return;
+      }
+      if (code === 'ArrowDown' || code === 'KeyS') {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        updateFocusedRow(focusedIndex + 1);
+        return;
+      }
+      if (code === 'ArrowUp' || code === 'KeyW') {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        updateFocusedRow(focusedIndex - 1);
+        return;
+      }
+      if (code === 'Enter' || code === 'Space') {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        const destId = selectRoutes[focusedIndex];
+        if (destId) triggerPick(destId);
+        return;
+      }
+      let digit = -1;
+      if (code.length === 6 && code.startsWith('Digit')) {
+        digit = code.charCodeAt(5) - 48;
+      } else if (code.length === 7 && code.startsWith('Numpad')) {
+        digit = code.charCodeAt(6) - 48;
+      }
+      if (digit >= 1 && digit <= 9) {
+        const idx = digit - 1;
+        if (idx < selectRoutes.length) {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          triggerPick(selectRoutes[idx]);
+        }
+      }
+    } catch {
+      /* never throw from destination selector keys */
+    }
+  }
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('keydown', onSelectKeyDown, true);
+  }
 
   function hasLiveTunnel() {
     const bound = resolveBoundPostFx(ctx);
@@ -504,6 +929,7 @@ export function createGateTransitController(ctx) {
   }
 
   function deactivate() {
+    hideSelectPanel();
     if (!active) return;
     active = false;
     travel = 0;
@@ -537,6 +963,7 @@ export function createGateTransitController(ctx) {
       return;
     }
 
+    const selecting = ctx.gate.selecting === true && !ctx.gate.destination;
     const p = Math.max(0, Math.min(1, Number.isFinite(ctx.gate.progress) ? ctx.gate.progress : 0));
     const destId = ctx.gate.destination || '';
     const reducedMotion = ctx.settings?.reducedMotion === true;
@@ -549,13 +976,34 @@ export function createGateTransitController(ctx) {
       overlay.style.display = 'flex';
     }
 
-    // Capture origin BEFORE midpointSwap changes ctx.world.currentSystem.
-    if (configuredFor !== destId) {
-      configuredFor = destId;
-      applyPalette(ctx.world?.currentSystem, destId);
+    if (selecting) {
+      const routes = Array.isArray(ctx.gate.selectRoutes) ? ctx.gate.selectRoutes : [];
+      const curSys = ctx.world?.currentSystem || '';
+      const nav = ctx.world && ctx.world.nav;
+      const plottedHop = nav && Array.isArray(nav.path) && nav.path.length >= 2 ? nav.path[1] : '';
+      const key = curSys + '|' + plottedHop + '|' + routes.join(',');
+      if (!selectingUi || key !== renderedSelectKey) {
+        selectingUi = true;
+        renderedSelectKey = key;
+        card.style.display = 'none';
+        selectPanel.style.display = 'flex';
+        overlay.classList?.add('is-selecting');
+        overlay.style.alignItems = 'center';
+        overlay.style.pointerEvents = 'auto';
+        overlay.setAttribute('aria-hidden', 'false');
+        renderSelectRoutes(curSys, routes);
+        configuredFor = null;
+      }
+    } else {
+      if (selectingUi) hideSelectPanel();
+      // Capture origin BEFORE midpointSwap changes ctx.world.currentSystem.
+      if (configuredFor !== destId) {
+        configuredFor = destId;
+        applyPalette(ctx.world?.currentSystem, destId);
+      }
     }
 
-    const speed = reducedMotion ? 0 : transitSpeedAt(p);
+    const speed = reducedMotion ? 0 : (selecting ? Math.max(1.15, transitSpeedAt(p)) : transitSpeedAt(p));
     travel += (Number.isFinite(dt) ? Math.max(0, dt) : 0) * speed;
 
     // 1. Drive true 3D curving wormhole tunnel + optical speed-warp ShaderPass
@@ -622,7 +1070,9 @@ export function createGateTransitController(ctx) {
 
     // 3. Quantised overlay opacity (32 steps, hits 1.000 at peak and 0.000 at ends —
     //    satisfies wave-39 zero-alloc style-write discipline & smooth telemetry fade).
-    const overlayAlpha = p < 0.20 ? p / 0.20 : p > 0.78 ? (1 - p) / 0.22 : 1;
+    const overlayAlpha = selecting
+      ? Math.max(0.85, Math.min(1, p / 0.14))
+      : (p < 0.20 ? p / 0.20 : p > 0.78 ? (1 - p) / 0.22 : 1);
     const fadeStep = Math.max(0, Math.min(32, Math.round(overlayAlpha * 32)));
     if (fadeStep !== lastFadeStep) {
       lastFadeStep = fadeStep;

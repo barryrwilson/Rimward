@@ -10,7 +10,7 @@ import { collectBodies } from './collision.js';
 import { JUMP, U } from './state.js';
 import { applyAvoidBias, appendSunBody } from '../systems/npc.js';
 import { resolveNavGatePos, navSystemName } from '../systems/nav-guidance.js';
-import { lookupLiveNavHopKind } from '../systems/gate.js';
+import { lookupLiveNavHopKind, GATE_BORE_TRIGGER_RADIUS, pointInGateBore } from '../systems/gate.js';
 import { planApPath, throttleForPath, keepRadius, sphereChordHit, AP_KEEP_PAD } from './ap-path.js';
 import { berthHeld } from '../systems/overlay-policy.js';
 import { collectDockCruiseBodies, dockCruiseExitAim, dockCruiseKeepExitAim, dockCruiseShouldBrake, dockHoldCanAdvance, dockTrafficClears } from './dock-cruise.js';
@@ -840,6 +840,35 @@ function aimAtGate(ctx, ap, hop, dt) {
     pathHop = hop;
   }
   _aim.set(planned.ax, planned.ay, planned.az);
+  // Fly-through gate entry funnel: when approaching a gate obliquely near the
+  // ring plane, stage briefly onto the bore centerline so autopilot flies
+  // cleanly through the open aperture instead of clipping the torus ring.
+  let funneling = false;
+  if (planned.hold === 'none' && planned.distGate < 260) {
+    let ux = -pos.x;
+    let uy = -pos.y;
+    let uz = -pos.z;
+    const uLen = Math.hypot(ux, uy, uz);
+    if (uLen <= 1e-8) {
+      ux = 0;
+      uy = 0;
+      uz = 1;
+    } else {
+      ux /= uLen;
+      uy /= uLen;
+      uz /= uLen;
+    }
+    const qx = p.x - pos.x;
+    const qy = p.y - pos.y;
+    const qz = p.z - pos.z;
+    const axial = qx * ux + qy * uy + qz * uz;
+    const radial = Math.hypot(qx - ux * axial, qy - uy * axial, qz - uz * axial);
+    if (radial > GATE_BORE_TRIGGER_RADIUS * 0.72 && Math.abs(axial) < radial * 0.55) {
+      const side = axial >= 0 ? 1 : -1;
+      _aim.set(pos.x + ux * side * 155, pos.y + uy * side * 155, pos.z + uz * side * 155);
+      funneling = true;
+    }
+  }
   applyAvoidBias(_playerLive, _aim, _aim, _apBodies);
   if (planned.hold === 'detour') {
     const n = _apBodies.count;
@@ -873,17 +902,18 @@ function aimAtGate(ctx, ap, hop, dt) {
   let throttle = throttleForPath(
     planned.hold, planned.intercept, align, distGate, planned.turnR,
   );
-  if (ctx.gate && ctx.gate.inZone && (ctx.gate.nearTo === hop || ctx.gate.nearHub)) {
-    throttle = Math.min(throttle, 0.35);
+  if (!funneling && ctx.gate && ctx.gate.inZone && (ctx.gate.nearTo === hop || ctx.gate.nearHub)) {
+    throttle = Math.min(throttle, 0.55);
   }
   ap.yaw = yaw;
   ap.pitch = pitch;
   ap.throttle = Math.max(0, Math.min(1, throttle));
 
   const inZone = !!(ctx.gate && ctx.gate.inZone);
+  const inBore = !!(ctx.gate && ctx.gate.inBore) || pointInGateBore(p.x, p.y, p.z, pos.x, pos.y, pos.z);
   const nearTo = ctx.gate ? ctx.gate.nearTo : null;
   const docked = !!(ctx.flags && ctx.flags.docked);
-  ap.wantJump = !!(inZone && !docked && nearTo === hop);
+  ap.wantJump = !!(inZone && inBore && !docked && nearTo === hop);
 
   if (inZone && ctx.gate.nearHub && nearTo !== hop) {
     if (hopKind !== 'hub') {
