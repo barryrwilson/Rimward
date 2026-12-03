@@ -62,7 +62,13 @@ import { isUnknowable } from '../game/faction-style.js';
 import { tickPoliceLeave } from '../game/police-leave.js';
 import { tickPoliceCover, findCoveringWork } from '../game/police-cover.js';
 import { markDerelict, applyDerelictLive, tickDerelictLive, syncDerelictLive } from '../game/derelict.js';
-import { canSeat } from '../game/weapon-fit.js';
+import { canSeat, maxTurretCount } from '../game/weapon-fit.js';
+import {
+  syncTurretRig,
+  removeTurretRig,
+  pickTurretMountForTarget,
+  updateTurretAim,
+} from './turret-rig.js';
 import { berthHeld, canShowHail } from './overlay-policy.js';
 import { takeScareDamage, awardFirstScare } from '../game/first-scare.js';
 import { hailEncounterState } from '../game/hail-offer.js'; // issue #291: the yielded read the classifier already publishes
@@ -417,6 +423,15 @@ function makeAi(ctx, record, startPos) {
 
 // ---------- cross-worker API (imported by traffic.js) ----------
 // Contract (agreed with world/traffic owner): spawnLiveShip ONLY constructs —
+/** Visible turret count on an NPC hull so players can read turret threat before engaging. */
+function npcVisualTurretCount(classKey, faction, role, cover = false) {
+  if (cover) return 0;
+  if (isUnknowable(faction)) return 0;
+  if (isCivilianRole(role)) return 0;
+  if (!canSeat(classKey, 'turret')) return 0;
+  return maxTurretCount(classKey);
+}
+
 // scene add, state, ai. traffic.js owns the ctx.ships list and pushes the
 // returned object itself. removeLiveShip removes the mesh only; traffic
 // splices the list (its splice is defensive if the entry is already gone).
@@ -433,6 +448,10 @@ export function spawnLiveShip(ctx, record, position) {
   const meshRole = cover ? 'trader' : (record.role ?? SHIP_CLASSES[record.classKey]?.role ?? 'trader');
   if (!isShipAssetReady(meshFaction, meshClass, meshRole)) return null;
   const object = buildShipMesh(meshClass, meshFaction, meshRole);
+  const visualTurrets = npcVisualTurretCount(meshClass, meshFaction, meshRole, cover);
+  if (visualTurrets > 0) {
+    syncTurretRig(object, visualTurrets, { classKey: meshClass, force: true });
+  }
   object.position.copy(position);
   ctx.scene.add(object);
   // createShipState reads { name, faction, cargo, resolve, personality,
@@ -564,6 +583,7 @@ export function removeLiveShip(ctx, liveShip) {
   if (object) syncEscapeLive(ctx, liveShip); // no plan: returns immediately
   if (object) syncDerelictLive(liveShip); // issue #148: not a derelict: returns immediately
   if (!object) return;
+  removeTurretRig(object);
   if (object.userData) releaseShipAsset(object);
   if (ctx && ctx.scene) ctx.scene.remove(object);
 }
@@ -857,9 +877,15 @@ function revealQship(ctx, live) {
   const rec = live.record;
   if (!rec?.qship || rec.revealed) return;
   rec.revealed = true; // persisted — the lane saw it, it stays seen
-  const object = buildShipMesh(rec.classKey, rec.faction, rec.role ?? SHIP_CLASSES[rec.classKey]?.role ?? 'trader');
+  const realRole = rec.role ?? SHIP_CLASSES[rec.classKey]?.role ?? 'trader';
+  const object = buildShipMesh(rec.classKey, rec.faction, realRole);
+  const visualTurrets = npcVisualTurretCount(rec.classKey, rec.faction, realRole, false);
+  if (visualTurrets > 0) {
+    syncTurretRig(object, visualTurrets, { classKey: rec.classKey, force: true });
+  }
   object.position.copy(live.object.position);
   object.quaternion.copy(live.object.quaternion);
+  removeTurretRig(live.object);
   releaseShipAsset(live.object);
   ctx.scene.remove(live.object);
   ctx.scene.add(object);
@@ -2152,10 +2178,14 @@ function tryNpcTurret(ctx, live, now, dist, targetPos) {
   if (now < (ai.turretFireAt ?? 0)) return;
   if (dist >= WEAPONS.turret.range) return;
   if (facingDot(live.object, targetPos) <= FIRE_FACE_DOT) return;
+  const classKey = live.record?.classKey ?? live.state?.classKey;
+  const mounts = maxTurretCount(classKey);
+  const mountIndex = pickTurretMountForTarget(live.object, mounts, targetPos);
+  if (mountIndex < 0) return;
   const tgt = ai.target;
   if (tgt === 'player') {
     ai.turretFireAt = now + NPC_TURRET_INTERVAL;
-    ctx.emit('npcFire', { ship: live, weapon: 'turret', target: 'player' });
+    ctx.emit('npcFire', { ship: live, weapon: 'turret', target: 'player', mountIndex });
     return;
   }
   // vs already-hostile NPC. Missing / non-object stays off this emit (vsPlayer branch above).
@@ -2163,7 +2193,7 @@ function tryNpcTurret(ctx, live, now, dist, targetPos) {
   if (!tgt.object || !tgt.state || tgt.state.destroyed) return;
   if (tgt === live) return;
   ai.turretFireAt = now + NPC_TURRET_INTERVAL;
-  ctx.emit('npcFire', { ship: live, weapon: 'turret', target: tgt });
+  ctx.emit('npcFire', { ship: live, weapon: 'turret', target: tgt, mountIndex });
 }
 
 function hunterRole(other) {
@@ -4503,6 +4533,12 @@ export function initNpc(ctx) {
           ai.resolveBoost = 0; // stand-down: a disabled hull drops the bluff sting (updateResolve never runs here)
           updateDisabled(live, stepDt, now, reducedMotion);
           if (_phyOn) bounceLive(live, stepDt);
+          const disRig = live.object.userData?.turretRig;
+          if (disRig && nearPlayer) {
+            for (let mi = 0; mi < disRig.mounts.length; mi++) {
+              updateTurretAim(live.object, mi, null, stepDt, reducedMotion);
+            }
+          }
           // Issue #68: a disabled runner keeps its plan, its damage and its
           // place in the world — it simply cannot navigate or charge. The
           // charge is cleared here, so it can never finish on a timer it
@@ -4553,6 +4589,21 @@ export function initNpc(ctx) {
             updateLoiter(live, stepDt);
         }
         if (_phyOn) bounceLive(live, stepDt);
+        // Slew visible NPC turret mounts toward their live attack target (or smoothly back to rest).
+        const npcRig = live.object.userData?.turretRig;
+        if (npcRig && nearPlayer) {
+          let aimPos = null;
+          if (ai.phase === 'attack' && !ai.demanding && ai.band !== 'bargaining') {
+            if (ai.target === 'player' && playerObj && !ctx.flags.docked) {
+              aimPos = playerObj.position;
+            } else if (ai.target && typeof ai.target === 'object' && ai.target.object && !ai.target.state?.destroyed) {
+              aimPos = ai.target.object.position;
+            }
+          }
+          for (let mi = 0; mi < npcRig.mounts.length; mi++) {
+            updateTurretAim(live.object, mi, aimPos, stepDt, reducedMotion);
+          }
+        }
         // Issue #68: the escape phase machine runs HERE — after steering and
         // after the physical bounce — so arrival, the gate charge and the
         // terminal departure are decided on the hull's real end-of-frame

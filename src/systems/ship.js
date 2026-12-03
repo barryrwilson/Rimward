@@ -8,6 +8,8 @@ import {
   applyFlightEnvelope,
   registerPlayerRemount,
 } from '../game/hangar.js';
+import { turretCountFor } from '../game/weapon-fit.js';
+import { syncTurretRig, removeTurretRig } from './turret-rig.js';
 import { buildPlayerPlatedMesh, animateShipMesh } from './npc.js';
 import { primeShipAsset, releaseShipAsset } from './ship-assets.js';
 import {
@@ -615,6 +617,18 @@ function swapPlatedInner(rig, nextInner) {
   wrap.scale.setScalar(fit);
 }
 
+function syncPlayerTurrets(ctx, rig, force = false) {
+  if (!rig?.root || !rig.flesh) return;
+  const count = turretCountFor(ctx?.world?.turret);
+  const classKey = ctx?.player?.classKey || rig.platedClassKey || 'light';
+  syncTurretRig(rig.root, count, {
+    mountParent: rig.flesh,
+    measureRoot: rig.hull || rig.flesh,
+    classKey,
+    force,
+  });
+}
+
 /** Prime the mounted SKU, then swap the real GLB in if the rig still wants it. */
 function loadPlatedAsset(ctx, rig) {
   const faction = rig.platedFaction;
@@ -630,6 +644,7 @@ function loadPlatedAsset(ctx, rig) {
       // A null here means the prime resolved without the SKU: keep the box.
       if (!inner) return false;
       swapPlatedInner(rig, inner);
+      syncPlayerTurrets(ctx, rig, true);
       return true;
     })
     .catch((error) => {
@@ -644,6 +659,7 @@ function loadPlatedAsset(ctx, rig) {
 function disposeRig(ctx, rig) {
   if (!rig?.root) return;
   rig.disposed = true;
+  removeTurretRig(rig.root);
   if (rig.platedIsAsset && rig.plated) releaseShipAsset(rig.plated);
   ctx.scene?.remove(rig.root);
   if (rig.geo) {
@@ -713,6 +729,7 @@ export function remountPlayerHull(ctx) {
   ship.speed = 0;
   ship.camSnap = true;
   publishHullPath(ship, next);
+  syncPlayerTurrets(ctx, next, true);
 
   if (!currentRig || currentRig.root === oldRoot) currentRig = next;
   if (prev && prev.root === oldRoot) disposeRig(ctx, prev);
@@ -1468,6 +1485,7 @@ export function initShip(ctx) {
         cameraSnapped = false;
         ship.camSnap = false;
       }
+      syncPlayerTurrets(ctx, ship.hullRig || currentRig, false);
       flesh.scale.setScalar(breathScale);
       if (camMode === 'first') {
         flesh.visible = false;

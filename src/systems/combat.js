@@ -6,7 +6,14 @@ import { isUnknowable } from '../game/faction-style.js';
 import { PHY } from '../game/physics.js';
 import { sunZone } from '../game/collision.js';
 import { spendMissileAmmo } from '../game/hangar.js';
-import { isLauncherId, isTurretId, LAUNCHER_IDS, TURRET_IDS } from '../game/weapon-fit.js';
+import { isLauncherId, isTurretId, turretCountFor, LAUNCHER_IDS, TURRET_IDS } from '../game/weapon-fit.js';
+import {
+  isInTurretHemisphere,
+  getTurretMuzzleWorld,
+  updateTurretAim,
+  kickTurretRecoil,
+  pickTurretMountForTarget,
+} from './turret-rig.js';
 import { canFirePsionic, psionicCatalogOk } from '../game/psionic.js';
 import { prefersEngine } from '../game/subsys-aim.js';
 import { berthHeld } from './overlay-policy.js';
@@ -212,8 +219,8 @@ const GROUP_WEAPON = { 1: 'cannon', 2: 'disruptor', 3: 'mining' };
 // GROUP_WEAPON[4] maps to the seated launcher wkey ('missile' for dart).
 // Empty group 4: no missile shot (HUD later shows 4 · —). Do not fall through to cannon via ?? 'cannon'.
 // Group 5 → 'psionic' only when the catalog row is complete. Unknown groups (0, 6, 7, …) return null.
-// §6.3 family identity: cannon = cyan bolt, disruptor = violet, mining = salvage green, missile = amber, psionic = magenta-rose.
-const FAMILY_COLORS = { energy: 0x53f2ff, disruptor: 0xc86bff, mining: 0x51ff9e, missile: 0xff8a2a, psionic: 0xff6ad5 };
+// §6.3 family identity: cannon = cyan bolt, disruptor = violet, mining = salvage green, missile = amber, psionic = magenta-rose, turret = golden-yellow tracer.
+const FAMILY_COLORS = { energy: 0x53f2ff, disruptor: 0xc86bff, mining: 0x51ff9e, missile: 0xff8a2a, psionic: 0xff6ad5, turret: 0xffe04a };
 
 // Impact sparks (wave-54: stronger than wave-6 6 / 0.35 s / 16 u/s).
 const SPARKS_PER_BURST = 11;
@@ -642,6 +649,12 @@ export function initCombat(ctx) {
       transparent: true,
       depthWrite: false,
     }),
+    turret: withoutGlobalRandom(() => new THREE.MeshBasicMaterial({
+      color: FAMILY_COLORS.turret,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+    })),
   };
   // Additive glow sprites: shared family materials, one sprite child per
   // pooled bolt (built at init; visible iff the bolt is live via the parent).
@@ -684,6 +697,14 @@ export function initCombat(ctx) {
       opacity: 0.95,
       depthWrite: false,
     }),
+    turret: withoutGlobalRandom(() => new THREE.SpriteMaterial({
+      map: glowTex,
+      color: new THREE.Color(FAMILY_COLORS.turret).multiplyScalar(1.75),
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+    })),
   };
   // Visual-only streak: hit tests still use PROJ_RADIUS on mesh.position.
   const streakGeo = new THREE.CylinderGeometry(0.05, 0.2, STREAK_LEN, 6, 1, true);
@@ -721,6 +742,14 @@ export function initCombat(ctx) {
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
+    turret: withoutGlobalRandom(() => new THREE.MeshBasicMaterial({
+      color: FAMILY_COLORS.turret,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })),
   };
   for (const fam of Object.keys(streakMats)) {
     patchBoltStreakMaterial(streakMats[fam], fam, fx.boltUniforms);
@@ -747,7 +776,8 @@ export function initCombat(ctx) {
       vsPlayer: false, // NPC bolt aimed at the player (legacy / hunt)
       fromPlayer: true,
       wkey: 'cannon', // WEAPONS key (applyHit family lookup)
-      family: 'energy', // §6.3 identity string (events/flash color)
+      family: 'energy', // §6.3 identity string (events/applyHit)
+      visualFamily: 'energy', // projectile/muzzle/spark visual key ('turret' distinct gold)
       damage: 0,
       speed: 0,
       range: 0,
@@ -1269,6 +1299,56 @@ export function initCombat(ctx) {
 
   // Per-weapon fire cooldowns (rof), in world time.
   const nextFireAt = { cannon: 0, disruptor: 0, missile: 0, turret: 0, psionic: 0 };
+  const nextTurretAt = [0, 0]; // per-mount player turret cooldowns (1–2 turrets)
+
+  // Session-only engagement memory so player turrets return fire on attackers
+  // and assist on ships the player actively fires upon (never persisted).
+  const TURRET_ENGAGE_TTL = 20;
+  const TURRET_AIM_ENGAGE_DOT = 0.978; // ~12° manual aim cone for un-locked fire
+  const engagedShips = new Map();
+  const attackedBy = new Map();
+
+  function markPlayerEngaged(ship, now, ttl = TURRET_ENGAGE_TTL) {
+    if (!ship?.object || !ship.state || ship.state.destroyed) return;
+    if (isUnknowable(ship.state.faction)) return;
+    const prev = engagedShips.get(ship) ?? -Infinity;
+    const until = now + ttl;
+    if (until > prev) engagedShips.set(ship, until);
+  }
+
+  function markAttackedBy(ship, now) {
+    if (!ship?.object || !ship.state || ship.state.destroyed) return;
+    if (isUnknowable(ship.state.faction)) return;
+    const prev = attackedBy.get(ship) ?? -Infinity;
+    const until = now + TURRET_ENGAGE_TTL;
+    if (until > prev) attackedBy.set(ship, until);
+  }
+
+  function markManualFireTarget(origin, dir, range, now) {
+    const cur = ctx.targets.current;
+    if (cur && !cur.lockKind && cur.object && cur.state && !cur.state.destroyed) {
+      markPlayerEngaged(cur, now, 15);
+      return;
+    }
+    const maxD2 = (range || U.TARGET_RANGE) * (range || U.TARGET_RANGE);
+    let best = null;
+    let bestDot = TURRET_AIM_ENGAGE_DOT;
+    for (let i = 0; i < ctx.ships.length; i++) {
+      const s = ctx.ships[i];
+      if (!s?.object || !s.state || s.state.destroyed) continue;
+      if (isUnknowable(s.state.faction)) continue;
+      _tmp.subVectors(s.object.position, origin);
+      const d2 = _tmp.lengthSq();
+      if (d2 > maxD2 || d2 < 1) continue;
+      _tmp.multiplyScalar(1 / Math.sqrt(d2));
+      const dot = _tmp.dot(dir);
+      if (dot > bestDot) {
+        bestDot = dot;
+        best = s;
+      }
+    }
+    if (best) markPlayerEngaged(best, now, 15);
+  }
 
   // ---------- helpers ----------
 
@@ -1293,26 +1373,28 @@ export function initCombat(ctx) {
       p.wkey = wkey;
       p.mesh.userData.fromPlayer = fromPlayer;
       p.mesh.userData.wkey = wkey;
+      const isTurret = wkey === 'turret';
+      const visualFam = isTurret ? 'turret' : w.family;
       p.family = w.family;
+      p.visualFamily = visualFam;
       p.damage = w.damage;
       p.speed = w.speed;
       p.range = w.range;
       p.traveled = 0;
       p.vel.copy(dir).multiplyScalar(w.speed);
       p.shooterPos.copy(shooterPos);
-      p.mesh.material = projMats[w.family] ?? projMats.energy;
-      p.glow.material = glowMats[w.family] ?? glowMats.energy;
-      p.streak.material = streakMats[w.family] ?? streakMats.energy;
-      const isTurret = wkey === 'turret';
-      const gs = isTurret ? GLOW_SCALE_ENERGY * 0.72
+      p.mesh.material = projMats[visualFam] ?? projMats.energy;
+      p.glow.material = glowMats[visualFam] ?? glowMats.energy;
+      p.streak.material = streakMats[visualFam] ?? streakMats.energy;
+      const gs = isTurret ? GLOW_SCALE_ENERGY * 0.80
         : w.family === 'disruptor' ? GLOW_SCALE_DISRUPTOR * 1.15
         : w.family === 'missile' ? GLOW_SCALE_MISSILE * 1.1
         : w.family === 'psionic' ? GLOW_SCALE_DISRUPTOR
         : GLOW_SCALE_ENERGY;
       p.glow.scale.set(gs, gs, 1);
       if (isTurret) {
-        p.mesh.scale.set(0.58, 0.58, 1.75);
-        p.streak.scale.set(0.75, 0.75, 1.05);
+        p.mesh.scale.set(0.62, 0.62, 1.85);
+        p.streak.scale.set(0.78, 0.78, 1.25);
       } else if (w.family === 'disruptor') {
         p.mesh.scale.set(1.42, 1.42, 1.42);
         p.streak.scale.set(1.5, 1.5, 0.88);
@@ -1627,10 +1709,11 @@ export function initCombat(ctx) {
     }
   }
 
-  function firePlayerGun(wkey, w, playerObj) {
+  function firePlayerGun(wkey, w, playerObj, now) {
     playerMuzzleDir(w, playerObj);
     const bolt = spawnProjectile(true, wkey, w, _nose, _dir, playerObj.position);
     if (bolt) {
+      markManualFireTarget(_nose, _dir, w.range, now);
       spawnMuzzle(_nose, w.family);
       if (wkey === 'psionic') ctx.emit('playerFire', { weapon: 'psionic' });
       else ctx.emit('playerFire', { weapon: wkey });
@@ -1724,6 +1807,7 @@ export function initCombat(ctx) {
       return;
     }
     dart.lock = lock;
+    markPlayerEngaged(lock, now, 20);
     addHeat(w.heatPerShot);
     ctx.emit('playerFire', { weapon: wkey });
     nextFireAt.missile = now + 1 / w.rof;
@@ -1748,22 +1832,42 @@ export function initCombat(ctx) {
     return n;
   }
 
-  /** Nearest hostile live ship in the forward cone. Does not track aft. */
-  function pickTurretTarget(playerObj, range) {
+  /** True if a ship is a valid live target for the player's auto turrets. */
+  function isTurretTargetEligible(s, now) {
+    if (!s?.object || !s.state || s.state.destroyed) return false;
+    if (s.state.disabled || s.state.surrendered) return false;
+    if (isUnknowable(s.state.faction)) return false;
+    if (s.ai?.demanding) return false;
+    if (s.ai?.intent) return true;
+    const atkUntil = attackedBy.get(s);
+    if (atkUntil !== undefined && atkUntil >= now) return true;
+    const engUntil = engagedShips.get(s);
+    if (engUntil !== undefined && engUntil >= now) return true;
+    return false;
+  }
+
+  /**
+   * Nearest qualifying target inside turret `mountIndex`'s hemisphere.
+   * Prioritizes the player's currently locked ship when it is engaged/hostile
+   * and within this turret's hemisphere.
+   */
+  function pickTurretTarget(playerObj, range, mountIndex, now) {
     const range2 = range * range;
-    _fwd.set(0, 0, -1).applyQuaternion(playerObj.quaternion);
+    const cur = ctx.targets.current;
+    if (cur && !cur.lockKind && isTurretTargetEligible(cur, now)) {
+      const d2 = cur.object.position.distanceToSquared(playerObj.position);
+      if (d2 <= range2 && d2 >= 1 && isInTurretHemisphere(playerObj, mountIndex, cur.object.position)) {
+        return cur;
+      }
+    }
     let best = null;
     let bestD2 = Infinity;
     for (let i = 0; i < ctx.ships.length; i++) {
       const s = ctx.ships[i];
-      if (!s?.object || !s.state || s.state.destroyed) continue;
-      if (!s.ai?.intent) continue;
-      if (isUnknowable(s.state.faction)) continue;
-      _tmp.subVectors(s.object.position, playerObj.position);
-      const d2 = _tmp.lengthSq();
+      if (!isTurretTargetEligible(s, now)) continue;
+      const d2 = s.object.position.distanceToSquared(playerObj.position);
       if (d2 > range2 || d2 < 1) continue;
-      _tmp.multiplyScalar(1 / Math.sqrt(d2));
-      if (_tmp.dot(_fwd) < CONVERGE_DOT) continue;
+      if (!isInTurretHemisphere(playerObj, mountIndex, s.object.position)) continue;
       if (d2 < bestD2) {
         bestD2 = d2;
         best = s;
@@ -1772,36 +1876,92 @@ export function initCombat(ctx) {
     return best;
   }
 
-  function tryPlayerTurret(now, playerObj) {
-    if (now < nextFireAt.turret) return;
+  function tryPlayerTurret(now, dt, playerObj, canFire) {
     if (!isTurretId(ctx.world.turret)) return;
+    const count = turretCountFor(ctx.world.turret);
+    if (count <= 0) return;
     const wkey = TURRET_IDS[ctx.world.turret].wkey;
     const w = WEAPONS[wkey] || WEAPONS.turret;
-    const tgt = pickTurretTarget(playerObj, w.range);
-    if (!tgt) return;
-    if (countLiveTurretBolts() >= TURRET_LIVE_CAP) return;
-    _fwd.set(0, 0, -1).applyQuaternion(playerObj.quaternion);
-    _nose.copy(playerObj.position).addScaledVector(_fwd, NOSE_OFFSET);
-    _dir.subVectors(tgt.object.position, _nose);
-    if (_dir.lengthSq() < 1e-6) return;
-    _dir.normalize();
-    const bolt = spawnProjectile(true, wkey, w, _nose, _dir, playerObj.position);
-    if (!bolt) return; // dry pool: no heat
-    spawnMuzzle(_nose, w.family);
-    addHeat(w.heatPerShot);
-    ctx.emit('playerFire', { weapon: wkey });
-    nextFireAt.turret = now + 1 / w.rof;
+    const reduced = ctx.settings?.reducedMotion === true;
+    const liveCap = TURRET_LIVE_CAP * count;
+
+    for (let m = 0; m < count; m++) {
+      const tgt = canFire ? pickTurretTarget(playerObj, w.range, m, now) : null;
+      let aimPos = null;
+      if (tgt) {
+        // Relative-velocity lead so turret bolts track moving/orbiting ships.
+        _tmp.subVectors(tgt.object.position, playerObj.position);
+        const dist = _tmp.length();
+        const tof = w.speed > 0 ? dist / w.speed : 0;
+        _lead.copy(tgt.object.position);
+        const tv = tgt.ai?.velocity;
+        if (tv) _lead.addScaledVector(tv, tof);
+        const pv = ctx.ship?.velocity;
+        if (pv) _lead.addScaledVector(pv, -tof);
+        aimPos = _lead;
+      }
+      updateTurretAim(playerObj, m, aimPos, dt, reduced);
+      if (!canFire || !tgt || !aimPos) continue;
+      if (ctx.player?.overheated) break;
+      if (now + 2 < nextTurretAt[m]) nextTurretAt[m] = 0;
+      if (now < nextTurretAt[m]) continue;
+      if (!isInTurretHemisphere(playerObj, m, aimPos)) continue;
+      if (countLiveTurretBolts() >= liveCap) continue;
+
+      _dir.subVectors(aimPos, playerObj.position);
+      if (_dir.lengthSq() < 1e-6) continue;
+      _dir.normalize();
+      getTurretMuzzleWorld(playerObj, m, _dir, _nose);
+      _dir.subVectors(aimPos, _nose);
+      if (_dir.lengthSq() < 1e-6) continue;
+      _dir.normalize();
+
+      const bolt = spawnProjectile(true, wkey, w, _nose, _dir, playerObj.position);
+      if (!bolt) continue; // dry pool: no heat
+      spawnMuzzle(_nose, 'turret');
+      kickTurretRecoil(playerObj, m, reduced);
+      addHeat(w.heatPerShot);
+      ctx.emit('playerFire', { weapon: wkey });
+      const interval = 1 / w.rof;
+      nextTurretAt[m] = now + interval;
+      nextFireAt.turret = nextTurretAt[m];
+      if (count > 1 && nextTurretAt[1 - m] <= now) {
+        nextTurretAt[1 - m] = now + interval * 0.5;
+      }
+    }
   }
 
+  // Optional mount index for NPC turret shots, consumed immediately inside spawnNpcShot.
+  let _npcTurretMount = -1;
+
   function spawnNpcShot(ship, weapon, aimObj) {
+    const mountIndex = _npcTurretMount;
+    _npcTurretMount = -1;
     if (!aimObj?.position) return;
     const wkey = WEAPONS[weapon] ? weapon : 'cannon';
     if (wkey === 'missile' || WEAPONS[wkey]?.family === 'missile') return;
     if (wkey === 'psionic' || WEAPONS[wkey]?.family === 'psionic') return;
     if (wkey === 'turret' && countLiveNpcTurretBolts() >= NPC_TURRET_LIVE_CAP) return;
     const w = WEAPONS[wkey];
-    _fwd.set(0, 0, -1).applyQuaternion(ship.object.quaternion);
-    _nose.copy(ship.object.position).addScaledVector(_fwd, NOSE_OFFSET);
+    let useMount = -1;
+    if (wkey === 'turret') {
+      const rig = ship.object?.userData?.turretRig;
+      if (rig && rig.mounts.length > 0) {
+        useMount = (mountIndex >= 0 && mountIndex < rig.mounts.length)
+          ? mountIndex
+          : pickTurretMountForTarget(ship.object, rig.mounts.length, aimObj.position);
+      }
+    }
+    if (useMount >= 0) {
+      _dir.subVectors(aimObj.position, ship.object.position);
+      const roughDist = _dir.length();
+      if (roughDist < 1) return;
+      _dir.divideScalar(roughDist);
+      getTurretMuzzleWorld(ship.object, useMount, _dir, _nose);
+    } else {
+      _fwd.set(0, 0, -1).applyQuaternion(ship.object.quaternion);
+      _nose.copy(ship.object.position).addScaledVector(_fwd, NOSE_OFFSET);
+    }
     _dir.subVectors(aimObj.position, _nose);
     const dist = _dir.length();
     if (dist < 1) return;
@@ -1814,7 +1974,8 @@ export function initCombat(ctx) {
     const bolt = spawnProjectile(false, wkey, w, _nose, _dir, ship.object.position);
     if (bolt) {
       bolt.shooter = ship;
-      spawnMuzzle(_nose, w.family);
+      spawnMuzzle(_nose, wkey === 'turret' ? 'turret' : w.family);
+      if (useMount >= 0) kickTurretRecoil(ship.object, useMount, ctx.settings?.reducedMotion === true);
     }
     return bolt;
   }
@@ -2005,6 +2166,7 @@ export function initCombat(ctx) {
       if (bestShip.ai && scareDamageTotal(bestShip.state) < scareBefore) {
         bestShip.ai.lastAttacker = 'player';
       }
+      markPlayerEngaged(bestShip, now);
       ctx.emit('npcHit', { ship: bestShip, damage: dmg, ...playerAttacker() });
       let beamShieldBroke = null;
       for (const ev of events) {
@@ -2202,6 +2364,7 @@ export function initCombat(ctx) {
       if (s.ai && scareDamageTotal(s.state) < scareBefore) {
         s.ai.lastAttacker = p.fromPlayer ? 'player' : (p.shooter || 'npc');
       }
+      if (p.fromPlayer && p.wkey !== 'turret') markPlayerEngaged(s, now);
       // Issue #360: name the shooter on npcHit as primitives, same masking
       // law as playerHit; a projectile with no known shooter publishes the
       // explicit unknown marker instead of a guess.
@@ -2216,8 +2379,9 @@ export function initCombat(ctx) {
         else if (ev.type === 'disabled') ctx.emit('npcDisabled', { ship: s });
         else if (ev.type === 'destroyed') ctx.emit('npcDestroyed', { ship: s });
       }
-      spawnHitFx(p.mesh.position, p.family, shielded, s.object);
-      const famHex = FAMILY_COLORS[p.family] ?? FAMILY_COLORS.energy;
+      const vFam = p.visualFamily || p.family;
+      spawnHitFx(p.mesh.position, vFam, shielded, s.object);
+      const famHex = FAMILY_COLORS[vFam] ?? FAMILY_COLORS.energy;
       if (shielded) {
         fx.triggerShieldHit(s.object, s.state, p.mesh.position, famHex, false);
         if (shieldBrokeLayer) fx.triggerShieldBreak(s.object, s.state, shieldBrokeLayer, false);
@@ -2326,12 +2490,16 @@ export function initCombat(ctx) {
     // HUD owns all pixels (incl. subtle screen-edge flash on shield hits) — emit only.
     // Issue #117: the shooter is known here; publish it as primitives.
     const attacker = !p.fromPlayer && p.shooter ? p.shooter : null;
-    if (attacker) _lastPlayerAttacker = attacker;
+    if (attacker) {
+      _lastPlayerAttacker = attacker;
+      markAttackedBy(attacker, now);
+    }
     const who = attackerIdentity(attacker);
     ctx.emit('playerHit', { damage: p.damage, family: p.family, fromAft, shielded, ...(who || {}) });
     emitPlayerApplyHits(events);
-    spawnHitFx(p.mesh.position, p.family, shielded, playerObj);
-    const famHex = FAMILY_COLORS[p.family] ?? FAMILY_COLORS.energy;
+    const vFam = p.visualFamily || p.family;
+    spawnHitFx(p.mesh.position, vFam, shielded, playerObj);
+    const famHex = FAMILY_COLORS[vFam] ?? FAMILY_COLORS.energy;
     let shieldBrokeLayer = null;
     for (let i = 0; i < events.length; i++) {
       if (events[i].type === 'shieldDown') shieldBrokeLayer = events[i].layer;
@@ -2344,6 +2512,8 @@ export function initCombat(ctx) {
       fx.triggerHullBreach(p.mesh.position, p.vel, playerObj, p.family, p.damage, p.family === 'missile');
     }
     if (player.destroyed) {
+      engagedShips.clear();
+      attackedBy.clear();
       parkMarksOnHost(playerObj);
       parkRipplesOnHost(playerObj);
       fx.parkOnHost(playerObj);
@@ -2366,6 +2536,8 @@ export function initCombat(ctx) {
           _sunKillEmitted = false;
           _lastSunHeatAt = -1e9;
           _lastPlayerAttacker = null;
+          engagedShips.clear();
+          attackedBy.clear();
           parkAllHullMarks();
           parkAllRipples();
           fx.parkAll();
@@ -2472,15 +2644,19 @@ export function initCombat(ctx) {
           if (hold) continue;
           if (isUnknowable(ship.state.faction)) continue;
           if (!playerObj || !player || player.destroyed) continue;
+          markAttackedBy(ship, now);
           spawnNpcMissile(ship, playerObj, player, playerObj);
           continue;
         }
         if (e.weapon === 'turret') {
           // Missing target drops. Do not copy ace cannon omit.
+          const mIdx = Number.isInteger(e.mountIndex) ? e.mountIndex : -1;
           if (e.target === 'player') {
             if (hold) continue;
             if (isUnknowable(ship.state.faction)) continue;
             if (!playerObj || !player || player.destroyed) continue;
+            markAttackedBy(ship, now);
+            _npcTurretMount = mIdx;
             const bolt = spawnNpcShot(ship, 'turret', playerObj);
             if (bolt) bolt.vsPlayer = true;
             continue;
@@ -2488,6 +2664,7 @@ export function initCombat(ctx) {
           if (isUnknowable(ship.state.faction)) continue;
           const turretTgt = e.target;
           if (turretTgt && typeof turretTgt === 'object' && turretTgt.object && turretTgt.state && !turretTgt.state.destroyed) {
+            _npcTurretMount = mIdx;
             const bolt = spawnNpcShot(ship, 'turret', turretTgt.object);
             if (bolt) bolt.vsPlayer = false;
             continue;
@@ -2498,6 +2675,7 @@ export function initCombat(ctx) {
         if (tgt === 'player' || tgt == null) {
           if (hold) continue;
           if (!playerObj) continue;
+          markAttackedBy(ship, now);
           const bolt = spawnNpcShot(ship, e.weapon, playerObj);
           if (bolt) bolt.vsPlayer = true;
         } else if (tgt.object && tgt.state && !tgt.state.destroyed) {
@@ -2531,7 +2709,7 @@ export function initCombat(ctx) {
               );
               if (w && Number.isFinite(w.rof) && w.rof > 0 && !psiDry) {
                 nextFireAt[wkey] = now + 1 / w.rof;
-                firePlayerGun(wkey, w, playerObj);
+                firePlayerGun(wkey, w, playerObj, now);
               }
             }
           }
@@ -2539,9 +2717,10 @@ export function initCombat(ctx) {
       }
       if (!beamOn) hideMiningFx(); // covers destroyed/overheated too (gate above)
 
-      // 3b. Auto turret — not a weapon group. Skip if unseated / docked / dead / overheated.
-      if (player && !player.destroyed && !player.overheated && playerObj) {
-        tryPlayerTurret(now, playerObj);
+      // 3b. Auto turret(s) — not a weapon group. Slew + fire per hemisphere mount.
+      if (playerObj) {
+        const turretLive = !!(player && !player.destroyed && !player.overheated);
+        tryPlayerTurret(now, dt, playerObj, turretLive);
       }
 
       // 4. Projectiles: integrate, then sphere-vs-sphere hit tests.

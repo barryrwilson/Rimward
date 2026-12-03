@@ -13,6 +13,8 @@ import {
   isTurretId,
   healMissileAmmo,
   canSeat,
+  maxTurretCount,
+  turretCountFor,
 } from './weapon-fit.js';
 import { GRAFT_LIST_UU, livingTrainDests, minRepFor, trainListPrice } from './shipyard.js';
 
@@ -59,8 +61,10 @@ function healLauncher(classKey, value) {
 }
 
 function healTurret(classKey, value) {
-  if (!canSeat(classKey, 'turret')) return '';
-  return isTurretId(value) ? value : '';
+  const cap = maxTurretCount(classKey);
+  if (cap <= 0 || !isTurretId(value)) return '';
+  if (turretCountFor(value) > cap) return 'auto';
+  return value;
 }
 
 function healCargoCapacity(value, classKey) {

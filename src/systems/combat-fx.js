@@ -159,6 +159,15 @@ const BOLT_CORE_FRAG = {
     outgoingLight = core + aura;
   }
   `,
+  turret: /* glsl */ `
+  {
+    float strobe = mix(0.86 + 0.24 * sin(uTime * 54.0 + vBoltLocal.z * 14.0), 1.0, uReduced);
+    float rim = pow(clamp(1.0 - abs(dot(normalize(vBoltN), normalize(vBoltV))), 0.0, 1.0), 1.35);
+    vec3 goldCore = mix(diffuse, vec3(1.0, 0.98, 0.80), 0.76) * (2.85 * strobe);
+    vec3 amberRim = vec3(1.0, 0.72, 0.14) * (2.10 * rim);
+    outgoingLight = goldCore + amberRim;
+  }
+  `,
 };
 
 const BOLT_STREAK_FRAG = {
@@ -207,6 +216,18 @@ const BOLT_STREAK_FRAG = {
     float hotHead = pow(max(0.0, vStreakUv.y), 2.4);
     vec3 col = mix(diffuse, vec3(0.82, 0.48, 1.0), 0.25 * (1.0 - vStreakUv.y)) * (1.65 * flow)
       + vec3(1.0, 0.92, 0.98) * (1.25 * hotHead);
+    outgoingLight = col * (tail * tip);
+    diffuseColor.a *= tail * tip;
+  }
+  `,
+  turret: /* glsl */ `
+  {
+    float tail = smoothstep(0.0, 0.68, vStreakUv.y);
+    float tip = smoothstep(1.0, 0.92, vStreakUv.y);
+    float tracer = mix(0.70 + 0.45 * pow(0.5 + 0.5 * sin(vStreakUv.y * 32.0 + uTime * 68.0), 2.0), 1.0, uReduced);
+    float hotHead = pow(max(0.0, vStreakUv.y), 2.3);
+    vec3 col = mix(vec3(1.0, 0.68, 0.12), diffuse, vStreakUv.y) * (1.80 * tracer)
+      + vec3(1.0, 0.98, 0.82) * (1.60 * hotHead);
     outgoingLight = col * (tail * tip);
     diffuseColor.a *= tail * tip;
   }

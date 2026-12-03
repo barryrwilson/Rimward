@@ -58,6 +58,8 @@ import {
   LAUNCHER_IDS,
   TURRET_IDS,
   canSeat,
+  maxTurretCount,
+  turretCountFor,
   isLauncherId,
   isTurretId,
   healMissileAmmo,
@@ -1979,13 +1981,16 @@ export function outfitLauncherState(classKey, launcher, ammo) {
   return { kind: 'offer', cost: cost ?? 0, id: 'dart' };
 }
 
-/** Desk row for Digit 9. No ammo restock. */
+/** Desk row for Digit 9. No ammo restock; supports 1–2 turrets where the hull seats them. */
 export function outfitTurretState(classKey, turret) {
-  if (!canSeat(classKey, 'turret')) return { kind: 'noseat', cost: 0, id: '' };
-  if (isTurretId(turret)) return { kind: 'seated', cost: 0, id: turret };
-  const sku = TURRET_IDS.auto;
+  const max = maxTurretCount(classKey);
+  if (max <= 0 || !canSeat(classKey, 'turret')) return { kind: 'noseat', cost: 0, id: '', count: 0, max: 0 };
+  const count = Math.min(turretCountFor(turret), max);
+  if (count >= max) return { kind: 'seated', cost: 0, id: turret, count, max };
+  const nextId = count === 0 ? 'auto' : 'auto2';
+  const sku = TURRET_IDS[nextId];
   const cost = authoredCost(sku.cost);
-  return { kind: 'offer', cost: cost ?? 0, id: 'auto' };
+  return { kind: 'offer', cost: cost ?? 0, id: nextId, count, max };
 }
 
 export function cancelOutfitPending(ui) {
@@ -2104,7 +2109,7 @@ function applyOutfitPending(ctx, ui, pending) {
   if (!(nextCredits >= 0) || !Number.isFinite(nextCredits)) {
     return refuseOutfit(ui, 'credits', 'Not enough UU.');
   }
-  if (!canSeat(classKey, 'turret')) {
+  if (!canSeat(classKey, 'turret') || turretCountFor(id) > maxTurretCount(classKey)) {
     return refuseOutfit(ui, 'noseat', 'This hull has no turret hardpoint.');
   }
   const row = writeMountedGear(ctx, { turret: id });
@@ -2112,7 +2117,7 @@ function applyOutfitPending(ctx, ui, pending) {
     return refuseOutfit(ui, 'release', 'The yard cannot seat that.');
   }
   ctx.world.credits = nextCredits;
-  ui.notice = `${sku.name} bolted in.`;
+  ui.notice = id === 'auto2' ? 'Second auto turret bolted in.' : `${sku.name} bolted in.`;
   return { ok: true, price: cost, id };
 }
 
@@ -8806,7 +8811,7 @@ export function initStation(ctx) {
       h('div', 'screen-note', row9, 'This hull has no turret hardpoint.');
     } else if (pending && pending.slot === 'turret') {
       const sku = isTurretId(pending.id) ? TURRET_IDS[pending.id] : null;
-      const name = sku ? sku.name : 'Turret';
+      const name = pending.id === 'auto2' ? '2nd Auto turret' : (sku ? sku.name : 'Turret');
       h('div', 'screen-note', row9, `${name} · ${turretSt.cost} UU · Confirm papers`);
       btn(row9, 'Confirm papers', () => {
         confirmOutfitPapers(ctx, ui);
@@ -8818,14 +8823,28 @@ export function initStation(ctx) {
       });
     } else if (turretSt.kind === 'offer') {
       const sku = TURRET_IDS[turretSt.id];
-      btn(row9, `9 — ${sku.name} (${turretSt.cost} UU)`, () => {
-        armOutfitPapers(ctx, ui, 9);
-        render();
-      });
+      if (turretSt.count === 1) {
+        h('div', 'screen-note', row9, `Auto turret fitted (1 / ${turretSt.max}) — covers one hemisphere.`);
+        btn(row9, `9 — Add 2nd auto turret (${turretSt.cost} UU)`, () => {
+          armOutfitPapers(ctx, ui, 9);
+          render();
+        });
+      } else {
+        if (turretSt.max >= 2) {
+          h('div', 'screen-note', row9, `Turret mounts: 0 / ${turretSt.max} — 1 covers one hemisphere, 2 cover 360°.`);
+        }
+        btn(row9, `9 — ${sku.name} (${turretSt.cost} UU)`, () => {
+          armOutfitPapers(ctx, ui, 9);
+          render();
+        });
+      }
     } else {
       const sku = isTurretId(turretSt.id) ? TURRET_IDS[turretSt.id] : null;
       const name = sku ? sku.name : 'Turret';
-      h('div', 'screen-note', row9, `${name} fitted.`);
+      const line = turretSt.max >= 2
+        ? `${name} fitted (${turretSt.count} / ${turretSt.max}) — full 360° coverage.`
+        : `${name} fitted (${turretSt.count} / ${turretSt.max}).`;
+      h('div', 'screen-note', row9, line);
     }
   }
 

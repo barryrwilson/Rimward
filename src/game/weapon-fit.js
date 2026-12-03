@@ -55,10 +55,19 @@ export const LAUNCHER_IDS = freezeIds({
 export const TURRET_IDS = freezeIds({
   auto: {
     wkey: 'turret',
+    count: 1,
     cost: 4200,
     confirm: true,
     name: 'Auto turret',
-    line: 'A small forward gun. Heat-limited. No magazine.',
+    line: 'Single hemisphere auto turret. Heat-limited. No magazine.',
+  },
+  auto2: {
+    wkey: 'turret',
+    count: 2,
+    cost: 4200,
+    confirm: true,
+    name: 'Twin auto turrets',
+    line: 'Second hemisphere auto turret for full 360° coverage.',
   },
 });
 
@@ -67,6 +76,20 @@ export function canSeat(classKey, kind) {
   if (kind !== 'missile' && kind !== 'turret') return false;
   const key = Object.hasOwn(MOUNT_TABLE, classKey) ? classKey : 'light';
   return MOUNT_TABLE[key][kind] > 0;
+}
+
+/** Max auto turrets a hull class can mount (0 on seat-0 hulls, 1 on ace, 2 on heavy/frigate). */
+export function maxTurretCount(classKey) {
+  const key = Object.hasOwn(MOUNT_TABLE, classKey) ? classKey : 'light';
+  const seats = MOUNT_TABLE[key].turret | 0;
+  return seats <= 0 ? 0 : Math.min(2, seats);
+}
+
+/** Number of active turrets represented by a persisted turret SKU id (0, 1, or 2). */
+export function turretCountFor(id) {
+  if (!isTurretId(id)) return 0;
+  const n = TURRET_IDS[id].count;
+  return Number.isInteger(n) && n > 0 ? n : 1;
 }
 
 export function isLauncherId(id) {
