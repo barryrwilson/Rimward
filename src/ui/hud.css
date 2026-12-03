@@ -998,21 +998,34 @@ body.rw-contrast #hud .rw-contacts-stroke {
   stroke: rgba(160, 205, 245, 0.7);
 }
 
-/* ---------- HUD-01 mirrored combat rails (FreeSpace glance, not a box) ---------- */
-/* Stroke only so chase / third hull, lead pip, and bolts stay visible.
-   Thin/thick Screen vs Shell already distinguishes the shield layers;
-   hull keeps petals + LOW/CRIT. */
+/* ---------- HUD-01 mirrored combat rails (FreeSpace glance, soft glass scrim) ---------- */
+/* Subtle translucent scrim + text halo keep telemetry legible against bright
+   planets, station plating, living rock, and jump-gate bloom while keeping
+   chase/third hull, lead pip, and bolts visible behind the rail. */
 .rw-combat-rail {
   position: absolute;
   top: 57%;
   left: 50%;
-  min-width: 168px;
-  max-width: 220px;
-  padding: 6px 8px;
-  background: transparent;
-  border: none;
-  border-radius: 0;
+  min-width: 172px;
+  max-width: 248px;
+  padding: 7px 10px;
+  background: rgba(4, 9, 18, 0.56);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  border: 1px solid rgba(96, 150, 196, 0.18);
+  border-radius: 4px;
+  box-shadow: 0 2px 14px rgba(2, 6, 13, 0.55);
   pointer-events: none;
+}
+
+.rw-combat-rail .rw-label {
+  color: #a4bdd6;
+  text-shadow: 0 1px 3px rgba(2, 6, 13, 0.95), 0 0 6px rgba(2, 6, 13, 0.85);
+}
+
+.rw-combat-rail .rw-value,
+.rw-combat-rail .rw-combat-name {
+  text-shadow: 0 1px 3px rgba(2, 6, 13, 0.95), 0 0 6px rgba(2, 6, 13, 0.85);
 }
 
 .rw-combat-self {
@@ -1052,10 +1065,15 @@ body.rw-contrast #hud .rw-contacts-stroke {
 
 .rw-combat-self .rw-combat-wpn .rw-value {
   text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .rw-combat-rail .rw-bar {
   min-width: 72px;
+  background: rgba(2, 6, 13, 0.72);
+  border-color: rgba(120, 170, 210, 0.28);
 }
 
 /* Bottom aux (strain/engine/throttle) stays, but yields the glance to the rails */
@@ -1341,8 +1359,8 @@ body.rw-colorblind .rw-onboard-hint {
 }
 
 body.rw-contrast #hud .rw-combat-rail {
-  background: transparent;
-  border: none;
+  background: rgba(0, 2, 6, 0.88);
+  border: 1px solid rgba(160, 205, 245, 0.55);
 }
 
 /* Reduced motion: kill every HUD animation/transition (banner slide, toast
@@ -2112,7 +2130,7 @@ body.rw-reduced-motion #hud[data-family='bio'] .rw-reticle::after {
 /* Dossier terms and Agent play controls must remain independently reachable.
    Reserve a bottom band only while the dossier chart is visible; the original
    badge position and chart layout return as soon as that surface closes. */
-body:has(.rw-galaxy-chart:not(.is-hidden) .rw-shadow-assignment:not([hidden])) .rw-agent-badge {
+body:has(.rw-galaxy-chart:not(.is-hidden) .rw-shadow-assignment:not([hidden])) .rw-agent-badge:not(.is-hidden) {
   top: auto;
   bottom: 8px;
   left: 4vw;
@@ -2126,20 +2144,20 @@ body:has(.rw-galaxy-chart:not(.is-hidden) .rw-shadow-assignment:not([hidden])) .
   overflow-y: auto;
   background: #09101e;
 }
-body:has(.rw-galaxy-chart:not(.is-hidden) .rw-shadow-assignment:not([hidden])) .rw-agent-badge-actions {
+body:has(.rw-galaxy-chart:not(.is-hidden) .rw-shadow-assignment:not([hidden])) .rw-agent-badge:not(.is-hidden) .rw-agent-badge-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-content: start;
 }
-body:has(.rw-galaxy-chart:not(.is-hidden) .rw-shadow-assignment:not([hidden])) .rw-agent-badge-hint {
+body:has(.rw-galaxy-chart:not(.is-hidden) .rw-shadow-assignment:not([hidden])) .rw-agent-badge:not(.is-hidden) .rw-agent-badge-hint {
   grid-column: 1 / -1;
   margin: 0;
 }
-body:has(.rw-agent-badge) .rw-galaxy-chart:has(.rw-shadow-assignment:not([hidden])) {
+body:has(.rw-agent-badge:not(.is-hidden)) .rw-galaxy-chart:has(.rw-shadow-assignment:not([hidden])) {
   box-sizing: border-box;
   padding-bottom: 148px;
 }
-body:has(.rw-agent-badge) .rw-galaxy-chart:has(.rw-shadow-assignment:not([hidden])) .rw-galaxy-chart-panel {
+body:has(.rw-agent-badge:not(.is-hidden)) .rw-galaxy-chart:has(.rw-shadow-assignment:not([hidden])) .rw-galaxy-chart-panel {
   height: min(760px, calc(100vh - 184px));
 }
 

@@ -876,9 +876,16 @@ function mountAgentBadge(ctx) {
     root.appendChild(hint);
     body.appendChild(root);
 
+    // Hide the agent-play badge during normal human play unless ?agent=1
+    // requested agent mode or agent play was enabled during this session.
+    let badgeRevealed = queryOptIn();
+
     badgePaint = (live) => {
       const agent = live && live.agent && typeof live.agent === 'object' ? live.agent : null;
       const on = !!(agent && agent.optIn === true);
+      if (on || queryOptIn()) badgeRevealed = true;
+      root.classList.toggle('is-hidden', !badgeRevealed);
+      root.setAttribute('aria-hidden', String(!badgeRevealed));
       state.textContent = on ? BADGE_COPY.on : BADGE_COPY.off;
       root.classList.toggle('is-on', on);
       root.classList.toggle('is-off', !on);

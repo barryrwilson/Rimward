@@ -66,6 +66,10 @@ body {
   border-left: 4px dashed var(--panel-edge);
 }
 
+.rw-agent-badge.is-hidden {
+  display: none;
+}
+
 .rw-agent-badge-status {
   display: flex;
   flex-direction: column;
