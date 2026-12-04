@@ -16,9 +16,11 @@ import {
   sellHangarHull,
 } from '../game/shipyard.js';
 import { FACTIONS, SHIP_CLASSES, cargoHoldFor, cargoHoldMax } from '../game/state.js';
-import { requestAutosave } from '../game/save.js';
+import { requestAutosave, stripControlChars, NAME_MAX } from '../game/save.js';
 import { claimedHullsOf, claimedHullOptions, claimSalePrice, claimSaleRate, settleClaimedHull } from '../game/derelict.js';
+import { formatHullSocketSummary, getFactionAffinity } from '../game/hull-sockets.js';
 import { mountYardPreview } from './yard-preview.js';
+import { formatRoleSummaryBadge, renderDrydockTabs } from './outfitting-desk.js';
 
 /** Desk panes. Digit 1 Hangar, Digit 2 Yard. Not dock services. */
 export const SHIPYARD_PANE_HANGAR = 'hangar';
@@ -246,6 +248,34 @@ export function cancelTrainPending(ui) {
   ui.trainPending = null;
   ui.notice = '';
   return true;
+}
+
+export function cancelRenamePending(ui) {
+  if (!ui?.renamePendingId) return false;
+  ui.renamePendingId = null;
+  ui.renameDraft = '';
+  ui.notice = '';
+  return true;
+}
+
+/** Rename an owned hangar hull cleanly (text-safe, control-stripped, autosaved). */
+export function renameHangarHull(ctx, hullId, rawName) {
+  if (!ctx?.world || !ctx.flags?.docked) return { ok: false, reason: 'dock' };
+  sanitizeHangar(ctx);
+  const hangar = ctx.world.hangar;
+  const row = hangar?.hulls?.find((h) => h.id === hullId);
+  if (!row) return { ok: false, reason: 'missing' };
+  const cleaned = typeof rawName === 'string'
+    ? stripControlChars(rawName).trim().slice(0, NAME_MAX)
+    : '';
+  if (!cleaned) return { ok: false, reason: 'invalid' };
+  row.name = cleaned;
+  if (hangar.mountedId === row.id) {
+    ctx.world.shipName = cleaned;
+    if (ctx.player) ctx.player.name = cleaned;
+  }
+  requestAutosave(ctx);
+  return { ok: true, name: cleaned, row };
 }
 
 function factionLabel(faction) {
@@ -583,6 +613,10 @@ function renderBuyPane(h, btn, panel, ctx, ui, redraw) {
 
   const rep = dockReputation(ctx, faction);
   h('div', 'screen-note shipyard-buy-flag', yard, factionLabel(faction));
+  const affinity = getFactionAffinity(faction);
+  if (affinity) {
+    h('div', 'shipyard-buy-affinity', yard, `Chassis Affinity — ${affinity.label}: ${affinity.summary}`);
+  }
 
   const pendingKey = ui.yardPending?.classKey;
   const pending = pendingKey && offers.find((o) => o.classKey === pendingKey);
@@ -594,6 +628,9 @@ function renderBuyPane(h, btn, panel, ctx, ui, redraw) {
     h('div', 'shipyard-buy-name', copy, classLabel(pending.classKey));
     h('div', 'shipyard-buy-meta', copy,
       `${price} UU · ${holdLabel(pending.classKey)} · Confirm papers`);
+    const socketsBadge = formatHullSocketSummary(pending.classKey);
+    if (socketsBadge) h('div', 'shipyard-buy-sockets', copy, socketsBadge);
+    if (affinity) h('div', 'shipyard-buy-affinity-line', copy, `${affinity.label} · ${affinity.summary}`);
     btn(copy, 'Confirm papers', () => {
       confirmYardBuy(ctx, ui);
       redraw();
@@ -617,6 +654,9 @@ function renderBuyPane(h, btn, panel, ctx, ui, redraw) {
     const copy = h('div', 'shipyard-buy-copy', card);
     h('div', 'shipyard-buy-name', copy, classLabel(offer.classKey));
     h('div', 'shipyard-buy-meta', copy, `${price} UU · ${holdLabel(offer.classKey)}`);
+    const socketsBadge = formatHullSocketSummary(offer.classKey);
+    if (socketsBadge) h('div', 'shipyard-buy-sockets', copy, socketsBadge);
+    if (affinity) h('div', 'shipyard-buy-affinity-line', copy, `${affinity.label} · ${affinity.summary}`);
     btn(copy, `${hullDigitLabel(i)} — Papers`, () => {
       setYardPending(ui, offer.classKey);
       redraw();
@@ -707,6 +747,8 @@ function renderHangarPane(h, btn, panel, ctx, ui, redraw) {
     const holdCap = Math.round(row.cargoCapacity ?? 0);
     h('div', 'shipyard-hull-stats', card,
       `Hull ${hullCur}/${hullMax} · Shields ${shieldMax} · Hold ${holdCap}`);
+    const roleSummary = formatRoleSummaryBadge(row);
+    if (roleSummary) h('div', 'shipyard-hull-role', card, roleSummary);
     if (i <= 7) {
       const mountBtn = btn(card, `${hullDigitLabel(i)} — Mount`, () => {
         const result = switchTo(ctx, row.id);
@@ -715,6 +757,36 @@ function renderHangarPane(h, btn, panel, ctx, ui, redraw) {
       }, isMounted ? 'screen-btn shipyard-btn-mounted' : 'screen-btn');
       if (isMounted && typeof mountBtn?.setAttribute === 'function') {
         mountBtn.setAttribute('data-badge', 'ACTIVE');
+      }
+    }
+    if (!panel?.capture && typeof document !== 'undefined') {
+      if (ui.renamePendingId === row.id) {
+        const rBox = h('div', 'shipyard-rename-row', card);
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.maxLength = NAME_MAX;
+        inp.className = 'drydock-text-input';
+        inp.value = typeof ui.renameDraft === 'string' ? ui.renameDraft : name;
+        inp.setAttribute('aria-label', `Rename ${name}`);
+        inp.addEventListener('input', () => { ui.renameDraft = inp.value; });
+        rBox.appendChild(inp);
+        btn(rBox, 'Save name', () => {
+          const res = renameHangarHull(ctx, row.id, ui.renameDraft ?? inp.value);
+          ui.renamePendingId = null;
+          ui.renameDraft = '';
+          ui.notice = res.ok ? `Renamed hull to "${res.name}".` : 'Enter a valid hull name.';
+          redraw();
+        }, 'drydock-mini-btn');
+        btn(rBox, 'Cancel', () => {
+          cancelRenamePending(ui);
+          redraw();
+        }, 'drydock-mini-btn');
+      } else {
+        btn(card, 'Rename', () => {
+          ui.renamePendingId = row.id;
+          ui.renameDraft = name;
+          redraw();
+        }, 'drydock-mini-btn shipyard-rename-btn');
       }
     }
     // Issue #158: the yard buys any unmounted row it will trade.
@@ -765,26 +837,24 @@ function renderHangarPane(h, btn, panel, ctx, ui, redraw) {
   }
 }
 
-/** Render Hangar + Yard panes. Host supplies h/btn and redraw. */
-export function renderShipyardDesk(h, btn, panel, ctx, ui, redraw) {
+/** Render unified 4-tab Drydock header + Hangar/Yard panes. Host supplies h/btn and redraw. */
+export function renderShipyardDesk(h, btn, panel, ctx, ui, redraw, opts = {}) {
   sanitizeHangar(ctx);
   const pane = shipyardPaneOf(ui);
+  const switchTab = typeof opts?.switchTab === 'function'
+    ? opts.switchTab
+    : (tabId) => {
+      if (tabId === 'yard') setShipyardPane(ui, SHIPYARD_PANE_BUY);
+      else if (tabId === 'hangar') setShipyardPane(ui, SHIPYARD_PANE_HANGAR);
+      ui.notice = '';
+      redraw();
+    };
   h('div', 'screen-sub', panel, 'SHIPYARD');
   h('div', 'screen-note', panel, 'Hangar at every dock. Yard sales wait on papers.');
-  const tabs = h('div', 'screen-btnrow shipyard-tabs', panel);
-  btn(tabs, '1 — Hangar', () => {
-    setShipyardPane(ui, SHIPYARD_PANE_HANGAR);
-    ui.notice = '';
-    redraw();
-  }, pane === SHIPYARD_PANE_HANGAR ? 'screen-btn screen-btn-warm' : 'screen-btn');
-  btn(tabs, '2 — Yard', () => {
-    setShipyardPane(ui, SHIPYARD_PANE_BUY);
-    ui.notice = '';
-    redraw();
-  }, pane === SHIPYARD_PANE_BUY ? 'screen-btn screen-btn-warm' : 'screen-btn');
+  renderDrydockTabs(h, btn, panel, ctx, ui, pane === SHIPYARD_PANE_BUY ? 'yard' : 'hangar', switchTab);
   if (pane === SHIPYARD_PANE_BUY) renderBuyPane(h, btn, panel, ctx, ui, redraw);
   else renderHangarPane(h, btn, panel, ctx, ui, redraw);
-  let legend = '1 Hangar · 2 Yard · 3+ hull on Hangar · 3+ papers on Yard · 0 last row · Sell on Hangar · Esc back';
+  let legend = '1 Hangar · 2 Yard · Alt+1–4 / [ ] Drydock tabs · 3+ hull on Hangar · 3+ papers on Yard · 0 last row · Sell on Hangar · Esc back';
   if (dockFactionOf(ctx) === 'beautiful' && pane === SHIPYARD_PANE_HANGAR) {
     legend += ` · Train on Hangar · ${TRAIN_HULL_LINE} · Esc cancels papers`;
   }

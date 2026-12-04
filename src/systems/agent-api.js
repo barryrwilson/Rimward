@@ -242,6 +242,15 @@ function refuseDesk(ctx, name, needService) {
   return fail(ctx, name, 'no-service', `Open the ${needService} service first.`);
 }
 
+function refuseDrydock(ctx, name) {
+  const desk = deskOf(ctx);
+  if (!desk || typeof desk.peekService !== 'function') return fail(ctx, name, 'no-service');
+  if (!ctx.flags || ctx.flags.docked !== true) return fail(ctx, name, 'no-service');
+  const service = peekDeskService(desk);
+  if (service === 'outfitting' || service === 'shipyard') return null;
+  return fail(ctx, name, 'no-service', 'Open outfitting or shipyard (Drydock) first.');
+}
+
 function deskNoticeToken(notice) {
   const n = typeof notice === 'string' ? notice : '';
   if (n.startsWith('“Not while the Compact watches,”')) return 'restricted';
@@ -260,8 +269,14 @@ function deskNoticeToken(notice) {
   return 'notice';
 }
 
+const NOTICE_DESK_ACTIONS = new Set([
+  'acceptJob', 'abandonJob', 'chooseShadowDossier',
+  'fitSlot', 'clearSlot', 'confirmRefit', 'sellModule',
+  'applyPreset', 'savePreset', 'restockAll',
+]);
+
 function afterDesk(ctx, name, result) {
-  if (result && result.ok === true) return ok(ctx, name, (name === 'acceptJob' || name === 'abandonJob' || name === 'chooseShadowDossier') ? result.notice : '');
+  if (result && result.ok === true) return ok(ctx, name, NOTICE_DESK_ACTIONS.has(name) ? result.notice : '');
   const notice = result && typeof result.notice === 'string' ? result.notice : '';
   const token = str(result && result.token) || (notice ? deskNoticeToken(notice) : 'no-service');
   return fail(ctx, name, token, notice || 'The desk could not complete that request.');
@@ -729,6 +744,88 @@ function dispatchLive(ctx, name, args) {
       ? result.token
       : deskNoticeToken(notice);
     return fail(ctx, name, token, notice || token);
+  }
+  if (name === 'fitSlot') {
+    const blocked = refuseDrydock(ctx, name);
+    if (blocked) return blocked;
+    const desk = deskOf(ctx);
+    if (typeof desk?.fitSlot !== 'function') return fail(ctx, name, 'no-service');
+    const slotId = Object.hasOwn(args, 'slotId') ? args.slotId : '';
+    const moduleId = Object.hasOwn(args, 'moduleId') ? args.moduleId : '';
+    const fireGroup = Object.hasOwn(args, 'fireGroup') ? args.fireGroup : undefined;
+    const hullId = Object.hasOwn(args, 'hullId') && typeof args.hullId === 'string' ? args.hullId : undefined;
+    if (typeof slotId !== 'string' || !slotId || typeof moduleId !== 'string' || !moduleId) {
+      return fail(ctx, name, 'bad-args', 'slotId and moduleId are required.');
+    }
+    if (fireGroup !== undefined && (!Number.isInteger(fireGroup) || fireGroup < 1 || fireGroup > 5)) {
+      return fail(ctx, name, 'bad-args', 'fireGroup must be an integer 1..5.');
+    }
+    return afterDesk(ctx, name, desk.fitSlot({ slotId, moduleId, fireGroup, hullId }));
+  }
+  if (name === 'clearSlot') {
+    const blocked = refuseDrydock(ctx, name);
+    if (blocked) return blocked;
+    const desk = deskOf(ctx);
+    if (typeof desk?.clearSlot !== 'function') return fail(ctx, name, 'no-service');
+    const slotId = Object.hasOwn(args, 'slotId') ? args.slotId : '';
+    const hullId = Object.hasOwn(args, 'hullId') && typeof args.hullId === 'string' ? args.hullId : undefined;
+    if (typeof slotId !== 'string' || !slotId) {
+      return fail(ctx, name, 'bad-args', 'slotId is required.');
+    }
+    return afterDesk(ctx, name, desk.clearSlot({ slotId, hullId }));
+  }
+  if (name === 'confirmRefit') {
+    const blocked = refuseDrydock(ctx, name);
+    if (blocked) return blocked;
+    const desk = deskOf(ctx);
+    if (typeof desk?.confirmRefit !== 'function') return fail(ctx, name, 'no-service');
+    const hullId = Object.hasOwn(args, 'hullId') && typeof args.hullId === 'string' ? args.hullId : undefined;
+    return afterDesk(ctx, name, desk.confirmRefit({ hullId }));
+  }
+  if (name === 'sellModule') {
+    const blocked = refuseDrydock(ctx, name);
+    if (blocked) return blocked;
+    const desk = deskOf(ctx);
+    if (typeof desk?.sellModule !== 'function') return fail(ctx, name, 'no-service');
+    const moduleId = Object.hasOwn(args, 'moduleId') ? args.moduleId : '';
+    const qty = Object.hasOwn(args, 'qty') ? args.qty : 1;
+    if (typeof moduleId !== 'string' || !moduleId || !Number.isInteger(qty) || qty < 1) {
+      return fail(ctx, name, 'bad-args', 'Valid moduleId and positive integer qty are required.');
+    }
+    return afterDesk(ctx, name, desk.sellModule({ moduleId, qty }));
+  }
+  if (name === 'applyPreset') {
+    const blocked = refuseDrydock(ctx, name);
+    if (blocked) return blocked;
+    const desk = deskOf(ctx);
+    if (typeof desk?.applyPreset !== 'function') return fail(ctx, name, 'no-service');
+    const index = Object.hasOwn(args, 'index') ? args.index : undefined;
+    const hullId = Object.hasOwn(args, 'hullId') && typeof args.hullId === 'string' ? args.hullId : undefined;
+    if (!Number.isInteger(index) || index < 0 || index > 2) {
+      return fail(ctx, name, 'bad-args', 'index must be an integer 0..2.');
+    }
+    return afterDesk(ctx, name, desk.applyPreset({ index, hullId }));
+  }
+  if (name === 'savePreset') {
+    const blocked = refuseDrydock(ctx, name);
+    if (blocked) return blocked;
+    const desk = deskOf(ctx);
+    if (typeof desk?.savePreset !== 'function') return fail(ctx, name, 'no-service');
+    const index = Object.hasOwn(args, 'index') ? args.index : undefined;
+    const nameArg = Object.hasOwn(args, 'name') && typeof args.name === 'string' ? args.name : undefined;
+    const hullId = Object.hasOwn(args, 'hullId') && typeof args.hullId === 'string' ? args.hullId : undefined;
+    if (!Number.isInteger(index) || index < 0 || index > 2) {
+      return fail(ctx, name, 'bad-args', 'index must be an integer 0..2.');
+    }
+    return afterDesk(ctx, name, desk.savePreset({ index, name: nameArg, hullId }));
+  }
+  if (name === 'restockAll') {
+    const blocked = refuseDrydock(ctx, name);
+    if (blocked) return blocked;
+    const desk = deskOf(ctx);
+    if (typeof desk?.restockAll !== 'function') return fail(ctx, name, 'no-service');
+    const hullId = Object.hasOwn(args, 'hullId') && typeof args.hullId === 'string' ? args.hullId : undefined;
+    return afterDesk(ctx, name, desk.restockAll({ hullId }));
   }
   if (name === 'recover') {
     const death = ctx && ctx.deathApi;

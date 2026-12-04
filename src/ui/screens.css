@@ -982,3 +982,968 @@ body.rw-contrast .rw-origin-preview {
 /* Historical quotes wrap independently of the six-column trading controls. */
 .market-memory { margin: 8px 0; }
 .market-memory-row { padding: 3px 0; overflow-wrap: anywhere; }
+
+
+/* ---------- Unified 4-Tab Drydock & Curated Placement Bay (#442) ---------- */
+
+.screen-panel.drydock-panel-wide {
+  min-width: min(960px, 94vw);
+  max-width: min(1280px, 96vw);
+  width: min(1240px, 95vw);
+  max-height: 90vh;
+}
+
+.drydock-tabs {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.drydock-tabs .drydock-tab {
+  flex: 1 1 140px;
+  width: auto;
+  text-align: center;
+  padding: 7px 10px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+
+.shipyard-hull-role {
+  color: var(--rw-accent);
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  margin-bottom: 6px;
+}
+
+.shipyard-buy-sockets {
+  color: var(--rw-good);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  margin-bottom: 3px;
+}
+
+.shipyard-buy-affinity,
+.shipyard-buy-affinity-line {
+  color: var(--rw-warm);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  margin-bottom: 5px;
+}
+
+.shipyard-rename-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  align-items: center;
+}
+
+.shipyard-rename-btn {
+  margin-top: 6px;
+}
+
+/* Three-pane workspace grid */
+.drydock-workspace {
+  display: grid;
+  grid-template-columns: 272px minmax(340px, 1fr) 338px;
+  gap: 12px;
+  align-items: start;
+  margin: 8px 0 12px;
+}
+
+.drydock-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.drydock-card {
+  background: #0d1522;
+  border: 1px solid #22303f;
+  border-radius: 2px;
+  padding: 10px;
+}
+
+.drydock-card-title {
+  color: var(--rw-accent);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #1b2838;
+  padding-bottom: 4px;
+}
+
+.drydock-hull-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+.drydock-role-badge {
+  color: var(--rw-good);
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.drydock-affinity-line {
+  color: var(--rw-warm);
+  font-size: 11px;
+  margin-top: 3px;
+}
+
+.drydock-mount-inline {
+  margin-top: 4px;
+}
+
+.drydock-pill,
+.drydock-chip,
+.drydock-mini-btn {
+  background: #131e2e;
+  color: #cfe0f0;
+  border: 1px solid #2d4057;
+  border-radius: 2px;
+  font: inherit;
+  font-size: 11px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.drydock-pill:hover,
+.drydock-pill:focus-visible,
+.drydock-chip:hover,
+.drydock-chip:focus-visible,
+.drydock-mini-btn:hover,
+.drydock-mini-btn:focus-visible {
+  border-color: var(--rw-accent);
+  color: var(--rw-accent);
+  outline: none;
+}
+
+.drydock-pill:focus-visible,
+.drydock-chip:focus-visible,
+.drydock-mini-btn:focus-visible,
+.drydock-pin:focus-visible,
+.drydock-slot-select-btn:focus-visible,
+.drydock-mod-row:focus-visible,
+.drydock-fg-pill:focus-visible {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: 1px;
+}
+
+.drydock-pill.is-active,
+.drydock-chip.is-active,
+.drydock-mini-btn.is-active {
+  background: #1a2d44;
+  border-color: var(--rw-accent);
+  color: #ffffff;
+}
+
+.drydock-mini-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.drydock-text-input {
+  flex: 1 1 130px;
+  min-width: 110px;
+  background: #080e18;
+  color: #e6eef7;
+  border: 1px solid #31445c;
+  border-radius: 2px;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 7px;
+}
+
+.drydock-preset-name-row {
+  display: flex;
+  margin-bottom: 6px;
+}
+
+.drydock-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.drydock-preset-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.drydock-preset-label {
+  color: #d6e4f2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drydock-preset-actions {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+/* Slot tree */
+.drydock-slot-group {
+  background: #0d1522;
+  border: 1px solid #22303f;
+  border-radius: 2px;
+  padding: 6px 8px;
+}
+
+.drydock-group-toggle {
+  display: block;
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: var(--rw-accent);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-align: left;
+  padding: 3px 2px;
+  cursor: pointer;
+}
+
+.drydock-slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.drydock-slot-item {
+  background: #101a2a;
+  border: 1px solid #233347;
+  border-left: 2px solid #31445c;
+  border-radius: 2px;
+  padding: 5px 7px;
+}
+
+.drydock-slot-item.is-selected {
+  border-color: var(--rw-accent);
+  border-left-color: var(--rw-accent);
+  background: #142236;
+}
+
+.drydock-slot-select-btn {
+  display: block;
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+}
+
+.drydock-slot-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+}
+
+.drydock-size-tag {
+  display: inline-block;
+  min-width: 18px;
+  text-align: center;
+  background: #1c2c40;
+  color: var(--rw-accent);
+  border: 1px solid #35506d;
+  border-radius: 2px;
+  font-size: 10px;
+  font-weight: bold;
+  padding: 0 3px;
+}
+
+.drydock-slot-name {
+  color: #e6eef7;
+  flex: 1 1 auto;
+}
+
+.drydock-facing-tag {
+  color: #7d93aa;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.drydock-slot-mod {
+  font-size: 12px;
+  color: var(--rw-good);
+  margin-top: 2px;
+}
+
+.drydock-slot-mod.is-empty {
+  color: #6b7f96;
+}
+
+.drydock-slot-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.drydock-fg-pills {
+  display: flex;
+  gap: 3px;
+}
+
+.drydock-fg-pill {
+  background: #0b121e;
+  color: #8ba0b8;
+  border: 1px solid #26384d;
+  border-radius: 2px;
+  font: inherit;
+  font-size: 10px;
+  padding: 1px 5px;
+  cursor: pointer;
+}
+
+.drydock-fg-pill.is-active {
+  background: var(--rw-accent);
+  color: #07101c;
+  border-color: var(--rw-accent);
+  font-weight: bold;
+}
+
+.drydock-auto-tag {
+  font-size: 10px;
+  color: var(--rw-warm);
+  border: 1px solid #594422;
+  padding: 1px 5px;
+  border-radius: 2px;
+  letter-spacing: 0.1em;
+}
+
+.drydock-clear-btn {
+  background: #1a1520;
+  color: #e08b80;
+  border: 1px solid #4e2d32;
+  border-radius: 2px;
+  font: inherit;
+  font-size: 11px;
+  padding: 0 6px;
+  cursor: pointer;
+  margin-left: auto;
+}
+
+.drydock-clear-btn:hover {
+  border-color: #e06a5a;
+  color: #ff9c8f;
+}
+
+/* Center Pane: Interactive 3D / 2D Hull Bay */
+.drydock-bay-host {
+  background: #070c14;
+  border: 1px solid #25364a;
+  border-radius: 2px;
+  padding: 8px;
+}
+
+.drydock-bay-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.drydock-snap-group {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.drydock-bay-stage {
+  position: relative;
+  width: 100%;
+  min-height: 290px;
+  height: 310px;
+  background: #070c14;
+  border: 1px solid #1b2a3c;
+  overflow: hidden;
+  user-select: none;
+}
+
+.drydock-bay-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.drydock-bay-canvas.is-dragging {
+  cursor: grabbing;
+}
+
+.drydock-pin-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.drydock-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  background: rgba(11, 19, 32, 0.88);
+  color: #dbe8f5;
+  border: 1px solid #516a87;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 10px;
+  font-weight: bold;
+  padding: 2px 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
+}
+
+.drydock-pin.is-empty {
+  border-style: dashed;
+  border-color: #7d92a8;
+  color: #9cb2c8;
+}
+
+.drydock-pin.is-fitted {
+  border-color: var(--rw-good);
+  color: var(--rw-good);
+}
+
+.drydock-pin.is-selected {
+  background: var(--rw-accent);
+  border-color: #ffffff;
+  color: #06101b;
+  z-index: 3;
+}
+
+.drydock-pin.is-over-budget,
+.drydock-pin.is-selected-over {
+  background: rgba(94, 24, 24, 0.92);
+  border-color: #e06a5a;
+  color: #ffd0c9;
+  z-index: 4;
+}
+
+.drydock-bay-legend {
+  color: #7990a8;
+  font-size: 11px;
+  margin-top: 6px;
+  text-align: center;
+}
+
+.drydock-selected-banner {
+  background: #0d1522;
+  border: 1px solid #22303f;
+  border-left: 3px solid var(--rw-accent);
+  padding: 8px 10px;
+}
+
+.drydock-selected-title {
+  color: #e6eef7;
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.drydock-selected-meta {
+  color: #8fa5bc;
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.drydock-selected-spec {
+  color: var(--rw-good);
+  font-size: 11px;
+  margin-top: 3px;
+}
+
+/* 2D SVG Blueprint */
+.drydock-blueprint-wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #060b13;
+}
+
+.drydock-blueprint-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.drydock-blueprint-svg .bp-frame {
+  fill: #0a1220;
+  stroke: #22354a;
+  stroke-width: 1;
+}
+
+.drydock-blueprint-svg .bp-title {
+  fill: var(--rw-accent);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+}
+
+.drydock-blueprint-svg .bp-axis {
+  fill: #647b94;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+
+.drydock-blueprint-svg .bp-centerline {
+  stroke: #1b2b3e;
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.drydock-blueprint-svg .bp-hull {
+  fill: #122033;
+  stroke: #4c6c8f;
+  stroke-width: 1.5;
+}
+
+.drydock-blueprint-svg .bp-arc-cone.is-active {
+  fill: rgba(111, 210, 224, 0.22);
+  stroke: var(--rw-accent);
+  stroke-width: 1;
+}
+
+.drydock-blueprint-svg .bp-arc-turret.is-active {
+  fill: rgba(255, 180, 84, 0.22);
+  stroke: var(--rw-warm);
+  stroke-width: 1.2;
+}
+
+.drydock-blueprint-svg .bp-arc-turret.is-ghost {
+  fill: rgba(111, 210, 224, 0.09);
+  stroke: rgba(111, 210, 224, 0.35);
+  stroke-dasharray: 3 3;
+  stroke-width: 1;
+}
+
+.drydock-svg-pin {
+  cursor: pointer;
+}
+
+.drydock-svg-pin:focus-visible {
+  outline: 2px solid var(--rw-accent);
+}
+
+.drydock-svg-pin .bp-pin-dot {
+  fill: #132133;
+  stroke: #7b93ab;
+  stroke-width: 1.5;
+}
+
+.drydock-svg-pin.is-fitted .bp-pin-dot {
+  fill: #133025;
+  stroke: var(--rw-good);
+}
+
+.drydock-svg-pin.is-selected .bp-pin-dot {
+  fill: var(--rw-accent);
+  stroke: #ffffff;
+}
+
+.drydock-svg-pin.is-over-budget .bp-pin-dot,
+.drydock-svg-pin.is-selected-over .bp-pin-dot {
+  fill: #541a1a;
+  stroke: #e06a5a;
+}
+
+.drydock-svg-pin .bp-pin-halo {
+  fill: none;
+  stroke: var(--rw-accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+}
+
+.drydock-svg-pin .bp-pin-sz {
+  fill: #e6eef7;
+  font-size: 9px;
+  font-weight: bold;
+  pointer-events: none;
+}
+
+.drydock-svg-pin.is-selected .bp-pin-sz {
+  fill: #07101c;
+}
+
+/* Right Pane: Budgets, Diff, Picker & Cart */
+.drydock-meter {
+  margin-bottom: 7px;
+}
+
+.drydock-meter-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #9cb2c8;
+  margin-bottom: 3px;
+}
+
+.drydock-meter-val {
+  color: #e6eef7;
+}
+
+.drydock-meter-track {
+  height: 7px;
+  background: #080e18;
+  border: 1px solid #223347;
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+.drydock-meter-fill {
+  height: 100%;
+  background: var(--rw-accent);
+}
+
+.drydock-meter-fill.is-mass {
+  background: var(--rw-good);
+}
+
+.drydock-meter.is-danger .drydock-meter-fill {
+  background: #e06a5a;
+}
+
+.drydock-meter.is-danger .drydock-meter-val {
+  color: #ff8c7d;
+  font-weight: bold;
+}
+
+.drydock-danger-note {
+  color: #ff8c7d;
+  background: rgba(110, 32, 28, 0.35);
+  border: 1px solid #8a3630;
+  padding: 4px 7px;
+  font-size: 11px;
+  margin: 4px 0 6px;
+}
+
+.drydock-sub-stat {
+  color: #8ba2ba;
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+
+.drydock-spec-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.drydock-spec-cell {
+  background: #0a111d;
+  border: 1px solid #1d2c3d;
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+}
+
+.drydock-spec-k {
+  font-size: 10px;
+  color: #778fa7;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.drydock-spec-v {
+  font-size: 12px;
+  color: #e6eef7;
+}
+
+.drydock-diff-strip {
+  background: #0c1828;
+  border: 1px solid #27445d;
+  border-left: 3px solid var(--rw-warm);
+  color: #dce9f7;
+  font-size: 11px;
+  padding: 6px 8px;
+}
+
+.drydock-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.drydock-filter-row.is-compact .drydock-chip {
+  font-size: 10px;
+  padding: 2px 6px;
+}
+
+.drydock-mod-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.drydock-mod-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: #101b2c;
+  border: 1px solid #26384d;
+  border-radius: 2px;
+  padding: 6px 8px;
+  color: #e6eef7;
+  font: inherit;
+  cursor: pointer;
+}
+
+.drydock-mod-row:hover,
+.drydock-mod-row:focus-visible {
+  border-color: var(--rw-accent);
+  background: #152438;
+}
+
+.drydock-mod-row.is-fitted {
+  border-left: 3px solid var(--rw-good);
+}
+
+.drydock-mod-row.is-locked {
+  opacity: 0.65;
+  border-color: #3d3345;
+}
+
+.drydock-mod-row.is-overpower {
+  border-left: 3px solid #e06a5a;
+}
+
+.drydock-mod-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.drydock-mod-name {
+  font-weight: bold;
+  flex: 1 1 auto;
+}
+
+.drydock-mod-tag {
+  font-size: 10px;
+  color: var(--rw-accent);
+}
+
+.drydock-mod-price {
+  font-size: 11px;
+  color: var(--rw-warm);
+}
+
+.drydock-mod-meta {
+  font-size: 11px;
+  color: #8fa5bc;
+  margin-top: 2px;
+}
+
+.drydock-lock-note {
+  font-size: 10px;
+  color: #e6a86a;
+  margin-top: 2px;
+}
+
+.drydock-warn-note {
+  font-size: 10px;
+  color: #ff8c7d;
+  margin-top: 2px;
+}
+
+.drydock-empty-note {
+  color: #7d93aa;
+  font-size: 12px;
+  padding: 6px 2px;
+}
+
+.drydock-cart-summary {
+  font-size: 11px;
+  color: #c5d6e8;
+  margin-bottom: 6px;
+}
+
+.drydock-cart-btns {
+  display: flex;
+  gap: 6px;
+}
+
+.drydock-cart-btns .screen-btn {
+  text-align: center;
+  font-size: 12px;
+  padding: 6px 8px;
+}
+
+.drydock-confirm-btn:disabled,
+.drydock-reset-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.drydock-restock-btn {
+  margin-top: 6px;
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Quick Hull Work compatibility strip */
+.drydock-quick-work {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #22303f;
+}
+
+.drydock-quick-title {
+  color: #7d93aa;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+
+/* Tab 4: Magical Module Locker */
+.drydock-locker-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 12px;
+  margin: 8px 0 12px;
+}
+
+.drydock-locker-ammo-bar {
+  margin-bottom: 8px;
+}
+
+.drydock-locker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  background: #101a2a;
+  border: 1px solid #233347;
+  margin-bottom: 5px;
+}
+
+.drydock-locker-info {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.drydock-locker-acts {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+
+.drydock-parked-hull {
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #1b2838;
+}
+
+.drydock-parked-title {
+  color: var(--rw-accent);
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+
+.drydock-parked-mod {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  padding: 3px 0;
+}
+
+.drydock-parked-mod-name {
+  color: #cfe0f0;
+}
+
+/* Responsive layout for narrow viewports */
+@media (max-width: 1060px) {
+  .drydock-workspace {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+  .drydock-pane-right {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 740px) {
+  .screen-panel.drydock-panel-wide {
+    min-width: 0;
+    width: 96vw;
+    padding: 12px;
+  }
+  .drydock-workspace,
+  .drydock-locker-grid {
+    grid-template-columns: 1fr;
+  }
+  .drydock-bay-stage {
+    height: 250px;
+    min-height: 230px;
+  }
+}
+
+/* Colorblind & High-Contrast overrides for Drydock */
+body.rw-colorblind .drydock-meter.is-danger .drydock-meter-fill,
+body.rw-colorblind .drydock-pin.is-over-budget,
+body.rw-colorblind .drydock-pin.is-selected-over {
+  border-color: #D55E00;
+}
+
+body.rw-colorblind .drydock-meter.is-danger .drydock-meter-fill {
+  background: #D55E00;
+}
+
+body.rw-colorblind .drydock-danger-note {
+  color: #ffb88c;
+  border-color: #D55E00;
+}
+
+body.rw-contrast .drydock-card,
+body.rw-contrast .drydock-slot-group,
+body.rw-contrast .drydock-selected-banner,
+body.rw-contrast .drydock-bay-host {
+  background: #060b14;
+  border-color: #5a7699;
+}
+
+body.rw-contrast .drydock-mod-meta,
+body.rw-contrast .drydock-selected-meta,
+body.rw-contrast .drydock-sub-stat,
+body.rw-contrast .drydock-empty-note,
+body.rw-contrast .drydock-bay-legend,
+body.rw-contrast .drydock-facing-tag {
+  color: #c3d4e6;
+}
+
+body.rw-contrast .drydock-pill,
+body.rw-contrast .drydock-chip,
+body.rw-contrast .drydock-mini-btn,
+body.rw-contrast .drydock-mod-row {
+  border-color: #5a7699;
+  color: #ffffff;
+}

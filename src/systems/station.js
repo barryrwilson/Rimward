@@ -40,7 +40,27 @@ import { lamplighterStation } from './stations/lamplighter.js';
 import { independentStation } from './stations/independent.js'; // wave 46: the placeholder loses its live sites
 import { hollowStation } from './stations/hollow.js';
 import { isBeautiful, ORGANIC, organicMaterials, makePetalGeometry, makeStarfishArmGeometry, makeWebGeometry, makeOrganicVeinTexture, makeOrganicGlowTexture, tagSway, tagBreath, tagPulse, collectOrganic, animateOrganic } from './organic.js'; // wave 27: Beautiful Ones grown station
-import { renderShipyardDesk, handleShipyardDigit, setShipyardPane, cancelYardPending, cancelGraftPending, cancelTrainPending, cancelSellPending, cancelClaimPending, claimedDockNotice, resetShipyardSale, SHIPYARD_PANE_HANGAR } from './shipyard-desk.js';
+import { renderShipyardDesk, handleShipyardDigit, setShipyardPane, cancelYardPending, cancelGraftPending, cancelTrainPending, cancelSellPending, cancelClaimPending, cancelRenamePending, claimedDockNotice, resetShipyardSale, SHIPYARD_PANE_HANGAR, SHIPYARD_PANE_BUY } from './shipyard-desk.js';
+import {
+  DRYDOCK_TABS,
+  renderOutfittingDesk,
+  ensureDrydockState,
+  resetDrydockState,
+  discardDrydockDraft,
+  isDrydockHoldActive,
+  handleLockerDigit,
+  drydockFitSlot,
+  drydockClearSlot,
+  drydockConfirmRefit,
+  drydockSellModule,
+  drydockApplyPreset,
+  drydockSavePreset,
+  drydockRestockAll,
+  drydockPullModule,
+  peekDrydockState,
+} from './outfitting-desk.js';
+import { flushDisconnectedPreviews } from './yard-preview.js';
+import { syncPlayerHardware } from './ship.js';
 import { decodeKeyCode } from './key-code.js';
 import { JOB_MAX_HOPS, authoredHops, chartedAuthored, longRunDests, postingHops, postingHopsOk, hopPayMult, hopSpanMult, hopsLabel } from '../game/job-distance.js';
 import { writeMountedGear, applyAbominationStanding } from '../game/hangar.js';
@@ -8690,9 +8710,44 @@ export function initStation(ctx) {
     ].filter((line) => line !== '');
   }
 
-  // ---- outfitting ----
-  function renderOutfitting(panel) {
-    h('div', 'screen-sub', panel, 'OUTFITTING — hull work & instruments');
+  // ---- outfitting & unified Drydock tabs ----
+  function switchDrydockTab(tabId) {
+    if (!ctx.flags.docked) return;
+    pinDockedSystem();
+    ui.level = 2;
+    ui.notice = '';
+    ui.outfitPending = null;
+    ui.renamePendingId = null;
+    if (tabId === 'hangar') {
+      ui.service = 'shipyard';
+      setShipyardPane(ui, SHIPYARD_PANE_HANGAR);
+    } else if (tabId === 'yard') {
+      ui.service = 'shipyard';
+      setShipyardPane(ui, SHIPYARD_PANE_BUY);
+    } else if (tabId === 'locker') {
+      ui.service = 'outfitting';
+      const d = ensureDrydockState(ctx, ui);
+      if (d) d.tab = 'locker';
+    } else {
+      ui.service = 'outfitting';
+      const d = ensureDrydockState(ctx, ui);
+      if (d) d.tab = 'outfit';
+    }
+    render();
+    flushDisconnectedPreviews();
+  }
+
+  function currentDrydockTabId() {
+    if (ui.service === 'shipyard') {
+      return ui.shipyardPane === SHIPYARD_PANE_BUY ? 'yard' : 'hangar';
+    }
+    if (ui.service === 'outfitting') {
+      return ui.drydock?.tab === 'locker' ? 'locker' : 'outfit';
+    }
+    return null;
+  }
+
+  function renderLegacyOutfittingRows(panel) {
     const credits = Number.isFinite(ctx.world?.credits) ? ctx.world.credits : 0;
     const outfitBtnCls = (cost) => (credits < cost ? 'screen-btn outfit-btn-unaffordable' : 'screen-btn');
     const used = Math.round((ctx.cargoCapacity - cargoHoldFor(ctx.player?.classKey)) / CARGO_UPGRADE_STEP);
@@ -8846,6 +8901,13 @@ export function initStation(ctx) {
         : `${name} fitted (${turretSt.count} / ${turretSt.max}).`;
       h('div', 'screen-note', row9, line);
     }
+  }
+
+  function renderOutfitting(panel) {
+    renderOutfittingDesk(h, btn, panel, ctx, ui, render, {
+      switchTab: switchDrydockTab,
+      renderQuickHullWork: renderLegacyOutfittingRows,
+    });
   }
 
   // ---- people (contacts: dockmaster/fence/fixer of this dock, §12.x) ----
@@ -9282,7 +9344,7 @@ export function initStation(ctx) {
   };
 
   function renderShipyard(panel) {
-    renderShipyardDesk(h, btn, panel, ctx, ui, render);
+    renderShipyardDesk(h, btn, panel, ctx, ui, render, { switchTab: switchDrydockTab });
   }
 
   let renderedView = null; // 'level:service' of the last render
@@ -9351,10 +9413,12 @@ export function initStation(ctx) {
         ui.outfitPending = null;
         ui.graftPending = null;
         ui.trainPending = null;
+        ui.renamePendingId = null;
         ui.restitutionPending = false;
         ui.giftPending = false;
         ui.seedPending = false;
         ui.level = 1; ui.service = null; ui.notice = ''; render();
+        flushDisconnectedPreviews();
       });
       RENDERERS[ui.service](panel);
       h('div', 'screen-legend', panel, 'Esc back · Esc again / B launch');
@@ -9421,9 +9485,13 @@ export function initStation(ctx) {
     const oldPanel = renderedPanel;
     const scrollY = oldPanel && renderedView === view ? oldPanel.scrollTop : 0;
     oldPanel?.remove();
-    const panel = h('div', 'screen-panel station-panel', overlay);
+    const wideDrydock = ui.level === 2 && ui.service === 'outfitting';
+    const panel = h('div', wideDrydock ? 'screen-panel station-panel drydock-panel-wide' : 'screen-panel station-panel', overlay);
     renderedPanel = panel;
     buildPanel(panel);
+    if (ui.level !== 2 || (ui.service !== 'shipyard' && ui.service !== 'outfitting')) {
+      flushDisconnectedPreviews();
+    }
     if (focusId && renderedView === view) {
       const target = document.getElementById(focusId);
       target?.focus({ preventScroll: true });
@@ -9583,6 +9651,12 @@ export function initStation(ctx) {
     { re: /^(Cannot|Can't) /, token: 'unavailable' },
     { re: /papers are already in flight/i, token: 'busy' },
     { re: /^Launch held/, token: 'blocked' },
+    { re: /^Power overloaded|^Reactor MW exceeded/, token: 'over-power' },
+    { re: /^Standing too low/, token: 'standing' },
+    { re: /^All magazines are already full/, token: 'unavailable' },
+    { re: /^Core sockets cannot be cleared/, token: 'bad-args' },
+    { re: /^Preset \d* is empty/, token: 'not-offered' },
+    { re: /^This dock has no yard buyer/, token: 'not-offered' },
   ]);
 
   function performResult(noticeBefore) {
@@ -9647,12 +9721,17 @@ export function initStation(ctx) {
     ui.outfitPending = null;
     ui.graftPending = null;
     ui.trainPending = null;
+    ui.renamePendingId = null;
     ui.restitutionPending = false;
     ui.giftPending = false;
     ui.seedPending = false;
     if (key === 'market' && !ui.bulk) editBulk();
     if (key !== 'market') ui.bulk = null;
     if (key === 'shipyard') setShipyardPane(ui, SHIPYARD_PANE_HANGAR);
+    if (key === 'outfitting') {
+      const d = ensureDrydockState(ctx, ui);
+      if (d) d.tab = 'outfit';
+    }
     render();
   }
 
@@ -9705,6 +9784,8 @@ export function initStation(ctx) {
     jobTick = 0;
     setShipyardPane(ui, SHIPYARD_PANE_HANGAR);
     resetShipyardSale(ui);
+    resetDrydockState(ui);
+    ui.renamePendingId = null;
     overlay.style.display = 'flex';
     // Issue #159: a claimed hull settles only by the player's choice. The
     // berth opens the shipyard desk on the Claimed hulls pane so the ledger
@@ -9835,8 +9916,11 @@ export function initStation(ctx) {
     ui.giftBusy = false;
     ui.seedPending = false;
     ui.seedBusy = false;
+    ui.renamePendingId = null;
+    resetDrydockState(ui);
     overlay.style.display = 'none';
     overlay.textContent = '';
+    flushDisconnectedPreviews();
     ctx.emit('undocked');
     return { ok: true, token: '', notice: '' };
   }
@@ -9882,10 +9966,10 @@ export function initStation(ctx) {
     }
     // level 2
     if (code === 'Escape') {
-      if (ui.service === 'shipyard' && (cancelGraftPending(ui) || cancelYardPending(ui) || cancelTrainPending(ui) || cancelSellPending(ui) || cancelClaimPending(ui))) { render(); return; }
+      if (ui.service === 'shipyard' && (cancelRenamePending(ui) || cancelGraftPending(ui) || cancelYardPending(ui) || cancelTrainPending(ui) || cancelSellPending(ui) || cancelClaimPending(ui))) { render(); return; }
       if (ui.service === 'people' && (cancelGiftPending() || cancelTrafficPending(ui) || cancelLaunderPending(ui))) { render(); return; }
       if (ui.service === 'market' && (cancelSeedPending() || cancelDataPending(ui))) { render(); return; }
-      if (ui.service === 'outfitting' && cancelOutfitPending(ui)) { render(); return; }
+      if (ui.service === 'outfitting' && (cancelOutfitPending(ui) || discardDrydockDraft(ctx, ui))) { render(); return; }
       if (ui.service === 'epics' && cancelRestitutionPending()) { render(); return; }
       ui.trafficPending = null;
       ui.dataPending = null;
@@ -9893,12 +9977,37 @@ export function initStation(ctx) {
       ui.outfitPending = null;
       ui.graftPending = null;
       ui.trainPending = null;
+      ui.renamePendingId = null;
       ui.restitutionPending = false;
       ui.giftPending = false;
       ui.seedPending = false;
-      ui.level = 1; ui.service = null; ui.notice = ''; render(); return;
+      ui.level = 1; ui.service = null; ui.notice = ''; render();
+      flushDisconnectedPreviews();
+      return;
     }
     if (code === 'KeyB') { undock(); return; }
+    // Unified Drydock 4-tab keyboard navigation (Alt+1..4 or [ / ])
+    if (ui.service === 'shipyard' || ui.service === 'outfitting') {
+      if (e.altKey && code.startsWith('Digit')) {
+        const dTab = Number(code.slice(5));
+        if (dTab >= 1 && dTab <= DRYDOCK_TABS.length) {
+          e.preventDefault();
+          switchDrydockTab(DRYDOCK_TABS[dTab - 1].id);
+          return;
+        }
+      }
+      if (code === 'BracketLeft' || code === 'BracketRight') {
+        const cur = currentDrydockTabId();
+        const curIdx = DRYDOCK_TABS.findIndex((t) => t.id === cur);
+        if (curIdx >= 0) {
+          const step = code === 'BracketRight' ? 1 : -1;
+          const next = DRYDOCK_TABS[(curIdx + step + DRYDOCK_TABS.length) % DRYDOCK_TABS.length];
+          e.preventDefault();
+          switchDrydockTab(next.id);
+          return;
+        }
+      }
+    }
     if (ui.service === 'market') {
       if (code === 'Digit1' && isMarketSeedVisible(ctx) && !ui.seedPending) {
         armSeedPapers();
@@ -9942,7 +10051,9 @@ export function initStation(ctx) {
     } else if (ui.service === 'repair') {
       if (n === 1) act.repairAll();
     } else if (ui.service === 'outfitting') {
-      if (n === 1) act.buyCargoRack();
+      if (ui.drydock?.tab === 'locker') {
+        handleLockerDigit(n, switchDrydockTab);
+      } else if (n === 1) act.buyCargoRack();
       else if (n === 2) act.buyScanner();
       else if (n === 3) act.buyConcealedMounts();
       else if (n === 4) act.buyScanner2();
@@ -10626,6 +10737,48 @@ export function initStation(ctx) {
     peekTradeAvailability,
     peekView,
     perform,
+    peekDrydock: () => peekDrydockState(ctx, ui),
+    switchDrydockTab,
+    fitSlot: (args) => {
+      const r = drydockFitSlot(ctx, ui, args);
+      if (ctx.flags.docked) render();
+      return r;
+    },
+    clearSlot: (args) => {
+      const r = drydockClearSlot(ctx, ui, args);
+      if (ctx.flags.docked) render();
+      return r;
+    },
+    confirmRefit: (args) => {
+      const r = drydockConfirmRefit(ctx, ui, args);
+      if (ctx.flags.docked) render();
+      return r;
+    },
+    sellModule: (args) => {
+      const r = drydockSellModule(ctx, ui, args);
+      if (ctx.flags.docked) render();
+      return r;
+    },
+    applyPreset: (args) => {
+      const r = drydockApplyPreset(ctx, ui, args);
+      if (ctx.flags.docked) render();
+      return r;
+    },
+    savePreset: (args) => {
+      const r = drydockSavePreset(ctx, ui, args);
+      if (ctx.flags.docked) render();
+      return r;
+    },
+    restockAll: (args) => {
+      const r = drydockRestockAll(ctx, ui, args);
+      if (ctx.flags.docked) render();
+      return r;
+    },
+    pullModule: (args) => {
+      const r = drydockPullModule(ctx, ui, args);
+      if (ctx.flags.docked) render();
+      return r;
+    },
   };
 
   return {
@@ -10683,7 +10836,7 @@ export function initStation(ctx) {
         // refreshTick keeps accumulating, so the deferred refresh lands on the
         // first frame after the release or cancel. Nothing else is deferred.
         refreshTick += dt;
-        if (refreshTick >= 1 && !bulkHoldActive()) { refreshTick = 0; render(); }
+        if (refreshTick >= 1 && !bulkHoldActive() && !isDrydockHoldActive()) { refreshTick = 0; render(); }
       }
 
       const reducedMotion = ctx.settings?.reducedMotion === true;
