@@ -32,6 +32,10 @@ import {
 import {
   createCombatFx,
   makeStarFlareTex,
+  makePsionicGlowTex,
+  makePsionicHelixGeo,
+  makePsionicRingGeo,
+  createPsionicMaterials,
   patchBoltCoreMaterial,
   patchBoltStreakMaterial,
   patchCombatSparkMaterial,
@@ -219,8 +223,8 @@ const GROUP_WEAPON = { 1: 'cannon', 2: 'disruptor', 3: 'mining' };
 // GROUP_WEAPON[4] maps to the seated launcher wkey ('missile' for dart).
 // Empty group 4: no missile shot (HUD later shows 4 · —). Do not fall through to cannon via ?? 'cannon'.
 // Group 5 → 'psionic' only when the catalog row is complete. Unknown groups (0, 6, 7, …) return null.
-// §6.3 family identity: cannon = cyan bolt, disruptor = violet, mining = salvage green, missile = amber, psionic = magenta-rose, turret = golden-yellow tracer.
-const FAMILY_COLORS = { energy: 0x53f2ff, disruptor: 0xc86bff, mining: 0x51ff9e, missile: 0xff8a2a, psionic: 0xff6ad5, turret: 0xffe04a };
+// §6.3 family identity: cannon = cyan bolt, disruptor = violet, mining = salvage green, missile = amber, psionic = coral-rose & opalescent aqua, turret = golden-yellow tracer.
+const FAMILY_COLORS = { energy: 0x53f2ff, disruptor: 0xc86bff, mining: 0x51ff9e, missile: 0xff8a2a, psionic: 0xff4d9e, turret: 0xffe04a };
 
 // Impact sparks (wave-54: stronger than wave-6 6 / 0.35 s / 16 u/s).
 const SPARKS_PER_BURST = 11;
@@ -233,6 +237,7 @@ const RIPPLE_LIFT = 0.16; // local lift; not HULL_MARK_LIFT
 const GLOW_SCALE_ENERGY = 7.2;
 const GLOW_SCALE_DISRUPTOR = 9.0;
 const GLOW_SCALE_MISSILE = 8.6;
+const GLOW_SCALE_PSIONIC = 10.2;
 const STREAK_LEN = 8.4;
 const _boltAxis = new THREE.Vector3(0, 0, -1);
 
@@ -660,7 +665,11 @@ export function initCombat(ctx) {
   // pooled bolt (built at init; visible iff the bolt is live via the parent).
   const glowTex = makeGlowDot();
   const starTex = makeStarFlareTex();
+  const psiGlowTex = makePsionicGlowTex();
   const fx = createCombatFx(ctx, glowTex, starTex);
+  const psiHelixGeo = makePsionicHelixGeo();
+  const psiRingGeo = makePsionicRingGeo();
+  const psiMats = createPsionicMaterials(fx.boltUniforms);
   for (const fam of Object.keys(projMats)) {
     patchBoltCoreMaterial(projMats[fam], fam, fx.boltUniforms);
   }
@@ -690,11 +699,11 @@ export function initCombat(ctx) {
       depthWrite: false,
     }),
     psionic: new THREE.SpriteMaterial({
-      map: glowTex,
-      color: new THREE.Color(FAMILY_COLORS.psionic).multiplyScalar(1.65),
+      map: psiGlowTex,
+      color: new THREE.Color(0xfff4fb).multiplyScalar(1.55),
       blending: THREE.AdditiveBlending,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       depthWrite: false,
     }),
     turret: withoutGlobalRandom(() => new THREE.SpriteMaterial({
@@ -764,11 +773,31 @@ export function initCombat(ctx) {
     const streak = new THREE.Mesh(streakGeo, streakMats.energy);
     streak.position.set(0, 0, STREAK_LEN * 0.32); // trail sits behind the core
     mesh.add(streak);
+    const psiRig = withoutGlobalRandom(() => {
+      const group = new THREE.Group();
+      group.visible = false;
+      group.userData.shared = true;
+      const helix = new THREE.Mesh(psiHelixGeo, psiMats.helixMat);
+      helix.userData.shared = true;
+      const foreRing = new THREE.Mesh(psiRingGeo, psiMats.ringMat);
+      foreRing.position.set(0, 0, -0.45);
+      foreRing.scale.set(1.85, 1.85, 1.85);
+      foreRing.userData.shared = true;
+      const gyroRing = new THREE.Mesh(psiRingGeo, psiMats.ringMat);
+      gyroRing.rotation.set(0.78, 0.35, 0);
+      gyroRing.scale.set(2.35, 2.35, 2.35);
+      gyroRing.userData.shared = true;
+      group.add(helix, foreRing, gyroRing);
+      mesh.add(group);
+      return { group, helix, foreRing, gyroRing };
+    });
     scene.add(mesh);
     pool.push({
       mesh,
       glow,
       streak,
+      psiRig,
+      psiPhase: 0,
       active: false,
       vel: new THREE.Vector3(),
       shooterPos: new THREE.Vector3(), // for aft/fore facet at hit time
@@ -1389,21 +1418,34 @@ export function initCombat(ctx) {
       const gs = isTurret ? GLOW_SCALE_ENERGY * 0.80
         : w.family === 'disruptor' ? GLOW_SCALE_DISRUPTOR * 1.15
         : w.family === 'missile' ? GLOW_SCALE_MISSILE * 1.1
-        : w.family === 'psionic' ? GLOW_SCALE_DISRUPTOR
+        : w.family === 'psionic' ? GLOW_SCALE_PSIONIC
         : GLOW_SCALE_ENERGY;
       p.glow.scale.set(gs, gs, 1);
       if (isTurret) {
         p.mesh.scale.set(0.62, 0.62, 1.85);
         p.streak.scale.set(0.78, 0.78, 1.25);
+        p.streak.visible = true;
+        if (p.psiRig) p.psiRig.group.visible = false;
       } else if (w.family === 'disruptor') {
         p.mesh.scale.set(1.42, 1.42, 1.42);
         p.streak.scale.set(1.5, 1.5, 0.88);
+        p.streak.visible = true;
+        if (p.psiRig) p.psiRig.group.visible = false;
       } else if (w.family === 'psionic') {
-        p.mesh.scale.set(1.15, 1.15, 1.9);
-        p.streak.scale.set(1.35, 1.35, 1.15);
+        p.mesh.scale.set(1.05, 1.05, 1.05);
+        p.streak.visible = false;
+        if (p.psiRig) {
+          p.psiPhase = (i * 1.17) % (Math.PI * 2);
+          p.psiRig.helix.rotation.z = p.psiPhase;
+          p.psiRig.foreRing.scale.set(1.85, 1.85, 1.85);
+          p.psiRig.gyroRing.rotation.set(0.78, 0.35, p.psiPhase);
+          p.psiRig.group.visible = true;
+        }
       } else {
         p.mesh.scale.set(0.85, 0.85, 2.25);
         p.streak.scale.set(1.08, 1.08, 1.35);
+        p.streak.visible = true;
+        if (p.psiRig) p.psiRig.group.visible = false;
       }
       p.mesh.position.copy(origin);
       orientBolt(p);
@@ -1416,6 +1458,7 @@ export function initCombat(ctx) {
   function deactivate(p) {
     p.active = false;
     p.mesh.visible = false;
+    if (p.psiRig) p.psiRig.group.visible = false;
     if (p.lock !== undefined) p.lock = null;
   }
 
@@ -1470,7 +1513,7 @@ export function initCombat(ctx) {
       // unshielded hull hits blaze hot white-orange armor-breach fire!
       const hex = shielded
         ? (FAMILY_COLORS[family] ?? FAMILY_COLORS.energy)
-        : (isMissile ? 0xff7b22 : 0xffad42);
+        : (isMissile ? 0xff7b22 : (family === 'psionic' ? 0x58ffd8 : 0xffad42));
       f.sprite.material.color.setHex(hex).multiplyScalar(shielded ? 1.85 : 2.35);
       f.sprite.material.opacity = 1; // reset — the fade mutates this per-sprite material
       f.sprite.scale.set(f.s0, f.s0, 1);
@@ -1487,16 +1530,18 @@ export function initCombat(ctx) {
   function spawnMuzzle(pos, family) {
     const reduced = ctx.settings?.reducedMotion === true;
     const fp = ctx.flags.firstPerson === true;
+    const isPsi = family === 'psionic';
     for (let i = 0; i < muzzles.length; i++) {
       const f = muzzles[i];
       if (f.sprite.visible) continue;
       f.t = 0;
-      f.ttl = MUZZLE_TTL;
+      f.ttl = isPsi ? MUZZLE_TTL * 1.35 : MUZZLE_TTL;
       f.snap = reduced;
       f.seen = false;
-      f.base = fp ? 1.2 : 2.7;
-      f.grow = fp ? 1.6 : 4.2;
-      f.sprite.material.color.setHex(FAMILY_COLORS[family] ?? FAMILY_COLORS.energy).multiplyScalar(1.95);
+      f.base = (fp ? 1.2 : 2.7) * (isPsi ? 0.78 : 1);
+      f.grow = (fp ? 1.6 : 4.2) * (isPsi ? 0.72 : 1);
+      const hex = isPsi ? 0x88ffe8 : (FAMILY_COLORS[family] ?? FAMILY_COLORS.energy);
+      f.sprite.material.color.setHex(hex).multiplyScalar(1.95);
       f.sprite.material.opacity = reduced ? 0.85 : 1;
       const s = reduced ? f.base + f.grow * 0.35 : f.base;
       f.sprite.scale.set(s, s, 1);
@@ -1715,8 +1760,10 @@ export function initCombat(ctx) {
     if (bolt) {
       markManualFireTarget(_nose, _dir, w.range, now);
       spawnMuzzle(_nose, w.family);
-      if (wkey === 'psionic') ctx.emit('playerFire', { weapon: 'psionic' });
-      else ctx.emit('playerFire', { weapon: wkey });
+      if (wkey === 'psionic') {
+        fx.triggerPsionicCast(_nose, _dir, ctx.flags.firstPerson === true);
+        ctx.emit('playerFire', { weapon: 'psionic' });
+      } else ctx.emit('playerFire', { weapon: wkey });
       addHeat(w.heatPerShot);
       if (wkey === 'psionic' && Number.isFinite(w.powerPerShot) && ctx.player) {
         const cur = Number.isFinite(ctx.player.power) ? ctx.player.power : 0;
@@ -2386,9 +2433,11 @@ export function initCombat(ctx) {
         fx.triggerShieldHit(s.object, s.state, p.mesh.position, famHex, false);
         if (shieldBrokeLayer) fx.triggerShieldBreak(s.object, s.state, shieldBrokeLayer, false);
         if (p.family === 'missile') fx.triggerMissileDetonation(p.mesh.position, true);
+        if (p.family === 'psionic') fx.triggerPsionicImpact(p.mesh.position, true);
       } else {
         fx.triggerHullFlinch(s.object, s.state, p.mesh.position, p.vel, p.damage);
         fx.triggerHullBreach(p.mesh.position, p.vel, s.object, p.family, p.damage, p.family === 'missile');
+        if (p.family === 'psionic') fx.triggerPsionicImpact(p.mesh.position, false);
       }
       if (s.state.destroyed) {
         parkMarksOnHost(s.object);
@@ -2724,6 +2773,7 @@ export function initCombat(ctx) {
       }
 
       // 4. Projectiles: integrate, then sphere-vs-sphere hit tests.
+      const reducedBolts = ctx.settings?.reducedMotion === true;
       for (let i = 0; i < pool.length; i++) {
         const p = pool[i];
         if (!p.active) continue;
@@ -2735,6 +2785,16 @@ export function initCombat(ctx) {
           continue;
         }
         orientBolt(p);
+        if (p.psiRig && p.visualFamily === 'psionic' && !reducedBolts) {
+          p.psiPhase += dt * 11.5;
+          p.psiRig.helix.rotation.z = p.psiPhase;
+          const ringPulse = 1.60 + 0.55 * Math.sin(p.psiPhase * 1.35);
+          p.psiRig.foreRing.scale.set(ringPulse, ringPulse, 1);
+          p.psiRig.gyroRing.rotation.z = -p.psiPhase * 0.85;
+          p.psiRig.gyroRing.rotation.x = 0.78 + 0.25 * Math.sin(p.psiPhase * 0.6);
+          const glowPulse = GLOW_SCALE_PSIONIC * (0.92 + 0.14 * Math.cos(p.psiPhase * 1.1));
+          p.glow.scale.set(glowPulse, glowPulse, 1);
+        }
         const hit = (p.fromPlayer || !p.vsPlayer)
           ? testNpcHits(p, now)
           : testPlayerHit(p, now, player, playerObj);
@@ -2838,8 +2898,8 @@ export function initCombat(ctx) {
       tickMinePool(mineDust, dt, hideMineFx);
 
       // 8. Volumetric 3D shields, HDR weapon shader clocks, hull flinch springs,
-      // molten armor burns, shockwave rings, missile trails & damage plumes.
-      fx.update(dt, missilePool, npcMissilePool);
+      // molten armor burns, shockwave rings, missile/psionic trails & damage plumes.
+      fx.update(dt, missilePool, npcMissilePool, pool);
     },
   };
 }
