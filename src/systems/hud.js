@@ -326,6 +326,265 @@ function el(tag, className, parent, text) {
   return node;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs, parent) {
+  const node = document.createElementNS(SVG_NS, tag);
+  if (attrs) {
+    for (const k in attrs) node.setAttribute(k, String(attrs[k]));
+  }
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+function svgArcD(cx, cy, r, startDeg, endDeg) {
+  const s = (startDeg * Math.PI) / 180;
+  const e = (endDeg * Math.PI) / 180;
+  const x1 = cx + Math.cos(s) * r;
+  const y1 = cy + Math.sin(s) * r;
+  const x2 = cx + Math.cos(e) * r;
+  const y2 = cy + Math.sin(e) * r;
+  const large = Math.abs(endDeg - startDeg) > 180 ? 1 : 0;
+  const sweep = endDeg > startDeg ? 1 : 0;
+  return 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1)
+    + ' A ' + r + ' ' + r + ' 0 ' + large + ' ' + sweep + ' '
+    + x2.toFixed(1) + ' ' + y2.toFixed(1);
+}
+
+/**
+ * Synaptic Tendril (bio) rail SVG: branching neural filaments, curved vascular
+ * Screen/Shell conduits, 10 dorsal hull scales, and organic facing silhouette.
+ * Created once in initHud; updated on-change at 5 Hz (zero per-frame allocs).
+ */
+function buildBioRailSvg(side, parent) {
+  const isSelf = side === 'self';
+  const svg = svgEl('svg', {
+    class: 'rw-bio-rail-svg ' + (isSelf ? 'is-self' : 'is-target'),
+    viewBox: '0 0 260 220',
+    'aria-hidden': 'true',
+  }, parent);
+
+  // Arc center lies outside the SVG edge so arcs curve naturally around the ship
+  const cx = isSelf ? 378 : -118;
+  const cy = 110;
+  const a0 = isSelf ? 150 : -30;
+  const a1 = isSelf ? 210 : 30;
+  const scrR = 148;
+  const shlR = 162;
+  const sclR = 178;
+
+  // Branching neural axon filaments & synapse bulbs cradling the cluster
+  const axonD = isSelf
+    ? 'M 232 18 C 176 42, 148 76, 148 112 C 148 154, 178 188, 228 204'
+    : 'M 28 18 C 84 42, 112 76, 112 112 C 112 154, 82 188, 32 204';
+  const brTop = isSelf
+    ? 'M 184 42 C 134 28, 78 26, 26 38'
+    : 'M 76 42 C 126 28, 182 26, 234 38';
+  const brMid = isSelf
+    ? 'M 150 128 C 102 144, 52 150, 8 142'
+    : 'M 110 128 C 158 144, 208 150, 252 142';
+  const brBot = isSelf
+    ? 'M 190 186 C 140 202, 84 206, 40 196'
+    : 'M 70 186 C 120 202, 176 206, 220 196';
+  svgEl('path', { class: 'rw-bio-axon', d: axonD }, svg);
+  svgEl('path', { class: 'rw-bio-axon is-sub', d: brTop }, svg);
+  svgEl('path', { class: 'rw-bio-axon is-sub', d: brMid }, svg);
+  svgEl('path', { class: 'rw-bio-axon is-sub', d: brBot }, svg);
+  svgEl('circle', { class: 'rw-bio-node', cx: isSelf ? 232 : 28, cy: 18, r: 2.8 }, svg);
+  svgEl('circle', { class: 'rw-bio-node is-sub', cx: isSelf ? 26 : 234, cy: 38, r: 2.2 }, svg);
+  svgEl('circle', { class: 'rw-bio-node', cx: isSelf ? 228 : 32, cy: 204, r: 2.4 }, svg);
+
+  // Curved SCREEN vascular conduit (bottom-up for self, top-down for target)
+  const scrD = isSelf ? svgArcD(cx, cy, scrR, a1, a0) : svgArcD(cx, cy, scrR, a0, a1);
+  svgEl('path', { class: 'rw-bio-arc-track is-scr', d: scrD }, svg);
+  const scrFill = svgEl('path', {
+    class: 'rw-bio-arc-fill is-scr',
+    d: scrD,
+    pathLength: '100',
+    'stroke-dasharray': '100',
+    'stroke-dashoffset': '0',
+  }, svg);
+  const scrFlow = svgEl('path', {
+    class: 'rw-bio-arc-flow',
+    d: scrD,
+    pathLength: '100',
+    'stroke-dasharray': '6 10',
+  }, svg);
+
+  // Curved SHELL thick vascular vessel
+  const shlD = isSelf ? svgArcD(cx, cy, shlR, a1, a0) : svgArcD(cx, cy, shlR, a0, a1);
+  svgEl('path', { class: 'rw-bio-arc-track is-shl', d: shlD }, svg);
+  const shlFill = svgEl('path', {
+    class: 'rw-bio-arc-fill is-shl',
+    d: shlD,
+    pathLength: '100',
+    'stroke-dasharray': '100',
+    'stroke-dashoffset': '0',
+  }, svg);
+
+  // 10 dorsal bioluminescent spine-scales along the arc
+  const scales = [];
+  for (let i = 0; i < HULL_PETALS; i++) {
+    const t = i / (HULL_PETALS - 1);
+    const deg = isSelf ? a1 - (a1 - a0) * t : a0 + (a1 - a0) * t;
+    const rad = (deg * Math.PI) / 180;
+    const px = cx + Math.cos(rad) * sclR;
+    const py = cy + Math.sin(rad) * sclR;
+    const rot = isSelf ? deg - 90 : deg + 90;
+    scales.push(svgEl('ellipse', {
+      class: 'rw-bio-scale is-on',
+      cx: px.toFixed(1),
+      cy: py.toFixed(1),
+      rx: '6.4',
+      ry: '2.8',
+      transform: 'rotate(' + rot.toFixed(1) + ' ' + px.toFixed(1) + ' ' + py.toFixed(1) + ')',
+    }, svg));
+  }
+
+  // Organic living manta (self) or vessel (target) silhouette + FORE/AFT glow arcs
+  const silG = svgEl('g', {
+    class: 'rw-bio-sil',
+    transform: isSelf ? 'translate(54, 42)' : 'translate(174, 42)',
+  }, svg);
+  svgEl('path', {
+    class: 'rw-bio-sil-body',
+    d: isSelf
+      ? 'M 18 0 C 24 4, 33 10, 36 16 C 28 17, 23 21, 18 29 C 13 21, 8 17, 0 16 C 3 10, 12 4, 18 0 Z'
+      : 'M 14 2 L 24 11 L 21 26 L 7 26 L 4 11 Z',
+  }, silG);
+  const foreArc = svgEl('path', {
+    class: 'rw-bio-sil-arc is-fore',
+    d: isSelf ? 'M 6 7 C 12 1, 24 1, 30 7' : 'M 6 6 Q 14 -1 22 6',
+  }, silG);
+  const aftArc = svgEl('path', {
+    class: 'rw-bio-sil-arc is-aft',
+    d: isSelf ? 'M 11 23 C 15 27, 21 27, 25 23' : 'M 7 29 Q 14 33 21 29',
+  }, silG);
+
+  return {
+    svg,
+    setScreen(pct) {
+      const p = Math.max(0, Math.min(100, pct));
+      scrFill.setAttribute('stroke-dashoffset', String(100 - p));
+      scrFlow.style.opacity = p > 4 ? '' : '0';
+    },
+    setShell(pct) {
+      const p = Math.max(0, Math.min(100, pct));
+      shlFill.setAttribute('stroke-dashoffset', String(100 - p));
+    },
+    setHull(on, band) {
+      for (let i = 0; i < scales.length; i++) {
+        scales[i].classList.toggle('is-on', i < on);
+        scales[i].classList.toggle('h-warn', band === 'warn');
+        scales[i].classList.toggle('h-crit', band === 'crit');
+      }
+    },
+    setFacing(mode) {
+      const litFore = mode === 'fore' || mode === 'flash-fore';
+      const litAft = mode === 'aft' || mode === 'flash-aft';
+      foreArc.classList.toggle('is-lit', litFore);
+      aftArc.classList.toggle('is-lit', litAft);
+      foreArc.classList.toggle('is-flash', mode === 'flash-fore');
+      aftArc.classList.toggle('is-flash', mode === 'flash-aft');
+    },
+  };
+}
+
+/**
+ * FreeSpace Vector Glass (mech) wireframe ship silhouette with curved FORE/AFT
+ * shield-glow arcs. Created once in initHud; toggled cleanly via family CSS.
+ */
+function buildMechRailSil(side, parent) {
+  const isSelf = side === 'self';
+  const svg = svgEl('svg', {
+    class: 'rw-mech-sil-svg ' + (isSelf ? 'is-self' : 'is-target'),
+    viewBox: '0 0 38 40',
+    'aria-hidden': 'true',
+  }, parent);
+  svgEl('polygon', {
+    class: 'rw-mech-sil-wire',
+    points: isSelf
+      ? '19,3 31,13 35,27 25,31 13,31 3,27 7,13'
+      : '19,3 30,13 28,31 10,31 8,13',
+  }, svg);
+  const foreArc = svgEl('path', {
+    class: 'rw-mech-sil-arc is-fore',
+    d: isSelf ? 'M 5 9 Q 19 -2 33 9' : 'M 6 9 Q 19 -1 32 9',
+  }, svg);
+  const aftArc = svgEl('path', {
+    class: 'rw-mech-sil-arc is-aft',
+    d: 'M 8 35 Q 19 40 30 35',
+  }, svg);
+  return {
+    svg,
+    setFacing(mode) {
+      const litFore = mode === 'fore' || mode === 'flash-fore';
+      const litAft = mode === 'aft' || mode === 'flash-aft';
+      foreArc.classList.toggle('is-lit', litFore);
+      aftArc.classList.toggle('is-lit', litAft);
+      foreArc.classList.toggle('is-flash', mode === 'flash-fore');
+      aftArc.classList.toggle('is-flash', mode === 'flash-aft');
+    },
+  };
+}
+
+/** FreeSpace Vector Glass (mech) gun-sight reticle overlay (cardinal ticks + inner quadrant arcs). */
+function buildMechReticleSvg(parent) {
+  const svg = svgEl('svg', {
+    class: 'rw-mech-reticle-svg',
+    viewBox: '-56 -56 112 112',
+    'aria-hidden': 'true',
+  }, parent);
+  svgEl('path', { class: 'rw-mech-ret-arc', d: 'M 29.7 -18.5 A 35 35 0 0 1 29.7 18.5' }, svg);
+  svgEl('path', { class: 'rw-mech-ret-arc', d: 'M -29.7 18.5 A 35 35 0 0 1 -29.7 -18.5' }, svg);
+  svgEl('line', { class: 'rw-mech-ret-tick', x1: 0, y1: -50, x2: 0, y2: -37 }, svg);
+  svgEl('line', { class: 'rw-mech-ret-tick', x1: 0, y1: 37, x2: 0, y2: 50 }, svg);
+  svgEl('line', { class: 'rw-mech-ret-tick', x1: -50, y1: 0, x2: -37, y2: 0 }, svg);
+  svgEl('line', { class: 'rw-mech-ret-tick', x1: 37, y1: 0, x2: 50, y2: 0 }, svg);
+  svgEl('line', { class: 'rw-mech-ret-bore', x1: -5, y1: 0, x2: 5, y2: 0 }, svg);
+  svgEl('line', { class: 'rw-mech-ret-bore', x1: 0, y1: -5, x2: 0, y2: 5 }, svg);
+  return svg;
+}
+
+/** Pre-created decorative Synaptic Tendril SVG framing for corner clusters. */
+function buildBioClusterSvg(kind, parent) {
+  const svg = svgEl('svg', {
+    class: 'rw-bio-cluster-svg is-' + kind,
+    viewBox: kind === 'left' ? '0 0 320 120' : kind === 'right' ? '0 0 300 200' : '0 0 180 90',
+    preserveAspectRatio: 'none',
+    'aria-hidden': 'true',
+  }, parent);
+  if (kind === 'left') {
+    svgEl('path', { class: 'rw-bio-axon', d: 'M 6 18 C 52 2, 162 2, 272 16 C 296 20, 310 30, 314 48' }, svg);
+    svgEl('path', { class: 'rw-bio-axon is-sub', d: 'M 8 112 C 88 118, 212 116, 304 102' }, svg);
+    svgEl('circle', { class: 'rw-bio-node', cx: 6, cy: 18, r: 2.5 }, svg);
+    svgEl('circle', { class: 'rw-bio-node is-sub', cx: 314, cy: 48, r: 2.2 }, svg);
+  } else if (kind === 'right') {
+    svgEl('path', { class: 'rw-bio-axon is-mood', d: 'M 294 14 C 228 2, 134 6, 38 28 C 14 36, 6 48, 4 68' }, svg);
+    svgEl('path', { class: 'rw-bio-axon is-sub', d: 'M 294 190 C 208 198, 102 194, 18 182' }, svg);
+    svgEl('circle', { class: 'rw-bio-node', cx: 294, cy: 14, r: 2.5 }, svg);
+  } else {
+    svgEl('path', { class: 'rw-bio-axon', d: 'M 176 14 C 122 2, 56 4, 12 20' }, svg);
+    svgEl('path', { class: 'rw-bio-axon is-sub', d: 'M 176 80 C 124 88, 66 84, 22 72' }, svg);
+    svgEl('circle', { class: 'rw-bio-node', cx: 176, cy: 14, r: 2.2 }, svg);
+  }
+  return svg;
+}
+
+/** Live SVG Heartbeat EKG wave + beating mood orb for the Living Bio organ. */
+function buildBioEkgSvg(parent) {
+  const svg = svgEl('svg', {
+    class: 'rw-bio-ekg-svg',
+    viewBox: '0 0 144 30',
+    'aria-hidden': 'true',
+  }, parent);
+  svgEl('circle', { class: 'rw-bio-ekg-orb', cx: 12, cy: 15, r: 5.5 }, svg);
+  svgEl('path', {
+    class: 'rw-bio-ekg-wave',
+    d: 'M 22 15 L 46 15 L 54 6 L 62 24 L 70 3 L 78 21 L 86 15 L 138 15',
+  }, svg);
+  return svg;
+}
+
 /** Authored CLOS string. Recede always ASCII +; zero has no sign and no «/». */
 function formatClosRate(along) {
   const n = Math.round(along);
@@ -340,17 +599,23 @@ function makeBar(parent, labelText, barClass) {
   el('div', 'rw-label', row, labelText);
   const track = el('div', 'rw-bar', row);
   const fill = el('div', 'rw-bar-fill', track);
+  const pctEl = el('div', 'rw-pct', row, '0%');
   let lastPct = -1;
-  return {
+  const api = {
     row,
+    pctEl,
+    onChange: null,
     set(pct) {
       const p = Math.max(0, Math.min(100, Math.round(pct)));
       if (p !== lastPct) {
         lastPct = p;
         fill.style.width = p + '%';
+        pctEl.textContent = p + '%';
+        if (api.onChange) api.onChange(p);
       }
     },
   };
+  return api;
 }
 
 /** Hull petal row + LOW/CRIT flag (color is never the only cue). */
@@ -360,27 +625,40 @@ function makeHull(parent) {
   const petals = el('div', 'rw-petals', hullRow);
   const petalSpans = [];
   for (let i = 0; i < HULL_PETALS; i++) petalSpans.push(el('span', 'rw-petal on', petals));
+  const pctEl = el('div', 'rw-pct', hullRow, '100%');
   const hullFlag = el('div', 'rw-hull-flag', hullRow, '');
   let lastOn = -1;
+  let lastPct = -1;
   let lastBand = '';
-  return {
+  const api = {
+    onChange: null,
     set(frac) {
       const hullFrac = Math.max(0, Math.min(1, frac));
       const on = Math.round(hullFrac * HULL_PETALS);
+      const pct = Math.round(hullFrac * 100);
+      const hullBand = hullFrac > 0.5 ? 'ok' : hullFrac > 0.25 ? 'warn' : 'crit';
+      let changed = false;
       if (on !== lastOn) {
         lastOn = on;
+        changed = true;
         for (let i = 0; i < HULL_PETALS; i++) petalSpans[i].classList.toggle('on', i < on);
       }
-      const hullBand = hullFrac > 0.5 ? 'ok' : hullFrac > 0.25 ? 'warn' : 'crit';
+      if (pct !== lastPct) {
+        lastPct = pct;
+        pctEl.textContent = pct + '%';
+      }
       if (hullBand !== lastBand) {
         lastBand = hullBand;
+        changed = true;
         petals.className = 'rw-petals h-' + hullBand;
         hullFlag.textContent = hullBand === 'crit' ? 'CRIT' : hullBand === 'warn' ? 'LOW' : '';
         hullFlag.dataset.state = hullBand;
         hullFlag.style.display = hullBand === 'ok' ? 'none' : '';
       }
+      if (changed && api.onChange) api.onChange(on, hullBand, hullFrac);
     },
   };
+  return api;
 }
 
 /** SPD readout; write-on-change. Optional MATCH lamp (Wave D). */
@@ -444,8 +722,9 @@ function makeFacing(parent) {
   const fore = el('span', 'rw-facing-end rw-facing-fore', ends, 'FORE');
   const aft = el('span', 'rw-facing-end rw-facing-aft', ends, 'AFT');
   let last = '';
-  return {
+  const api = {
     row,
+    onChange: null,
     set(mode) {
       if (mode === last) return;
       last = mode;
@@ -460,8 +739,10 @@ function makeFacing(parent) {
       aft.classList.toggle('is-dim', dim || !litAft);
       fore.classList.toggle('is-flash', flashFore);
       aft.classList.toggle('is-flash', flashAft);
+      if (api.onChange) api.onChange(dim ? 'dim' : mode);
     },
   };
+  return api;
 }
 
 function contactKind(hostile, isLock) {
@@ -1065,7 +1346,8 @@ export function initHud(ctx) {
   // ---------- center: alien-iris reticle (§14.9) + subtle crosshair ----------
   const reticle = el('div', 'rw-reticle', root);
   el('div', 'rw-reticle-pupil', reticle);
-  for (let i = 0; i < 3; i++) el('span', 'rw-reticle-cilia', reticle);
+  for (let i = 0; i < 6; i++) el('span', 'rw-reticle-cilia', reticle);
+  buildMechReticleSvg(reticle);
   const rangeWord = el('div', 'rw-reticle-range', reticle, 'RANGE');
   const crosshair = el('div', 'rw-crosshair', root);
   el('div', 'rw-crosshair-dot', crosshair);
@@ -1173,18 +1455,30 @@ export function initHud(ctx) {
   const promptKey = el('span', 'rw-prompt-key', prompt);
   const promptVerb = el('span', 'rw-prompt-verb', prompt);
 
-  // ---------- Wave F: bottom bearing arc (scanner-gated; not a reticle ring) ----------
+  // ---------- Wave F: bottom bearing arc (bio lateral-line / mech 360° radar) ----------
   const contacts = el('div', 'rw-contacts is-hidden', root);
   contacts.setAttribute('aria-hidden', 'true');
   const contactsSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   contactsSvg.setAttribute('class', 'rw-contacts-svg');
-  contactsSvg.setAttribute('viewBox', '0 0 400 72');
+  contactsSvg.setAttribute('viewBox', '0 0 400 84');
   contactsSvg.setAttribute('aria-hidden', 'true');
   const contactsStroke = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   contactsStroke.setAttribute('class', 'rw-contacts-stroke');
   contactsStroke.setAttribute('d', contactsArcPath());
   contactsStroke.setAttribute('fill', 'none');
   contactsSvg.appendChild(contactsStroke);
+  svgEl('path', {
+    class: 'rw-contacts-bio-echo',
+    d: 'M 118 44 Q 200 82 282 44',
+    fill: 'none',
+  }, contactsSvg);
+  const radarG = svgEl('g', { class: 'rw-contacts-mech-radar' }, contactsSvg);
+  svgEl('ellipse', { class: 'rw-radar-ring is-outer', cx: 200, cy: 42, rx: 104, ry: 36 }, radarG);
+  svgEl('ellipse', { class: 'rw-radar-ring is-inner', cx: 200, cy: 42, rx: 54, ry: 19 }, radarG);
+  svgEl('line', { class: 'rw-radar-axis', x1: 96, y1: 42, x2: 304, y2: 42 }, radarG);
+  svgEl('line', { class: 'rw-radar-axis', x1: 200, y1: 6, x2: 200, y2: 78 }, radarG);
+  svgEl('path', { class: 'rw-radar-fov', d: 'M 200 42 L 154 9 M 200 42 L 246 9' }, radarG);
+  svgEl('circle', { class: 'rw-radar-self', cx: 200, cy: 42, r: 2.2 }, radarG);
   contacts.appendChild(contactsSvg);
   const contactSlots = [];
   for (let i = 0; i < CONTACT_SLOTS; i++) {
@@ -1213,11 +1507,13 @@ export function initHud(ctx) {
   let lastHostileEnterAt = -99;
   let lastHullBandAt = -99;
 
-  // ---------- HUD-01: mirrored combat rails (FreeSpace-style glance) ----------
-  // Sit just below midline and off the reticle so the center glass stays open.
+  // ---------- HUD-01: mirrored combat rails (bio Synaptic Tendril / mech FreeSpace Vector) ----------
+  // Sit just below midline and off the reticle with wide hull clearance.
   // Target rail starts hidden: no target / destroyed / asteroid.
   const selfRail = el('section', 'rw-combat-rail rw-combat-self rw-hair-off', root);
+  const selfBioArc = buildBioRailSvg('self', selfRail);
   const selfFacing = makeFacing(selfRail);
+  const selfMechSil = buildMechRailSil('self', selfFacing.row);
   const selfScreen = makeBar(selfRail, 'SCREEN', 'rw-screen');
   const selfShell = makeBar(selfRail, 'SHELL', 'rw-shell');
   const selfHull = makeHull(selfRail);
@@ -1230,9 +1526,19 @@ export function initHud(ctx) {
   el('div', 'rw-label', selfWpnRow, 'WPN');
   const weaponName = el('div', 'rw-value', selfWpnRow, '—');
 
+  selfScreen.onChange = (p) => selfBioArc.setScreen(p);
+  selfShell.onChange = (p) => selfBioArc.setShell(p);
+  selfHull.onChange = (on, band) => selfBioArc.setHull(on, band);
+  selfFacing.onChange = (mode) => {
+    selfBioArc.setFacing(mode);
+    selfMechSil.setFacing(mode);
+  };
+
   const tgtRail = el('section', 'rw-combat-rail rw-combat-target is-hidden rw-hair-off', root);
+  const tgtBioArc = buildBioRailSvg('target', tgtRail);
   const tgtNameEl = el('div', 'rw-combat-name', tgtRail, '—');
   const tgtFacing = makeFacing(tgtRail);
+  const tgtMechSil = buildMechRailSil('target', tgtFacing.row);
   const tgtScreen = makeBar(tgtRail, 'SCREEN', 'rw-screen');
   const tgtShell = makeBar(tgtRail, 'SHELL', 'rw-shell');
   const tgtEngine = makeBar(tgtRail, 'ENGINE', 'rw-engine-tgt');
@@ -1244,6 +1550,14 @@ export function initHud(ctx) {
   const tgtClosRow = el('div', 'rw-meter', tgtRail);
   el('div', 'rw-label', tgtClosRow, 'CLOS');
   const tgtClosVal = el('div', 'rw-value rw-combat-clos', tgtClosRow, '—');
+
+  tgtScreen.onChange = (p) => tgtBioArc.setScreen(p);
+  tgtShell.onChange = (p) => tgtBioArc.setShell(p);
+  tgtHull.onChange = (on, band) => tgtBioArc.setHull(on, band);
+  tgtFacing.onChange = (mode) => {
+    tgtBioArc.setFacing(mode);
+    tgtMechSil.setFacing(mode);
+  };
 
   const selfSize = { width: 168, height: 120 };
   const tgtSize = { width: 168, height: 120 };
@@ -1265,20 +1579,16 @@ export function initHud(ctx) {
   measureRails();
   window.addEventListener('resize', measureRails);
 
-  // ---------- bottom strip: aux flight/defense + bio + pos ----------
-  // Screen/Shell/hull/speed/weapon moved to the rails; these extras stay
-  // readable at the edge and dim in combat so they do not compete.
+  // ---------- bottom strip: unified aux flight/plant + bio/reactor + pos ----------
   const bottom = el('div', 'rw-bottom', root);
 
-  const defense = el('section', 'rw-panel rw-defense rw-aux', bottom);
-  el('div', 'rw-panel-title', defense, 'Plant');
-  const strainBar = makeBar(defense, 'STRAIN', 'rw-strain');
-  const strainFlag = el('div', 'rw-strain-flag', strainBar.row, 'OVERHEAT');
-  const engineRow = el('div', 'rw-meter rw-engine', defense);
-  el('div', 'rw-label', engineRow, 'ENGINE');
-  const engineValue = el('div', 'rw-value', engineRow, 'OK');
+  const leftCluster = el('div', 'rw-left-cluster', bottom);
+  buildBioClusterSvg('left', leftCluster);
+  const leftHead = el('div', 'rw-cluster-head', leftCluster);
+  el('span', 'rw-cluster-title-bio', leftHead, 'GAIT & METABOLISM');
+  el('span', 'rw-cluster-title-mech', leftHead, 'PROPULSION // PLANT');
 
-  const flight = el('section', 'rw-panel rw-flight rw-aux', bottom);
+  const flight = el('section', 'rw-panel rw-flight rw-aux', leftCluster);
   el('div', 'rw-panel-title', flight, 'Flight');
   const throttleBar = makeBar(flight, 'THR', 'rw-throttle');
   const burnerRow = el('div', 'rw-meter rw-burner', flight);
@@ -1292,25 +1602,39 @@ export function initHud(ctx) {
   const driftBarTrack = el('div', 'rw-bar rw-mini', driftRow);
   const driftBarFill = el('div', 'rw-bar-fill', driftBarTrack);
 
-  const weapon = el('section', 'rw-panel rw-weapon rw-aux', bottom);
+  const defense = el('section', 'rw-panel rw-defense rw-aux', leftCluster);
+  el('div', 'rw-panel-title', defense, 'Plant');
+  const strainBar = makeBar(defense, 'STRAIN', 'rw-strain');
+  const strainFlag = el('div', 'rw-strain-flag', strainBar.row, 'OVERHEAT');
+  const engineRow = el('div', 'rw-meter rw-engine', defense);
+  el('div', 'rw-label', engineRow, 'ENGINE');
+  const engineValue = el('div', 'rw-value', engineRow, 'OK');
+
+  const weapon = el('section', 'rw-panel rw-weapon rw-aux', leftCluster);
   el('div', 'rw-panel-title', weapon, 'Heat');
   const weaponStrainRow = el('div', 'rw-meter', weapon);
   el('div', 'rw-label', weaponStrainRow, 'STRAIN');
   const weaponStrain = el('div', 'rw-value', weaponStrainRow, '0%');
 
   const sideCol = el('div', 'rw-side-col', bottom);
-  const powerPanel = el('section', 'rw-panel rw-power-panel rw-aux', sideCol);
-  const powerBar = makeBar(powerPanel, 'PWR', 'rw-power');
+  buildBioClusterSvg('right', sideCol);
+  const rightHead = el('div', 'rw-cluster-head rw-right-head', sideCol);
+  el('span', 'rw-cluster-title-mech', rightHead, 'REACTOR // NAV');
+
   const bio = el('section', 'rw-panel rw-bio rw-fade', sideCol);
-  el('div', 'rw-panel-title rw-bio-title', bio, 'Bio');
+  el('div', 'rw-panel-title rw-bio-title', bio, 'Symbiont Bond');
   const moodRow = el('div', 'rw-meter rw-mood', bio);
   const moodIcon = el('span', 'rw-bio-icon m-serene', moodRow);
+  buildBioEkgSvg(moodRow);
   const moodLabel = el('div', 'rw-value', moodRow, 'SERENE');
   const hungerBar = makeBar(bio, 'HUNGER', 'rw-hunger');
   const woundsBar = makeBar(bio, 'WOUNDS', 'rw-wounds');
   const echoesRow = el('div', 'rw-meter rw-echoes', bio);
   el('div', 'rw-label', echoesRow, 'ECHOES');
   const echoesValue = el('div', 'rw-value', echoesRow, '0');
+
+  const powerPanel = el('section', 'rw-panel rw-power-panel rw-aux', sideCol);
+  const powerBar = makeBar(powerPanel, 'PWR', 'rw-power');
 
   const navReadout = el('section', 'rw-panel rw-nav-readout rw-aux is-hidden', sideCol);
   navReadout.setAttribute('aria-live', 'off');
@@ -1342,6 +1666,7 @@ export function initHud(ctx) {
 
   // ---------- top-right resources (fades in combat §13.2) ----------
   const resources = el('section', 'rw-panel rw-resources rw-fade', root);
+  buildBioClusterSvg('manifest', resources);
   el('div', 'rw-panel-title', resources, 'Manifest');
   const credRow = el('div', 'rw-meter', resources);
   el('div', 'rw-label', credRow, 'UU');
@@ -2067,9 +2392,18 @@ export function initHud(ctx) {
             const side = contactRel.dot(contactRight);
             const fwd = contactRel.dot(playerFwd);
             const yaw = Math.atan2(side, fwd);
-            const u = contactYawToU(yaw);
-            const elev = Math.max(-1, Math.min(1, contactRel.y / 40));
-            contactArcPoint(u, elev, _arcPt);
+            if (last.family === 'mech') {
+              const horiz = Math.hypot(side, fwd);
+              const frac = range > 1 ? Math.min(1, horiz / range) : 0;
+              const rx = horiz > 1e-4 ? (side / horiz) * frac : 0;
+              const rz = horiz > 1e-4 ? (-fwd / horiz) * frac : 0;
+              _arcPt.x = 200 + rx * 96;
+              _arcPt.y = 42 + rz * 31;
+            } else {
+              const u = contactYawToU(yaw);
+              const elev = Math.max(-1, Math.min(1, contactRel.y / 40));
+              contactArcPoint(u, elev, _arcPt);
+            }
             slot.pip.style.transform = 'translate3d(' + _arcPt.x + 'px,' + _arcPt.y + 'px,0)';
             const aft = Math.abs(yaw) > Math.PI * 0.5;
             const far = !!(ctx.flags.combat && !row.hostile && !row.isLock && row.dist > range * 0.45);
@@ -2641,6 +2975,7 @@ export function initHud(ctx) {
       const mood = ctx.bio.mood || 'serene';
       if (mood !== last.mood) {
         last.mood = mood;
+        root.dataset.mood = mood;
         moodLabel.textContent = mood.toUpperCase();
         moodIcon.className = 'rw-bio-icon m-' + mood;
       }

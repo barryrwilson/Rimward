@@ -3158,3 +3158,1260 @@ body.rw-colorblind .rw-galaxy-chart .rw-system-traffic-mid {
 body.rw-colorblind .rw-galaxy-chart .rw-system-traffic-far {
   fill: #999999;
 }
+
+/* ==========================================================================
+   HUD-02 Visual Identity Refresh — Owner-Approved Option 01 Pair
+   - Living Ships (bio):      Synaptic Tendril (organic neural & vascular)
+   - Mechanical Ships (mech): FreeSpace Vector Glass (thin hairline vector)
+   ========================================================================== */
+
+/* ---------- Shared structural consolidation & wider hull clearance ---------- */
+#hud {
+  --rw-mood-color: var(--vein);
+  font-variant-numeric: tabular-nums;
+}
+#hud[data-mood='serene']  { --rw-mood-color: var(--vein); }
+#hud[data-mood='keen']    { --rw-mood-color: var(--rw-accent); }
+#hud[data-mood='anxious'] { --rw-mood-color: var(--rw-warn); }
+#hud[data-mood='pained']  { --rw-mood-color: var(--ember); }
+#hud[data-mood='feral']   { --rw-mood-color: var(--rw-bad); }
+
+@keyframes rw-synapse-flow {
+  from { stroke-dashoffset: 64; }
+  to   { stroke-dashoffset: 0; }
+}
+
+@keyframes rw-bio-heartbeat {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  14%      { transform: scale(1.22); opacity: 1; }
+  28%      { transform: scale(1); opacity: 0.9; }
+  42%      { transform: scale(1.12); opacity: 1; }
+  58%      { transform: scale(1); opacity: 0.85; }
+}
+
+@keyframes rw-bio-pulse-soft {
+  0%, 100% { opacity: 0.62; }
+  50%      { opacity: 1; }
+}
+
+/* Widen combat rails cleanly around both living manta wings and mechanical nacelles */
+#hud .rw-combat-self {
+  top: 58.5%;
+  transform: translate(calc(-100% - min(156px, 11.5vw)), 0);
+}
+
+#hud .rw-combat-target {
+  top: 58.5%;
+  transform: translate(min(156px, 11.5vw), 0);
+}
+
+/* Hide redundant single-row HEAT box visually (STRAIN + % lives in unified left cluster) */
+#hud .rw-left-cluster .rw-weapon {
+  display: none;
+}
+
+/* Compact inline percentages on meters */
+#hud .rw-pct {
+  display: none;
+  font-size: calc(10px * var(--rw-text-scale, 1));
+  color: var(--white);
+  min-width: 28px;
+  text-align: right;
+  letter-spacing: 0.04em;
+}
+
+/* Unified bottom-left & bottom-right cluster shells */
+#hud .rw-left-cluster {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 12px;
+  min-width: 288px;
+  max-width: 332px;
+  padding: 10px 14px 10px;
+  transition: opacity 0.45s ease;
+}
+
+#hud .rw-left-cluster .rw-cluster-head {
+  flex: 1 0 100%;
+  order: 1;
+}
+
+#hud .rw-left-cluster .rw-flight,
+#hud .rw-left-cluster .rw-defense {
+  display: contents;
+}
+
+#hud .rw-left-cluster .rw-panel,
+#hud .rw-side-col .rw-panel {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  padding: 2px 0;
+  min-width: 0;
+}
+
+#hud .rw-left-cluster .rw-panel-title,
+#hud .rw-side-col .rw-pos > .rw-label {
+  display: none;
+}
+
+/* Stack THR + STRAIN bars together, then BURN / DRIFT / ENGINE on one crisp status row */
+#hud .rw-left-cluster .rw-throttle {
+  flex: 1 0 100%;
+  order: 2;
+  margin-top: 2px;
+}
+
+#hud .rw-left-cluster .rw-strain {
+  flex: 1 0 100%;
+  order: 3;
+  margin-top: 4px;
+}
+
+#hud .rw-left-cluster .rw-burner {
+  flex: 0 0 auto;
+  order: 4;
+  margin-top: 6px;
+  gap: 5px;
+}
+
+#hud .rw-left-cluster .rw-drift {
+  flex: 0 0 auto;
+  order: 5;
+  margin-top: 6px;
+  gap: 5px;
+}
+
+#hud .rw-left-cluster .rw-engine {
+  flex: 0 0 auto;
+  order: 6;
+  margin-top: 6px;
+  margin-left: auto;
+  gap: 5px;
+}
+
+#hud .rw-left-cluster .rw-burner .rw-bar,
+#hud .rw-left-cluster .rw-drift .rw-bar {
+  display: none;
+}
+
+#hud .rw-left-cluster .rw-burner .rw-label,
+#hud .rw-left-cluster .rw-drift .rw-label,
+#hud .rw-left-cluster .rw-engine .rw-label {
+  min-width: 0;
+}
+
+#hud .rw-left-cluster .rw-throttle .rw-pct,
+#hud .rw-left-cluster .rw-strain .rw-pct,
+#hud .rw-side-col .rw-power .rw-pct {
+  display: block;
+}
+
+/* Prevent double-fading children inside consolidated bottom clusters */
+#hud.in-combat .rw-left-cluster {
+  opacity: 0.38;
+}
+#hud.in-combat .rw-left-cluster .rw-aux {
+  opacity: 1;
+}
+
+#hud .rw-side-col {
+  position: relative;
+  min-width: 266px;
+  max-width: 304px;
+  padding: 10px 14px 10px;
+  gap: 4px;
+  transition: opacity 0.45s ease;
+}
+
+#hud.in-combat .rw-side-col {
+  opacity: 0.22;
+}
+#hud.in-combat .rw-side-col .rw-fade,
+#hud.in-combat .rw-side-col .rw-aux {
+  opacity: 1;
+}
+
+#hud .rw-cluster-head {
+  font-size: calc(9px * var(--rw-text-scale, 1));
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+#hud .rw-cluster-title-bio,
+#hud .rw-cluster-title-mech {
+  display: none;
+}
+
+#hud .rw-bio-rail-svg,
+#hud .rw-mech-sil-svg,
+#hud .rw-mech-reticle-svg,
+#hud .rw-bio-cluster-svg,
+#hud .rw-bio-ekg-svg,
+#hud .rw-contacts-bio-echo,
+#hud .rw-contacts-mech-radar {
+  display: none;
+  pointer-events: none;
+}
+
+/* Contacts box anchored cleanly at bottom; prompt sits directly above it without hitting hull */
+#hud .rw-contacts {
+  height: 84px;
+  bottom: 14px;
+}
+
+#hud .rw-prompt {
+  bottom: 106px;
+}
+
+/* ==========================================================================
+   LIVING SHIPS — OPTION 01: SYNAPTIC TENDRIL (data-family="bio")
+   ========================================================================== */
+
+#hud[data-family='bio'] {
+  font-family: 'Segoe UI', 'Trebuchet MS', system-ui, sans-serif;
+}
+
+#hud[data-family='bio'] .rw-cluster-title-bio {
+  display: inline;
+  color: var(--vein);
+  font-weight: 600;
+}
+
+#hud[data-family='bio'] .rw-right-head {
+  display: none;
+}
+
+/* Reticle: glowing beacon-cyan ocular iris with 6 organic radiating cilia */
+#hud[data-family='bio'] .rw-reticle::before {
+  border: 1.5px solid color-mix(in srgb, var(--rw-accent) 76%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--rw-accent) 26%, transparent);
+}
+
+#hud[data-family='bio'] .rw-reticle.in-range::before {
+  border: 2px solid color-mix(in srgb, var(--rw-accent) 92%, transparent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--rw-accent) 45%, transparent);
+}
+
+#hud[data-family='bio'] .rw-reticle::after {
+  inset: 26px;
+  border: 1px dashed color-mix(in srgb, var(--vein) 58%, transparent);
+}
+
+#hud[data-family='bio'] .rw-reticle-pupil {
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  background: var(--rw-mood-color);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--rw-mood-color) 85%, transparent);
+}
+
+#hud[data-family='bio'] .rw-reticle-cilia {
+  width: 1.6px;
+  height: 11px;
+  border-radius: 90% 90% 40% 40%;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--vein) 90%, transparent),
+    color-mix(in srgb, var(--vein) 15%, transparent)
+  );
+  transform-origin: 0 0;
+}
+
+#hud[data-family='bio'] .rw-reticle-cilia:nth-of-type(1) { transform: rotate(0deg) translateY(-51px); }
+#hud[data-family='bio'] .rw-reticle-cilia:nth-of-type(2) { transform: rotate(60deg) translateY(-51px); }
+#hud[data-family='bio'] .rw-reticle-cilia:nth-of-type(3) { transform: rotate(120deg) translateY(-51px); }
+#hud[data-family='bio'] .rw-reticle-cilia:nth-of-type(4) { transform: rotate(180deg) translateY(-51px); }
+#hud[data-family='bio'] .rw-reticle-cilia:nth-of-type(5) { transform: rotate(240deg) translateY(-51px); }
+#hud[data-family='bio'] .rw-reticle-cilia:nth-of-type(6) { transform: rotate(300deg) translateY(-51px); }
+
+#hud[data-family='bio'] .rw-crosshair {
+  opacity: 0.14;
+}
+
+#hud[data-family='bio'] .rw-reticle-range {
+  bottom: -20px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-shadow: 0 1px 4px rgba(2, 6, 13, 0.96);
+}
+
+/* Living Target Bracket: curved organic clasp tendrils instead of sharp boxes */
+#hud[data-family='bio'] .rw-corner {
+  width: 16px;
+  height: 16px;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--rw-warn) 45%, transparent));
+}
+
+#hud[data-family='bio'] .rw-c-tl { border-top-left-radius: 14px; }
+#hud[data-family='bio'] .rw-c-tr { border-top-right-radius: 14px; }
+#hud[data-family='bio'] .rw-c-bl { border-bottom-left-radius: 14px; }
+#hud[data-family='bio'] .rw-c-br { border-bottom-right-radius: 14px; }
+
+#hud[data-family='bio'] .rw-target-info {
+  background: radial-gradient(ellipse at center, rgba(4, 18, 22, 0.72) 0%, rgba(4, 14, 20, 0.25) 75%, transparent 100%);
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  padding: 4px 12px;
+  text-shadow: 0 1px 4px rgba(2, 6, 13, 0.98), 0 0 8px rgba(2, 6, 13, 0.9);
+}
+
+#hud[data-family='bio'] .rw-lead-ring {
+  border-width: 1.6px;
+  background: color-mix(in srgb, var(--rw-accent) 10%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--rw-accent) 65%, transparent);
+}
+
+#hud[data-family='bio'] .rw-lead-ring::before,
+#hud[data-family='bio'] .rw-lead-ring::after {
+  width: 5px;
+  height: 5px;
+  left: 50%;
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  margin: -2.5px 0 0 -2.5px;
+  border-radius: 50%;
+}
+
+/* Living Combat Rails: ZERO boxes — branching SVG neural tendrils + curved vascular arcs */
+#hud[data-family='bio'] .rw-combat-rail {
+  min-width: 244px;
+  max-width: 266px;
+  min-height: 196px;
+  background: radial-gradient(ellipse 56% 52% at 54% 52%, rgba(7, 34, 38, 0.66) 0%, rgba(4, 19, 26, 0.26) 60%, transparent 98%);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  padding: 28px 66px 24px 16px;
+  overflow: visible;
+}
+
+#hud[data-family='bio'] .rw-combat-target {
+  background: radial-gradient(ellipse 56% 52% at 46% 52%, rgba(7, 34, 38, 0.66) 0%, rgba(4, 19, 26, 0.26) 60%, transparent 98%);
+  padding: 22px 16px 22px 66px;
+}
+
+#hud[data-family='bio'] .rw-bio-rail-svg {
+  display: block;
+  position: absolute;
+  top: -12px;
+  width: 260px;
+  height: 220px;
+  overflow: visible;
+  z-index: 0;
+}
+
+#hud[data-family='bio'] .rw-combat-self .rw-bio-rail-svg {
+  right: -12px;
+}
+
+#hud[data-family='bio'] .rw-combat-target .rw-bio-rail-svg {
+  left: -12px;
+}
+
+#hud[data-family='bio'] .rw-combat-rail > *:not(.rw-bio-rail-svg) {
+  position: relative;
+  z-index: 1;
+}
+
+#hud[data-family='bio'] .rw-bio-axon {
+  fill: none;
+  stroke: var(--vein);
+  stroke-opacity: 0.38;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+#hud[data-family='bio'] .rw-bio-axon.is-sub {
+  stroke: var(--rw-accent);
+  stroke-opacity: 0.25;
+  stroke-width: 1.05;
+}
+
+#hud[data-family='bio'] .rw-bio-axon.is-mood {
+  stroke: var(--rw-mood-color);
+  stroke-opacity: 0.52;
+  stroke-width: 1.6;
+}
+
+#hud[data-family='bio'] .rw-combat-target .rw-bio-axon {
+  stroke: var(--rw-warn);
+  stroke-opacity: 0.36;
+}
+
+#hud[data-family='bio'] .rw-bio-node {
+  fill: var(--vein);
+  opacity: 0.85;
+}
+
+#hud[data-family='bio'] .rw-bio-node.is-sub {
+  fill: var(--rw-accent);
+  opacity: 0.65;
+}
+
+#hud[data-family='bio'] .rw-combat-target .rw-bio-node {
+  fill: var(--rw-warn);
+}
+
+#hud[data-family='bio'] .rw-bio-arc-track {
+  fill: none;
+  stroke-linecap: round;
+}
+
+#hud[data-family='bio'] .rw-bio-arc-track.is-scr {
+  stroke: color-mix(in srgb, var(--rw-accent) 18%, transparent);
+  stroke-width: 4;
+}
+
+#hud[data-family='bio'] .rw-bio-arc-track.is-shl {
+  stroke: rgba(74, 159, 216, 0.16);
+  stroke-width: 8.5;
+}
+
+#hud[data-family='bio'] .rw-bio-arc-fill {
+  fill: none;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.18s linear;
+}
+
+#hud[data-family='bio'] .rw-bio-arc-fill.is-scr {
+  stroke: var(--rw-accent);
+  stroke-width: 3.6;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--rw-accent) 70%, transparent));
+}
+
+#hud[data-family='bio'] .rw-bio-arc-fill.is-shl {
+  stroke: var(--blue);
+  stroke-width: 8;
+}
+
+#hud[data-family='bio'] .rw-bio-arc-flow {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.5);
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  animation: rw-synapse-flow 3.2s linear infinite;
+}
+
+#hud[data-family='bio'] .rw-bio-scale {
+  fill: color-mix(in srgb, var(--vein) 10%, transparent);
+  stroke: var(--vein);
+  stroke-opacity: 0.34;
+  stroke-width: 1;
+}
+
+#hud[data-family='bio'] .rw-bio-scale.is-on {
+  fill: var(--vein);
+  stroke-opacity: 0.95;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--vein) 65%, transparent));
+}
+
+#hud[data-family='bio'] .rw-combat-target .rw-bio-scale {
+  fill: color-mix(in srgb, var(--rw-warn) 10%, transparent);
+  stroke: var(--rw-warn);
+  stroke-opacity: 0.32;
+}
+
+#hud[data-family='bio'] .rw-combat-target .rw-bio-scale.is-on {
+  fill: var(--rw-warn);
+  stroke-opacity: 0.92;
+  filter: none;
+}
+
+#hud[data-family='bio'] .rw-bio-scale.is-on.h-warn {
+  fill: var(--rw-warn);
+  stroke: var(--rw-warn);
+}
+
+#hud[data-family='bio'] .rw-bio-scale.is-on.h-crit {
+  fill: var(--rw-bad);
+  stroke: var(--rw-bad);
+  animation: rw-blink 0.9s steps(2, start) infinite;
+}
+
+#hud[data-family='bio'] .rw-bio-sil-body {
+  fill: color-mix(in srgb, var(--vein) 18%, transparent);
+  stroke: var(--vein);
+  stroke-width: 1.2;
+}
+
+#hud[data-family='bio'] .rw-combat-target .rw-bio-sil-body {
+  fill: color-mix(in srgb, var(--rw-warn) 14%, transparent);
+  stroke: var(--rw-warn);
+}
+
+#hud[data-family='bio'] .rw-bio-sil-arc {
+  fill: none;
+  stroke: color-mix(in srgb, var(--rw-accent) 22%, transparent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+#hud[data-family='bio'] .rw-bio-sil-arc.is-lit {
+  stroke: var(--rw-accent);
+  stroke-width: 2.3;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--rw-accent) 75%, transparent));
+}
+
+#hud[data-family='bio'] .rw-combat-target .rw-bio-sil-arc.is-lit {
+  stroke: var(--rw-warn);
+}
+
+#hud[data-family='bio'] .rw-bio-sil-arc.is-flash {
+  stroke: var(--rw-bad);
+  stroke-width: 2.8;
+}
+
+/* Hide flat bars & flat petals inside bio combat rails — live curved SVG arcs carry them */
+#hud[data-family='bio'] .rw-combat-rail .rw-bar,
+#hud[data-family='bio'] .rw-combat-rail .rw-petals,
+#hud[data-family='bio'] .rw-combat-rail .rw-facing-sil {
+  display: none;
+}
+
+#hud[data-family='bio'] .rw-combat-rail .rw-pct {
+  display: inline-block;
+  font-size: calc(12.5px * var(--rw-text-scale, 1));
+  font-weight: 600;
+  min-width: 34px;
+}
+
+#hud[data-family='bio'] .rw-combat-rail .rw-screen .rw-pct { color: var(--rw-accent); }
+#hud[data-family='bio'] .rw-combat-rail .rw-shell .rw-pct { color: #8cd0ff; }
+#hud[data-family='bio'] .rw-combat-rail .rw-hull .rw-pct { color: var(--vein); }
+#hud[data-family='bio'] .rw-combat-target .rw-hull .rw-pct { color: var(--rw-warn); }
+#hud[data-family='bio'] .rw-combat-target .rw-engine-tgt .rw-pct { color: var(--dim); font-size: calc(10.5px * var(--rw-text-scale, 1)); }
+
+#hud[data-family='bio'] .rw-combat-self .rw-facing,
+#hud[data-family='bio'] .rw-combat-self .rw-meter {
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+#hud[data-family='bio'] .rw-combat-self .rw-label {
+  text-align: right;
+  min-width: 0;
+  color: color-mix(in srgb, var(--vein) 75%, #dce8f4);
+}
+
+#hud[data-family='bio'] .rw-combat-target .rw-meter {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+#hud[data-family='bio'] .rw-combat-target .rw-label {
+  min-width: 0;
+  color: color-mix(in srgb, var(--vein) 65%, #dce8f4);
+}
+
+#hud[data-family='bio'] .rw-combat-rail .rw-facing-end {
+  border: none;
+  padding: 1px 4px;
+  background: transparent;
+  font-weight: 600;
+}
+
+#hud[data-family='bio'] .rw-combat-rail .rw-facing-end.is-lit {
+  background: transparent;
+  color: var(--rw-accent);
+}
+
+#hud[data-family='bio'] .rw-combat-target .rw-facing-end.is-lit {
+  color: var(--rw-warn);
+}
+
+#hud[data-family='bio'] .rw-match-lamp {
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--rw-accent) 18%, transparent);
+  color: var(--rw-accent);
+  font-weight: 600;
+}
+
+/* Living Contacts Lateral-Line Sensory Filament */
+#hud[data-family='bio'] .rw-contacts-stroke {
+  stroke: var(--vein);
+  stroke-opacity: 0.56;
+  stroke-width: 1.8;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--vein) 45%, transparent));
+}
+
+#hud[data-family='bio'] .rw-contacts-bio-echo {
+  display: block;
+  stroke: var(--rw-accent);
+  stroke-opacity: 0.24;
+  stroke-width: 1;
+  stroke-dasharray: 2 8;
+}
+
+#hud[data-family='bio'] .rw-contact-pip.is-lock .rw-contact-mark {
+  border-radius: 50%;
+  border-width: 1.6px;
+  transform: none;
+  box-shadow: 0 0 6px color-mix(in srgb, var(--rw-accent) 75%, transparent);
+}
+
+/* Living Bottom-Left (Gait & Metabolism) & Bottom-Right (Symbiont Bond) */
+#hud[data-family='bio'] .rw-left-cluster {
+  background: radial-gradient(ellipse 68% 66% at 42% 58%, rgba(7, 34, 38, 0.68) 0%, rgba(4, 19, 26, 0.26) 62%, transparent 98%);
+  padding: 14px 16px 12px 14px;
+}
+
+#hud[data-family='bio'] .rw-side-col {
+  background: radial-gradient(ellipse 68% 66% at 58% 54%, rgba(7, 34, 38, 0.70) 0%, rgba(4, 19, 26, 0.28) 62%, transparent 98%);
+  padding: 14px 14px 12px 18px;
+}
+
+#hud[data-family='bio'] .rw-bio-cluster-svg {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  z-index: 0;
+}
+
+#hud[data-family='bio'] .rw-left-cluster > *:not(.rw-bio-cluster-svg),
+#hud[data-family='bio'] .rw-side-col > *:not(.rw-bio-cluster-svg),
+#hud[data-family='bio'] .rw-resources > *:not(.rw-bio-cluster-svg) {
+  position: relative;
+  z-index: 1;
+}
+
+/* Fluid organic rounded bars across all bio clusters */
+#hud[data-family='bio'] .rw-bar {
+  height: 5px;
+  border: none;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--rw-accent) 14%, transparent);
+}
+
+#hud[data-family='bio'] .rw-bar-fill {
+  border-radius: 99px;
+}
+
+#hud[data-family='bio'] .rw-bio-title {
+  color: var(--rw-mood-color);
+  border-bottom: none;
+  font-weight: 600;
+  margin-bottom: 2px;
+  padding-bottom: 0;
+}
+
+/* Live SVG Heartbeat EKG Wave inside Bio panel */
+#hud[data-family='bio'] .rw-mood {
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 2px;
+  margin-bottom: 4px;
+}
+
+#hud[data-family='bio'] .rw-mood .rw-bio-icon {
+  display: none;
+}
+
+#hud[data-family='bio'] .rw-bio-ekg-svg {
+  display: block;
+  width: 144px;
+  height: 28px;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+#hud[data-family='bio'] .rw-bio-ekg-orb {
+  fill: var(--rw-mood-color);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rw-bio-heartbeat var(--rw-bio-period, 4s) ease-in-out infinite;
+  filter: drop-shadow(0 0 6px var(--rw-mood-color));
+}
+
+#hud[data-family='bio'] .rw-bio-ekg-wave {
+  fill: none;
+  stroke: var(--rw-mood-color);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: rw-bio-pulse-soft var(--rw-bio-period, 4s) ease-in-out infinite;
+  filter: drop-shadow(0 0 4px var(--rw-mood-color));
+}
+
+#hud[data-family='bio'] .rw-mood .rw-value {
+  color: var(--rw-mood-color);
+  font-weight: 700;
+  letter-spacing: 0.18em;
+}
+
+/* Top corners, prompt, toasts — organic borderless tendril capsules */
+#hud[data-family='bio'] .rw-controls {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  border-bottom: 1.4px solid color-mix(in srgb, var(--vein) 38%, transparent);
+  border-radius: 0 0 24px 4px;
+}
+
+#hud[data-family='bio'] .rw-controls:not(.collapsed) {
+  background: radial-gradient(ellipse at top left, rgba(6, 26, 30, 0.86), rgba(3, 14, 20, 0.72));
+  border-radius: 12px 24px 24px 12px;
+  padding: 10px 14px;
+}
+
+#hud[data-family='bio'] .rw-resources {
+  background: radial-gradient(ellipse at top right, rgba(6, 26, 30, 0.62), transparent 88%);
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  padding: 12px 14px 12px 22px;
+  text-align: right;
+}
+
+#hud[data-family='bio'] .rw-resources .rw-panel-title {
+  border-bottom: none;
+  margin-bottom: 2px;
+  padding-bottom: 0;
+}
+
+#hud[data-family='bio'] .rw-resources .rw-meter {
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 3px;
+}
+
+#hud[data-family='bio'] .rw-resources .rw-label {
+  min-width: 0;
+}
+
+#hud[data-family='bio'] .rw-prompt {
+  border-radius: 99px;
+  padding: 5px 15px;
+  background: rgba(5, 22, 26, 0.76);
+  border: 1px solid color-mix(in srgb, var(--vein) 46%, transparent);
+}
+
+#hud[data-family='bio'] .rw-prompt-key {
+  border-radius: 99px;
+  background: var(--vein);
+  color: #031510;
+  padding: 2px 7px;
+}
+
+#hud[data-family='bio'] .rw-toast {
+  border-radius: 99px;
+  border-left-width: 1px;
+  background: rgba(5, 20, 24, 0.76);
+  border-color: color-mix(in srgb, var(--rw-accent) 34%, transparent);
+}
+
+#hud[data-family='bio'] .rw-onboard-hint {
+  border-radius: 99px;
+  background: rgba(5, 22, 26, 0.78);
+  border-color: color-mix(in srgb, var(--vein) 40%, transparent);
+}
+
+/* ==========================================================================
+   MECHANICAL SHIPS — OPTION 01: FREESPACE VECTOR GLASS (data-family="mech")
+   ========================================================================== */
+
+#hud[data-family='mech'] {
+  font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
+}
+
+#hud[data-family='mech'] .rw-cluster-title-mech {
+  display: inline;
+  color: var(--rw-accent);
+}
+
+/* Remove living-only BIO panel completely on built mechanical ships */
+#hud[data-family='mech'] .rw-bio {
+  display: none;
+}
+
+/* FreeSpace Open Gun-Sight Reticle (preserves Wave 62 conic vernier ticks!) */
+#hud[data-family='mech'] .rw-reticle::before {
+  border: 1.3px solid color-mix(in srgb, var(--rw-accent) 72%, transparent);
+  box-shadow: none;
+}
+
+#hud[data-family='mech'] .rw-reticle::after {
+  opacity: 0.45;
+}
+
+#hud[data-family='mech'] .rw-reticle.in-range::before {
+  border: 1.8px solid color-mix(in srgb, var(--rw-accent) 95%, transparent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--rw-accent) 35%, transparent);
+}
+
+#hud[data-family='mech'] .rw-mech-reticle-svg {
+  display: block;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 112px;
+  height: 112px;
+  transform: translate(-50%, -50%);
+  overflow: visible;
+}
+
+#hud[data-family='mech'] .rw-mech-ret-arc {
+  fill: none;
+  stroke: var(--rw-accent);
+  stroke-width: 2.1;
+  stroke-opacity: 0.9;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--rw-accent) 55%, transparent));
+  transition: stroke-opacity 0.16s ease, stroke-width 0.16s ease;
+}
+
+#hud[data-family='mech'] .rw-reticle.in-range .rw-mech-ret-arc {
+  stroke-opacity: 1;
+  stroke-width: 2.5;
+  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--rw-accent) 92%, transparent));
+}
+
+#hud[data-family='mech'] .rw-mech-ret-tick {
+  stroke: var(--rw-accent);
+  stroke-width: 1.5;
+  stroke-opacity: 0.92;
+}
+
+#hud[data-family='mech'] .rw-mech-ret-bore {
+  stroke: var(--white);
+  stroke-width: 1.1;
+  stroke-opacity: 0.85;
+}
+
+#hud[data-family='mech'] .rw-crosshair {
+  opacity: 0.14;
+}
+
+/* FreeSpace Razor-Sharp 90° Target Brackets, Borderless Callout, + Lead Pip */
+#hud[data-family='mech'] .rw-target-info {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  padding: 2px 6px;
+  text-shadow: 0 1px 3px rgba(2, 6, 13, 0.98), 0 0 8px rgba(2, 6, 13, 0.92);
+}
+
+#hud[data-family='mech'] .rw-corner {
+  width: 18px;
+  height: 18px;
+  border-radius: 0;
+}
+
+#hud[data-family='mech'] .rw-lead-ring {
+  border: 1.5px solid var(--rw-accent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--rw-accent) 50%, transparent);
+}
+
+#hud[data-family='mech'] .rw-lead-ring::before,
+#hud[data-family='mech'] .rw-lead-ring::after {
+  content: '';
+  position: absolute;
+  background: var(--rw-accent);
+}
+
+#hud[data-family='mech'] .rw-lead-ring::before {
+  left: 5px;
+  right: 5px;
+  top: 50%;
+  height: 1px;
+  margin-top: -0.5px;
+}
+
+#hud[data-family='mech'] .rw-lead-ring::after {
+  top: 5px;
+  bottom: 5px;
+  left: 50%;
+  width: 1px;
+  margin-left: -0.5px;
+}
+
+/* FreeSpace Combat Rails: ZERO opaque fill — pure hairline vector [ ... ] brackets */
+#hud[data-family='mech'] .rw-combat-rail {
+  min-width: calc(216px * var(--rw-text-scale, 1));
+  max-width: calc(300px * var(--rw-text-scale, 1));
+  background-color: transparent;
+  backdrop-filter: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 9px 14px;
+  text-shadow: 0 1px 3px rgba(2, 6, 13, 0.98), 0 0 8px rgba(2, 6, 13, 0.9);
+  background-image:
+    linear-gradient(var(--rw-accent), var(--rw-accent)),
+    linear-gradient(var(--rw-accent), var(--rw-accent)),
+    linear-gradient(var(--rw-accent), var(--rw-accent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 42%, transparent), color-mix(in srgb, var(--rw-accent) 42%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 42%, transparent), color-mix(in srgb, var(--rw-accent) 42%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 42%, transparent), color-mix(in srgb, var(--rw-accent) 42%, transparent));
+  background-repeat: no-repeat;
+  background-size:
+    1.5px 100%, 12px 1.5px, 12px 1.5px,
+    1.2px 100%, 10px 1.2px, 10px 1.2px;
+  background-position:
+    left top, left top, left bottom,
+    right top, right top, right bottom;
+}
+
+#hud[data-family='mech'] .rw-combat-target {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--rw-warn) 44%, transparent), color-mix(in srgb, var(--rw-warn) 44%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-warn) 44%, transparent), color-mix(in srgb, var(--rw-warn) 44%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-warn) 44%, transparent), color-mix(in srgb, var(--rw-warn) 44%, transparent)),
+    linear-gradient(var(--rw-warn), var(--rw-warn)),
+    linear-gradient(var(--rw-warn), var(--rw-warn)),
+    linear-gradient(var(--rw-warn), var(--rw-warn));
+  background-size:
+    1.2px 100%, 10px 1.2px, 10px 1.2px,
+    1.5px 100%, 12px 1.5px, 12px 1.5px;
+}
+
+/* FreeSpace Wireframe Ship Silhouette with live FORE/AFT shield arcs */
+#hud[data-family='mech'] .rw-combat-rail .rw-facing-sil {
+  display: none;
+}
+
+#hud[data-family='mech'] .rw-mech-sil-svg {
+  display: block;
+  width: 36px;
+  height: 38px;
+  flex: 0 0 36px;
+  overflow: visible;
+}
+
+#hud[data-family='mech'] .rw-combat-self .rw-facing {
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+#hud[data-family='mech'] .rw-combat-target .rw-facing {
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+#hud[data-family='mech'] .rw-mech-sil-wire {
+  fill: none;
+  stroke: var(--rw-accent);
+  stroke-opacity: 0.86;
+  stroke-width: 1.2;
+}
+
+#hud[data-family='mech'] .rw-combat-target .rw-mech-sil-wire {
+  stroke: var(--rw-warn);
+}
+
+#hud[data-family='mech'] .rw-mech-sil-arc {
+  fill: none;
+  stroke: color-mix(in srgb, var(--rw-accent) 44%, transparent);
+  stroke-width: 1.7;
+}
+
+#hud[data-family='mech'] .rw-combat-target .rw-mech-sil-arc {
+  stroke: color-mix(in srgb, var(--rw-warn) 42%, transparent);
+}
+
+#hud[data-family='mech'] .rw-mech-sil-arc.is-lit {
+  stroke: var(--rw-accent);
+  stroke-width: 2.5;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--rw-accent) 82%, transparent));
+}
+
+#hud[data-family='mech'] .rw-combat-target .rw-mech-sil-arc.is-lit {
+  stroke: var(--rw-warn);
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--rw-warn) 76%, transparent));
+}
+
+#hud[data-family='mech'] .rw-mech-sil-arc.is-flash {
+  stroke: var(--rw-bad);
+  stroke-width: 2.8;
+}
+
+#hud[data-family='mech'] .rw-combat-rail .rw-bar {
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--rw-accent) 36%, transparent);
+  border-radius: 0;
+}
+
+#hud[data-family='mech'] .rw-combat-rail .rw-screen .rw-bar { height: 4px; }
+#hud[data-family='mech'] .rw-combat-rail .rw-shell .rw-bar  { height: 9px; border-color: rgba(74, 159, 216, 0.42); }
+#hud[data-family='mech'] .rw-combat-rail .rw-engine-tgt .rw-bar { height: 4px; border-color: rgba(164, 190, 216, 0.34); }
+
+#hud[data-family='mech'] .rw-petal {
+  width: 8px;
+  height: 11px;
+  border-radius: 0;
+  border-color: color-mix(in srgb, var(--rw-good) 38%, transparent);
+}
+
+#hud[data-family='mech'] .rw-combat-target .rw-petal {
+  border-color: color-mix(in srgb, var(--rw-warn) 38%, transparent);
+}
+
+#hud[data-family='mech'] .rw-combat-target .rw-petal.on {
+  background: var(--rw-warn);
+  border-color: var(--rw-warn);
+}
+
+/* FreeSpace 360° Vector Radar Ellipse (Bottom Center) */
+#hud[data-family='mech'] .rw-contacts-stroke {
+  display: none;
+}
+
+#hud[data-family='mech'] .rw-contacts-mech-radar {
+  display: block;
+}
+
+#hud[data-family='mech'] .rw-radar-ring.is-outer {
+  fill: rgba(2, 10, 18, 0.42);
+  stroke: var(--rw-accent);
+  stroke-opacity: 0.68;
+  stroke-width: 1.3;
+}
+
+#hud[data-family='mech'] .rw-radar-ring.is-inner {
+  fill: none;
+  stroke: var(--rw-accent);
+  stroke-opacity: 0.26;
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+#hud[data-family='mech'] .rw-radar-axis {
+  stroke: var(--rw-accent);
+  stroke-opacity: 0.22;
+  stroke-width: 1;
+}
+
+#hud[data-family='mech'] .rw-radar-fov {
+  fill: none;
+  stroke: var(--rw-accent);
+  stroke-opacity: 0.38;
+  stroke-width: 1;
+}
+
+#hud[data-family='mech'] .rw-radar-self {
+  fill: var(--white);
+}
+
+/* FreeSpace Hairline L-Bracketed Corners (Zero Opaque Boxes) */
+#hud[data-family='mech'] .rw-left-cluster,
+#hud[data-family='mech'] .rw-side-col {
+  background-color: transparent;
+  text-shadow: 0 1px 3px rgba(2, 6, 13, 0.98), 0 0 8px rgba(2, 6, 13, 0.9);
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 68%, transparent), color-mix(in srgb, var(--rw-accent) 68%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 68%, transparent), color-mix(in srgb, var(--rw-accent) 68%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 68%, transparent), color-mix(in srgb, var(--rw-accent) 68%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 68%, transparent), color-mix(in srgb, var(--rw-accent) 68%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 68%, transparent), color-mix(in srgb, var(--rw-accent) 68%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 68%, transparent), color-mix(in srgb, var(--rw-accent) 68%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 68%, transparent), color-mix(in srgb, var(--rw-accent) 68%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 68%, transparent), color-mix(in srgb, var(--rw-accent) 68%, transparent));
+  background-repeat: no-repeat;
+  background-size:
+    18px 1.3px, 1.3px 18px,
+    18px 1.3px, 1.3px 18px,
+    18px 1.3px, 1.3px 18px,
+    18px 1.3px, 1.3px 18px;
+  background-position:
+    left top, left top,
+    right top, right top,
+    left bottom, left bottom,
+    right bottom, right bottom;
+}
+
+#hud[data-family='mech'] .rw-left-cluster .rw-bar,
+#hud[data-family='mech'] .rw-side-col .rw-bar {
+  height: 4px;
+  border-radius: 0;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--rw-accent) 42%, transparent);
+}
+
+#hud[data-family='mech'] .rw-left-cluster .rw-strain .rw-bar {
+  border-color: color-mix(in srgb, var(--rw-warn) 44%, transparent);
+}
+
+#hud[data-family='mech'] .rw-controls {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  text-shadow: 0 1px 3px rgba(2, 6, 13, 0.98), 0 0 8px rgba(2, 6, 13, 0.9);
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 68%, transparent), color-mix(in srgb, var(--rw-accent) 68%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 68%, transparent), color-mix(in srgb, var(--rw-accent) 68%, transparent));
+  background-repeat: no-repeat;
+  background-size: 16px 1.3px, 1.3px 16px;
+  background-position: left top, left top;
+}
+
+#hud[data-family='mech'] .rw-controls:not(.collapsed) {
+  background-color: rgba(3, 9, 17, 0.86);
+  background-image: none;
+  border: 1px solid color-mix(in srgb, var(--rw-accent) 48%, transparent);
+}
+
+#hud[data-family='mech'] .rw-resources {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  text-align: right;
+  padding: 6px 12px 6px 14px;
+  text-shadow: 0 1px 3px rgba(2, 6, 13, 0.98), 0 0 8px rgba(2, 6, 13, 0.9);
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 68%, transparent), color-mix(in srgb, var(--rw-accent) 68%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 68%, transparent), color-mix(in srgb, var(--rw-accent) 68%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 68%, transparent), color-mix(in srgb, var(--rw-accent) 68%, transparent));
+  background-repeat: no-repeat;
+  background-size: 16px 1.3px, 1.3px 100%, 16px 1.3px;
+  background-position: right top, right top, right bottom;
+}
+
+#hud[data-family='mech'] .rw-resources .rw-panel-title {
+  border-bottom: none;
+  margin-bottom: 3px;
+  padding-bottom: 0;
+}
+
+#hud[data-family='mech'] .rw-resources .rw-meter {
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+#hud[data-family='mech'] .rw-resources .rw-label {
+  min-width: 0;
+}
+
+#hud[data-family='mech'] .rw-prompt {
+  border-radius: 0;
+  background: rgba(2, 8, 16, 0.56);
+  border: 1px solid color-mix(in srgb, var(--rw-accent) 56%, transparent);
+}
+
+#hud[data-family='mech'] .rw-prompt-key {
+  border-radius: 0;
+}
+
+#hud[data-family='mech'] .rw-toast {
+  border-radius: 0;
+  background: rgba(2, 8, 16, 0.52);
+  border: none;
+  border-left: 2px solid var(--rw-accent);
+  text-shadow: 0 1px 3px rgba(2, 6, 13, 0.98);
+}
+
+#hud[data-family='mech'] .rw-onboard-hint {
+  border-radius: 0;
+  background: rgba(2, 8, 16, 0.58);
+  border: none;
+  border-left: 2px solid var(--rw-accent);
+}
+
+/* ---------- HUD-03 Accessibility Parity Across Both Refreshed Families ---------- */
+body.rw-contrast #hud[data-family='bio'] .rw-combat-rail {
+  border: none;
+  background: radial-gradient(ellipse 62% 56% at 50% 52%, rgba(2, 8, 15, 0.92) 44%, rgba(2, 8, 15, 0.55) 74%, transparent 100%);
+}
+
+body.rw-contrast #hud[data-family='bio'] .rw-left-cluster,
+body.rw-contrast #hud[data-family='bio'] .rw-side-col,
+body.rw-contrast #hud[data-family='bio'] .rw-resources {
+  border: none;
+  background: radial-gradient(ellipse 70% 68% at 50% 54%, rgba(2, 8, 15, 0.88) 46%, rgba(2, 8, 15, 0.45) 78%, transparent 100%);
+}
+
+/* High Contrast on FreeSpace Vector Glass: keep transparent glass (zero solid black slabs!)
+   and maximize legibility via stark black text halos, opaque inner bar tracks, and bold brackets. */
+body.rw-contrast #hud[data-family='mech'] .rw-combat-rail {
+  border: none;
+  background-color: transparent;
+  text-shadow: 0 0 3px #000, 0 1px 2px #000, 0 0 8px #000, 0 0 14px rgba(0, 2, 6, 0.96);
+  background-image:
+    linear-gradient(var(--rw-accent), var(--rw-accent)),
+    linear-gradient(var(--rw-accent), var(--rw-accent)),
+    linear-gradient(var(--rw-accent), var(--rw-accent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 72%, transparent), color-mix(in srgb, var(--rw-accent) 72%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 72%, transparent), color-mix(in srgb, var(--rw-accent) 72%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-accent) 72%, transparent), color-mix(in srgb, var(--rw-accent) 72%, transparent));
+  background-repeat: no-repeat;
+  background-size:
+    2px 100%, 14px 2px, 14px 2px,
+    1.5px 100%, 10px 1.5px, 10px 1.5px;
+  background-position:
+    left top, left top, left bottom,
+    right top, right top, right bottom;
+}
+
+body.rw-contrast #hud[data-family='mech'] .rw-combat-target {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--rw-warn) 72%, transparent), color-mix(in srgb, var(--rw-warn) 72%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-warn) 72%, transparent), color-mix(in srgb, var(--rw-warn) 72%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--rw-warn) 72%, transparent), color-mix(in srgb, var(--rw-warn) 72%, transparent)),
+    linear-gradient(var(--rw-warn), var(--rw-warn)),
+    linear-gradient(var(--rw-warn), var(--rw-warn)),
+    linear-gradient(var(--rw-warn), var(--rw-warn));
+  background-size:
+    1.5px 100%, 10px 1.5px, 10px 1.5px,
+    2px 100%, 14px 2px, 14px 2px;
+}
+
+body.rw-contrast #hud[data-family='mech'] .rw-left-cluster,
+body.rw-contrast #hud[data-family='mech'] .rw-side-col,
+body.rw-contrast #hud[data-family='mech'] .rw-resources,
+body.rw-contrast #hud[data-family='mech'] .rw-controls.collapsed {
+  background-color: transparent;
+  text-shadow: 0 0 3px #000, 0 1px 2px #000, 0 0 8px #000, 0 0 14px rgba(0, 2, 6, 0.96);
+}
+
+body.rw-contrast #hud[data-family='mech'] .rw-left-cluster .rw-bar,
+body.rw-contrast #hud[data-family='mech'] .rw-side-col .rw-bar,
+body.rw-contrast #hud[data-family='mech'] .rw-combat-rail .rw-bar {
+  background: rgba(0, 2, 6, 0.72);
+  border-color: color-mix(in srgb, var(--rw-accent) 72%, transparent);
+}
+
+body.rw-contrast #hud[data-family='mech'] .rw-prompt {
+  background: rgba(0, 2, 6, 0.76);
+  border-color: var(--rw-accent);
+}
+
+body.rw-contrast #hud[data-family='bio'] .rw-bio-axon,
+body.rw-contrast #hud[data-family='bio'] .rw-contacts-stroke {
+  stroke-opacity: 0.85;
+}
+
+body.rw-contrast #hud[data-family='mech'] .rw-radar-ring.is-outer {
+  fill: rgba(0, 2, 6, 0.56);
+  stroke-opacity: 0.92;
+}
+
+body.rw-colorblind #hud[data-family='bio'] {
+  --vein: var(--rw-good);
+  --rw-mood-color: var(--rw-accent);
+}
+
+body.rw-reduced-motion #hud[data-family='bio'] .rw-bio-arc-flow,
+body.rw-reduced-motion #hud[data-family='bio'] .rw-bio-ekg-orb,
+body.rw-reduced-motion #hud[data-family='bio'] .rw-bio-ekg-wave,
+body.rw-reduced-motion #hud[data-family='bio'] .rw-bio-scale {
+  animation: none !important;
+}
