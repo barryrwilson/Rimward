@@ -30,7 +30,7 @@ const MOLTEN_POOL = 16;
 const MOLTEN_TTL = 1.35;
 const MOLTEN_LIFT = 0.14;
 
-const SHOCK_RING_POOL = 12;
+const SHOCK_RING_POOL = 28;
 
 const EMBER_COUNT = 260;
 const SMOKE_COUNT = 160;
@@ -116,6 +116,228 @@ function makeSmokePuffTex() {
   return tex;
 }
 
+/** Concentric iridescent neural halo texture distinct from generic radial glow dots. */
+export function makePsionicGlowTex() {
+  return withoutGlobalRandom(() => {
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const g = canvas.getContext('2d');
+    const c = size / 2;
+
+    // Bright opalescent iris core + crisp outer psychic resonance ring
+    const grad = g.createRadialGradient(c, c, 0, c, c, c);
+    grad.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+    grad.addColorStop(0.16, 'rgba(215,255,244,0.88)');
+    grad.addColorStop(0.32, 'rgba(255,104,174,0.34)');
+    grad.addColorStop(0.50, 'rgba(130,255,232,0.12)');
+    grad.addColorStop(0.64, 'rgba(255,112,184,0.68)');
+    grad.addColorStop(0.74, 'rgba(170,255,242,0.42)');
+    grad.addColorStop(0.88, 'rgba(255,80,156,0.10)');
+    grad.addColorStop(1.0, 'rgba(255,80,156,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+
+    // Subtle 3-fold organic neural petal flare (visually distinct from 4-point star)
+    g.save();
+    g.translate(c, c);
+    for (let k = 0; k < 3; k++) {
+      const petal = g.createLinearGradient(0, 0, c * 0.92, 0);
+      petal.addColorStop(0, 'rgba(255,255,255,0.62)');
+      petal.addColorStop(0.45, 'rgba(165,255,240,0.36)');
+      petal.addColorStop(0.78, 'rgba(255,110,180,0.18)');
+      petal.addColorStop(1, 'rgba(255,110,180,0)');
+      g.fillStyle = petal;
+      g.beginPath();
+      g.ellipse(c * 0.42, 0, c * 0.42, 3.0, 0, 0, Math.PI * 2);
+      g.fill();
+      g.rotate((Math.PI * 2) / 3);
+    }
+    g.restore();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.userData.shared = true;
+    return tex;
+  });
+}
+
+/**
+ * Shared twin-strand synaptic double-helix geometry trailing behind Psionic bolts.
+ * Two 3-sided volumetric helical tubes intertwine around local +Z (rear wake),
+ * with uv.x encoding strand identity (0 = coral-rose, 1 = opalescent aqua) and
+ * uv.y = 1 at nose fading to 0 at tail.
+ */
+export function makePsionicHelixGeo() {
+  return withoutGlobalRandom(() => {
+    const segs = 24;
+    const sides = 3;
+    const strands = 2;
+    const ringVerts = sides;
+    const vertsPerStrand = (segs + 1) * ringVerts;
+    const positions = new Float32Array(strands * vertsPerStrand * 3);
+    const uvs = new Float32Array(strands * vertsPerStrand * 2);
+    const indices = [];
+
+    for (let s = 0; s < strands; s++) {
+      const phase0 = s * Math.PI;
+      const baseV = s * vertsPerStrand;
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const z = -0.5 + t * 18.0;
+        const swell = Math.sin(Math.min(1, t * 2.6) * Math.PI * 0.5);
+        const taper = Math.pow(1 - t, 0.65);
+        const env = swell * taper;
+        const orbitR = 0.45 + 2.05 * env;
+        const tubeR = 0.13 + 0.28 * env;
+        const ang = phase0 + t * Math.PI * 4.5;
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        const cx = ca * orbitR;
+        const cy = sa * orbitR;
+
+        for (let k = 0; k < ringVerts; k++) {
+          const theta = (k / ringVerts) * Math.PI * 2 + t * 2.0;
+          const ct = Math.cos(theta);
+          const st = Math.sin(theta);
+          // Cross-section in radial (ca, sa, 0) & tangent-perp (-sa, ca, 0) plane
+          const px = cx + (ca * ct - sa * st) * tubeR;
+          const py = cy + (sa * ct + ca * st) * tubeR;
+          const vi = baseV + i * ringVerts + k;
+          positions[vi * 3] = px;
+          positions[vi * 3 + 1] = py;
+          positions[vi * 3 + 2] = z;
+          uvs[vi * 2] = s; // 0 = coral-rose strand, 1 = opalescent aqua strand
+          uvs[vi * 2 + 1] = 1 - t;
+        }
+      }
+      for (let i = 0; i < segs; i++) {
+        const row0 = baseV + i * ringVerts;
+        const row1 = baseV + (i + 1) * ringVerts;
+        for (let k = 0; k < ringVerts; k++) {
+          const kn = (k + 1) % ringVerts;
+          indices.push(row0 + k, row1 + k, row1 + kn);
+          indices.push(row0 + k, row1 + kn, row0 + kn);
+        }
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    geo.userData.shared = true;
+    return geo;
+  });
+}
+
+/** Shared 3D torus for Psionic fore & orbital gyro phase rings. */
+export function makePsionicRingGeo() {
+  return withoutGlobalRandom(() => {
+    const geo = new THREE.TorusGeometry(1.0, 0.11, 6, 28);
+    geo.userData.shared = true;
+    return geo;
+  });
+}
+
+const PSIONIC_HELIX_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const PSIONIC_HELIX_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uReduced;
+varying vec2 vUv;
+
+void main() {
+  float tail = smoothstep(0.0, 0.34, vUv.y);
+  float nose = smoothstep(1.0, 0.90, vUv.y);
+  float env = tail * nose;
+  if (env < 0.005) discard;
+
+  // Strand 0 = luminous coral-rose; Strand 1 = bioluminescent aqua-mint
+  vec3 rose = vec3(1.0, 0.26, 0.60);
+  vec3 aqua = vec3(0.28, 1.0, 0.88);
+  vec3 baseCol = mix(rose, aqua, step(0.5, vUv.x));
+
+  // Synaptic phase crests streaming down the helix in opposite phase per strand
+  float phaseShift = vUv.x * 3.14159;
+  float wave = clamp(0.5 + 0.5 * sin(vUv.y * 22.0 + uTime * 26.0 + phaseShift), 0.0, 1.0);
+  float pulse = mix(0.72 + 0.85 * pow(wave, 2.2), 1.0, uReduced);
+  float hotHead = pow(clamp(vUv.y, 0.0, 1.0), 2.2);
+
+  vec3 col = baseCol * (1.85 * pulse) + vec3(0.95, 1.0, 0.98) * (1.35 * hotHead + 0.55 * pow(wave, 4.0) * (1.0 - uReduced));
+  gl_FragColor = vec4(col * env, env * 0.96);
+  #include <colorspace_fragment>
+}
+`;
+
+const PSIONIC_RING_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const PSIONIC_RING_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uReduced;
+varying vec2 vUv;
+
+void main() {
+  float angle = vUv.x * 6.2831853;
+  float shimmer = clamp(0.5 + 0.5 * sin(angle * 3.0 - uTime * 16.0), 0.0, 1.0);
+  float crest = shimmer * shimmer;
+  vec3 rose = vec3(1.0, 0.28, 0.62);
+  vec3 aqua = vec3(0.32, 1.0, 0.90);
+  vec3 col = mix(aqua, rose, shimmer) * (1.95 + 0.80 * crest) + vec3(0.94, 1.0, 0.98) * (0.65 * crest);
+  gl_FragColor = vec4(col, 0.94);
+  #include <colorspace_fragment>
+}
+`;
+
+/** Shared HDR shader materials for the Psionic double-helix wake and phase rings. */
+export function createPsionicMaterials(uniforms) {
+  return withoutGlobalRandom(() => {
+    const helixMat = new THREE.ShaderMaterial({
+      name: 'RIMWARD_PSIONIC_HELIX',
+      vertexShader: PSIONIC_HELIX_VERT,
+      fragmentShader: PSIONIC_HELIX_FRAG,
+      uniforms: {
+        uTime: uniforms.uTime,
+        uReduced: uniforms.uReduced,
+      },
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    helixMat.userData.shared = true;
+
+    const ringMat = new THREE.ShaderMaterial({
+      name: 'RIMWARD_PSIONIC_RING',
+      vertexShader: PSIONIC_RING_VERT,
+      fragmentShader: PSIONIC_RING_FRAG,
+      uniforms: {
+        uTime: uniforms.uTime,
+        uReduced: uniforms.uReduced,
+      },
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+    });
+    ringMat.userData.shared = true;
+
+    return { helixMat, ringMat };
+  });
+}
+
 // ============================================================================
 // 1. HDR WEAPON BOLT, STREAK & SPARK SHADER PATCHES
 // ============================================================================
@@ -152,11 +374,15 @@ const BOLT_CORE_FRAG = {
   `,
   psionic: /* glsl */ `
   {
-    float wave = mix(0.5 + 0.5 * sin(vBoltLocal.z * 14.0 - uTime * 24.0), 0.75, uReduced);
-    float rim = pow(clamp(1.0 - abs(dot(normalize(vBoltN), normalize(vBoltV))), 0.0, 1.0), 1.4);
-    vec3 core = mix(diffuse, vec3(1.0, 0.90, 0.98), 0.65) * (2.35 + 0.55 * wave);
-    vec3 aura = mix(diffuse, vec3(0.70, 0.45, 1.0), 0.4) * (1.85 * rim);
-    outgoingLight = core + aura;
+    float ndv = clamp(abs(dot(normalize(vBoltN), normalize(vBoltV))), 0.0, 1.0);
+    float rim = pow(clamp(1.0 - ndv, 0.0, 1.0), 1.65);
+    float iris = smoothstep(0.18, 0.85, ndv);
+    float harmonic = mix(0.5 + 0.5 * sin(length(vBoltLocal.xy) * 16.0 - uTime * 22.0), 0.72, uReduced);
+    float ringBand = clamp(1.0 - abs(ndv - 0.52) * 2.0, 0.0, 1.0);
+    vec3 roseIris = vec3(1.0, 0.24, 0.58) * (1.35 + 0.65 * harmonic) * iris;
+    vec3 pearlRing = vec3(0.96, 1.0, 0.98) * (1.95 * pow(ringBand, 2.6));
+    vec3 aquaCorona = vec3(0.32, 1.0, 0.88) * (2.65 * rim);
+    outgoingLight = roseIris + pearlRing + aquaCorona;
   }
   `,
   turret: /* glsl */ `
@@ -214,8 +440,8 @@ const BOLT_STREAK_FRAG = {
     float rings = pow(0.5 + 0.5 * sin(vStreakUv.y * 26.0 + uTime * 28.0), 2.2);
     float flow = mix(0.65 + 0.70 * rings, 1.0, uReduced);
     float hotHead = pow(max(0.0, vStreakUv.y), 2.4);
-    vec3 col = mix(diffuse, vec3(0.82, 0.48, 1.0), 0.25 * (1.0 - vStreakUv.y)) * (1.65 * flow)
-      + vec3(1.0, 0.92, 0.98) * (1.25 * hotHead);
+    vec3 col = mix(vec3(0.32, 1.0, 0.88), vec3(1.0, 0.28, 0.62), vStreakUv.y) * (1.70 * flow)
+      + vec3(0.95, 1.0, 0.98) * (1.25 * hotHead);
     outgoingLight = col * (tail * tip);
     diffuseColor.a *= tail * tip;
   }
@@ -837,7 +1063,7 @@ export function createCombatFx(ctx, glowTex, starTex) {
       mesh.frustumCulled = false;
       mesh.userData.shared = true;
       scene.add(mesh);
-      rings.push({ mesh, uniforms, t: 0, ttl: 0.4, s0: 2, s1: 14, active: false, snap: false, seen: false });
+      rings.push({ mesh, uniforms, t: 0, ttl: 0.4, s0: 2, s1: 14, active: false, snap: false, seen: false, billboard: true });
     }
 
     // --- D. Pooled HDR embers + backlit smoke rings ---
@@ -875,6 +1101,7 @@ export function createCombatFx(ctx, glowTex, starTex) {
 
   const damageTimers = new WeakMap();
   const missileTrailTimers = new WeakMap();
+  const psionicTrailTimers = new WeakMap();
 
   // ---- Shield shell pool management ----
   function parkShield(slot) {
@@ -1014,7 +1241,7 @@ export function createCombatFx(ctx, glowTex, starTex) {
   }
 
   // ---- Expanding HDR shockwave rings ----
-  function spawnShockRing(pos, colorHex, coreHex, s0, s1, ttl, boost = 2.0) {
+  function spawnShockRing(pos, colorHex, coreHex, s0, s1, ttl, boost = 2.0, axisDir = null) {
     if (!pos || !isFiniteVec3(pos.x, pos.y, pos.z)) return;
     const reduced = ctx.settings?.reducedMotion === true;
     let slot = null;
@@ -1037,8 +1264,17 @@ export function createCombatFx(ctx, glowTex, starTex) {
     slot.mesh.position.copy(pos);
     const s = reduced ? (s0 + s1) * 0.5 : s0;
     slot.mesh.scale.set(s, s, 1);
-    // Face the camera so the shockwave ring reads from any dogfight angle
-    if (ctx.camera?.quaternion) slot.mesh.quaternion.copy(ctx.camera.quaternion);
+    // Optional axis-aligned 3D ring (e.g. psionic muzzle cast); otherwise billboard to camera.
+    const hasAxis = !!(axisDir && isFiniteVec3(axisDir.x, axisDir.y, axisDir.z) && axisDir.lengthSq() > 1e-6);
+    if (hasAxis) {
+      slot.billboard = false;
+      _v2.copy(axisDir).normalize();
+      _qLook.setFromUnitVectors(_zAxis, _v2);
+      slot.mesh.quaternion.copy(_qLook);
+    } else {
+      slot.billboard = true;
+      if (ctx.camera?.quaternion) slot.mesh.quaternion.copy(ctx.camera.quaternion);
+    }
     slot.mesh.visible = true;
   }
 
@@ -1178,45 +1414,61 @@ export function createCombatFx(ctx, glowTex, starTex) {
       _v0.set(0, 1, 0);
     }
 
+    const isPsionic = family === 'psionic';
+
     // Incandescent molten crater core that cools over 1.35s
     const scale = isMissile ? 2.6 : Math.max(1.2, Math.min(2.2, 1.0 + (damage || 8) * 0.06));
     spawnMoltenBurn(worldPos, host, scale);
 
-    // Expanding fiery breach ring (larger detonation wave for missiles)
+    // Expanding breach ring (psychic rose-aqua pulse for psionic, fiery breach for ballistic/missile)
     spawnShockRing(
       worldPos,
-      isMissile ? 0xff741c : 0xff9d38,
-      0xfff4d0,
-      isMissile ? 1.8 : 0.9,
-      isMissile ? 16.0 : 6.2,
-      isMissile ? 0.36 : 0.22,
-      isMissile ? 2.5 : 1.9,
+      isMissile ? 0xff741c : (isPsionic ? 0xff4d9e : 0xff9d38),
+      isPsionic ? 0xd8fff6 : 0xfff4d0,
+      isMissile ? 1.8 : (isPsionic ? 1.1 : 0.9),
+      isMissile ? 16.0 : (isPsionic ? 9.4 : 6.2),
+      isMissile ? 0.36 : (isPsionic ? 0.30 : 0.22),
+      isMissile ? 2.5 : (isPsionic ? 2.2 : 1.9),
     );
 
     if (!reduced) {
-      // Blazing orange-gold directional shrapnel spray off the armor
-      const count = isMissile ? 28 : 14;
+      // Blazing directional shrapnel spray (or bioluminescent aqua/rose synaptic shatter for psionic)
+      const count = isMissile ? 28 : (isPsionic ? 16 : 14);
       emitRingBurst(
         rig.embers,
         worldPos,
         _v0,
-        count,
-        isMissile ? 0xff8224 : 0xffaa38,
-        isMissile ? 26 : 19,
-        isMissile ? 24 : 15,
-        isMissile ? 0.72 : 0.52,
+        isPsionic ? 9 : count,
+        isMissile ? 0xff8224 : (isPsionic ? 0x58ffd8 : 0xffaa38),
+        isMissile ? 26 : (isPsionic ? 20 : 19),
+        isMissile ? 24 : (isPsionic ? 19 : 15),
+        isMissile ? 0.72 : (isPsionic ? 0.58 : 0.52),
       );
-      // Warm backlit armor-breach smoke puff
-      emitRingBurst(
-        rig.smoke,
-        worldPos,
-        _v0,
-        isMissile ? 6 : 3,
-        isMissile ? 0xd97a3a : 0xa07050,
-        5,
-        isMissile ? 8 : 4.5,
-        isMissile ? 1.1 : 0.75,
-      );
+      if (isPsionic) {
+        emitRingBurst(
+          rig.embers,
+          worldPos,
+          _v0,
+          9,
+          0xff4d9e,
+          17,
+          18,
+          0.62,
+        );
+      }
+      // Warm backlit armor-breach smoke puff (skipped for clean telekinetic psionic rupture)
+      if (!isPsionic) {
+        emitRingBurst(
+          rig.smoke,
+          worldPos,
+          _v0,
+          isMissile ? 6 : 3,
+          isMissile ? 0xd97a3a : 0xa07050,
+          5,
+          isMissile ? 8 : 4.5,
+          isMissile ? 1.1 : 0.75,
+        );
+      }
     }
   }
 
@@ -1228,6 +1480,87 @@ export function createCombatFx(ctx, glowTex, starTex) {
     if (ctx.settings?.reducedMotion !== true) {
       _v0.set(0, 0, 0);
       emitRingBurst(rig.embers, worldPos, _v0, 16, 0xff9a38, 0, 24, 0.5);
+    }
+  }
+
+  /** Forward-oriented 3D psychic resonance ring bloomed on each Psionic cast. */
+  function triggerPsionicCast(pos, dir, firstPerson = false) {
+    if (!pos || !isFiniteVec3(pos.x, pos.y, pos.z)) return;
+    if (dir && isFiniteVec3(dir.x, dir.y, dir.z) && dir.lengthSq() > 1e-6) {
+      _v0.copy(dir).normalize();
+    } else {
+      _v0.set(0, 0, -1);
+    }
+    _v1.copy(pos).addScaledVector(_v0, firstPerson ? 5.2 : 1.2);
+    spawnShockRing(
+      _v1,
+      0x48ffd8,
+      0xff7ab8,
+      firstPerson ? 1.2 : 2.2,
+      firstPerson ? 6.4 : 11.8,
+      firstPerson ? 0.24 : 0.30,
+      firstPerson ? 1.85 : 2.35,
+      _v0,
+    );
+  }
+
+  /** Signature concentric twin-ring harmonic shockwave + neural motes on Psionic impact. */
+  function triggerPsionicImpact(worldPos, shielded) {
+    if (!worldPos || !isFiniteVec3(worldPos.x, worldPos.y, worldPos.z)) return;
+    // Fast opalescent aqua inner wave
+    spawnShockRing(worldPos, 0x48ffd8, 0xffffff, 1.4, 11.2, 0.26, 2.35);
+    // Wider luminous coral-rose outer harmonic wave (shielded hits; unshielded already gets breach ring)
+    if (shielded) {
+      spawnShockRing(worldPos, 0xff4d9e, 0xd8fff6, 2.2, 17.5, 0.40, 2.15);
+    }
+    if (ctx.settings?.reducedMotion !== true) {
+      _v0.set(0, 0, 0);
+      emitRingBurst(rig.embers, worldPos, _v0, 10, 0x48ffd8, 0, 24, 0.48);
+      emitRingBurst(rig.embers, worldPos, _v0, 10, 0xff4d9e, 0, 19, 0.56);
+    }
+  }
+
+  /** Shimmering synaptic motes + periodic expanding 3D psychic wake rings behind live Psionic bolts. */
+  function tickPsionicPoolTrails(pool, dt) {
+    if (ctx.settings?.reducedMotion === true) return;
+    for (let i = 0; i < pool.length; i++) {
+      const p = pool[i];
+      if (!p.active || (p.visualFamily || p.family) !== 'psionic') continue;
+      let st = psionicTrailTimers.get(p);
+      if (!st) {
+        st = { mote: 0, ring: 0.04, flip: false };
+        psionicTrailTimers.set(p, st);
+      }
+      st.mote += dt;
+      st.ring += dt;
+      const len2 = p.vel.lengthSq();
+      if (len2 > 1e-6) {
+        _v0.copy(p.vel).multiplyScalar(1 / Math.sqrt(len2)); // forward unit dir
+      } else {
+        _v0.set(0, 0, -1);
+      }
+      if (st.mote >= 0.022) {
+        st.mote -= 0.022;
+        _v1.copy(p.mesh.position).addScaledVector(_v0, -1.6);
+        _v2.copy(_v0).negate();
+        const col = fxRand() < 0.5 ? 0x48ffd8 : 0xff4d9e;
+        emitRingBurst(rig.embers, _v1, _v2, 3, col, 7.5, 12.5, 0.40);
+      }
+      if (st.ring >= 0.068 && p.traveled > 18) {
+        st.ring -= 0.068;
+        st.flip = !st.flip;
+        _v1.copy(p.mesh.position).addScaledVector(_v0, -2.0);
+        spawnShockRing(
+          _v1,
+          st.flip ? 0x48ffd8 : 0xff4d9e,
+          st.flip ? 0xffa6d0 : 0xc8fff4,
+          1.2,
+          7.6,
+          0.26,
+          1.95,
+          _v0,
+        );
+      }
     }
   }
 
@@ -1345,7 +1678,7 @@ export function createCombatFx(ctx, glowTex, starTex) {
     clearParticleRing(rig.smoke);
   }
 
-  function update(dt, missilePool, npcMissilePool) {
+  function update(dt, missilePool, npcMissilePool, boltPool) {
     const reduced = ctx.settings?.reducedMotion === true;
     const elapsed = ctx.elapsed || 0;
     rig.boltUniforms.uTime.value = reduced ? 0 : elapsed;
@@ -1431,7 +1764,7 @@ export function createCombatFx(ctx, glowTex, starTex) {
           continue;
         }
         r.seen = true;
-        if (ctx.camera?.quaternion) r.mesh.quaternion.copy(ctx.camera.quaternion);
+        if (r.billboard !== false && ctx.camera?.quaternion) r.mesh.quaternion.copy(ctx.camera.quaternion);
         continue;
       }
       r.t += dt;
@@ -1445,7 +1778,7 @@ export function createCombatFx(ctx, glowTex, starTex) {
       const s = r.s0 + (r.s1 - r.s0) * ease;
       r.mesh.scale.set(s, s, 1);
       r.uniforms.uProgress.value = ease;
-      if (ctx.camera?.quaternion) r.mesh.quaternion.copy(ctx.camera.quaternion);
+      if (r.billboard !== false && ctx.camera?.quaternion) r.mesh.quaternion.copy(ctx.camera.quaternion);
     }
 
     // 4. Update NPC hull physical flinch springs
@@ -1495,10 +1828,11 @@ export function createCombatFx(ctx, glowTex, starTex) {
       }
     }
 
-    // 5. Missile exhaust trails + ongoing damaged/disabled/engine-out ship plumes
+    // 5. Missile exhaust trails, psionic synaptic wakes & damaged ship plumes
     if (!reduced && !ctx.flags?.docked) {
       if (missilePool) tickMissilePoolTrails(missilePool, dt);
       if (npcMissilePool) tickMissilePoolTrails(npcMissilePool, dt);
+      if (boltPool) tickPsionicPoolTrails(boltPool, dt);
       if (ctx.ships) {
         for (let i = 0; i < ctx.ships.length; i++) {
           const s = ctx.ships[i];
@@ -1524,6 +1858,8 @@ export function createCombatFx(ctx, glowTex, starTex) {
     triggerHullFlinch,
     triggerHullBreach,
     triggerMissileDetonation,
+    triggerPsionicCast,
+    triggerPsionicImpact,
     spawnShockRing,
     parkOnHost,
     parkAll,
