@@ -44,10 +44,10 @@ const KEY = 'rimward-save-v1';
 const BERTH_KEY = 'rimward-save-v1-berth';
 const SLOT1 = 'rimward-save-v1-slot-1';
 
-pin('SAVE_VERSION is 2 and V1_POSITION_SCALE is 2', SAVE_VERSION === 2 && V1_POSITION_SCALE === 2);
+pin('SAVE_VERSION is 3 (v3 since #441) and V1_POSITION_SCALE is 2', SAVE_VERSION === 3 && V1_POSITION_SCALE === 2);
 
 const v2Write = snapshot(ctx1);
-pin('snapshot writes envelope v2', v2Write.v === 2, v2Write.v);
+pin('snapshot writes current SAVE_VERSION envelope', v2Write.v === SAVE_VERSION, v2Write.v);
 pin('snapshot savedAt is finite', Number.isFinite(v2Write.savedAt), v2Write.savedAt);
 pin('snapshot top-level keys unchanged (no new persisted field)',
   eq(Object.keys(v2Write).sort(), ['bio', 'cargo', 'cargoCapacity', 'player', 'savedAt', 'ship', 'v', 'world']),
@@ -139,7 +139,7 @@ pin('legLens recomputed from the scaled route',
   { p: mP && mP.legLens, want: pirate && pirate.legLens });
 pin('nav has no positions and is untouched', eq(migrated.world.nav, expected.world.nav), migrated.world.nav);
 pin('jobs are untouched by the position walk', eq(migrated.world.jobs, expected.world.jobs), migrated.world.jobs);
-pin('migrated v1 fixture deep-equals the v2 reference snapshot', eq(migrated, expected));
+pin('migrated v1 fixture deep-equals the reference snapshot (with v2 stamp)', eq({ ...migrated, v: expected.v }, expected));
 
 // ---- 4. idempotence + fail-safe entry points ------------------------------
 pin('a v2 snapshot is never transformed again', eq(migrateSnapshotV1ToV2(migrated), migrated));
@@ -148,7 +148,7 @@ pin('migrate is a safe no-op on non-snapshot input',
     && migrateSnapshotV1ToV2(42) === 42 && migrateSnapshotV1ToV2('blob') === 'blob'
     && eq(migrateSnapshotV1ToV2([1, 2]), [1, 2]));
 pin('an unknown envelope version is left for the caller to reject',
-  migrateSnapshotV1ToV2({ v: 3, world: {} }).v === 3);
+  migrateSnapshotV1ToV2({ v: 99, world: {} }).v === 99);
 pin('scaleSnapshotPositions rejects a bad factor without throwing',
   eq(scaleSnapshotPositions({ v: 2, ship: { position: [4, 0, 6] } }, 0).ship.position, [4, 0, 6]));
 
@@ -309,9 +309,9 @@ pin('legacy 3-waypoint trader clamp still works on scaled routes',
   threeWp.route.length === 2 && threeWp.leg === 0 && threeWp.legT === 1
     && threeWp.legLens.length === 1 && threeWp.legLens.every((n) => Number.isFinite(n) && n >= 0), threeWp);
 
-// ---- 6. re-save v2 + v2 re-load: never double-scale ----------------------
+// ---- 6. re-save current envelope + re-load: never double-scale -----------
 const resaved = snapshot(ctx2);
-pin('re-save after a v1 load writes v2', resaved.v === 2, resaved.v);
+pin('re-save after a v1 load writes current SAVE_VERSION', resaved.v === SAVE_VERSION, resaved.v);
 const rsP = resaved.world.recordBanks.freehold.find((r) => r.id === (pirate ? pirate.id : 'rec-0'));
 const rsT = resaved.world.recordBanks.freehold.find((r) => r.id === (trader ? trader.id : 'rec-0'));
 pin('re-save keeps ship position (no second x2)',
@@ -333,7 +333,7 @@ localStorage.setItem(KEY, fixtureJson);
 const v1Again = readRecoveryPlan(ctx2, expected.world.time + 60);
 pin('v1 autosave readRecoveryPlan returns the autosave', v1Again.source === 'autosave', v1Again.source);
 pin('v1 autosave re-read upgrades x2 exactly once',
-  v1Again.snap.v === 2 && eq(v1Again.snap.ship.position, [1000, 200, -1500]), v1Again.snap && v1Again.snap.ship);
+  v1Again.snap.v === SAVE_VERSION && eq(v1Again.snap.ship.position, [1000, 200, -1500]), v1Again.snap && v1Again.snap.ship);
 restore(ctx2, v1Again.snap);
 pin('restoring that migrated autosave keeps the x2 position',
   eq(shipPos(ctx2), [1000, 200, -1500]), shipPos(ctx2));
@@ -350,7 +350,7 @@ localStorage.setItem(BERTH_KEY, JSON.stringify(berthV1));
 const planBerth = readRecoveryPlan(ctx2, expected.world.time + 60);
 pin('v1 berth mirror is chosen by the lineage plan', planBerth.source === 'berth', planBerth.source);
 pin('v1 berth mirror migrates x2 exactly once',
-  planBerth.snap.v === 2 && eq(planBerth.snap.ship.position, [1000, 200, -1500]),
+  planBerth.snap.v === SAVE_VERSION && eq(planBerth.snap.ship.position, [1000, 200, -1500]),
   planBerth.snap && planBerth.snap.ship);
 pin('v1 berth record route migrates x2 exactly once',
   eq(planBerth.snap.world.recordBanks.freehold.find((r) => r.id === (pirate ? pirate.id : 'rec-0')).route, pirate.route));
@@ -400,17 +400,17 @@ pin('slot load emitted the restored toast',
   ctx2.events.some((e) => e.type === 'commLine' && e.text === 'Berth record restored.'));
 
 const slotResave = snapshot(ctx2);
-pin('slot re-save writes v2', slotResave.v === 2, slotResave.v);
+pin('slot re-save writes current SAVE_VERSION', slotResave.v === SAVE_VERSION, slotResave.v);
 localStorage.setItem(SLOT1, JSON.stringify(slotResave));
 const slotBtn2 = findSlotLoad(dom2, '1');
 if (slotBtn2) slotBtn2.click();
-pin('re-saved v2 slot load does not double-scale',
+pin('re-saved slot load does not double-scale',
   eq(shipPos(ctx2), [1000, 200, -1500])
     && eq(ctx2.world.recordBanks.freehold.find((r) => r.id === (pirate ? pirate.id : 'rec-0')).route, pirate.route)
     && eq(ctx2.world.incidents[0].position, expected.world.incidents[0].position), shipPos(ctx2));
 
 // ---- 9. unknown/corrupt envelopes fail closed ----------------------------
-localStorage.setItem(KEY, JSON.stringify({ v: 3, world: { currentSystem: 'freehold' } }));
+localStorage.setItem(KEY, JSON.stringify({ v: SAVE_VERSION + 1, world: { currentSystem: 'freehold' } }));
 pin('an unknown envelope version is not restorable', hasAutosave() === false);
 localStorage.setItem(KEY, 'not json');
 pin('a corrupt blob is not restorable', hasAutosave() === false);

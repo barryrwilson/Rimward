@@ -4,6 +4,7 @@ import { COURIER_SHADOW } from './state.js';
 import { sanitizeShadowState, isShadowRecordId, shadowRecordId, shadowConflictJobValid } from './courier-shadow.js';
 import {
   sanitizeHangar,
+  sanitizeLocker,
   parkMounted,
   healPlayerHullKind,
   rebuildStarterHangar,
@@ -31,9 +32,8 @@ import { applyEscapeMotion, applyEscapeIntent } from '../systems/npc.js';
 import { disengage as disengageAutopilot } from './autopilot.js';
 import { normalizeMarketSupply } from './market-supply.js';
 import { normalizePriceMemory } from './price-memory.js';
-// Issue #340: the pure v1->v2 position migration (also imported by the live
-// probe and the focused test, so the fixture and the real upgrade share a walk).
-import { SAVE_VERSION, migrateSnapshotV1ToV2 } from './save-migrate.js';
+// Issue #340 / #441: pure v1->v2->v3 save migration chain.
+import { SAVE_VERSION, migrateSnapshot } from './save-migrate.js';
 
 /**
  * Save system — localStorage 'rimward-save-v1', {v:2} envelope (doc §4.4).
@@ -184,6 +184,8 @@ export const WORLD_FIELDS = [
   'fieldRespawn',
   // wave 85: plotted route { dest, path, remaining, status, autopilot }
   'nav',
+  // issue #441: magical dock-global spare module locker [{ id, qty }]
+  'locker',
 ];
 
 const SURVIVOR = 'survivor';
@@ -1222,6 +1224,7 @@ function captureLiveEscapes(ctx) {
 
 export function snapshot(ctx) {
   captureLiveEscapes(ctx);
+  sanitizeLocker(ctx);
   sanitizeHangar(ctx);
   // sanitizeNav heals the route for the record but rewrites the live bag
   // with autopilot:false (a restore never resumes the helm — nav.js wave 85).
@@ -1279,14 +1282,11 @@ function loadSnapshot(key = KEY) {
       || !snap.world || typeof snap.world !== 'object' || Array.isArray(snap.world)) {
       return null;
     }
-    // Issue #340: v1->v2 runs HERE, before restore/sanitize/heal and for every
-    // storage read (boot autosave, berth mirror, manual slots), so old banks
-    // are transformed into the new layout exactly once. A v2 blob is returned
-    // untouched; a blob the upgrade could not transform stays v:1 and is
-    // accepted as-is rather than dropped (fail safe, never crash boot).
-    const migrated = migrateSnapshotV1ToV2(snap);
+    // Issue #340 / #441: v1->v2->v3 runs HERE, before restore/sanitize/heal
+    // and for every storage read (boot autosave, berth mirror, manual slots).
+    const migrated = migrateSnapshot(snap);
     const v = migrated.v;
-    return v === SAVE_VERSION || v === 1 ? migrated : null;
+    return v === SAVE_VERSION || v === 1 || v === 2 ? migrated : null;
   } catch {
     return null; // corrupt blob or storage unavailable → fresh start
   }
@@ -1697,6 +1697,10 @@ export function restore(ctx, snap) {
   // Legacy blob with no hangar must not keep a prior session's hulls.
   const omitHangar = snap.world.hangar === undefined;
   if (omitHangar) delete ctx.world.hangar;
+  // Legacy blob with no locker must not inherit a prior timeline's spares.
+  if (!Object.hasOwn(snap.world, 'locker') || snap.world.locker === undefined) {
+    ctx.world.locker = [];
+  }
   // Omitted fieldOre is missing (contract §6.3) — do not keep a live bag.
   if (snap.world.fieldOre === undefined) delete ctx.world.fieldOre;
   if (snap.world.fieldRespawn === undefined) delete ctx.world.fieldRespawn;
@@ -1748,6 +1752,7 @@ export function restore(ctx, snap) {
   const sys = ctx.world.currentSystem;
   if (sys && sys !== fromSystem) ctx.emit('systemLoaded', { to: sys });
   sanitizeRestored(ctx);
+  sanitizeLocker(ctx);
   sanitizeHangar(ctx);
   sanitizeNav(ctx);
   healPlayerHullKind(ctx);
@@ -1797,6 +1802,7 @@ function freshStart(ctx) {
   }
   ctx.cargo.length = 0;
   ctx.cargoCapacity = 20;
+  sanitizeLocker(ctx);
   rebuildStarterHangar(ctx);
   applyMountedFlight(ctx);
   // The companion SURVIVES death wounded — never factory-reset (§ Bio

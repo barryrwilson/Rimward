@@ -289,7 +289,7 @@ pin('SYSTEM_CHART_MAX_EXTENT raised to 8,000', SYSTEM_CHART_MAX_EXTENT === 8000)
 
 // ---- 7. No new persistent field; old v2 snapshot restores byte-identically.
 pin('WORLD_FIELDS gains no region entry', !WORLD_FIELDS.some((k) => /region|corridor|lane/i.test(k)), WORLD_FIELDS);
-pin('SAVE_VERSION stays 2', SAVE_VERSION === 2);
+pin('SAVE_VERSION >= 2 (v3 since #441)', SAVE_VERSION === 3);
 {
   // A pre-P5b v2 snapshot: ship parked at the station, world fields only.
   const snapshot = {

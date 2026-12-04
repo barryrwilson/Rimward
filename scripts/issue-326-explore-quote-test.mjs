@@ -175,7 +175,7 @@ check('accept stamps the displayed 207 quote as payQuoted', () => {
   const saved = snapshot(ctx).world.jobs.find((j) => j.id === job.id);
   assert.equal(saved.reward, 300);
   assert.equal(saved.payQuoted, 207);
-  assert.equal(snapshot(ctx).v, 2, 'the save envelope is v2 after issue #340 (v1 is still accepted on load)');
+  assert.equal(snapshot(ctx).v, 3, 'the save envelope is v3 after issue #441 (v1/v2 are still accepted on load)');
   assert.equal(observe().v, 2, 'the agent API version stays 2');
 });
 

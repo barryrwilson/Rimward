@@ -9,6 +9,7 @@ import {
   removeHangarRow,
 } from './hangar.js';
 import { hullPrizeValue, rollHullRate } from './prize.js';
+import { buildStockFit } from './hull-sockets.js';
 
 /**
  * Authored yard catalog. Prices and min-rep live here, not on the save blob.
@@ -198,6 +199,8 @@ function buildStockRow(ctx, classKey, faction, hullKind) {
     engine: fresh.engine,
     engineMax: fresh.engineMax,
     heat: 0,
+    fit: buildStockFit(classKey),
+    presets: [],
   };
   const rec = sanitizeHangarRecord(raw);
   if (!rec) return null;
