@@ -43,8 +43,14 @@
  * to a fresh start instead of crashing boot.
  */
 
-export const SAVE_VERSION = 2;
+import { SHIP_CLASSES, cargoHoldFor, cargoHoldMax, HOLD_RACK_STEP } from './state.js';
+import { isValidModuleId } from './modules.js';
+import { buildFitFromLegacyRow, sanitizeFit } from './ship-fit.js';
+
+export const SAVE_VERSION = 3;
 export const V1_POSITION_SCALE = 2;
+const MIGRATE_LOCKER_CAP = 128;
+const MIGRATE_LOCKER_QTY_MAX = 32;
 
 const isFin = (value) => typeof value === 'number' && Number.isFinite(value);
 const isObj = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -167,18 +173,114 @@ export function scaleSnapshotPositions(snapshot, factor) {
 }
 
 /**
- * The one-shot v1->v2 upgrade used by save.js loadSnapshot() before any
- * sanitize/restore/heal. Only an envelope with v:1 is transformed; a v:2 blob
- * (including one produced by a previous load's re-save) is returned untouched,
+ * The one-shot v1->v2 upgrade used before any sanitize/restore/heal. Only an
+ * envelope with v:1 is transformed; a v:2 or v:3 blob is returned untouched,
  * so the scale can never be applied twice. Unknown/absent versions are left
  * for the caller to reject. Never throws.
  */
 export function migrateSnapshotV1ToV2(snapshot) {
   try {
     if (!isObj(snapshot)) return snapshot;
-    if (snapshot.v === SAVE_VERSION) return snapshot;
     if (snapshot.v !== 1) return snapshot;
     scaleSnapshotPositions(snapshot, V1_POSITION_SCALE);
+    snapshot.v = 2;
+  } catch {
+    /* fail safe: caller accepts the untouched blob rather than losing it */
+  }
+  return snapshot;
+}
+
+function healLegacyCargoCapForMigrate(value, classKey) {
+  const floor = cargoHoldFor(classKey);
+  const max = cargoHoldMax(classKey);
+  if (typeof value !== 'number' || !Number.isFinite(value)) return floor;
+  let n = value;
+  if (n < floor) {
+    const racks = Math.max(0, Math.round((n - 20) / HOLD_RACK_STEP) * HOLD_RACK_STEP);
+    n = floor + Math.min(racks, HOLD_RACK_STEP * 2);
+  }
+  if (n < floor) n = floor;
+  if (n > max) n = max;
+  return n;
+}
+
+function mergeMigratedLocker(existing, overflowIds) {
+  const counts = new Map();
+  if (Array.isArray(existing)) {
+    for (const item of existing) {
+      if (!isObj(item)) continue;
+      const id = Object.hasOwn(item, 'id') ? item.id : undefined;
+      const qty = Object.hasOwn(item, 'qty') ? item.qty : undefined;
+      if (!isValidModuleId(id)) continue;
+      if (!Number.isInteger(qty) || qty < 1) continue;
+      if (!counts.has(id) && counts.size >= MIGRATE_LOCKER_CAP) continue;
+      counts.set(id, Math.min(MIGRATE_LOCKER_QTY_MAX, (counts.get(id) ?? 0) + qty));
+    }
+  }
+  if (Array.isArray(overflowIds)) {
+    for (const id of overflowIds) {
+      if (!isValidModuleId(id)) continue;
+      if (!counts.has(id) && counts.size >= MIGRATE_LOCKER_CAP) continue;
+      counts.set(id, Math.min(MIGRATE_LOCKER_QTY_MAX, (counts.get(id) ?? 0) + 1));
+    }
+  }
+  const out = [];
+  for (const [id, qty] of counts.entries()) out.push({ id, qty });
+  return out;
+}
+
+/**
+ * The one-shot v2->v3 upgrade (Issue #441): reconstructs curated socket `fit`
+ * and `presets` on every legacy hangar row from its flat fields (`scanner`,
+ * `miningLaser`, `concealedMounts`, extra `cargoCapacity`, `launcher`,
+ * `missileAmmo`, `turret`) and initializes `world.locker` (capturing any
+ * displaced stock modules so zero owned gear is lost). Only transforms v:2.
+ */
+export function migrateSnapshotV2ToV3(snapshot) {
+  try {
+    if (!isObj(snapshot)) return snapshot;
+    if (snapshot.v !== 2) return snapshot;
+    const world = snapshot.world;
+    if (isObj(world)) {
+      const overflow = [];
+      const hangar = Object.hasOwn(world, 'hangar') ? world.hangar : null;
+      if (isObj(hangar) && Array.isArray(hangar.hulls)) {
+        for (const row of hangar.hulls) {
+          if (!isObj(row)) continue;
+          const rawClass = Object.hasOwn(row, 'classKey') ? row.classKey : 'light';
+          const classKey = Object.hasOwn(SHIP_CLASSES, rawClass) ? rawClass : 'light';
+          const faction = Object.hasOwn(row, 'faction') && typeof row.faction === 'string'
+            ? row.faction
+            : 'independent';
+          const hasFit = Object.hasOwn(row, 'fit') && isObj(row.fit);
+          if (!hasFit) {
+            const cap = healLegacyCargoCapForMigrate(
+              Object.hasOwn(row, 'cargoCapacity') ? row.cargoCapacity : undefined,
+              classKey,
+            );
+            const legacyView = {
+              classKey,
+              faction,
+              scanner: Object.hasOwn(row, 'scanner') ? row.scanner : 0,
+              miningLaser: Object.hasOwn(row, 'miningLaser') ? row.miningLaser : 0,
+              concealedMounts: Object.hasOwn(row, 'concealedMounts') ? row.concealedMounts === true : false,
+              launcher: Object.hasOwn(row, 'launcher') ? row.launcher : '',
+              missileAmmo: Object.hasOwn(row, 'missileAmmo') ? row.missileAmmo : 0,
+              turret: Object.hasOwn(row, 'turret') ? row.turret : '',
+              cargoCapacity: cap,
+            };
+            row.fit = buildFitFromLegacyRow(legacyView, overflow);
+          } else {
+            row.fit = sanitizeFit(classKey, row.fit, { faction, overflow });
+          }
+          if (!Object.hasOwn(row, 'presets') || !Array.isArray(row.presets)) {
+            row.presets = [];
+          }
+        }
+      }
+      const existingLocker = Object.hasOwn(world, 'locker') ? world.locker : null;
+      world.locker = mergeMigratedLocker(existingLocker, overflow);
+    }
     snapshot.v = SAVE_VERSION;
   } catch {
     /* fail safe: caller accepts the untouched blob rather than losing it */
@@ -187,13 +289,28 @@ export function migrateSnapshotV1ToV2(snapshot) {
 }
 
 /**
- * Convenience for probes/tests that need a v1 fixture from a real v2 snapshot:
+ * Full forward migration chain (v1 -> v2 -> v3). Leaves current v3 and unknown
+ * versions untouched so loadSnapshot can reject unknown envelopes cleanly.
+ */
+export function migrateSnapshot(snapshot) {
+  try {
+    if (!isObj(snapshot)) return snapshot;
+    if (snapshot.v === 1) migrateSnapshotV1ToV2(snapshot);
+    if (snapshot.v === 2) migrateSnapshotV2ToV3(snapshot);
+  } catch {
+    /* fail safe */
+  }
+  return snapshot;
+}
+
+/**
+ * Convenience for probes/tests that need a v1 fixture from a real v2/v3 snapshot:
  * scales x/z by 1/2 and stamps v:1. Exact inverse of migrateSnapshotV1ToV2 for
  * finite coordinates (multiplication by 0.5/2 is lossless in this range).
  */
 export function demoteSnapshotV2ToV1(snapshot) {
   try {
-    if (!isObj(snapshot) || snapshot.v !== SAVE_VERSION) return snapshot;
+    if (!isObj(snapshot) || (snapshot.v !== 2 && snapshot.v !== SAVE_VERSION)) return snapshot;
     scaleSnapshotPositions(snapshot, 1 / V1_POSITION_SCALE);
     snapshot.v = 1;
   } catch {

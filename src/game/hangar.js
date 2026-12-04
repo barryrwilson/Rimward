@@ -16,7 +16,32 @@ import {
   maxTurretCount,
   turretCountFor,
 } from './weapon-fit.js';
-import { GRAFT_LIST_UU, livingTrainDests, minRepFor, trainListPrice } from './shipyard.js';
+import { GRAFT_LIST_UU, livingTrainDests, minRepFor, trainListPrice, yardStockFor } from './shipyard.js';
+import {
+  HULL_SOCKETS,
+  CORE_SLOT_IDS,
+  getHullLayout,
+  getHullSlot,
+  buildStockFit,
+} from './hull-sockets.js';
+import {
+  isValidModuleId,
+  getModule,
+  canFitModule,
+  minRepForModule,
+  modulePrice,
+  moduleResalePrice,
+  yardModulesFor,
+} from './modules.js';
+import {
+  resolveShipFit,
+  sanitizeFit,
+  deriveLegacyMirrors,
+  buildFitFromLegacyRow,
+  ammoMultForFit,
+  effectiveAmmoMax,
+  defaultFireGroupFor,
+} from './ship-fit.js';
 
 /**
  * Hangar persist + switch helpers — JSON-plain hull rows on ctx.world.hangar.
@@ -27,6 +52,10 @@ import { GRAFT_LIST_UU, livingTrainDests, minRepFor, trainListPrice } from './sh
  */
 
 export const HANGAR_CAP = 8;
+export const LOCKER_CAP = 128;
+export const LOCKER_QTY_MAX = 32;
+export const PRESET_CAP = 3;
+export const PRESET_NAME_MAX = 24;
 const STARTER_ID = 'hull_starter';
 const GIFT_HULL_ID = 'hull_seed_gift';
 const RESERVED_IDS = new Set([
@@ -37,6 +66,119 @@ const RESERVED_IDS = new Set([
 
 function own(raw, key) {
   return Object.prototype.hasOwnProperty.call(raw, key) ? raw[key] : undefined;
+}
+
+function isPlainObj(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** Allowlisted Magical Module Locker list: [{ id, qty }], cap 128, qty 1..32. */
+export function sanitizeLockerList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const counts = new Map();
+  for (const item of raw) {
+    if (!isPlainObj(item)) continue;
+    const id = own(item, 'id');
+    const qty = own(item, 'qty');
+    if (!isValidModuleId(id)) continue;
+    if (!Number.isInteger(qty) || qty < 1) continue;
+    if (!counts.has(id) && counts.size >= LOCKER_CAP) continue;
+    counts.set(id, Math.min(LOCKER_QTY_MAX, (counts.get(id) ?? 0) + qty));
+  }
+  const out = [];
+  for (const [id, qty] of counts.entries()) out.push({ id, qty });
+  return out;
+}
+
+/** Rebuild ctx.world.locker as fresh allowlisted literals. */
+export function sanitizeLocker(ctx) {
+  if (!ctx?.world) return [];
+  const clean = sanitizeLockerList(ctx.world.locker);
+  ctx.world.locker = clean;
+  return clean;
+}
+
+/** Owned quantity of moduleId currently stored in ctx.world.locker. */
+export function lockerCount(ctx, moduleId) {
+  if (!isValidModuleId(moduleId)) return 0;
+  const list = ctx?.world?.locker;
+  if (!Array.isArray(list)) return 0;
+  let total = 0;
+  for (const item of list) {
+    if (isPlainObj(item) && own(item, 'id') === moduleId && Number.isInteger(item.qty) && item.qty > 0) {
+      total += item.qty;
+    }
+  }
+  return total;
+}
+
+/** Add qty of a valid moduleId to ctx.world.locker (respecting caps). */
+export function lockerAdd(ctx, moduleId, qty = 1) {
+  if (!ctx?.world || !isValidModuleId(moduleId) || !Number.isInteger(qty) || qty < 1) {
+    return { ok: false, reason: 'invalid', qtyAdded: 0 };
+  }
+  const list = sanitizeLocker(ctx);
+  const existing = list.find((e) => e.id === moduleId);
+  if (existing) {
+    const room = LOCKER_QTY_MAX - existing.qty;
+    if (room <= 0) return { ok: false, reason: 'locker-full', qtyAdded: 0 };
+    const take = Math.min(qty, room);
+    existing.qty += take;
+    return { ok: take === qty, reason: take === qty ? null : 'locker-full', qtyAdded: take };
+  }
+  if (list.length >= LOCKER_CAP) return { ok: false, reason: 'locker-full', qtyAdded: 0 };
+  const take = Math.min(qty, LOCKER_QTY_MAX);
+  list.push({ id: moduleId, qty: take });
+  return { ok: take === qty, reason: take === qty ? null : 'locker-full', qtyAdded: take };
+}
+
+/** Remove qty of a valid moduleId from ctx.world.locker. Fails closed if short. */
+export function lockerTake(ctx, moduleId, qty = 1) {
+  if (!ctx?.world || !isValidModuleId(moduleId) || !Number.isInteger(qty) || qty < 1) {
+    return { ok: false, reason: 'invalid' };
+  }
+  const list = sanitizeLocker(ctx);
+  const idx = list.findIndex((e) => e.id === moduleId);
+  if (idx < 0 || list[idx].qty < qty) return { ok: false, reason: 'missing' };
+  list[idx].qty -= qty;
+  if (list[idx].qty <= 0) list.splice(idx, 1);
+  return { ok: true };
+}
+
+function sanitizePresets(rawPresets, classKey) {
+  if (!Array.isArray(rawPresets)) return [];
+  const layout = getHullLayout(classKey) ?? HULL_SOCKETS.light;
+  const out = [];
+  for (const item of rawPresets) {
+    if (out.length >= PRESET_CAP) break;
+    if (!isPlainObj(item)) continue;
+    const rawName = own(item, 'name');
+    const cleaned = typeof rawName === 'string'
+      ? stripControlChars(rawName).trim().slice(0, PRESET_NAME_MAX)
+      : '';
+    const name = cleaned || `Preset ${out.length + 1}`;
+    const rawFit = own(item, 'fit');
+    const fit = {};
+    if (isPlainObj(rawFit)) {
+      for (const slotId of layout.slotOrder) {
+        if (!Object.prototype.hasOwnProperty.call(rawFit, slotId)) continue;
+        const entry = rawFit[slotId];
+        if (!isPlainObj(entry)) continue;
+        const modId = own(entry, 'mod');
+        if (typeof modId !== 'string' || !canFitModule(layout.classKey, slotId, modId)) continue;
+        const mod = getModule(modId);
+        const slot = layout.slots[slotId];
+        const clean = { mod: mod.id };
+        if (slot.layer === 'hardpoint' && mod.category !== 'turret') {
+          const g = own(entry, 'group');
+          clean.group = (Number.isInteger(g) && g >= 1 && g <= 5) ? g : defaultFireGroupFor(mod);
+        }
+        fit[slotId] = clean;
+      }
+    }
+    out.push({ name, fit });
+  }
+  return out;
 }
 
 function classKeyOf(value) {
@@ -224,7 +366,7 @@ export function addPurchasedHull(ctx, raw) {
 }
 
 /** Fresh allowlisted hull row, or null if the id is unusable. */
-export function sanitizeHangarRecord(raw) {
+export function sanitizeHangarRecord(raw, opts = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const id = own(raw, 'id');
   if (!isSafeHullId(id)) return null;
@@ -232,23 +374,67 @@ export function sanitizeHangarRecord(raw) {
   const factionRaw = sanitizeFaction(own(raw, 'faction'));
   const faction = (factionRaw && !RESERVED_IDS.has(factionRaw)) ? factionRaw : 'independent';
   const vitals = vitalsFromClass(classKey, raw);
-  const cargoCapacity = healCargoCapacity(own(raw, 'cargoCapacity'), classKey);
-  const launcher = healLauncher(classKey, own(raw, 'launcher'));
-  const turret = healTurret(classKey, own(raw, 'turret'));
+  const rawFit = own(raw, 'fit');
+  const hasExplicitFit = isPlainObj(rawFit);
+  const overflow = Array.isArray(opts?.overflow) ? opts.overflow : null;
+
+  let scanner;
+  let miningLaser;
+  let concealedMounts;
+  let launcher;
+  let turret;
+  let missileAmmo;
+  let cargoCapacity;
+  let fit;
+
+  if (hasExplicitFit) {
+    fit = sanitizeFit(classKey, rawFit, { faction, overflow });
+    const mirrors = deriveLegacyMirrors({ classKey, faction, fit });
+    scanner = mirrors.scanner;
+    miningLaser = mirrors.miningLaser;
+    concealedMounts = mirrors.concealedMounts;
+    launcher = mirrors.launcher;
+    turret = mirrors.turret;
+    missileAmmo = mirrors.missileAmmo;
+    cargoCapacity = mirrors.cargoCapacity;
+  } else {
+    cargoCapacity = healCargoCapacity(own(raw, 'cargoCapacity'), classKey);
+    launcher = healLauncher(classKey, own(raw, 'launcher'));
+    turret = healTurret(classKey, own(raw, 'turret'));
+    scanner = healScanner(own(raw, 'scanner'));
+    miningLaser = healMiningLaser(own(raw, 'miningLaser'));
+    concealedMounts = healConcealed(own(raw, 'concealedMounts'));
+    missileAmmo = healMissileAmmo(launcher, own(raw, 'missileAmmo'));
+    fit = buildFitFromLegacyRow({
+      classKey,
+      faction,
+      scanner,
+      miningLaser,
+      concealedMounts,
+      launcher,
+      turret,
+      missileAmmo,
+      cargoCapacity,
+    }, overflow);
+  }
+
+  const presets = sanitizePresets(own(raw, 'presets'), classKey);
   const row = {
     id,
     faction,
     classKey,
     name: sanitizeName(own(raw, 'name'), classKey),
-    scanner: healScanner(own(raw, 'scanner')),
-    miningLaser: healMiningLaser(own(raw, 'miningLaser')),
-    concealedMounts: healConcealed(own(raw, 'concealedMounts')),
+    scanner,
+    miningLaser,
+    concealedMounts,
     launcher,
     turret,
-    missileAmmo: healMissileAmmo(launcher, own(raw, 'missileAmmo')),
+    missileAmmo,
     cargoCapacity,
     cargo: trimCargoToCapacity(sanitizeCargoList(own(raw, 'cargo')), cargoCapacity),
     ...vitals,
+    fit,
+    presets,
   };
   const kind = own(raw, 'hullKind');
   if (kind === 'living' || kind === 'built') row.hullKind = kind;
@@ -265,6 +451,9 @@ function packLiveHull(ctx, rowId) {
   const classKey = classKeyOf(p?.classKey);
   const factionRaw = sanitizeFaction(p?.faction);
   const faction = (factionRaw && !RESERVED_IDS.has(factionRaw)) ? factionRaw : 'independent';
+  const existing = Array.isArray(world.hangar?.hulls)
+    ? world.hangar.hulls.find((h) => h && h.id === rowId) ?? null
+    : null;
   const raw = {
     id: rowId,
     faction,
@@ -289,6 +478,23 @@ function packLiveHull(ctx, rowId) {
     heat: p?.heat,
     hullKind: p?.hullKind,
   };
+  if (existing && existing.classKey === classKey && isPlainObj(existing.fit)) {
+    const clonedFit = JSON.parse(JSON.stringify(existing.fit));
+    // Sync live missileAmmo spend into the fitted missile hardpoint so parking never resurrects spent darts.
+    if (existing.launcher === 'dart' && Number.isInteger(world.missileAmmo) && world.missileAmmo >= 0) {
+      for (const slotId of Object.keys(clonedFit)) {
+        const mod = getModule(clonedFit[slotId]?.mod);
+        if (mod && mod.family === 'missile') {
+          clonedFit[slotId].ammo = world.missileAmmo;
+          break;
+        }
+      }
+    }
+    raw.fit = clonedFit;
+  }
+  if (existing && Array.isArray(existing.presets)) {
+    raw.presets = JSON.parse(JSON.stringify(existing.presets));
+  }
   if (graftedOwnTrue(p)) raw.grafted = true;
   return sanitizeHangarRecord(raw);
 }
@@ -320,6 +526,10 @@ function buildStarterRow(ctx, { stock = false } = {}) {
     heat: p?.heat,
     hullKind: 'living',
   };
+  if (stock) {
+    raw.fit = buildStockFit(classKey);
+    raw.presets = [];
+  }
   const row = sanitizeHangarRecord(raw);
   if (row) {
     row.hullKind = 'living';
@@ -332,6 +542,8 @@ function buildStarterRow(ctx, { stock = false } = {}) {
     hullKind: 'living',
     faction: 'independent',
     classKey: 'light',
+    fit: buildStockFit('light'),
+    presets: [],
   });
   fallback.hullKind = 'living';
   delete fallback.grafted;
@@ -381,12 +593,17 @@ export function sanitizeHangar(ctx) {
   }
   const seen = new Set();
   const rows = [];
+  const overflow = [];
   for (const item of src) {
-    const rec = sanitizeHangarRecord(item);
+    const rec = sanitizeHangarRecord(item, { overflow });
     if (!rec) continue;
     if (seen.has(rec.id)) continue;
     seen.add(rec.id);
     rows.push(rec);
+  }
+  if (overflow.length > 0) {
+    sanitizeLocker(ctx);
+    for (const modId of overflow) lockerAdd(ctx, modId, 1);
   }
   if (rows.length === 0) {
     writeStarterHangar(ctx, { stock: false });
@@ -491,53 +708,65 @@ export function syncMountedWeaponMirrors(ctx) {
 
 /**
  * Write allowlisted scanner / miningLaser / concealedMounts / cargoCapacity
- * plus launcher / missileAmmo / turret on the mounted hangar row, then mirror
- * those fields to world (and hold). Unknown patch keys are ignored. Does not
- * remount. Does not write combat stats. Does not accept loadout.
+ * plus launcher / missileAmmo / turret on the mounted hangar row, keep row.fit
+ * synchronized, and mirror those fields to world (and hold). Unknown patch keys
+ * are ignored. Does not remount. Does not write combat stats. Does not accept loadout.
  */
 export function writeMountedGear(ctx, patch) {
   if (!ctx?.world || !patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
   ensureHangar(ctx);
   const row = mountedHangarRow(ctx);
   if (!row) return null;
+  let fitTouched = false;
   if (Object.prototype.hasOwnProperty.call(patch, 'scanner')) {
     row.scanner = healScanner(patch.scanner);
     ctx.world.scanner = row.scanner;
+    fitTouched = true;
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'miningLaser')) {
     row.miningLaser = healMiningLaser(patch.miningLaser);
     ctx.world.miningLaser = row.miningLaser;
+    fitTouched = true;
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'concealedMounts')) {
     row.concealedMounts = healConcealed(patch.concealedMounts);
     ctx.world.concealedMounts = row.concealedMounts;
+    fitTouched = true;
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'cargoCapacity')) {
     row.cargoCapacity = healCargoCapacity(patch.cargoCapacity, row.classKey);
     row.cargo = trimCargoToCapacity(sanitizeCargoList(row.cargo), row.cargoCapacity);
     ctx.cargoCapacity = row.cargoCapacity;
+    fitTouched = true;
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'launcher')) {
     row.launcher = healLauncher(row.classKey, patch.launcher);
     ctx.world.launcher = row.launcher;
     row.missileAmmo = healMissileAmmo(row.launcher, row.missileAmmo);
     ctx.world.missileAmmo = row.missileAmmo;
+    fitTouched = true;
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'missileAmmo')) {
     row.missileAmmo = healMissileAmmo(row.launcher, patch.missileAmmo);
     ctx.world.missileAmmo = row.missileAmmo;
+    fitTouched = true;
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'turret')) {
     row.turret = healTurret(row.classKey, patch.turret);
     ctx.world.turret = row.turret;
+    fitTouched = true;
+  }
+  if (fitTouched) {
+    // Rebuild row.fit faithfully from the patched legacy gear so v3 saves stay consistent.
+    row.fit = buildFitFromLegacyRow(row);
   }
   return row;
 }
 
 /**
- * Decrement mounted hangar missileAmmo and the world mirror together.
- * n must be a positive integer. No hangar / no row / empty launcher / bad n
- * spend 0. Does not add heat.
+ * Decrement mounted hangar missileAmmo, the fitted missile slot ammo, and the
+ * world mirror together. n must be a positive integer. No hangar / no row /
+ * empty launcher / bad n spend 0. Does not add heat.
  */
 export function spendMissileAmmo(ctx, n) {
   if (!Number.isInteger(n) || n <= 0) return 0;
@@ -547,6 +776,15 @@ export function spendMissileAmmo(ctx, n) {
   const have = healMissileAmmo(row.launcher, row.missileAmmo);
   const spent = Math.min(n, have);
   row.missileAmmo = have - spent;
+  if (isPlainObj(row.fit)) {
+    for (const slotId of Object.keys(row.fit)) {
+      const mod = getModule(row.fit[slotId]?.mod);
+      if (mod && mod.family === 'missile') {
+        row.fit[slotId].ammo = row.missileAmmo;
+        break;
+      }
+    }
+  }
   if (ctx.world) ctx.world.missileAmmo = row.missileAmmo;
   return spent;
 }
@@ -610,11 +848,13 @@ function restoreShipCfg(ship, snap) {
 
 function captureSwitch(ctx) {
   const hangar = ctx.world?.hangar;
+  const locker = ctx.world?.locker;
   return {
     player: ctx.player ? { ...ctx.player } : null,
     cargo: Array.isArray(ctx.cargo) ? ctx.cargo.map((row) => ({ ...row })) : [],
     cargoCapacity: ctx.cargoCapacity,
     hangar: hangar ? JSON.parse(JSON.stringify(hangar)) : undefined,
+    locker: Array.isArray(locker) ? JSON.parse(JSON.stringify(locker)) : undefined,
     scanner: ctx.world?.scanner,
     miningLaser: ctx.world?.miningLaser,
     concealedMounts: ctx.world?.concealedMounts,
@@ -638,6 +878,7 @@ function restoreSwitch(ctx, snap) {
   ctx.cargoCapacity = snap.cargoCapacity;
   if (ctx.world) {
     if (snap.hangar !== undefined) ctx.world.hangar = snap.hangar;
+    if (snap.locker !== undefined) ctx.world.locker = snap.locker;
     ctx.world.scanner = snap.scanner;
     ctx.world.miningLaser = snap.miningLaser;
     ctx.world.concealedMounts = snap.concealedMounts;
@@ -1009,4 +1250,543 @@ export function rebuildStarterHangar(ctx) {
   if (!Array.isArray(ctx.cargo)) ctx.cargo = [];
   else ctx.cargo.length = 0;
   ctx.cargoCapacity = cargoHoldFor(starter?.classKey);
+}
+
+// ---------- Phase 1 (#441): Locker, Refit & Preset Mutators ----------
+
+function refitRefuseReason(ctx) {
+  if (!ctx?.world || !ctx.flags?.docked) return 'dock';
+  if (ctx.flags?.combat) return 'combat';
+  if (ctx.gate?.jumping) return 'jump';
+  if (ctx.player?.destroyed) return 'destroyed';
+  if (ctx.flags?.paused) return 'paused';
+  return null;
+}
+
+function usedCargoUnitsOf(list) {
+  if (!Array.isArray(list)) return 0;
+  let total = 0;
+  for (const row of list) {
+    if (row && Number.isFinite(row.units) && row.units > 0) total += row.units;
+  }
+  return total;
+}
+
+function syncRowMirrors(ctx, row, resolvedInput = null) {
+  const resolved = resolvedInput ?? resolveShipFit(row);
+  const mirrors = deriveLegacyMirrors(row, resolved);
+  row.scanner = mirrors.scanner;
+  row.miningLaser = mirrors.miningLaser;
+  row.concealedMounts = mirrors.concealedMounts;
+  row.launcher = mirrors.launcher;
+  row.missileAmmo = mirrors.missileAmmo;
+  row.turret = mirrors.turret;
+  row.cargoCapacity = mirrors.cargoCapacity;
+  row.cargo = trimCargoToCapacity(sanitizeCargoList(row.cargo), row.cargoCapacity);
+
+  if (ctx?.world?.hangar?.mountedId === row.id) {
+    ctx.world.scanner = row.scanner;
+    ctx.world.miningLaser = row.miningLaser;
+    ctx.world.concealedMounts = row.concealedMounts;
+    ctx.world.launcher = row.launcher;
+    ctx.world.missileAmmo = row.missileAmmo;
+    ctx.world.turret = row.turret;
+    ctx.cargoCapacity = row.cargoCapacity;
+    if (Array.isArray(ctx.cargo)) {
+      const trimmed = trimCargoToCapacity(sanitizeCargoList(ctx.cargo), row.cargoCapacity);
+      ctx.cargo.length = 0;
+      for (const item of trimmed) ctx.cargo.push(item);
+    }
+  }
+  return mirrors;
+}
+
+function countFitModules(fit) {
+  const map = new Map();
+  if (!isPlainObj(fit)) return map;
+  for (const slotId of Object.keys(fit)) {
+    const modId = fit[slotId]?.mod;
+    if (typeof modId === 'string' && isValidModuleId(modId)) {
+      map.set(modId, (map.get(modId) ?? 0) + 1);
+    }
+  }
+  return map;
+}
+
+function simulateLockerDelta(lockerList, takes, adds) {
+  const counts = new Map();
+  for (const item of lockerList) counts.set(item.id, item.qty);
+  for (const [id, qty] of takes.entries()) {
+    const have = counts.get(id) ?? 0;
+    if (have < qty) return { ok: false, reason: 'missing' };
+    const next = have - qty;
+    if (next <= 0) counts.delete(id);
+    else counts.set(id, next);
+  }
+  for (const [id, qty] of adds.entries()) {
+    if (!counts.has(id) && counts.size >= LOCKER_CAP) {
+      return { ok: false, reason: 'locker-full' };
+    }
+    const next = (counts.get(id) ?? 0) + qty;
+    if (next > LOCKER_QTY_MAX) return { ok: false, reason: 'locker-full' };
+    counts.set(id, next);
+  }
+  const nextLocker = [];
+  for (const [id, qty] of counts.entries()) nextLocker.push({ id, qty });
+  return { ok: true, locker: nextLocker };
+}
+
+/**
+ * Atomically commit a drafted `fit` onto the mounted (or specified) hull.
+ * - Fails closed on dock/combat/jump/destroyed/paused, invalid slots/modules,
+ *   missing core sockets, over-MW power, cargo overflow, missing dock stock,
+ *   insufficient faction standing, locker overflow, or insufficient credits.
+ * - Pulls owned modules from ctx.world.locker first (0 UU), buys only net new
+ *   modules at standing-discounted yard prices, returns displaced owned modules
+ *   to ctx.world.locker, debits net UU once, and writes through legacy mirrors.
+ */
+export function commitRefit(ctx, draftFit, opts = {}) {
+  const block = refitRefuseReason(ctx);
+  if (block) return { ok: false, reason: block };
+  if (!isPlainObj(draftFit)) return { ok: false, reason: 'invalid' };
+
+  sanitizeLocker(ctx);
+  sanitizeHangar(ctx);
+  const hangar = ctx.world.hangar;
+  if (!hangar || !Array.isArray(hangar.hulls)) return { ok: false, reason: 'missing' };
+
+  const targetId = typeof opts.hullId === 'string' ? opts.hullId : hangar.mountedId;
+  const row = hangar.hulls.find((h) => h.id === targetId);
+  if (!row) return { ok: false, reason: 'missing' };
+
+  const layout = getHullLayout(row.classKey);
+  if (!layout) return { ok: false, reason: 'invalid' };
+
+  // Reject any unknown, reserved, oversized, or mount-incompatible slot entry.
+  const cleanDraft = {};
+  for (const slotId of Object.keys(draftFit)) {
+    if (RESERVED_IDS.has(slotId) || !Object.prototype.hasOwnProperty.call(layout.slots, slotId)) {
+      return { ok: false, reason: 'invalid', slotId };
+    }
+    const entry = draftFit[slotId];
+    if (entry === null || entry === undefined) continue;
+    if (!isPlainObj(entry)) return { ok: false, reason: 'invalid', slotId };
+    const modId = own(entry, 'mod');
+    if (typeof modId !== 'string' || !canFitModule(row.classKey, slotId, modId)) {
+      return { ok: false, reason: 'invalid', slotId };
+    }
+    const mod = getModule(modId);
+    const slot = layout.slots[slotId];
+    const clean = { mod: mod.id };
+    if (slot.layer === 'hardpoint' && mod.category !== 'turret') {
+      const g = own(entry, 'group');
+      if (g !== undefined && (!Number.isInteger(g) || g < 1 || g > 5)) {
+        return { ok: false, reason: 'invalid', slotId };
+      }
+      clean.group = g ?? defaultFireGroupFor(mod);
+    }
+    cleanDraft[slotId] = clean;
+  }
+
+  // All 4 core sockets must be present.
+  for (const coreId of CORE_SLOT_IDS) {
+    if (!Object.prototype.hasOwnProperty.call(cleanDraft, coreId)) {
+      return { ok: false, reason: 'core', slotId: coreId };
+    }
+  }
+
+  // Validate power cap & cargo room before any transaction.
+  const nextStats = resolveShipFit({ ...row, fit: cleanDraft });
+  if (!nextStats.powerOk) {
+    return { ok: false, reason: 'power', usedMW: nextStats.usedMW, reactorMW: nextStats.reactorMW };
+  }
+  const activeCargo = row.id === hangar.mountedId ? ctx.cargo : row.cargo;
+  if (usedCargoUnitsOf(activeCargo) > nextStats.cargoCapacity) {
+    return { ok: false, reason: 'cargo', needed: usedCargoUnitsOf(activeCargo), capacity: nextStats.cargoCapacity };
+  }
+
+  // Compute net module delta (retained on hull = 0 UU; locker = 0 UU; yard = priced).
+  const oldFit = isPlainObj(row.fit) ? row.fit : buildStockFit(row.classKey);
+  const oldCounts = countFitModules(oldFit);
+  const newCounts = countFitModules(cleanDraft);
+
+  const takesFromLocker = new Map();
+  const displacedToLocker = new Map();
+  const toBuy = new Map();
+
+  for (const [modId, wantQty] of newCounts.entries()) {
+    const kept = oldCounts.get(modId) ?? 0;
+    const netNeed = wantQty - kept;
+    if (netNeed <= 0) continue;
+    const availLocker = lockerCount(ctx, modId);
+    const take = Math.min(netNeed, availLocker);
+    const buy = netNeed - take;
+    if (take > 0) takesFromLocker.set(modId, take);
+    if (buy > 0) toBuy.set(modId, buy);
+  }
+  for (const [modId, oldQty] of oldCounts.entries()) {
+    const kept = newCounts.get(modId) ?? 0;
+    const displaced = oldQty - kept;
+    if (displaced > 0) displacedToLocker.set(modId, displaced);
+  }
+
+  // Validate dock stock, standing gates, and net credit price for any purchased modules.
+  let totalCost = 0;
+  if (toBuy.size > 0) {
+    const dockFaction = dockBannerOf(ctx);
+    const rep = standingOf(ctx, dockFaction);
+    const stockList = yardModulesFor(dockFaction, rep, { capital: opts.capital !== false, includeLocked: true });
+    const stockById = new Map(stockList.map((m) => [m.id, m]));
+    for (const [modId, buyQty] of toBuy.entries()) {
+      const offer = stockById.get(modId);
+      if (!offer) return { ok: false, reason: 'stock', moduleId: modId };
+      if (!offer.eligible || rep < minRepForModule(modId)) {
+        return { ok: false, reason: 'reputation', moduleId: modId, minRep: offer.minRep };
+      }
+      const unitPrice = modulePrice(modId, rep);
+      if (unitPrice == null || !Number.isInteger(unitPrice) || unitPrice < 0) {
+        return { ok: false, reason: 'stock', moduleId: modId };
+      }
+      totalCost += unitPrice * buyQty;
+    }
+  }
+
+  const credits = ctx.world.credits;
+  if (typeof credits !== 'number' || !Number.isFinite(credits) || credits < totalCost) {
+    return { ok: false, reason: 'credits', cost: totalCost };
+  }
+
+  // Simulate locker transfer to ensure we never overflow caps on displaced gear.
+  const lockerSim = simulateLockerDelta(ctx.world.locker, takesFromLocker, displacedToLocker);
+  if (!lockerSim.ok) return { ok: false, reason: lockerSim.reason };
+
+  // Initialize ammo on ammo-fed hardpoints cleanly:
+  // - Kept on the hull: preserve existing ammo clamped to new cap.
+  // - Newly purchased at the yard: load full effectiveAmmoMax.
+  // - Pulled from locker: starts at 0 (no free locker-swap ammo reload).
+  const ammoMult = ammoMultForFit(row.classKey, cleanDraft);
+  const oldAmmoPool = new Map();
+  for (const slotId of Object.keys(oldFit)) {
+    const e = oldFit[slotId];
+    if (isPlainObj(e) && typeof e.mod === 'string' && Number.isInteger(e.ammo) && e.ammo >= 0) {
+      if (!oldAmmoPool.has(e.mod)) oldAmmoPool.set(e.mod, []);
+      oldAmmoPool.get(e.mod).push(e.ammo);
+    }
+  }
+  const boughtRemaining = new Map(toBuy);
+  for (const hp of layout.hardpoints) {
+    if (!Object.prototype.hasOwnProperty.call(cleanDraft, hp.id)) continue;
+    const entry = cleanDraft[hp.id];
+    const mod = getModule(entry.mod);
+    if (!mod || !(mod.ammoMax > 0)) continue;
+    const cap = effectiveAmmoMax(mod, ammoMult);
+    const pool = oldAmmoPool.get(mod.id);
+    if (pool && pool.length > 0) {
+      entry.ammo = Math.min(pool.shift(), cap);
+    } else if ((boughtRemaining.get(mod.id) ?? 0) > 0) {
+      boughtRemaining.set(mod.id, boughtRemaining.get(mod.id) - 1);
+      entry.ammo = cap;
+    } else {
+      entry.ammo = 0;
+    }
+  }
+
+  // Atomic commit: debit once, apply locker, apply fit, write-through mirrors, autosave.
+  ctx.world.credits = credits - totalCost;
+  if (!(ctx.world.credits >= 0)) ctx.world.credits = 0;
+  ctx.world.locker = lockerSim.locker;
+  row.fit = cleanDraft;
+  const finalStats = resolveShipFit(row);
+  syncRowMirrors(ctx, row, finalStats);
+  requestAutosave(ctx);
+
+  return {
+    ok: true,
+    cost: totalCost,
+    purchased: [...toBuy.entries()].map(([id, qty]) => ({ id, qty })),
+    fromLocker: [...takesFromLocker.entries()].map(([id, qty]) => ({ id, qty })),
+    toLocker: [...displacedToLocker.entries()].map(([id, qty]) => ({ id, qty })),
+    stats: finalStats,
+    row,
+  };
+}
+
+/**
+ * Sell `qty` of an owned module from ctx.world.locker at 60% authored resale price.
+ * Dock-only at any station with a yard; fails closed on invalid/missing stock.
+ */
+export function sellLockerModule(ctx, moduleId, qty = 1) {
+  const block = refitRefuseReason(ctx);
+  if (block) return { ok: false, reason: block };
+  if (yardStockFor(dockBannerOf(ctx)).length === 0) return { ok: false, reason: 'stock' };
+  if (!isValidModuleId(moduleId) || !Number.isInteger(qty) || qty < 1) {
+    return { ok: false, reason: 'invalid' };
+  }
+  sanitizeLocker(ctx);
+  if (lockerCount(ctx, moduleId) < qty) return { ok: false, reason: 'missing' };
+
+  const unitPrice = moduleResalePrice(moduleId);
+  if (unitPrice == null || !Number.isInteger(unitPrice) || unitPrice < 0) {
+    return { ok: false, reason: 'invalid' };
+  }
+  const taken = lockerTake(ctx, moduleId, qty);
+  if (!taken.ok) return { ok: false, reason: 'missing' };
+
+  const payout = unitPrice * qty;
+  const purse = typeof ctx.world.credits === 'number' && Number.isFinite(ctx.world.credits)
+    ? ctx.world.credits
+    : 0;
+  ctx.world.credits = purse + payout;
+  requestAutosave(ctx);
+  return { ok: true, moduleId, qty, unitPrice, payout };
+}
+
+/**
+ * Move one non-core fitted module from a hangar hull into ctx.world.locker (0 UU).
+ * Refuses core sockets, empty slots, cargo-stranding removals, or full locker.
+ */
+export function pullModuleToLocker(ctx, hullId, slotId) {
+  const block = refitRefuseReason(ctx);
+  if (block) return { ok: false, reason: block };
+
+  sanitizeLocker(ctx);
+  sanitizeHangar(ctx);
+  const hangar = ctx.world.hangar;
+  if (!hangar || !Array.isArray(hangar.hulls)) return { ok: false, reason: 'missing' };
+  if (typeof hullId !== 'string' || typeof slotId !== 'string' || RESERVED_IDS.has(slotId)) {
+    return { ok: false, reason: 'invalid' };
+  }
+  const row = hangar.hulls.find((h) => h.id === hullId);
+  if (!row) return { ok: false, reason: 'missing' };
+
+  const slot = getHullSlot(row.classKey, slotId);
+  if (!slot) return { ok: false, reason: 'invalid' };
+  if (slot.layer === 'core') return { ok: false, reason: 'core' };
+  if (!isPlainObj(row.fit) || !Object.prototype.hasOwnProperty.call(row.fit, slotId)) {
+    return { ok: false, reason: 'empty' };
+  }
+  const modId = row.fit[slotId]?.mod;
+  if (!isValidModuleId(modId)) return { ok: false, reason: 'empty' };
+
+  const nextFit = JSON.parse(JSON.stringify(row.fit));
+  delete nextFit[slotId];
+  const nextStats = resolveShipFit({ ...row, fit: nextFit });
+  const activeCargo = row.id === hangar.mountedId ? ctx.cargo : row.cargo;
+  if (usedCargoUnitsOf(activeCargo) > nextStats.cargoCapacity) {
+    return { ok: false, reason: 'cargo' };
+  }
+
+  const lockerSim = simulateLockerDelta(ctx.world.locker, new Map(), new Map([[modId, 1]]));
+  if (!lockerSim.ok) return { ok: false, reason: lockerSim.reason };
+
+  ctx.world.locker = lockerSim.locker;
+  row.fit = nextFit;
+  syncRowMirrors(ctx, row, nextStats);
+  requestAutosave(ctx);
+  return { ok: true, hullId: row.id, slotId, moduleId: modId, stats: nextStats, row };
+}
+
+/** Save the current fit of a hull into preset slot `index` (0..2). */
+export function savePreset(ctx, index, name, opts = {}) {
+  const block = refitRefuseReason(ctx);
+  if (block) return { ok: false, reason: block };
+  if (!Number.isInteger(index) || index < 0 || index >= PRESET_CAP) {
+    return { ok: false, reason: 'invalid' };
+  }
+  sanitizeHangar(ctx);
+  const hangar = ctx.world.hangar;
+  const targetId = typeof opts.hullId === 'string' ? opts.hullId : hangar?.mountedId;
+  const row = hangar?.hulls?.find((h) => h.id === targetId);
+  if (!row) return { ok: false, reason: 'missing' };
+
+  const cleaned = typeof name === 'string' ? stripControlChars(name).trim().slice(0, PRESET_NAME_MAX) : '';
+  const presetName = cleaned || `Preset ${index + 1}`;
+  const layout = getHullLayout(row.classKey) ?? HULL_SOCKETS.light;
+  const fitCopy = {};
+  for (const slotId of layout.slotOrder) {
+    if (!Object.prototype.hasOwnProperty.call(row.fit, slotId)) continue;
+    const e = row.fit[slotId];
+    const clean = { mod: e.mod };
+    if (Number.isInteger(e.group)) clean.group = e.group;
+    fitCopy[slotId] = clean;
+  }
+  if (!Array.isArray(row.presets)) row.presets = [];
+  while (row.presets.length < index) {
+    row.presets.push({ name: `Preset ${row.presets.length + 1}`, fit: {} });
+  }
+  row.presets[index] = { name: presetName, fit: fitCopy };
+  row.presets = sanitizePresets(row.presets, row.classKey);
+  requestAutosave(ctx);
+  return { ok: true, index, preset: row.presets[index], row };
+}
+
+/**
+ * Apply saved preset `index` (0..2) onto a hull, automatically pulling needed
+ * owned modules from ctx.world.locker (and optionally unmounted parked hulls)
+ * and returning displaced owned modules to ctx.world.locker (0 UU).
+ */
+export function applyPreset(ctx, index, opts = {}) {
+  const block = refitRefuseReason(ctx);
+  if (block) return { ok: false, reason: block };
+  if (!Number.isInteger(index) || index < 0 || index >= PRESET_CAP) {
+    return { ok: false, reason: 'invalid' };
+  }
+  sanitizeLocker(ctx);
+  sanitizeHangar(ctx);
+  const hangar = ctx.world.hangar;
+  const targetId = typeof opts.hullId === 'string' ? opts.hullId : hangar?.mountedId;
+  const row = hangar?.hulls?.find((h) => h.id === targetId);
+  if (!row) return { ok: false, reason: 'missing' };
+  const preset = Array.isArray(row.presets) ? row.presets[index] : null;
+  if (!preset || !isPlainObj(preset.fit)) return { ok: false, reason: 'missing' };
+
+  const layout = getHullLayout(row.classKey) ?? HULL_SOCKETS.light;
+  const oldFit = isPlainObj(row.fit) ? row.fit : buildStockFit(row.classKey);
+  const poolOnHull = countFitModules(oldFit);
+  const lockerAvail = new Map(ctx.world.locker.map((e) => [e.id, e.qty]));
+  const allowParked = opts.pullFromParked !== false;
+
+  // Snapshot parked hulls so we can simulate pulls atomically.
+  const parkedClones = new Map();
+  for (const h of hangar.hulls) {
+    if (h.id === row.id) continue;
+    parkedClones.set(h.id, JSON.parse(JSON.stringify(h)));
+  }
+
+  const nextFit = {};
+  const missing = [];
+  const pulledFromParked = [];
+  const takesFromLocker = new Map();
+
+  function tryClaimModule(modId, isCore) {
+    if ((poolOnHull.get(modId) ?? 0) > 0) {
+      poolOnHull.set(modId, poolOnHull.get(modId) - 1);
+      return true;
+    }
+    if ((lockerAvail.get(modId) ?? 0) > 0) {
+      lockerAvail.set(modId, lockerAvail.get(modId) - 1);
+      takesFromLocker.set(modId, (takesFromLocker.get(modId) ?? 0) + 1);
+      return true;
+    }
+    if (allowParked && !isCore) {
+      for (const parked of parkedClones.values()) {
+        if (parked.id === hangar.mountedId) continue;
+        const pLayout = getHullLayout(parked.classKey);
+        if (!pLayout || !isPlainObj(parked.fit)) continue;
+        for (const pSlotId of pLayout.slotOrder) {
+          const pSlot = pLayout.slots[pSlotId];
+          if (pSlot.layer === 'core') continue;
+          if (!Object.prototype.hasOwnProperty.call(parked.fit, pSlotId)) continue;
+          if (parked.fit[pSlotId]?.mod !== modId) continue;
+          const testFit = { ...parked.fit };
+          delete testFit[pSlotId];
+          if (usedCargoUnitsOf(parked.cargo) > resolveShipFit({ ...parked, fit: testFit }).cargoCapacity) {
+            continue;
+          }
+          delete parked.fit[pSlotId];
+          pulledFromParked.push({ hullId: parked.id, slotId: pSlotId, moduleId: modId });
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // Claim core sockets first so the hull always keeps valid core modules.
+  for (const coreId of CORE_SLOT_IDS) {
+    const want = Object.prototype.hasOwnProperty.call(preset.fit, coreId) ? preset.fit[coreId]?.mod : null;
+    if (want && canFitModule(row.classKey, coreId, want) && tryClaimModule(want, true)) {
+      nextFit[coreId] = { mod: want };
+    } else {
+      if (want) missing.push({ slotId: coreId, moduleId: want });
+      const fallbackCore = oldFit[coreId]?.mod ?? layout.stockFit[coreId].mod;
+      if ((poolOnHull.get(fallbackCore) ?? 0) > 0) {
+        poolOnHull.set(fallbackCore, poolOnHull.get(fallbackCore) - 1);
+      }
+      nextFit[coreId] = { mod: fallbackCore };
+    }
+  }
+
+  // Claim non-core slots from preset.
+  for (const slotId of layout.slotOrder) {
+    const slot = layout.slots[slotId];
+    if (slot.layer === 'core') continue;
+    if (!Object.prototype.hasOwnProperty.call(preset.fit, slotId)) continue;
+    const entry = preset.fit[slotId];
+    if (!isPlainObj(entry) || !canFitModule(row.classKey, slotId, entry.mod)) continue;
+    if (!tryClaimModule(entry.mod, false)) {
+      missing.push({ slotId, moduleId: entry.mod });
+      continue;
+    }
+    const mod = getModule(entry.mod);
+    const clean = { mod: mod.id };
+    if (slot.layer === 'hardpoint' && mod.category !== 'turret') {
+      clean.group = (Number.isInteger(entry.group) && entry.group >= 1 && entry.group <= 5)
+        ? entry.group
+        : defaultFireGroupFor(mod);
+    }
+    nextFit[slotId] = clean;
+  }
+
+  // Any remaining unclaimed modules from oldFit go into locker.
+  const displacedToLocker = new Map();
+  for (const [modId, qty] of poolOnHull.entries()) {
+    if (qty > 0) displacedToLocker.set(modId, qty);
+  }
+
+  const nextStats = resolveShipFit({ ...row, fit: nextFit });
+  if (!nextStats.powerOk) {
+    return { ok: false, reason: 'power', usedMW: nextStats.usedMW, reactorMW: nextStats.reactorMW };
+  }
+  const activeCargo = row.id === hangar.mountedId ? ctx.cargo : row.cargo;
+  if (usedCargoUnitsOf(activeCargo) > nextStats.cargoCapacity) {
+    return { ok: false, reason: 'cargo' };
+  }
+
+  const lockerSim = simulateLockerDelta(ctx.world.locker, takesFromLocker, displacedToLocker);
+  if (!lockerSim.ok) return { ok: false, reason: lockerSim.reason };
+
+  // Preserve ammo for kept modules on hull; clamp to effectiveAmmoMax.
+  const ammoMult = ammoMultForFit(row.classKey, nextFit);
+  const oldAmmoPool = new Map();
+  for (const slotId of Object.keys(oldFit)) {
+    const e = oldFit[slotId];
+    if (isPlainObj(e) && typeof e.mod === 'string' && Number.isInteger(e.ammo) && e.ammo >= 0) {
+      if (!oldAmmoPool.has(e.mod)) oldAmmoPool.set(e.mod, []);
+      oldAmmoPool.get(e.mod).push(e.ammo);
+    }
+  }
+  for (const hp of layout.hardpoints) {
+    if (!Object.prototype.hasOwnProperty.call(nextFit, hp.id)) continue;
+    const mod = getModule(nextFit[hp.id].mod);
+    if (!mod || !(mod.ammoMax > 0)) continue;
+    const cap = effectiveAmmoMax(mod, ammoMult);
+    const pool = oldAmmoPool.get(mod.id);
+    nextFit[hp.id].ammo = (pool && pool.length > 0) ? Math.min(pool.shift(), cap) : 0;
+  }
+
+  // Commit atomically: apply parked pulls, update locker, apply fit & mirrors.
+  for (const h of hangar.hulls) {
+    if (h.id === row.id) continue;
+    const clone = parkedClones.get(h.id);
+    if (clone) {
+      h.fit = clone.fit;
+      syncRowMirrors(ctx, h);
+    }
+  }
+  ctx.world.locker = lockerSim.locker;
+  row.fit = nextFit;
+  const finalStats = resolveShipFit(row);
+  syncRowMirrors(ctx, row, finalStats);
+  requestAutosave(ctx);
+
+  return {
+    ok: true,
+    index,
+    missing,
+    pulledFromParked,
+    toLocker: [...displacedToLocker.entries()].map(([id, qty]) => ({ id, qty })),
+    stats: finalStats,
+    row,
+  };
 }

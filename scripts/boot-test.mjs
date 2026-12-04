@@ -6530,8 +6530,8 @@ const w28Checks = {
   calmBeforeSave: w28calmBeforeSave,
   calmBeforeLoad: w28calmBeforeLoad,
   manualSaveWritten: store.has('rimward-save-v1-slot-1'),
-  // Issue #340: the save envelope is v2 (v1 blobs are accepted and migrated on load).
-  envelopeShape: w28snap1?.v === 2 && !!w28snap1?.world && typeof w28snap1.world === 'object',
+  // Issue #340 / #441: the save envelope is v3 (v1 and v2 blobs are accepted and migrated on load).
+  envelopeShape: w28snap1?.v === 3 && !!w28snap1?.world && typeof w28snap1.world === 'object',
   envelopeCaptured: Number.isFinite(w28savedCredits) && Array.isArray(w28savedPos) && w28savedPos.length === 3,
   sealedToast: w28sealedToast,
   creditsRestored: ctx.world.credits === w28savedCredits,
