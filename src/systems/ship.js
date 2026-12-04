@@ -10,6 +10,11 @@ import {
 } from '../game/hangar.js';
 import { turretCountFor } from '../game/weapon-fit.js';
 import { syncTurretRig, removeTurretRig } from './turret-rig.js';
+import {
+  syncHardpointRig,
+  removeHardpointRig,
+  extractCuratedTurretSlots,
+} from './hardpoint-rig.js';
 import { buildPlayerPlatedMesh, animateShipMesh } from './npc.js';
 import { primeShipAsset, releaseShipAsset } from './ship-assets.js';
 import {
@@ -617,16 +622,42 @@ function swapPlatedInner(rig, nextInner) {
   wrap.scale.setScalar(fit);
 }
 
+function mountedRowOf(ctx) {
+  const hangar = ctx?.world?.hangar;
+  if (!hangar || !Array.isArray(hangar.hulls) || typeof hangar.mountedId !== 'string') return null;
+  return hangar.hulls.find((r) => r && r.id === hangar.mountedId) ?? null;
+}
+
 function syncPlayerTurrets(ctx, rig, force = false) {
   if (!rig?.root || !rig.flesh) return;
-  const count = turretCountFor(ctx?.world?.turret);
-  const classKey = ctx?.player?.classKey || rig.platedClassKey || 'light';
+  const row = mountedRowOf(ctx);
+  const classKey = ctx?.player?.classKey || row?.classKey || rig.platedClassKey || 'light';
+  const fit = row?.fit && typeof row.fit === 'object' ? row.fit : null;
+  const turretSlots = fit ? extractCuratedTurretSlots(fit, classKey) : [];
+  const legacyCount = turretCountFor(ctx?.world?.turret);
+  const count = turretSlots.length > 0 ? turretSlots.length : legacyCount;
+  const measureRoot = rig.hull || rig.flesh;
+
   syncTurretRig(rig.root, count, {
     mountParent: rig.flesh,
-    measureRoot: rig.hull || rig.flesh,
+    measureRoot,
     classKey,
+    turretSlots: turretSlots.length > 0 ? turretSlots : null,
     force,
   });
+
+  syncHardpointRig(rig.root, fit, classKey, {
+    mountParent: rig.flesh,
+    measureRoot,
+    force,
+  });
+}
+
+/** Force-sync mounted 3D turret + hardpoint hardware on the live player ship (after refit/preset). */
+export function syncPlayerHardware(ctx, force = true) {
+  const rig = ctx?.ship?.hullRig || currentRig;
+  if (!rig) return;
+  syncPlayerTurrets(ctx, rig, force);
 }
 
 /** Prime the mounted SKU, then swap the real GLB in if the rig still wants it. */
@@ -660,6 +691,7 @@ function disposeRig(ctx, rig) {
   if (!rig?.root) return;
   rig.disposed = true;
   removeTurretRig(rig.root);
+  removeHardpointRig(rig.root);
   if (rig.platedIsAsset && rig.plated) releaseShipAsset(rig.plated);
   ctx.scene?.remove(rig.root);
   if (rig.geo) {

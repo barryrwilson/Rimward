@@ -326,9 +326,11 @@ function makeViewScene() {
 
 function pruneDisconnected() {
   for (const view of [...views]) {
-    if (view.canvas.isConnected) continue;
+    if (view.canvas?.isConnected) continue;
     views.delete(view);
-    if (view.entry?.object?.parent === view.fit) {
+    if (view.custom) {
+      try { view.onDispose?.(); } catch { /* ignore */ }
+    } else if (view.entry?.object?.parent === view.fit) {
       view.fit.remove(view.entry.object);
     }
   }
@@ -348,7 +350,11 @@ function disposeRenderer() {
     rafId = null;
   }
   for (const view of views) {
-    if (view.entry?.object?.parent === view.fit) view.fit.remove(view.entry.object);
+    if (view.custom) {
+      try { view.onDispose?.(); } catch { /* ignore */ }
+    } else if (view.entry?.object?.parent === view.fit) {
+      view.fit.remove(view.entry.object);
+    }
   }
   views.clear();
   clearMeshCache();
@@ -402,6 +408,16 @@ function loop() {
   const dt = clock.getDelta();
   const elapsed = clock.getElapsedTime();
   for (const view of views) {
+    if (view.custom) {
+      if (reducedMotion && view.painted && !view.needsPaint && !view.animating) continue;
+      try {
+        view.onPaint?.(renderer, glCanvas, elapsed, reducedMotion ? 0 : dt, reducedMotion);
+      } catch {
+        // Keep drydock usable if a single frame fails.
+      }
+      view.painted = true;
+      continue;
+    }
     if (reducedMotion && view.painted && !view.needsPaint) continue;
     paintView(view, elapsed, reducedMotion ? 0 : dt, reducedMotion);
     view.painted = true;
@@ -412,6 +428,103 @@ function startLoop() {
   if (rafId !== null) return;
   if (!renderer) return;
   rafId = requestAnimationFrame(loop);
+}
+
+/** Shared WebGLRenderer check for Drydock Bay reuse (zero duplicate contexts). */
+export function ensureSharedPreviewRenderer() {
+  return ensureRenderer();
+}
+
+/** Build an isolated hull mesh entry (living procedural or faction GLB with async prime) for Drydock Bay. */
+export function createPreviewHullEntry(spec, onUpgraded = null) {
+  const resolved = {
+    hullKind: spec?.hullKind === 'living' ? 'living' : 'built',
+    faction: typeof spec?.faction === 'string' ? spec.faction : '',
+    classKey: typeof spec?.classKey === 'string' && spec.classKey ? spec.classKey : 'light',
+  };
+  try {
+    if (resolved.hullKind === 'living' && !usesLivingAsset(resolved)) {
+      return makeLivingPreview(resolved.classKey);
+    }
+    if (isShipAssetReady(resolved.faction, resolved.classKey, 'trader')) {
+      const plated = makePlatedPreview(resolved.faction, resolved.classKey);
+      if (plated) return plated;
+    }
+    const fallback = makeFallbackBox();
+    if (typeof onUpgraded === 'function') {
+      Promise.resolve()
+        .then(() => primeShipAsset(resolved.faction, resolved.classKey, 'trader'))
+        .then(() => {
+          const plated = makePlatedPreview(resolved.faction, resolved.classKey);
+          if (!plated) return;
+          const accepted = onUpgraded(plated);
+          if (accepted === false) releaseShipAsset(plated.object);
+        })
+        .catch(() => {});
+    }
+    return fallback;
+  } catch {
+    return makeFallbackBox();
+  }
+}
+
+/** Dispose a hull entry returned by createPreviewHullEntry cleanly. */
+export function disposePreviewHullEntry(entry) {
+  detachObject(entry);
+  disposeOwned(entry);
+}
+
+/** Register an interactive custom view (e.g. Drydock Bay) on the shared WebGLRenderer loop. */
+export function registerPreviewView(view, ctx) {
+  if (!view || !view.canvas) return false;
+  ctxRef = ctx || ctxRef;
+  pruneDisconnected();
+  if (!ensureRenderer()) return false;
+  view.custom = true;
+  view.painted = false;
+  view.needsPaint = true;
+  views.add(view);
+  startLoop();
+  const reducedMotion = ctxRef?.settings?.reducedMotion === true;
+  try {
+    view.onPaint?.(renderer, glCanvas, 0, 0, reducedMotion);
+    view.painted = true;
+  } catch {
+    // Non-fatal single-frame failure.
+  }
+  return true;
+}
+
+/** Explicitly unregister a custom preview view and tear down WebGL if no views remain. */
+export function unregisterPreviewView(view) {
+  if (!view) return;
+  if (views.has(view)) {
+    views.delete(view);
+    try { view.onDispose?.(); } catch { /* ignore */ }
+  }
+  pruneDisconnected();
+  if (views.size === 0) disposeRenderer();
+}
+
+/** Force-prune disconnected views (e.g. immediately on undock / dock close) to guarantee zero WebGL leaks. */
+export function flushDisconnectedPreviews() {
+  pruneDisconnected();
+  if (views.size === 0) disposeRenderer();
+}
+
+/** Read-only lifecycle telemetry for tests and leak verification. */
+export function getPreviewLifecycleStats() {
+  return {
+    hasRenderer: renderer !== null,
+    viewCount: views.size,
+    cacheSize: meshCache.size,
+  };
+}
+
+/** Apply shared ship lighting rig onto an external preview scene using the shared renderer. */
+export function setupPreviewSceneLighting(scene) {
+  addShipLightRig(scene);
+  if (renderer) applyShipLighting(renderer, scene);
 }
 
 function bindCanvas(host) {

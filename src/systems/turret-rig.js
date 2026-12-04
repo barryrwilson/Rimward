@@ -111,14 +111,29 @@ const _raycaster = new THREE.Raycaster();
 const _rayOrigin = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
 const _backAxis = new THREE.Vector3(0, 0, 1);
+const _upAxis = new THREE.Vector3(0, 1, 0);
 const _rightAxis = new THREE.Vector3();
+const _fwdAxis = new THREE.Vector3();
 
-/** Build a right-handed mount basis where +Y = mount normal and -Z = ship forward. */
-function setMountQuaternion(normal, outQuat) {
-  _rightAxis.crossVectors(normal, _backAxis);
-  if (_rightAxis.lengthSq() < 1e-6) _rightAxis.set(1, 0, 0);
-  else _rightAxis.normalize();
-  _m0.makeBasis(_rightAxis, normal, _backAxis);
+/** Build a right-handed mount basis where +Y = mount normal and -Z = ship forward (when possible). */
+export function setMountQuaternion(normal, outQuat) {
+  _v3.copy(normal);
+  if (_v3.lengthSq() < 1e-8) _v3.set(0, 1, 0);
+  else _v3.normalize();
+  if (Math.abs(_v3.z) > 0.95) {
+    // Aft/fore normal parallel to Z: orient right = +X, up = normal, back = cross(right, normal)
+    _rightAxis.crossVectors(_upAxis, _v3);
+    if (_rightAxis.lengthSq() < 1e-6) _rightAxis.set(1, 0, 0);
+    else _rightAxis.normalize();
+    _fwdAxis.crossVectors(_rightAxis, _v3).normalize();
+    _m0.makeBasis(_rightAxis, _v3, _fwdAxis);
+  } else {
+    _rightAxis.crossVectors(_v3, _backAxis);
+    if (_rightAxis.lengthSq() < 1e-6) _rightAxis.set(1, 0, 0);
+    else _rightAxis.normalize();
+    _fwdAxis.crossVectors(_rightAxis, _v3).normalize();
+    _m0.makeBasis(_rightAxis, _v3, _fwdAxis);
+  }
   outQuat.setFromRotationMatrix(_m0);
   return outQuat;
 }
@@ -126,12 +141,14 @@ function setMountQuaternion(normal, outQuat) {
 function isMeasureSkip(obj) {
   if (!obj) return true;
   if (obj.userData?.turretMount === true) return true;
-  if (obj.name === 'engine-effect' || obj.name === 'turret-rig') return true;
+  if (obj.userData?.hardpointMount === true) return true;
+  if (obj.userData?.drydockArc === true) return true;
+  if (obj.name === 'engine-effect' || obj.name === 'turret-rig' || obj.name === 'hardpoint-rig' || obj.name === 'drydock-arcs') return true;
   return false;
 }
 
 /** Collect hull-only meshes & local bounds inside `measureRoot` relative to `spaceRoot`. */
-function measureHullLocal(spaceRoot, measureRoot, classKey, meshesOut) {
+export function measureHullLocal(spaceRoot, measureRoot, classKey, meshesOut, outCenter = null, outSize = null) {
   meshesOut.length = 0;
   _box.makeEmpty();
   if (spaceRoot && measureRoot) {
@@ -139,7 +156,7 @@ function measureHullLocal(spaceRoot, measureRoot, classKey, meshesOut) {
     _m0.copy(spaceRoot.matrixWorld).invert();
     measureRoot.traverse((node) => {
       if (isMeasureSkip(node)) return;
-      // Skip anything nested under a skipped parent (engine glow, turret rig)
+      // Skip anything nested under a skipped parent (engine glow, turret rig, hardpoint rig)
       let p = node.parent;
       while (p && p !== spaceRoot) {
         if (isMeasureSkip(p)) return;
@@ -167,13 +184,15 @@ function measureHullLocal(spaceRoot, measureRoot, classKey, meshesOut) {
   }
   _box.getCenter(_center);
   _box.getSize(_size);
+  if (outCenter) outCenter.copy(_center);
+  if (outSize) outSize.copy(_size);
 }
 
 /**
  * Sample actual hull skin along `normal` so the turret barbette sits solidly
  * on the ship hull instead of floating at an antenna/wing bounding-box peak.
  */
-function sampleSurfacePoint(spaceRoot, meshes, normal, spanAxis, zSpan, center, turretScale, outLocal) {
+export function sampleSurfacePoint(spaceRoot, meshes, normal, spanAxis, zSpan, center, turretScale, outLocal) {
   const isY = Math.abs(normal.y) > 0.5;
   const sign = isY ? Math.sign(normal.y) : Math.sign(normal.x);
   // Candidate Z stations near midship (slightly forward first for clean silhouette)
@@ -214,6 +233,72 @@ function sampleSurfacePoint(spaceRoot, meshes, normal, spanAxis, zSpan, center, 
   } else {
     outLocal.set(center.x + sign * halfExtent, center.y, center.z - zSpan * 0.06);
   }
+  return outLocal;
+}
+
+const CURATED_FALLBACK_STEPS = Object.freeze([
+  [1.0, 1.0],
+  [0.72, 0.90],
+  [0.45, 0.78],
+  [0.0, 0.45],
+]);
+
+/**
+ * Snap a curated hull socket (`anchorHint: { normal, zFrac, xFrac }`) directly
+ * onto the actual hull mesh skin via raycast, falling back inward along the
+ * hull silhouette on tapered wings/noses before box-flank clamping.
+ */
+export function sampleCuratedSurfacePoint(spaceRoot, meshes, anchorHint, center, size, podScale, outLocal, outNormal = null) {
+  const nArr = anchorHint?.normal;
+  const nx = Array.isArray(nArr) && Number.isFinite(nArr[0]) ? nArr[0] : 0;
+  const ny = Array.isArray(nArr) && Number.isFinite(nArr[1]) ? nArr[1] : 1;
+  const nz = Array.isArray(nArr) && Number.isFinite(nArr[2]) ? nArr[2] : 0;
+  const nVec = outNormal || _v1;
+  nVec.set(nx, ny, nz);
+  if (nVec.lengthSq() < 1e-8) nVec.set(0, 1, 0);
+  else nVec.normalize();
+
+  const zFrac = Number.isFinite(anchorHint?.zFrac) ? anchorHint.zFrac : 0;
+  const xFrac = Number.isFinite(anchorHint?.xFrac) ? anchorHint.xFrac : 0;
+  const longest = Math.max(size.x, size.y, size.z, 2.0);
+  const castDist = Math.max(longest * 1.35, 4.0);
+
+  if (spaceRoot && meshes.length > 0 && typeof _raycaster.intersectObjects === 'function') {
+    spaceRoot.updateMatrixWorld(true);
+    _m0.copy(spaceRoot.matrixWorld).invert();
+    for (let k = 0; k < CURATED_FALLBACK_STEPS.length; k++) {
+      const [mx, mz] = CURATED_FALLBACK_STEPS[k];
+      const tx = center.x + xFrac * mx * size.x;
+      const ty = center.y;
+      const tz = center.z + zFrac * mz * size.z;
+      _v0.set(tx, ty, tz).addScaledVector(nVec, castDist);
+      _rayOrigin.copy(_v0).applyMatrix4(spaceRoot.matrixWorld);
+      _rayDir.copy(nVec).negate().transformDirection(spaceRoot.matrixWorld).normalize();
+      _raycaster.set(_rayOrigin, _rayDir);
+      _raycaster.near = 0;
+      _raycaster.far = castDist * 2.2;
+      let hits;
+      try {
+        hits = _raycaster.intersectObjects(meshes, false);
+      } catch {
+        hits = null;
+      }
+      if (hits && hits.length > 0) {
+        outLocal.copy(hits[0].point).applyMatrix4(_m0);
+        outLocal.addScaledVector(nVec, -0.04 * podScale);
+        return outLocal;
+      }
+    }
+  }
+
+  // Fallback when mesh cannot be raycast (headless stubs or open frames): seat on box envelope.
+  const hx = size.x * 0.44;
+  const hy = size.y * 0.44;
+  const hz = size.z * 0.44;
+  const px = Math.abs(nVec.x) > 0.5 ? center.x + Math.sign(nVec.x) * hx : center.x + xFrac * hx;
+  const py = Math.abs(nVec.y) > 0.5 ? center.y + Math.sign(nVec.y) * hy : center.y;
+  const pz = Math.abs(nVec.z) > 0.5 ? center.z + Math.sign(nVec.z) * hz : center.z + zFrac * hz;
+  outLocal.set(px, py, pz);
   return outLocal;
 }
 
@@ -321,7 +406,12 @@ export function removeTurretRig(host) {
  */
 export function syncTurretRig(host, count, opts = {}) {
   if (!host) return null;
-  const n = Number.isInteger(count) ? Math.max(0, Math.min(2, count)) : 0;
+  const curatedSlots = Array.isArray(opts.turretSlots) && opts.turretSlots.length > 0
+    ? opts.turretSlots.slice(0, 4)
+    : null;
+  const n = curatedSlots
+    ? curatedSlots.length
+    : (Number.isInteger(count) ? Math.max(0, Math.min(2, count)) : 0);
   const mountParent = opts.mountParent || host;
   const measureRoot = opts.measureRoot || mountParent;
   const existing = host.userData?.turretRig;
@@ -331,10 +421,15 @@ export function syncTurretRig(host, count, opts = {}) {
     return null;
   }
 
+  const sig = curatedSlots
+    ? curatedSlots.map((s) => `${s.slotId || ''}:${s.modId || ''}:${s.size || 'S'}`).join('|')
+    : `legacy:${n}`;
+
   if (
     existing &&
     !opts.force &&
     existing.count === n &&
+    existing.sig === sig &&
     existing.mountParent === mountParent
   ) {
     return existing;
@@ -345,13 +440,10 @@ export function syncTurretRig(host, count, opts = {}) {
   const meshes = [];
   measureHullLocal(mountParent, measureRoot, opts.classKey, meshes);
 
-  // Widest transverse axis chooses mount faces:
-  // wider horizontally (spanX >= spanY) → top (+Y) and bottom (-Y)
-  // taller vertically (spanY > spanX)   → starboard (+X) and port (-X)
   const useTopBottom = _size.x >= _size.y;
   const axisSpan = useTopBottom ? _size.y : _size.x;
   const longest = Math.max(_size.x, _size.y, _size.z, 2.0);
-  const turretScale = Math.max(0.42, Math.min(1.55, longest * 0.068));
+  const baseTurretScale = Math.max(0.42, Math.min(1.55, longest * 0.068));
 
   return withoutGlobalRandom(() => {
     const container = new THREE.Group();
@@ -359,23 +451,39 @@ export function syncTurretRig(host, count, opts = {}) {
     container.userData.turretMount = true;
     container.userData.shared = true;
 
-    const normals = useTopBottom
-      ? [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0)]
-      : [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0)];
-
     const mounts = [];
-    for (let i = 0; i < n; i++) {
-      const pos = new THREE.Vector3();
-      sampleSurfacePoint(mountParent, meshes, normals[i], axisSpan, _size.z, _center, turretScale, pos);
-      const unit = createTurretUnit(i, normals[i], pos, turretScale);
-      container.add(unit.group);
-      mounts.push(unit);
+    if (curatedSlots) {
+      for (let i = 0; i < curatedSlots.length; i++) {
+        const slot = curatedSlots[i];
+        const sizeMult = slot.size === 'L' ? 1.24 : slot.size === 'M' ? 1.06 : 0.90;
+        const turretScale = Math.max(0.36, Math.min(1.75, baseTurretScale * sizeMult));
+        const pos = new THREE.Vector3();
+        const normal = new THREE.Vector3();
+        sampleCuratedSurfacePoint(mountParent, meshes, slot.anchorHint, _center, _size, turretScale, pos, normal);
+        const unit = createTurretUnit(i, normal, pos, turretScale);
+        unit.slotId = typeof slot.slotId === 'string' ? slot.slotId : `turret_${i}`;
+        unit.modId = typeof slot.modId === 'string' ? slot.modId : '';
+        container.add(unit.group);
+        mounts.push(unit);
+      }
+    } else {
+      const normals = useTopBottom
+        ? [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0)]
+        : [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0)];
+      for (let i = 0; i < n; i++) {
+        const pos = new THREE.Vector3();
+        sampleSurfacePoint(mountParent, meshes, normals[i], axisSpan, _size.z, _center, baseTurretScale, pos);
+        const unit = createTurretUnit(i, normals[i], pos, baseTurretScale);
+        container.add(unit.group);
+        mounts.push(unit);
+      }
     }
 
     mountParent.add(container);
 
     const rig = {
       count: n,
+      sig,
       axis: useTopBottom ? 'y' : 'x',
       mountParent,
       container,

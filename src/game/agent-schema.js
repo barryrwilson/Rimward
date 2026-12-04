@@ -59,6 +59,13 @@ export const COMMAND_NAMES = freeze([
   'setCombatIntent',
   'clearControl',
   'stationAction',
+  'fitSlot',
+  'clearSlot',
+  'confirmRefit',
+  'sellModule',
+  'applyPreset',
+  'savePreset',
+  'restockAll',
 ]);
 
 const COMMAND_SET = new Set(COMMAND_NAMES);
@@ -805,8 +812,12 @@ export const ROLE_STATUS = freeze({
     'pod identity/range observed; scoop, dock and People desk resolve survivors',
   ),
   services: role(
-    ['openService', 'stationAction', 'undock'],
-    'bar/outfitting/people/epics/shipyard/launch via exact player closures',
+    [
+      'openService', 'stationAction', 'undock',
+      'fitSlot', 'clearSlot', 'confirmRefit', 'sellModule',
+      'applyPreset', 'savePreset', 'restockAll',
+    ],
+    'bar/outfitting/people/epics/shipyard/launch + Drydock fitting, locker, presets & restock via exact player closures',
   ),
 });
 
@@ -930,6 +941,35 @@ export const COMMAND_SPECS = freeze({
     roles: freeze(['trader', 'missions', 'services', 'rescue']),
     note: 'invokes the exact player button closure of the current docked view; confirmations stay two-step',
   }),
+  fitSlot: cmd({
+    slotId: 'curated socket id from observe().station.drydock.sockets',
+    moduleId: 'catalog module id compatible with slotId',
+    fireGroup: 'optional integer 1..5 for non-turret hardpoints',
+    hullId: 'optional owned hull id (defaults to active Drydock hull)',
+  }, ['services']),
+  clearSlot: cmd({
+    slotId: 'non-core curated socket id',
+    hullId: 'optional owned hull id',
+  }, ['services']),
+  confirmRefit: cmd({
+    hullId: 'optional owned hull id; validates MW cap, cargo room, standing, stock & credits atomically',
+  }, ['services']),
+  sellModule: cmd({
+    moduleId: 'owned Magical Module Locker module id',
+    qty: 'optional positive integer (default 1); pays 60% resale at yards',
+  }, ['services']),
+  applyPreset: cmd({
+    index: 'integer preset slot 0..2',
+    hullId: 'optional owned hull id',
+  }, ['services']),
+  savePreset: cmd({
+    index: 'integer preset slot 0..2',
+    name: 'optional preset label (<= 24 chars)',
+    hullId: 'optional owned hull id',
+  }, ['services']),
+  restockAll: cmd({
+    hullId: 'optional owned hull id; restocks all ammo-fed hardpoints at dock price',
+  }, ['services']),
 });
 
 /** One supported dock service row: status then its authored action summary. */
@@ -941,11 +981,11 @@ export const SERVICE_SPECS = freeze({
   bar: svc('buyRound'),
   feed: svc('feedBiomass (60 UU)/feedRock (1 livingRock from hold; Market or belt, not rawOre)/tendWounds (25 UU)'),
   repair: svc('repairAll'),
-  outfitting: svc('cargo rack, scanners, concealed mounts, mining heads, launcher/turret papers (arm/confirm/cancel)'),
+  outfitting: svc('unified Drydock Outfit & Placement + Locker (fitSlot/clearSlot/confirmRefit/sellModule/applyPreset/savePreset/restockAll) + quick hull work 1–9'),
   people: svc('rescue return, ask around, call in favor, sworn gift/Chain transfer/launder papers'),
   launch: svc('undock'),
   epics: svc('restitution papers (arm/confirm/cancel)'),
-  shipyard: svc('hangar mount/graft/train + yard hull papers (arm/confirm/cancel)'),
+  shipyard: svc('unified Drydock Hangar (mount/rename/sell/graft/train) & Yard hull papers + Drydock tabs'),
 });
 
 /** Static manifest attached to every v2 observation. */

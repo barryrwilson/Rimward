@@ -27,6 +27,9 @@ import { cargoSplit } from './consignment.js'; // issue #177: fronted units are 
 import { PHY } from './physics.js';
 import { overlayCause } from '../systems/overlay-policy.js'; // issue #267: name the overlay that owns the screen
 import { sunZone } from './collision.js';
+import { buildStockFit, getHullLayout } from './hull-sockets.js';
+import { getModule } from './modules.js';
+import { resolveShipFit } from './ship-fit.js';
 import {
   VERSION,
   NEARBY_CAP,
@@ -1037,6 +1040,10 @@ function availabilityBlock(ctx, phase, control) {
     } else if (name === 'undock' || name === 'openService' || name === 'acceptJob' || name === 'abandonJob'
       || name === 'trade' || name === 'repairAll' || name === 'feed' || name === 'stationAction') {
       if (!docked || (name === 'abandonJob' && stationService(ctx) !== 'jobs')) reason = 'no-service';
+    } else if (name === 'fitSlot' || name === 'clearSlot' || name === 'confirmRefit'
+      || name === 'sellModule' || name === 'applyPreset' || name === 'savePreset' || name === 'restockAll') {
+      const svc = stationService(ctx);
+      if (!docked || (svc !== 'outfitting' && svc !== 'shipyard')) reason = 'no-service';
     } else if (combat && ['engageAutopilot', 'engageAutomine', 'afterburner', 'approachDock'].includes(name)) {
       reason = 'helm';
     } else if (name === 'selectTarget') {
@@ -1113,6 +1120,97 @@ function stationView(ctx, docked) {
       rows: Array.isArray(view.rows) ? view.rows : [],
       actions: Array.isArray(view.actions) ? view.actions : [],
     };
+  } catch {
+    return null;
+  }
+}
+
+/** Mounted hull active fit & computed Power/Mass/Heat budgets (Phase 2 — #442). */
+function shipFitBlock(ctx, player) {
+  try {
+    const hangar = ctx?.world?.hangar;
+    const mounted = hangar && Array.isArray(hangar.hulls) && typeof hangar.mountedId === 'string'
+      ? (hangar.hulls.find((r) => r && r.id === hangar.mountedId) ?? null)
+      : null;
+    const classKey = mounted?.classKey || player?.classKey || 'light';
+    const faction = mounted?.faction || player?.faction || 'independent';
+    const layout = getHullLayout(classKey) ?? getHullLayout('light');
+    const rawFit = mounted?.fit && typeof mounted.fit === 'object' ? mounted.fit : buildStockFit(layout.classKey);
+    const cargoList = Array.isArray(ctx.cargo) ? ctx.cargo : (Array.isArray(mounted?.cargo) ? mounted.cargo : []);
+    let cargoUnits = 0;
+    for (let i = 0; i < cargoList.length; i++) {
+      const c = cargoList[i];
+      if (c && Number.isFinite(c.units) && c.units > 0) cargoUnits += c.units;
+    }
+    const resolved = resolveShipFit({ classKey: layout.classKey, faction, fit: rawFit }, { cargoUnits });
+    const sockets = {};
+    for (let i = 0; i < layout.slotOrder.length; i++) {
+      const sid = layout.slotOrder[i];
+      if (!Object.prototype.hasOwnProperty.call(rawFit, sid)) continue;
+      const e = rawFit[sid];
+      const mod = e && typeof e.mod === 'string' ? getModule(e.mod) : null;
+      if (!mod) continue;
+      sockets[sid] = {
+        mod: mod.id,
+        name: mod.name,
+        tier: mod.tier,
+        size: mod.size,
+        layer: mod.layer,
+        ...(Number.isInteger(e.group) ? { group: e.group } : {}),
+        ...(Number.isInteger(e.ammo) ? { ammo: e.ammo } : {}),
+      };
+    }
+    return {
+      fit: {
+        hullId: mounted?.id || null,
+        classKey: layout.classKey,
+        faction,
+        sockets,
+        fireGroups: resolved.fireGroups,
+        turrets: resolved.turrets,
+        roleTags: resolved.roleTags,
+      },
+      budgets: {
+        reactorMW: resolved.reactorMW,
+        usedMW: resolved.usedMW,
+        spareMW: resolved.spareMW,
+        powerOk: resolved.powerOk,
+        powerMax: resolved.powerMax,
+        powerRegen: resolved.powerRegen,
+        dryMass: resolved.dryMass,
+        modulesMass: resolved.modulesMass,
+        cargoMass: resolved.cargoMass,
+        totalMass: resolved.totalMass,
+        optMass: resolved.optMass,
+        massRatio: resolved.massRatio,
+        speedMult: resolved.speedMult,
+        turnMult: resolved.turnMult,
+        stopMult: resolved.stopMult,
+        heatMax: resolved.heatMax,
+        coolPerSec: resolved.coolPerSec,
+        overheatUnlockAt: resolved.overheatUnlockAt,
+        hullMax: resolved.hullMax,
+        screenMax: resolved.screenMax,
+        shellMax: resolved.shellMax,
+        shieldMax: resolved.shieldMax,
+        cargoCapacity: resolved.cargoCapacity,
+        dpsEstimate: resolved.dpsEstimate,
+        miningTier: resolved.miningTier,
+        scannerTier: resolved.scannerTier,
+      },
+    };
+  } catch {
+    return { fit: null, budgets: null };
+  }
+}
+
+/** Structured Drydock snapshot when docked on outfitting or shipyard. */
+function drydockBlock(ctx, docked, service) {
+  if (!docked || (service !== 'outfitting' && service !== 'shipyard')) return null;
+  const desk = ctx.stationDesk;
+  if (!desk || typeof desk.peekDrydock !== 'function') return null;
+  try {
+    return desk.peekDrydock() || null;
   } catch {
     return null;
   }
@@ -1199,6 +1297,9 @@ export function buildObservation(ctx) {
 
     const shipSnap2 = shipSnap;
     shipSnap2.fireHeld = input.fireHeld === true;
+    const fitInfo = shipFitBlock(ctx, player);
+    shipSnap2.fit = fitInfo.fit;
+    shipSnap2.budgets = fitInfo.budgets;
 
     return {
       v: VERSION,
@@ -1266,6 +1367,7 @@ export function buildObservation(ctx) {
         service,
         services: docked ? DOCK_KEY_SERVICES.slice() : [],
         view: stationView(ctx, docked),
+        drydock: drydockBlock(ctx, docked, service),
       },
       jobs: jobsBlock(ctx, docked),
       market: marketBlock(ctx, docked, service),
