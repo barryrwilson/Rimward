@@ -1,194 +1,229 @@
 # Changelog
 
-## Unreleased
+## v0.2.0 — 2026-12-04
 
-Post-v0.1.0 work. These notes are not part of the published v0.1.0 GitHub Release.
+Rimward v0.2.0 delivers 421 commits of visual, systemic, career, and Agent API
+upgrades since v0.1.0, distributed as a download-only static `dist/` archive.
 Issue numbers link the GitHub issue; PR-only entries link the pull request.
-`docs/REMAINING-WORK.md` carries the per-issue evidence.
 
-### Piracy, prizes, and derelicts
+### Visuals, fleets, stations, gates, and celestials
 
-- A trader that yields its cargo runs for a refuge instead of parking
-  dead-stick ([#146](https://github.com/barryrwilson/Rimward/issues/146)).
-- An NPC pirate may claim the crew and the hull of a yielded trader and fence
-  the prize; a crewless hull is claimable by the player with H on a locked
-  derelict ([#147](https://github.com/barryrwilson/Rimward/issues/147)).
-- An unclaimed yielded hull becomes a derelict that anyone can claim and that
-  folds away after 30 minutes
-  ([#148](https://github.com/barryrwilson/Rimward/issues/148)).
-- An NPC pirate scoops the pods it took and sells the haul at the local
-  station fence ([#151](https://github.com/barryrwilson/Rimward/issues/151)).
-- At most two NPC pirates work traders at once; a prize the player engages is
-  yielded ([#123](https://github.com/barryrwilson/Rimward/issues/123)).
-- The fence's marker banks on any paying pirate outcome, not only a bounty
-  claim ([#124](https://github.com/barryrwilson/Rimward/issues/124)).
-- Surrender is attributed to the last effective damage; a world-caused break
-  pays nothing ([#99](https://github.com/barryrwilson/Rimward/issues/99)).
-- A surrendered hull can hand over its holds through `demandCargo`
-  ([#98](https://github.com/barryrwilson/Rimward/issues/98)).
-- A deliberate hail demands terms from a willing hull
-  ([#122](https://github.com/barryrwilson/Rimward/issues/122)).
-- Capitulation status and hail feedback agree
-  ([#67](https://github.com/barryrwilson/Rimward/issues/67)); hails identify
-  the speaker and reject stale responses
-  ([#66](https://github.com/barryrwilson/Rimward/issues/66)).
-- Fleeing NPCs run to a real gate or station refuge and the escape persists
-  ([#68](https://github.com/barryrwilson/Rimward/issues/68)).
-- First Scare is awarded only for player-earned intimidation
-  ([#63](https://github.com/barryrwilson/Rimward/issues/63)).
+- **Graphics Pass A & B:** fixed in-game visual artifacts, upgraded ship
+  PBR/IBL lighting, added selective HDR bloom, removed stray cosmetic wireframe
+  lines galaxy-wide, and replaced mid/far proxy polygons with distant drive
+  lights ([#399](https://github.com/barryrwilson/Rimward/pull/399),
+  [#426](https://github.com/barryrwilson/Rimward/issues/426),
+  [#430](https://github.com/barryrwilson/Rimward/issues/430)).
+- **Graphics Pass C (all 12 faction fleets):** full fleet geometry overhauls
+  for Veridian Combine, Ferrous Hegemony, Freehold Compact, Red Ledger, Gilded
+  Chain, The Assembly, Congregation of the Further Shore, Lamplighter Guild,
+  Independent, Hollow Reach, The Beautiful Ones (including a 6-class
+  xenobiology scratch redesign), and The Unknowables energy-field HDR bloom
+  pass ([#400](https://github.com/barryrwilson/Rimward/issues/400)–[#411](https://github.com/barryrwilson/Rimward/issues/411),
+  [#425](https://github.com/barryrwilson/Rimward/pull/425),
+  [#58](https://github.com/barryrwilson/Rimward/pull/58),
+  [#144](https://github.com/barryrwilson/Rimward/pull/144)).
+- **Drive plumes:** built hulls trail velocity-driven thruster plumes behind
+  their engine flares that heat up under afterburner and fade with distance;
+  living hulls keep their bioluminescent surge
+  ([#145](https://github.com/barryrwilson/Rimward/pull/145),
+  [#351](https://github.com/barryrwilson/Rimward/pull/351)).
+- **12-faction stations & scaled space:** new Blender station asset pipeline
+  with Meshopt GLB LODs at 3× scale, dual-camera scaled space, tightened FOV,
+  expanded playable system extents, connected in-system sub-regions with fast
+  transit lanes, tiered traffic population with AI tick LOD, deep-field
+  impostors, and an in-system chart
+  ([#338](https://github.com/barryrwilson/Rimward/issues/338)–[#341](https://github.com/barryrwilson/Rimward/issues/341),
+  [#355](https://github.com/barryrwilson/Rimward/issues/355),
+  [#428](https://github.com/barryrwilson/Rimward/pull/428),
+  [#429](https://github.com/barryrwilson/Rimward/pull/429)).
+- **Jump gates & wormhole warp:** redesigned all 12 faction jump gates at 4×
+  scale with slimmer proportions, switched gate travel to fly-through with a
+  hub destination selector, and added a 3D curving HDR wormhole warp tunnel.
+- **Celestial engine & hero landmarks:** per-system celestial composition with
+  cosmic skyboxes, procedural nebulae, 7 star/exotic shaders, 9 3D-GLSL planet
+  biome and ring shaders, 12 sculpted Blender GLB hero landmarks (including The
+  Veil), 12-faction procedural landmark kits, upgraded clue motes, and an
+  expanded Models Browser with role, scale, and lore summary cards
+  ([#28](https://github.com/barryrwilson/Rimward/issues/28),
+  [#432](https://github.com/barryrwilson/Rimward/pull/432)–[#440](https://github.com/barryrwilson/Rimward/pull/440)).
 
-### Ships, shipyard, and stations
+### Combat, HUD, camera, and controls
 
-- A claimed derelict is kept as an owned hull, sold, or returned at the
-  shipyard desk by the player's choice
-  ([#159](https://github.com/barryrwilson/Rimward/issues/159)).
-- The shipyard buys an unmounted hull back from the hangar
-  ([#158](https://github.com/barryrwilson/Rimward/issues/158)).
-- Station launches are outward-facing and collision-clear; a blocked launch
-  holds the berth and names the blocking hull
-  ([#65](https://github.com/barryrwilson/Rimward/issues/65),
-  [#105](https://github.com/barryrwilson/Rimward/issues/105)).
-- Station loiterers keep clear of the docking lane
-  ([#139](https://github.com/barryrwilson/Rimward/issues/139)).
-- Completed station encounters no longer starve traffic
-  ([#101](https://github.com/barryrwilson/Rimward/issues/101)).
-- Hail cards stay off docked station menus
-  ([#100](https://github.com/barryrwilson/Rimward/issues/100)).
-- Completed dock transactions persist
-  ([#71](https://github.com/barryrwilson/Rimward/issues/71)); successful
-  station notices are separated from errors
-  ([#64](https://github.com/barryrwilson/Rimward/issues/64)).
-- The real player hull is restored after a cold asset load
-  ([#54](https://github.com/barryrwilson/Rimward/issues/54)).
-- Death inside an encounter returns to the last berth with a rewind and hold
-  receipt; patrol standing law is local
-  ([#125](https://github.com/barryrwilson/Rimward/issues/125)).
-
-### Mining, economy, and missions
-
-- A mined-out asteroid breaks up and a rock of another ore reseeds its slot
-  after a few minutes ([#149](https://github.com/barryrwilson/Rimward/issues/149)).
-- Station stock is finite and replenishes on saved time
-  ([#55](https://github.com/barryrwilson/Rimward/issues/55)); same-station
-  profitable buy/sell loops are gone
-  ([#53](https://github.com/barryrwilson/Rimward/issues/53)).
-- Freighter-scale bulk trading: quantity, Buy Max, and Sell All through
-  ordinary bounded orders
-  ([#56](https://github.com/barryrwilson/Rimward/issues/56)).
-- Duplicate trade and survey offers are removed while distinct contracts and
-  passenger parties remain
-  ([#12](https://github.com/barryrwilson/Rimward/issues/12)).
-- Passenger commitments, locked fares, and independent parties are explained
-  ([#73](https://github.com/barryrwilson/Rimward/issues/73)); duplicate ferry
-  acceptance is refused
-  ([#70](https://github.com/barryrwilson/Rimward/issues/70)).
-- New salvagers get a discoverable first recovery path
-  ([#74](https://github.com/barryrwilson/Rimward/issues/74)).
-- Starter pacing was reassessed and the existing protection retained
-  ([#10](https://github.com/barryrwilson/Rimward/issues/10)); a fresh start
-  no longer drifts into the sun
-  ([#95](https://github.com/barryrwilson/Rimward/pull/95)).
-
-### Agent API
-
-- Sustained dogfighting between agent decisions
-  ([#61](https://github.com/barryrwilson/Rimward/issues/61)) and reactive
-  defense inside the bounded combat lease
-  ([#62](https://github.com/barryrwilson/Rimward/issues/62)).
-- A combat intent clears the full-stop latch and names it when it holds
-  ([#114](https://github.com/barryrwilson/Rimward/issues/114)); a retreat or
-  break-off intent may hold the afterburner
-  ([#120](https://github.com/barryrwilson/Rimward/issues/120)).
-- Target refusals split into `no-sample`, `stale-lock`, and `lock-kind` with
-  receipt detail ([#118](https://github.com/barryrwilson/Rimward/issues/118)).
-- `playerHit` and `playerDestroyed` name the attacker
-  ([#117](https://github.com/barryrwilson/Rimward/issues/117)); nearby rows
-  carry prize-ranking fields and station and gate bearings
-  ([#116](https://github.com/barryrwilson/Rimward/issues/116)).
-- Scoop receipts are keep-class and refused pods report `podBlocked`
-  ([#115](https://github.com/barryrwilson/Rimward/issues/115)); NPC miner
-  receipts stay off the agent ring
-  ([#119](https://github.com/barryrwilson/Rimward/issues/119)).
-- `frameAgeMs` and `flags.suspended` are published; a wall expiry during a
-  stall reads `suspended`
-  ([#121](https://github.com/barryrwilson/Rimward/issues/121)).
-- Solar hazards and damage are visible to agents
-  ([#102](https://github.com/barryrwilson/Rimward/issues/102)); the raw-control
-  throttle and the verified stop sequence are documented and observable
-  ([#103](https://github.com/barryrwilson/Rimward/issues/103)).
-- Accepted survey objectives are navigable through a visible marker and the
-  public API ([#69](https://github.com/barryrwilson/Rimward/issues/69)).
-- Fresh save and dock events survive event-ring saturation
-  ([#72](https://github.com/barryrwilson/Rimward/issues/72)).
-- Agent Play v2 parity and integration repairs
-  ([#57](https://github.com/barryrwilson/Rimward/pull/57)).
-
-### Presentation
-
-- Built hulls now trail a velocity-driven drive plume behind their engine
-  flare: hidden at rest, growing toward class cruise speed, hotter under an
-  afterburner or a burn, in the faction's glow colour. Beautiful Ones (organic)
-  hulls and the player's living hull keep their bioluminescent surge, and the
-  hull-less Unknowables fields gain no nozzle either.
-  `src/systems/thruster-fx.js`; pinned in `test:boot`
-  ([#145](https://github.com/barryrwilson/Rimward/pull/145)).
-- The Assembly fleet is redesigned with a survey head, can spine, and report
-  dish ([#144](https://github.com/barryrwilson/Rimward/pull/144)).
-- The reviewed Beautiful Ones production fleet is published
-  ([#58](https://github.com/barryrwilson/Rimward/pull/58)).
-- The Models browser gains a role, scale, and lore summary card
-  ([#28](https://github.com/barryrwilson/Rimward/issues/28)).
-
-### Fixes
-
-- Held fire clears when UI or pause owns input
-  ([#11](https://github.com/barryrwilson/Rimward/issues/11)).
-
-- Defer death recovery requested during pause until the simulation resumes,
-  preserving cross-system environment rebuilds and exactly-once recovery
+- **Distinct HUD identities & UI polish:** distinct organic bio and FreeSpace
+  vector mech HUDs, combat-rail contrast scrim, de-conflicted HUD anchors,
+  attenuated close gate glow, first-person canopy rim, legible galaxy/system
+  charts with player beacon, dark settings controls, refined station screens,
+  and a wide tactical third-person follow camera.
+- **3D shields, auto-turrets, & combat VFX:** 3D volumetric shields, hull hit
+  reactions, HDR weapon VFX, and visible 1–2 hemisphere auto-turrets with
+  reactive targeting and golden VFX.
+- **Input & pause hardening:** held fire clears when UI or pause owns input
+  ([#11](https://github.com/barryrwilson/Rimward/issues/11)), gameplay keys are
+  ignored during pause ([#47](https://github.com/barryrwilson/Rimward/issues/47)),
+  and death recovery requested during pause defers cleanly until resume
   ([#51](https://github.com/barryrwilson/Rimward/issues/51)).
-- Ignore gameplay keys entered during pause without blocking pause/settings
-  controls or key-release cleanup
-  ([#47](https://github.com/barryrwilson/Rimward/issues/47)).
-- Dispose Beautiful Ones ships' instance-owned swim materials, including
-  lower LODs, while preserving shared resources and other ships
-  ([#48](https://github.com/barryrwilson/Rimward/issues/48)).
-- Return a complete HTTP 413 response for oversized agent actions, including
-  unfinished uploads, before closing the connection
-  ([#49](https://github.com/barryrwilson/Rimward/issues/49)).
-- Refuse programmatic bridge startup with a missing or empty token. Normal
-  CLI-generated and configured nonempty tokens are unchanged
-  ([#50](https://github.com/barryrwilson/Rimward/issues/50)).
 
-### Developer and verification tooling
+### Piracy, bounties, espionage, and careers
 
-- Production JavaScript is release-gated at 3,671,906 minified bytes and
-  1,098,526 gzip bytes, twice the #100 measured size by owner request
-  ([#107](https://github.com/barryrwilson/Rimward/pull/107)); the earlier
-  1,800,000 / 525 KiB gate is superseded. The module-composition and
-  browser-boundary report is unchanged.
-- The wave-142 war boot scenario is deterministic
-  ([#153](https://github.com/barryrwilson/Rimward/issues/153)); the refusal
-  tokens suite pins the #120 burner contract and runs in the release runner
-  ([#138](https://github.com/barryrwilson/Rimward/issues/138)).
-- Focused suites added since v0.1.0: `test:derelict`, `test:pirate-haul`,
-  `test:prize`, `test:hull-sale`, `test:dock-corridor`, `test:death-recovery`,
-  `test:fence-marker`, `test:shared-lane`, `test:player-terms`,
-  `test:suspended-clock`, `test:retreat-burner`, `test:combat-full-stop`,
-  `test:refusal-tokens`, `test:attacker-identity`, `test:nearby-rows`,
-  `test:pod-receipts`, `test:miner-receipts`, `test:market-liquidity`,
-  `test:bulk-trade`, `test:combat-intent`, `test:reactive-defense`.
-- Add `test:pause-recovery`, `test:paused-input`, `test:ship-material-release`,
-  and `test:agent-bridge` to PR CI and the focused release regressions.
-  The release verdict requires all four checks in addition to the existing set.
+- **Piracy, prizes, and derelicts:** fleeing refuges
+  ([#68](https://github.com/barryrwilson/Rimward/issues/68),
+  [#146](https://github.com/barryrwilson/Rimward/issues/146)), NPC and player
+  derelict claiming and fencing
+  ([#147](https://github.com/barryrwilson/Rimward/issues/147),
+  [#148](https://github.com/barryrwilson/Rimward/issues/148),
+  [#151](https://github.com/barryrwilson/Rimward/issues/151),
+  [#123](https://github.com/barryrwilson/Rimward/issues/123),
+  [#124](https://github.com/barryrwilson/Rimward/issues/124)), accurate
+  surrender attribution and cargo/terms hails
+  ([#63](https://github.com/barryrwilson/Rimward/issues/63),
+  [#66](https://github.com/barryrwilson/Rimward/issues/66),
+  [#67](https://github.com/barryrwilson/Rimward/issues/67),
+  [#98](https://github.com/barryrwilson/Rimward/issues/98),
+  [#99](https://github.com/barryrwilson/Rimward/issues/99),
+  [#122](https://github.com/barryrwilson/Rimward/issues/122),
+  [#314](https://github.com/barryrwilson/Rimward/issues/314),
+  [#380](https://github.com/barryrwilson/Rimward/issues/380),
+  [#391](https://github.com/barryrwilson/Rimward/issues/391)), non-lethal
+  extortion standing loss and high-fear patrol hostility
+  ([#382](https://github.com/barryrwilson/Rimward/issues/382)), and clearer
+  restricted locker / fence rules
+  ([#317](https://github.com/barryrwilson/Rimward/issues/317)).
+- **Spy & espionage career:** courier shadowing, deep dossiers, spy benefits,
+  and dossier conflicts
+  ([#233](https://github.com/barryrwilson/Rimward/issues/233),
+  [#236](https://github.com/barryrwilson/Rimward/issues/236)–[#240](https://github.com/barryrwilson/Rimward/issues/240)).
+- **Bounty hunting, mercenary, and war contracts:** hunt tracking phases with
+  last-seen lanes and shelter leads
+  ([#271](https://github.com/barryrwilson/Rimward/issues/271),
+  [#292](https://github.com/barryrwilson/Rimward/issues/292),
+  [#301](https://github.com/barryrwilson/Rimward/issues/301)), replenishing
+  hunt and war-quarry supply
+  ([#272](https://github.com/barryrwilson/Rimward/issues/272),
+  [#359](https://github.com/barryrwilson/Rimward/issues/359),
+  [#367](https://github.com/barryrwilson/Rimward/issues/367),
+  [#368](https://github.com/barryrwilson/Rimward/pull/368)), surrender capture
+  and employer prisoner turn-in
+  ([#273](https://github.com/barryrwilson/Rimward/issues/273),
+  [#291](https://github.com/barryrwilson/Rimward/issues/291)), lawful hunt
+  kills ([#282](https://github.com/barryrwilson/Rimward/pull/282)), patrol-lane
+  re-offering and pirate bounty faction standing
+  ([#294](https://github.com/barryrwilson/Rimward/issues/294),
+  [#393](https://github.com/barryrwilson/Rimward/issues/393)), non-overlapping
+  hunt/bounty postings
+  ([#394](https://github.com/barryrwilson/Rimward/issues/394)), and ordinary
+  job/bounty abandonment
+  ([#216](https://github.com/barryrwilson/Rimward/pull/216),
+  [#358](https://github.com/barryrwilson/Rimward/issues/358)).
+- **Explorer, salvager, and passenger careers:** witnessed survey settlements
+  and tuned survey quotes
+  ([#69](https://github.com/barryrwilson/Rimward/issues/69),
+  [#326](https://github.com/barryrwilson/Rimward/issues/326),
+  [#327](https://github.com/barryrwilson/Rimward/issues/327),
+  [#377](https://github.com/barryrwilson/Rimward/issues/377)), discoverable
+  first salvage path with hazard-aware recovery pay and replenished aftermath
+  supply ([#74](https://github.com/barryrwilson/Rimward/issues/74),
+  [#370](https://github.com/barryrwilson/Rimward/issues/370),
+  [#375](https://github.com/barryrwilson/Rimward/issues/375)), clearer
+  passenger commitments
+  ([#70](https://github.com/barryrwilson/Rimward/issues/70),
+  [#73](https://github.com/barryrwilson/Rimward/issues/73)), and clearer
+  living-rock Feed & Tend guidance
+  ([#374](https://github.com/barryrwilson/Rimward/issues/374),
+  [#381](https://github.com/barryrwilson/Rimward/issues/381)).
 
-### Verification and security
+### Mining, economy, shipyard, and stations
 
-The production browser module census independently enforces the runtime `three`
-boundary. Build and asset tools and the agent bridge cannot enter the browser
-bundle. The local target for cold title readiness is 8,000 ms. Five final-tree
-starts in a blank, cache-disabled Chrome profile measured 4,187.0 ms median /
-6,601.3 ms slowest with zero console errors.
+- **Mining overhaul:** 9 ore HDR surface shaders, molten breakup FX, plasma
+  mining lance, emissive cargo pods, asteroid depletion and reseeding
+  ([#149](https://github.com/barryrwilson/Rimward/issues/149)), bounded stock
+  mining fallback ([#372](https://github.com/barryrwilson/Rimward/issues/372)),
+  and fixed asteroid orbits and automine circling.
+- **Economy & trading:** finite station stock replenishing on saved time
+  ([#55](https://github.com/barryrwilson/Rimward/issues/55)), same-station
+  buy/sell arbitrage removed
+  ([#53](https://github.com/barryrwilson/Rimward/issues/53)), freighter-scale
+  bulk trading ([#56](https://github.com/barryrwilson/Rimward/issues/56)),
+  visited station sell-price memory
+  ([#198](https://github.com/barryrwilson/Rimward/pull/198)), market buyer rows
+  and hold summaries ([#373](https://github.com/barryrwilson/Rimward/issues/373)),
+  and larger cargo hull discoverability
+  ([#197](https://github.com/barryrwilson/Rimward/pull/197)).
+- **Shipyard & station life:** keep/sell/return claimed derelicts
+  ([#159](https://github.com/barryrwilson/Rimward/issues/159)), unmounted hull
+  buyback ([#158](https://github.com/barryrwilson/Rimward/issues/158)), berth
+  shield recharge, scaled and partial affordable repairs
+  ([#217](https://github.com/barryrwilson/Rimward/pull/217),
+  [#371](https://github.com/barryrwilson/Rimward/issues/371)), autosave and
+  living faction GLB rendering on ship switch, cold-load hull restoration
+  ([#54](https://github.com/barryrwilson/Rimward/issues/54)), persisted dock
+  transactions ([#71](https://github.com/barryrwilson/Rimward/issues/71)),
+  safe outward station launches and sun-clear departure/respawn headings
+  ([#65](https://github.com/barryrwilson/Rimward/issues/65),
+  [#95](https://github.com/barryrwilson/Rimward/pull/95),
+  [#105](https://github.com/barryrwilson/Rimward/issues/105),
+  [#125](https://github.com/barryrwilson/Rimward/issues/125),
+  [#139](https://github.com/barryrwilson/Rimward/issues/139),
+  [#307](https://github.com/barryrwilson/Rimward/issues/307)), and station
+  traffic / docked hail cleanup
+  ([#64](https://github.com/barryrwilson/Rimward/issues/64),
+  [#100](https://github.com/barryrwilson/Rimward/issues/100),
+  [#101](https://github.com/barryrwilson/Rimward/issues/101)).
+
+### Agent API, tooling, and fixes
+
+- **Combat & flight leases:** sustained dogfighting, bounded reactive defense,
+  pursuit past the targeting ceiling, alignment dwell across reposition/defense
+  passes, burner retreat holds, and lawful/broken contract quarry finishing
+  ([#57](https://github.com/barryrwilson/Rimward/pull/57),
+  [#61](https://github.com/barryrwilson/Rimward/issues/61),
+  [#62](https://github.com/barryrwilson/Rimward/issues/62),
+  [#114](https://github.com/barryrwilson/Rimward/issues/114),
+  [#120](https://github.com/barryrwilson/Rimward/issues/120),
+  [#299](https://github.com/barryrwilson/Rimward/issues/299),
+  [#325](https://github.com/barryrwilson/Rimward/issues/325),
+  [#357](https://github.com/barryrwilson/Rimward/issues/357),
+  [#392](https://github.com/barryrwilson/Rimward/issues/392)).
+- **Observability & docking reliability:** `observe()` now publishes faction
+  standing, bounty heat, origin choices, solar hazards, suspended clock state,
+  consistent target bearings, granular refusal tokens, attacker identities, and
+  keep-class scoop/save/dock receipts
+  ([#72](https://github.com/barryrwilson/Rimward/issues/72),
+  [#102](https://github.com/barryrwilson/Rimward/issues/102),
+  [#103](https://github.com/barryrwilson/Rimward/issues/103),
+  [#115](https://github.com/barryrwilson/Rimward/issues/115)–[#121](https://github.com/barryrwilson/Rimward/issues/121),
+  [#213](https://github.com/barryrwilson/Rimward/pull/213),
+  [#266](https://github.com/barryrwilson/Rimward/issues/266),
+  [#300](https://github.com/barryrwilson/Rimward/issues/300),
+  [#315](https://github.com/barryrwilson/Rimward/issues/315),
+  [#316](https://github.com/barryrwilson/Rimward/issues/316)), plus station
+  approach, jump arrival, and bridge security/loopback hardening
+  ([#48](https://github.com/barryrwilson/Rimward/issues/48)–[#50](https://github.com/barryrwilson/Rimward/issues/50),
+  [#180](https://github.com/barryrwilson/Rimward/pull/180),
+  [#210](https://github.com/barryrwilson/Rimward/pull/210)–[#212](https://github.com/barryrwilson/Rimward/pull/212),
+  [#262](https://github.com/barryrwilson/Rimward/pull/262),
+  [#263](https://github.com/barryrwilson/Rimward/pull/263),
+  [#268](https://github.com/barryrwilson/Rimward/issues/268),
+  [#302](https://github.com/barryrwilson/Rimward/issues/302),
+  [#308](https://github.com/barryrwilson/Rimward/issues/308)).
+- **Developer & verification tooling:** Node.js pinned to `24.14.1` via
+  `.nvmrc`, production JS budget and runtime `three` module-boundary gate
+  ([#107](https://github.com/barryrwilson/Rimward/pull/107)), and an expanded
+  headless `test:boot` regression suite covering 70+ gameplay, visual,
+  celestial, landmark, ship-switch, and gate fly-through checks.
+
+### Distribution and verification
+
+- Extract `rimward-v0.2.0-dist.zip` and serve its `dist/` directory over HTTP
+  at the origin root (for example,
+  `python -m http.server 8000 --bind 127.0.0.1 --directory dist`, then open
+  `http://localhost:8000/`). Opening `dist/index.html` directly over `file://`
+  or below a URL subpath is not supported because built assets use
+  root-absolute `/assets/` URLs.
+- Published assets (`rimward-v0.2.0-dist.zip`,
+  `rimward-v0.2.0-dist.zip.sha256`, and `release-manifest.json`) are built and
+  verified locally against the exact tagged commit with `npm run build`,
+  `npm run test:boot`, and `npm run release:package`.
 
 ## v0.1.0 — 2026-08-29
 
