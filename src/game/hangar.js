@@ -1,4 +1,4 @@
-import { createShipState, SHIP_CLASSES, FACTIONS, cargoHoldFor, cargoHoldMax, HOLD_RACK_STEP } from './state.js';
+import { createShipState, SHIP_CLASSES, FACTIONS, DEFENSE, SUBSYSTEM_KEYS, cargoHoldFor, cargoHoldMax, HOLD_RACK_STEP } from './state.js';
 import {
   sanitizeCargoList,
   sanitizeFaction,
@@ -331,8 +331,11 @@ function vitalsFromResolved(resolved, raw) {
     screenMax: resolved.screenMax,
     shellMax: resolved.shellMax,
     engineMax: resolved.engineMax,
+    weaponsMax: resolved.weaponsMax ?? resolved.engineMax,
+    shieldsMax: resolved.shieldsMax ?? resolved.engineMax,
+    sensorsMax: resolved.sensorsMax ?? resolved.engineMax,
   };
-  for (const k of ['hull', 'screen', 'shell', 'engine']) {
+  for (const k of ['hull', 'screen', 'shell', 'engine', 'weapons', 'shields', 'sensors']) {
     const maxKey = k + 'Max';
     const nextMax = out[maxKey];
     const hasVal = raw && typeof raw[k] === 'number' && Number.isFinite(raw[k]);
@@ -489,6 +492,12 @@ function packLiveHull(ctx, rowId) {
     shellMax: p?.shellMax,
     engine: p?.engine,
     engineMax: p?.engineMax,
+    weapons: p?.weapons,
+    weaponsMax: p?.weaponsMax,
+    shields: p?.shields,
+    shieldsMax: p?.shieldsMax,
+    sensors: p?.sensors,
+    sensorsMax: p?.sensorsMax,
     heat: p?.heat,
     hullKind: p?.hullKind,
   };
@@ -543,6 +552,12 @@ function buildStarterRow(ctx, { stock = false } = {}) {
     shellMax: p?.shellMax,
     engine: p?.engine,
     engineMax: p?.engineMax,
+    weapons: p?.weapons,
+    weaponsMax: p?.weaponsMax,
+    shields: p?.shields,
+    shieldsMax: p?.shieldsMax,
+    sensors: p?.sensors,
+    sensorsMax: p?.sensorsMax,
     heat: p?.heat,
     hullKind: 'living',
   };
@@ -803,9 +818,9 @@ export function applyResolvedFitToPlayer(ctx, row, resolvedInput = null) {
     : resolveMountedShipFit(ctx));
   if (!resolved) return null;
 
-  for (const k of ['hull', 'screen', 'shell', 'engine']) {
+  for (const k of ['hull', 'screen', 'shell', 'engine', 'weapons', 'shields', 'sensors']) {
     const maxKey = k + 'Max';
-    const nextMax = resolved[maxKey];
+    const nextMax = resolved[maxKey] ?? resolved.engineMax;
     const oldMax = Number.isFinite(p[maxKey]) && p[maxKey] > 0 ? p[maxKey] : nextMax;
     const oldVal = Number.isFinite(p[k]) ? p[k] : nextMax;
     if (oldMax !== nextMax) {
@@ -1071,8 +1086,10 @@ function rebuildCombatFlags(p) {
   p.overheated = false;
   p.disabledDamage = 0;
   p.disabledSince = null;
-  const max = p.engineMax > 0 ? p.engineMax : 1;
-  p.engineOut = (p.engine / max) <= 0.3;
+  for (const ch of SUBSYSTEM_KEYS) {
+    const max = p[ch + 'Max'] > 0 ? p[ch + 'Max'] : 1;
+    p[ch + 'Out'] = Number.isFinite(p[ch]) ? (p[ch] / max) <= DEFENSE.engineOutAt : false;
+  }
 }
 
 function loadMountedRow(ctx, row) {
@@ -1085,8 +1102,12 @@ function loadMountedRow(ctx, row) {
     Object.assign(p, baseline);
     if (personality !== undefined) p.personality = personality;
     else delete p.personality;
-    for (const k of ['hull', 'hullMax', 'screen', 'screenMax', 'shell', 'shellMax', 'engine', 'engineMax', 'heat']) {
-      p[k] = row[k];
+    for (const k of [
+      'hull', 'hullMax', 'screen', 'screenMax', 'shell', 'shellMax',
+      'engine', 'engineMax', 'weapons', 'weaponsMax', 'shields', 'shieldsMax', 'sensors', 'sensorsMax',
+      'heat',
+    ]) {
+      if (Number.isFinite(row[k])) p[k] = row[k];
     }
     if (row.hullKind === 'living' || row.hullKind === 'built') p.hullKind = row.hullKind;
     else delete p.hullKind;
@@ -1276,6 +1297,12 @@ function trainMountedUnlocked(ctx, destClass) {
       shellMax: parked.shellMax,
       engine: parked.engine,
       engineMax: parked.engineMax,
+      weapons: parked.weapons,
+      weaponsMax: parked.weaponsMax,
+      shields: parked.shields,
+      shieldsMax: parked.shieldsMax,
+      sensors: parked.sensors,
+      sensorsMax: parked.sensorsMax,
       heat: parked.heat,
       hot: parked.hot,
     };
@@ -1349,6 +1376,12 @@ function livingSeedRaw(id) {
     shellMax: fresh.shellMax,
     engine: fresh.engine,
     engineMax: fresh.engineMax,
+    weapons: fresh.weapons,
+    weaponsMax: fresh.weaponsMax,
+    shields: fresh.shields,
+    shieldsMax: fresh.shieldsMax,
+    sensors: fresh.sensors,
+    sensorsMax: fresh.sensorsMax,
     heat: 0,
   };
 }

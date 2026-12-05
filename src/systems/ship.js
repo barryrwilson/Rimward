@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createShipState, U, POWER, JUMP } from '../game/state.js';
+import { createShipState, U, POWER, JUMP, subsystemStatus } from '../game/state.js';
 import { hoverTurnRateFor } from '../game/flight-feel.js';
 import { PHY } from '../game/physics.js';
 import { collectBodies, resolveMover } from '../game/collision.js';
@@ -934,9 +934,15 @@ export function initShip(ctx) {
       const bioWounds = bio.wounds ?? 0;
       const bioGrowth = bio.growth ?? 0;
 
-      // Engine-out (§6.5): thrust capped at 30% while the engine is down.
-      const engineOut = ctx.player?.engineOut === true;
+      // Engine subsystem (§6.5 + Phase 4 #444):
+      //   Offline (<= 30% / engineOut): limp thrust (30%), no afterburner.
+      //   Degraded (30% < f < 50%): -25% cruise speed & turn rate.
+      const engStatus = subsystemStatus(ctx.player, 'engine');
+      const engineOut = engStatus === 'out';
+      const engineDegraded = engStatus === 'dmg';
       const thrustCap = engineOut ? ENGINE_OUT_THRUST : 1;
+      const engineSpeedMult = engineDegraded ? 0.75 : 1;
+      const engineTurnMult = engineDegraded ? 0.75 : 1;
 
       // ======================= FLIGHT =======================
       // Match-speed: ship.js owns flags.matchSpeed. Do not write input.throttle.
@@ -1014,7 +1020,7 @@ export function initShip(ctx) {
         // Explicit docking owns thrust. Retire an existing raw burn here,
         // where the burner timers live, and reject queued agent burn edges.
         // Fresh physical Space already cancels the dock helm in autopilot.
-        if (dockHelmOn && ship.burnerActive) {
+        if ((dockHelmOn || engineOut) && ship.burnerActive) {
           ship.burnerActive = false;
           ship.burnerReadyAt = time + shipCfg.afterburner.cooldown;
           agentBurnerOwned = false;
@@ -1029,7 +1035,7 @@ export function initShip(ctx) {
           agentBurnerOwned = false;
         }
         if (
-          input.afterburnerPressed && !dockHelmOn &&
+          input.afterburnerPressed && !dockHelmOn && !engineOut &&
           !ship.burnerActive &&
           time >= ship.burnerReadyAt &&
           (ctx.player?.power ?? 0) >= POWER.afterburnerMin
@@ -1093,7 +1099,8 @@ export function initShip(ctx) {
           : 1;
         let turn =
           hoverTurnRateFor(ctx.player?.classKey || 'light', ship.speed, turnMult) *
-          ctx.bio.turnFactor;
+          ctx.bio.turnFactor *
+          engineTurnMult;
         // Locked hull in front but off the nose: a small extra pull so a
         // chase can finish the last degrees into the sights.
         if (liveLock) {
@@ -1160,6 +1167,7 @@ export function initShip(ctx) {
               ? (input.fullStop || helmIdle ? 0 : arrivalFwd)
               : (shipCfg.creep + throttleEff * (shipCfg.maxSpeed - shipCfg.creep)) *
                 ctx.bio.speedFactor *
+                engineSpeedMult *
                 burnMult *
                 corridorMult;
             _targetVelocity
@@ -1174,7 +1182,7 @@ export function initShip(ctx) {
               // without writing input.fullStop. Cruise clamp, no burn.
               fwdSpeed = lockSpeed < shipCfg.creep
                 ? 0
-                : Math.min(lockSpeed, shipCfg.maxSpeed);
+                : Math.min(lockSpeed, shipCfg.maxSpeed * engineSpeedMult);
             } else {
               // Near-station local airspace scale framing: smoothly ease normal
               // cruise down to ~50% within the 420 u station approach envelope
@@ -1201,6 +1209,7 @@ export function initShip(ctx) {
                   ? arrivalFwd
                   : (shipCfg.creep + throttleEff * (shipCfg.maxSpeed - shipCfg.creep)) *
                   ctx.bio.speedFactor *
+                  engineSpeedMult *
                   burnMult *
                   corridorMult *
                   localAirspaceMult;

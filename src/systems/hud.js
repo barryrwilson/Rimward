@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import '../ui/hud.css';
-import { WEAPONS, HEAT, POWER, U, FACTIONS, COMMODITIES, SYSTEMS, resolveBand, ORE_TYPES, MINING_LASERS, miningLaserFor, SHIP_CLASSES } from '../game/state.js';
+import { WEAPONS, HEAT, POWER, U, FACTIONS, COMMODITIES, SYSTEMS, resolveBand, ORE_TYPES, MINING_LASERS, miningLaserFor, SHIP_CLASSES, SUBSYSTEM_KEYS, subsystemStatus } from '../game/state.js';
 import { hailOffer } from '../game/hail-offer.js';
 import { escapeStatus } from '../game/npc-escape.js';
 import { consignedHoldUnits } from '../game/consignment.js'; // issue #177: fronted units are named in the CARGO meter
@@ -16,7 +16,7 @@ import {
 } from '../game/automine.js';
 import { npcFireToast, INCOMING_FIRE_TOAST } from '../game/npc-fire-toast.js';
 import { contactsGate, contactsScanner } from '../game/contacts-gate.js';
-import { healSubsysPart, SUBSYS_PART_ENGINE } from '../game/subsys-aim.js';
+import { healSubsysPart } from '../game/subsys-aim.js';
 import { losCloseRate } from '../game/los-close.js';
 import {
   acceptedMiningOreKeys, authoredOreName, fieldHasMatchingOre, rockMatchesOreKeys,
@@ -636,13 +636,14 @@ function formatClosRate(along) {
 /** Labeled horizontal bar; returns { row, fill, set(pct) } with change caching. */
 function makeBar(parent, labelText, barClass) {
   const row = el('div', 'rw-meter ' + barClass, parent);
-  el('div', 'rw-label', row, labelText);
+  const labelEl = el('div', 'rw-label', row, labelText);
   const track = el('div', 'rw-bar', row);
   const fill = el('div', 'rw-bar-fill', track);
   const pctEl = el('div', 'rw-pct', row, '0%');
   let lastPct = -1;
   const api = {
     row,
+    labelEl,
     pctEl,
     onChange: null,
     set(pct) {
@@ -1043,6 +1044,24 @@ function toastForEvent(e, ctx, mem) {
         return { text: '▲ Their engine is out.', cls: 'warn' };
       return null;
     }
+    case 'subsysOut': {
+      const part = e.part;
+      const isPlayer = !e.ship || e.player === true || e.player === ctx.player || e.ship === ctx.player;
+      if (isPlayer) {
+        if (part === 'weapons') return { text: '✕ Weapons offline.', cls: 'danger' };
+        if (part === 'shields') return { text: '✕ Shield emitter offline.', cls: 'danger' };
+        if (part === 'sensors') return { text: '✕ Sensors offline.', cls: 'danger' };
+        if (part === 'engine') return { text: '✕ Engine out.', cls: 'danger' };
+        return null;
+      }
+      if (e.ship === ctx.targets.current || e.ship === ctx.targets.current?.state) {
+        if (part === 'weapons') return { text: '▲ Their weapons are offline.', cls: 'warn' };
+        if (part === 'shields') return { text: '▲ Their shields are offline.', cls: 'warn' };
+        if (part === 'sensors') return { text: '▲ Their sensors are offline.', cls: 'warn' };
+        if (part === 'engine') return { text: '▲ Their engine is out.', cls: 'warn' };
+      }
+      return null;
+    }
     case 'npcDisabled':
       return { text: '■ Dead in space. Hail (H) to salvage.', cls: 'good' };
     case 'npcDestroyed':
@@ -1351,6 +1370,92 @@ function ensureW2Styles() {
   margin-bottom: 2px;
   white-space: nowrap;
 }
+/* Phase 4 (#444): compact 4-channel Plant aux subsystem status + Target rail tags.
+   Reuses --green / --amber / --red (which map to --rw-good / --rw-warn / --rw-bad)
+   and distinct shapes + text labels so colorblind, high-contrast & reducedMotion
+   work without adding any node inside .rw-reticle. */
+#hud .rw-subsys-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 12px;
+  margin-top: 4px;
+}
+#hud .rw-left-cluster .rw-subsys-grid {
+  flex: 1 0 100%;
+  order: 6;
+  margin-top: 5px;
+}
+#hud .rw-left-cluster .rw-subsys-grid .rw-engine {
+  order: 0;
+  margin-top: 0;
+  margin-left: 0;
+}
+#hud .rw-left-cluster .rw-subsys-grid .rw-engine .rw-label,
+#hud .rw-subsys .rw-label {
+  min-width: 28px;
+}
+#hud .rw-subsys {
+  gap: 5px;
+  min-width: 0;
+}
+#hud .rw-subsys .rw-value {
+  white-space: nowrap;
+  color: var(--green);
+}
+#hud .rw-subsys .rw-value::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-radius: 1px;
+  background: var(--green);
+  vertical-align: middle;
+}
+#hud .rw-subsys[data-state='DMG'] .rw-value,
+#hud .rw-subsys[data-state='DAMAGED'] .rw-value {
+  color: var(--amber);
+}
+#hud .rw-subsys[data-state='DMG'] .rw-value::before,
+#hud .rw-subsys[data-state='DAMAGED'] .rw-value::before {
+  background: var(--amber);
+  border-radius: 50%;
+}
+#hud .rw-subsys[data-state='OUT'] .rw-value {
+  color: var(--red);
+}
+#hud .rw-subsys[data-state='OUT'] .rw-value::before {
+  background: var(--red);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+#hud .rw-tgt-subsys-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 3px;
+  margin: 2px 0 3px;
+}
+#hud .rw-tgt-subsys-tags.is-hidden {
+  display: none;
+}
+#hud .rw-tgt-subsys-tag {
+  font-size: calc(8.5px * var(--rw-text-scale, 1));
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 1px 4px;
+  border-radius: 2px;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+#hud .rw-tgt-subsys-tag.is-hidden {
+  display: none;
+}
+#hud .rw-tgt-subsys-tag[data-state='DMG'] {
+  color: var(--amber);
+}
+#hud .rw-tgt-subsys-tag[data-state='OUT'] {
+  color: var(--red);
+}
 `;
   document.head.appendChild(style);
 }
@@ -1582,6 +1687,12 @@ export function initHud(ctx) {
   const tgtScreen = makeBar(tgtRail, 'SCREEN', 'rw-screen');
   const tgtShell = makeBar(tgtRail, 'SHELL', 'rw-shell');
   const tgtEngine = makeBar(tgtRail, 'ENGINE', 'rw-engine-tgt');
+  const tgtSubsysTags = el('div', 'rw-tgt-subsys-tags is-hidden', tgtRail);
+  const tgtSubsysTagEls = SUBSYSTEM_KEYS.map((ch) => {
+    const tag = el('span', 'rw-tgt-subsys-tag is-hidden', tgtSubsysTags, '');
+    tag.dataset.subsys = ch;
+    return tag;
+  });
   const tgtHull = makeHull(tgtRail);
   const tgtSpeed = makeSpeed(tgtRail);
   const tgtDistRow = el('div', 'rw-meter', tgtRail);
@@ -1646,9 +1757,26 @@ export function initHud(ctx) {
   el('div', 'rw-panel-title', defense, 'Plant');
   const strainBar = makeBar(defense, 'STRAIN', 'rw-strain');
   const strainFlag = el('div', 'rw-strain-flag', strainBar.row, 'OVERHEAT');
-  const engineRow = el('div', 'rw-meter rw-engine', defense);
-  el('div', 'rw-label', engineRow, 'ENGINE');
-  const engineValue = el('div', 'rw-value', engineRow, 'OK');
+  const SUBSYS_SHORT = Object.freeze({ engine: 'ENG', weapons: 'WPN', shields: 'SHD', sensors: 'SNS' });
+  const SUBSYS_RAIL_LABEL = Object.freeze({
+    engine: 'SUBSYS: ENGINE',
+    weapons: 'SUBSYS: WEAPONS',
+    shields: 'SUBSYS: SHIELDS',
+    sensors: 'SUBSYS: SENSORS',
+  });
+  const subsysGrid = el('div', 'rw-subsys-grid', defense);
+  subsysGrid.setAttribute('aria-label', 'Subsystems');
+  const plantSubsys = {};
+  for (let i = 0; i < SUBSYSTEM_KEYS.length; i++) {
+    const ch = SUBSYSTEM_KEYS[i];
+    const cls = ch === 'engine' ? 'rw-meter rw-subsys rw-engine' : 'rw-meter rw-subsys';
+    const row = el('div', cls, subsysGrid);
+    row.dataset.subsys = ch;
+    row.dataset.state = 'OK';
+    el('div', 'rw-label', row, SUBSYS_SHORT[ch]);
+    const valEl = el('div', 'rw-value', row, 'OK');
+    plantSubsys[ch] = { row, valEl };
+  }
 
   const weapon = el('section', 'rw-panel rw-weapon rw-aux', leftCluster);
   el('div', 'rw-panel-title', weapon, 'Heat');
@@ -1871,10 +1999,11 @@ export function initHud(ctx) {
     bracketShown: null, leadShown: null, arrowShown: null, bx: -1, by: -1,
     band: '', tName: '', tMeta: '', tResolve: '', oreBlocked: null,
     strainFlag: null, engine: '',
+    subsys: { engine: '', weapons: '', shields: '', sensors: '' },
     burner: '', drift: '', driftActive: null,
     burnerPct: -1, driftPct: -1,
     weapon: '', weaponStrain: '',
-    targetRail: null, railName: '', railDist: -1, railClos: '', railEnginePart: null, inRange: null,
+    targetRail: null, railName: '', railDist: -1, railClos: '', railSubsysPart: undefined, railSubsysTagsKey: '', inRange: null,
     credits: -1, fear: -1, cargo: '',
     mood: '', echoes: -1, combat: null, contactsShown: null,
     prompt: '',
@@ -2145,8 +2274,15 @@ export function initHud(ctx) {
           last.railName = '';
           last.railDist = -1;
           last.railClos = '';
-          last.railEnginePart = null;
+          last.railSubsysPart = undefined;
+          last.railSubsysTagsKey = '';
           tgtEngine.row.classList.remove('is-part');
+          delete tgtEngine.row.dataset.part;
+          tgtEngine.labelEl.textContent = 'ENGINE';
+          tgtSubsysTags.classList.add('is-hidden');
+          for (let ti = 0; ti < tgtSubsysTagEls.length; ti++) {
+            tgtSubsysTagEls[ti].classList.add('is-hidden');
+          }
           applyTgtClassKeyAttr(tgtRail, last, '');
         } else {
           textAccum = TEXT_UPDATE_INTERVAL;
@@ -2254,7 +2390,8 @@ export function initHud(ctx) {
             if (wKeyLead === 'psionic' && !canFirePsionic(ctx)) wSpeed = 0;
           }
           relVel.copy(targetVel).sub(ctx.ship.velocity);
-          const showLead = shipTgt && wSpeed > 0;
+          const snsOutLead = subsystemStatus(ctx.player, 'sensors') === 'out';
+          const showLead = !snsOutLead && shipTgt && wSpeed > 0;
           if (showLead) {
             const tof = dist / wSpeed;
             leadWorld.copy(targetPos);
@@ -2382,7 +2519,8 @@ export function initHud(ctx) {
       {
         const fitHud = resolveMountedFit(ctx);
         const scanner = contactsScanner(ctx.world.scanner);
-        const showArc = contactsGate(scanner, ctx.flags.docked, jumping) && !!shipObj;
+        const snsArcStatus = subsystemStatus(ctx.player, 'sensors');
+        const showArc = snsArcStatus !== 'out' && contactsGate(scanner, ctx.flags.docked, jumping) && !!shipObj;
         if (showArc !== last.contactsShown) {
           last.contactsShown = showArc;
           contacts.classList.toggle('is-hidden', !showArc);
@@ -2400,7 +2538,8 @@ export function initHud(ctx) {
           }
         } else {
           const lockMult = fitHud && Number.isFinite(fitHud.lockRangeMult) && fitHud.lockRangeMult > 0 ? fitHud.lockRangeMult : 1;
-          const range = (scanner >= 2 ? U.ENCOUNTER_BUBBLE * 2 : U.ENCOUNTER_BUBBLE) * lockMult;
+          const snsRangeMult = snsArcStatus === 'dmg' ? 0.6 : 1;
+          const range = (scanner >= 2 ? U.ENCOUNTER_BUBBLE * 2 : U.ENCOUNTER_BUBBLE) * lockMult * snsRangeMult;
           const cap = scanner >= 2 ? CONTACT_SLOTS : CONTACT_MK1_CAP;
           const lockObj = shipTgt && target ? (target.object || null) : null;
           let nCand = 0;
@@ -2956,11 +3095,17 @@ export function initHud(ctx) {
           strainBar.row.classList.toggle('overheated', oh);
           strainFlag.style.display = oh ? '' : 'none';
         }
-        const eng = player.engineOut ? 'OUT' : player.engine < player.engineMax * 0.999 ? 'DAMAGED' : 'OK';
-        if (eng !== last.engine) {
-          last.engine = eng;
-          engineValue.textContent = eng;
-          engineRow.dataset.state = eng;
+        for (let i = 0; i < SUBSYSTEM_KEYS.length; i++) {
+          const ch = SUBSYSTEM_KEYS[i];
+          const stWord = subsystemStatus(player, ch);
+          const word = stWord === 'out' ? 'OUT' : (stWord === 'dmg' ? 'DMG' : 'OK');
+          if (word !== last.subsys[ch]) {
+            last.subsys[ch] = word;
+            if (ch === 'engine') last.engine = word;
+            const ui = plantSubsys[ch];
+            ui.valEl.textContent = word;
+            ui.row.dataset.state = word;
+          }
         }
       }
 
@@ -3299,13 +3444,53 @@ export function initHud(ctx) {
         }
         tgtScreen.set(st.screenMax > 0 ? (st.screen / st.screenMax) * 100 : 0);
         tgtShell.set(st.shellMax > 0 ? (st.shell / st.shellMax) * 100 : 0);
-        tgtEngine.set(st.engineMax > 0 ? (st.engine / st.engineMax) * 100 : 0);
+        const activePart = healSubsysPart(ctx.targets.part);
+        const barPart = activePart || 'engine';
+        const barMax = st[barPart + 'Max'];
+        const barVal = st[barPart];
+        tgtEngine.set(Number.isFinite(barMax) && barMax > 0 && Number.isFinite(barVal) ? (barVal / barMax) * 100 : 0);
         tgtHull.set(st.hullMax > 0 ? st.hull / st.hullMax : 0);
         tgtSpeed.set(targetSpeedNow);
-        const engPart = healSubsysPart(ctx.targets.part) === SUBSYS_PART_ENGINE;
-        if (engPart !== last.railEnginePart) {
-          last.railEnginePart = engPart;
-          tgtEngine.row.classList.toggle('is-part', engPart);
+        if (activePart !== last.railSubsysPart) {
+          last.railSubsysPart = activePart;
+          tgtEngine.labelEl.textContent = activePart ? SUBSYS_RAIL_LABEL[activePart] : 'ENGINE';
+          tgtEngine.row.classList.toggle('is-part', activePart !== null);
+          if (activePart) tgtEngine.row.dataset.part = activePart;
+          else delete tgtEngine.row.dataset.part;
+          measureRails();
+        }
+        // T4 Assembly Omniscient sensors: show all degraded/offline status tags on target rail
+        const fitTgt = resolveMountedFit(ctx);
+        const canReadAll = !!(fitTgt && fitTgt.readsSubsystems === true && subsystemStatus(ctx.player, 'sensors') !== 'out');
+        let tagsKey = '';
+        if (canReadAll) {
+          for (let ti = 0; ti < SUBSYSTEM_KEYS.length; ti++) {
+            const ch = SUBSYSTEM_KEYS[ti];
+            const sWord = subsystemStatus(st, ch);
+            if (sWord === 'dmg' || sWord === 'out') {
+              tagsKey += ch + ':' + sWord + ';';
+            }
+          }
+        }
+        if (tagsKey !== last.railSubsysTagsKey) {
+          last.railSubsysTagsKey = tagsKey;
+          let shown = 0;
+          for (let ti = 0; ti < SUBSYSTEM_KEYS.length; ti++) {
+            const ch = SUBSYSTEM_KEYS[ti];
+            const tagEl = tgtSubsysTagEls[ti];
+            const sWord = canReadAll ? subsystemStatus(st, ch) : 'ok';
+            if (sWord === 'dmg' || sWord === 'out') {
+              const label = sWord === 'out' ? 'OUT' : 'DMG';
+              tagEl.textContent = SUBSYS_SHORT[ch] + ' ' + label;
+              tagEl.dataset.state = label;
+              tagEl.classList.remove('is-hidden');
+              shown++;
+            } else {
+              tagEl.classList.add('is-hidden');
+            }
+          }
+          tgtSubsysTags.classList.toggle('is-hidden', shown === 0);
+          measureRails();
         }
       }
 

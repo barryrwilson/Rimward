@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { PHY } from '../game/physics.js';
 import { rememberMarket, bestRememberedPrices } from '../game/price-memory.js';
 import '../ui/screens.css';
-import { U, COMMODITIES, ECON, RESCUE, FACTIONS, EPICS, RANK_LADDER, rankFor, createShipState, SHIP_CLASSES, HERMIT, FACTION_SERVICES, FACTION_COMP, HIDDEN_MOUNTS, MINING_LASERS, miningLaserFor, SYSTEMS, ORE_TYPES, ACES, NAMED_GUNS, cargoHoldFor, HOLD_RACK_STEP, HOLD_RACK_MAX, RECOVERY_HAZARD_TIERS, REPAIR_RATES, repairClassMultiplier } from '../game/state.js'; // #375 hazard pay
+import { U, COMMODITIES, ECON, RESCUE, FACTIONS, EPICS, RANK_LADDER, rankFor, createShipState, SHIP_CLASSES, HERMIT, FACTION_SERVICES, FACTION_COMP, HIDDEN_MOUNTS, MINING_LASERS, miningLaserFor, SYSTEMS, ORE_TYPES, ACES, NAMED_GUNS, cargoHoldFor, HOLD_RACK_STEP, HOLD_RACK_MAX, RECOVERY_HAZARD_TIERS, DEFENSE, SUBSYSTEM_KEYS, REPAIR_RATES, repairClassMultiplier } from '../game/state.js'; // #375 hazard pay
 import { claimedHullsOf } from '../game/derelict.js';
 import { dockFactionOf, yardStockFor } from '../game/shipyard.js'; // issue #186: the outfitter names the yard that sells a bigger hold
 import * as pods from '../game/pods.js';
@@ -6762,7 +6762,7 @@ export function initStation(ctx) {
         // larger capital hulls where #208's all-or-nothing bill contract holds).
         const baseKey = Object.prototype.hasOwnProperty.call(SHIP_CLASSES, p?.classKey) ? p.classKey : 'light';
         if (p && baseKey === 'light') {
-          const priority = ['hull', 'engine', 'shell', 'screen'];
+          const priority = ['hull', 'engine', 'weapons', 'shields', 'sensors', 'shell', 'screen'];
           let budget = Math.max(0, Math.floor(ctx.world.credits));
           let spent = 0;
           let restoredTotal = 0;
@@ -6808,8 +6808,13 @@ export function initStation(ctx) {
                 p[key] = p[maxKey];
               }
             }
-            if (p.engineMax > 0 && p.engine / p.engineMax > 0.3) p.engineOut = false;
-            if (p.hullMax > 0 && p.hull / p.hullMax > 0.15) p.disabled = false;
+            for (const ch of SUBSYSTEM_KEYS) {
+              const maxKey = ch + 'Max';
+              if (p[maxKey] > 0 && p[ch] / p[maxKey] > DEFENSE.engineOutAt) {
+                p[ch + 'Out'] = false;
+              }
+            }
+            if (p.hullMax > 0 && p.hull / p.hullMax > DEFENSE.disableAtHull) p.disabled = false;
             ui.notice = 'Yard crews patch what your purse covers (' + spent + ' UU).';
             requestAutosave(ctx);
             render();
@@ -6836,7 +6841,11 @@ export function initStation(ctx) {
         if (!Number.isFinite(p[maxKey])) p[maxKey] = fresh[maxKey];
         p[key] = p[maxKey];
       }
-      p.engineOut = false; p.disabled = false;
+      p.engineOut = false;
+      p.weaponsOut = false;
+      p.shieldsOut = false;
+      p.sensorsOut = false;
+      p.disabled = false;
       ui.notice = 'Yard crews make her whole.';
       requestAutosave(ctx);
       render();

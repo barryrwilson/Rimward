@@ -167,9 +167,10 @@ const homeFaction = ctx.systems?.[SYS]?.faction ?? '';
   pin('0c state.js owns and freezes both tables',
     /export const REPAIR_RATES = Object\.freeze/.test(state) && /export const REPAIR_CLASS_MULT = Object\.freeze/.test(state)
     && Object.isFrozen(REPAIR_RATES) && Object.isFrozen(REPAIR_CLASS_MULT));
-  pin('0d the rates are unchanged: hull .9, screen .3, shell .5, engine .6',
+  pin('0d the rates match authored channels: hull .9, screen .3, shell .5, engine .6, weapons .55, shields .5, sensors .45',
     REPAIR_RATES.hull === 0.9 && REPAIR_RATES.screen === 0.3 && REPAIR_RATES.shell === 0.5 && REPAIR_RATES.engine === 0.6
-    && Object.keys(REPAIR_RATES).join(',') === 'hull,screen,shell,engine', REPAIR_RATES);
+    && REPAIR_RATES.weapons === 0.55 && REPAIR_RATES.shields === 0.5 && REPAIR_RATES.sensors === 0.45
+    && Object.keys(REPAIR_RATES).join(',') === 'hull,screen,shell,engine,weapons,shields,sensors', REPAIR_RATES);
   pin('0e the owner-selected class table is 3/3/4/5/6/8',
     REPAIR_CLASS_MULT.light === 3 && REPAIR_CLASS_MULT.cutter === 3 && REPAIR_CLASS_MULT.heavy === 4
     && REPAIR_CLASS_MULT.ace === 5 && REPAIR_CLASS_MULT.freighter === 6 && REPAIR_CLASS_MULT.frigate === 8

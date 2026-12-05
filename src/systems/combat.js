@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WEAPONS, HEAT, DEFENSE, U, applyHit, tickShipState, MINING_LASERS, miningLaserFor, ORE_TYPES } from '../game/state.js';
+import { WEAPONS, HEAT, DEFENSE, U, applyHit, tickShipState, subsystemStatus, MINING_LASERS, miningLaserFor, ORE_TYPES } from '../game/state.js';
 import { reticleAimPoint } from '../game/reticle-aim.js';
 import { scaleFor } from '../game/ship-scale.js';
 import { isUnknowable } from '../game/faction-style.js';
@@ -18,7 +18,7 @@ import {
   pickTurretMountForTarget,
 } from './turret-rig.js';
 import { canFirePsionic, psionicCatalogOk } from '../game/psionic.js';
-import { prefersEngine } from '../game/subsys-aim.js';
+import { preferredSubsystem } from '../game/subsys-aim.js';
 import { berthHeld } from './overlay-policy.js';
 import { scareDamageTotal, recordScareDamage } from '../game/first-scare.js';
 import { escapePublicIdentity } from '../game/npc-escape.js';
@@ -1694,11 +1694,30 @@ export function initCombat(ctx) {
     const p = ctx.player;
     if (!p || !(amount > 0)) return;
     const maxHeat = Number.isFinite(p.heatMax) && p.heatMax > 0 ? p.heatMax : HEAT.max;
-    p.heat += amount;
+    const wpnHeatMult = subsystemStatus(p, 'weapons') === 'dmg' ? 1.35 : 1;
+    p.heat += amount * wpnHeatMult;
     if (p.heat >= maxHeat) {
       p.heat = maxHeat;
       p.overheated = true; // lockout until overheatUnlockAt (§6.3); tickShipState cools/clears
     }
+  }
+
+  /**
+   * 3-facet impact aspect using zero-allocation scratch vectors:
+   *   dot < -0.5 -> 'aft' (within 60 deg of dead astern)
+   *   dot >  0.5 -> 'fore' (within 60 deg of dead ahead)
+   *   otherwise  -> 'flank' (port/starboard/dorsal/ventral belt)
+   */
+  function computeHitFacet(targetObj, attackerPos) {
+    if (!targetObj?.quaternion || !targetObj.position || !attackerPos) return 'fore';
+    _targetFwd.set(0, 0, -1).applyQuaternion(targetObj.quaternion);
+    _tmp.subVectors(attackerPos, targetObj.position);
+    const lenSq = _tmp.lengthSq();
+    if (!(lenSq > 1e-8)) return 'fore';
+    const dot = _targetFwd.dot(_tmp) / Math.sqrt(lenSq);
+    if (dot < -0.5) return 'aft';
+    if (dot > 0.5) return 'fore';
+    return 'flank';
   }
 
   function spawnProjectile(fromPlayer, wkey, w, origin, dir, shooterPos, mod = null, slotId = '') {
@@ -2077,8 +2096,9 @@ export function initCombat(ctx) {
     if (outDir.lengthSq() < 1e-6) outDir.copy(_fwd);
     else outDir.normalize();
     // Slight convergence toward the target's lead point (§6.2), frontal cone only.
+    // Phase 4 (#444): sensorsOut disables automated lead assist; visual aim still works.
     const t = ctx.targets.current;
-    if (t && !t.lockKind && t.object && t.state && !t.state.destroyed) {
+    if (t && !t.lockKind && t.object && t.state && !t.state.destroyed && subsystemStatus(ctx.player, 'sensors') !== 'out') {
       _tmp.subVectors(t.object.position, origin);
       const dist = _tmp.length();
       const maxConv = effectiveTargetRange(ctx);
@@ -2207,6 +2227,7 @@ export function initCombat(ctx) {
   // NPC dart: own pool, no spendMissileAmmo, not spawnNpcShot (that is a bolt).
   function spawnNpcMissile(ship, aimObj, playerState, playerObj) {
     if (!aimObj?.position || !ship?.object) return null;
+    if (ship.state && subsystemStatus(ship.state, 'weapons') === 'out') return null;
     if (ship.state && Number.isFinite(ship.state.empStallUntil) && ctx.world.time < ship.state.empStallUntil) return null;
     const w = WEAPONS.missile;
     _fwd.set(0, 0, -1).applyQuaternion(ship.object.quaternion);
@@ -2219,8 +2240,14 @@ export function initCombat(ctx) {
     if (!dart) return null;
     dart.shooter = ship;
     dart.vsPlayer = true;
-    // Star-Snare T4 sensor flash: pursuer launches unguided
-    const blinded = !!(ship.state && Number.isFinite(ship.state.sensorFlashUntil) && ctx.world.time < ship.state.sensorFlashUntil);
+    // Star-Snare T4 sensor flash or sensorsOut: pursuer launches unguided
+    const blinded = !!(
+      ship.state
+      && (
+        (Number.isFinite(ship.state.sensorFlashUntil) && ctx.world.time < ship.state.sensorFlashUntil)
+        || subsystemStatus(ship.state, 'sensors') === 'out'
+      )
+    );
     if (!blinded) {
       _npcPlayerLock.object = playerObj;
       _npcPlayerLock.state = playerState;
@@ -2275,6 +2302,7 @@ export function initCombat(ctx) {
         emitShieldDown(ev.layer, { ship: s });
         shieldBrokeLayer = ev.layer;
       } else if (ev.type === 'engineOut') ctx.emit('engineOut', { ship: s });
+      else if (ev.type === 'subsysOut') ctx.emit('subsysOut', { ship: s, part: ev.part });
       else if (ev.type === 'disabled') ctx.emit('npcDisabled', { ship: s });
       else if (ev.type === 'destroyed') ctx.emit('npcDestroyed', { ship: s });
     }
@@ -2336,9 +2364,7 @@ export function initCombat(ctx) {
     if (bestShip) {
       const dmg = mod.damage * rof * dt;
       const shielded = bestShip.state.screen > 0 || bestShip.state.shell > 0;
-      _targetFwd.set(0, 0, -1).applyQuaternion(bestShip.object.quaternion);
-      _tmp.subVectors(playerObj.position, bestShip.object.position);
-      const facet = _targetFwd.dot(_tmp) < 0 ? 'aft' : 'fore';
+      const facet = computeHitFacet(bestShip.object, playerObj.position);
       const scareBefore = scareDamageTotal(bestShip.state);
       const events = applyHit(bestShip.state, {
         damage: dmg,
@@ -2347,7 +2373,7 @@ export function initCombat(ctx) {
         beam: true,
         facet,
         now,
-        preferEngine: prefersEngine(ctx, bestShip),
+        preferSubsystem: preferredSubsystem(ctx, bestShip),
       });
       recordScareDamage(bestShip, true, scareBefore, now);
       if (bestShip.ai && scareDamageTotal(bestShip.state) < scareBefore) {
@@ -2362,6 +2388,7 @@ export function initCombat(ctx) {
           emitShieldDown(ev.layer, { ship: bestShip });
           beamShieldBroke = ev.layer;
         } else if (ev.type === 'engineOut') ctx.emit('engineOut', { ship: bestShip });
+        else if (ev.type === 'subsysOut') ctx.emit('subsysOut', { ship: bestShip, part: ev.part });
         else if (ev.type === 'disabled') ctx.emit('npcDisabled', { ship: bestShip });
         else if (ev.type === 'destroyed') ctx.emit('npcDestroyed', { ship: bestShip });
       }
@@ -2648,7 +2675,11 @@ export function initCombat(ctx) {
   }
 
   /** Utility turret: auto-scoop pods and auto-mine hardness-compatible rocks inside hemisphere. */
-  function tickUtilityTurret(m, slotId, mod, resolved, playerObj, now, dt, canFire, reduced) {
+  function tickUtilityTurret(m, slotId, mod, resolved, playerObj, now, dt, canFire, reduced, slewMult = 1) {
+    if (!canFire) {
+      updateTurretAim(playerObj, m, null, dt, reduced, slewMult);
+      return;
+    }
     let aimPos = null;
     // 1. Hands-free pod tractoring inside hemisphere
     const pods = ctx.pods;
@@ -2669,7 +2700,7 @@ export function initCombat(ctx) {
     }
     if (pulledPod) {
       aimPos = pulledPod.mesh.position;
-      updateTurretAim(playerObj, m, aimPos, dt, reduced);
+      updateTurretAim(playerObj, m, aimPos, dt, reduced, slewMult);
       _dir.subVectors(aimPos, playerObj.position);
       if (_dir.lengthSq() > 1e-6) {
         _dir.normalize();
@@ -2713,7 +2744,7 @@ export function initCombat(ctx) {
       }
       if (targetRock) {
         aimPos = targetRock.position;
-        updateTurretAim(playerObj, m, aimPos, dt, reduced);
+        updateTurretAim(playerObj, m, aimPos, dt, reduced, slewMult);
         _dir.subVectors(aimPos, playerObj.position);
         if (_dir.lengthSq() > 1e-6) {
           _dir.normalize();
@@ -2735,11 +2766,12 @@ export function initCombat(ctx) {
         return;
       }
     }
-    updateTurretAim(playerObj, m, null, dt, reduced);
+    updateTurretAim(playerObj, m, null, dt, reduced, slewMult);
   }
 
   function tryPlayerTurret(now, dt, playerObj, canFire) {
     const reduced = ctx.settings?.reducedMotion === true;
+    const slewMult = subsystemStatus(ctx.player, 'weapons') === 'dmg' ? 0.8 : 1;
     const row = mountedRowForFit(ctx);
     if (row && row.fit && typeof row.fit === 'object') {
       const resolved = resolveMountedFit(ctx);
@@ -2756,7 +2788,7 @@ export function initCombat(ctx) {
         const fitEntry = row.fit[tEntry.slotId];
 
         if (mod.family === 'turret_util') {
-          tickUtilityTurret(m, tEntry.slotId, mod, resolved, playerObj, now, dt, canFire, reduced);
+          tickUtilityTurret(m, tEntry.slotId, mod, resolved, playerObj, now, dt, canFire, reduced, slewMult);
           continue;
         }
 
@@ -2764,7 +2796,7 @@ export function initCombat(ctx) {
         if (mod.family === 'turret_pd') {
           const incoming = canFire ? pickIncomingSeeker(playerObj, mod.range, m) : null;
           if (incoming) {
-            updateTurretAim(playerObj, m, incoming.mesh.position, dt, reduced);
+            updateTurretAim(playerObj, m, incoming.mesh.position, dt, reduced, slewMult);
             if (!ctx.player?.overheated) {
               if (now + 2 < nextTurretAt[m]) nextTurretAt[m] = 0;
               if (now >= nextTurretAt[m] && isInTurretHemisphere(playerObj, m, incoming.mesh.position)) {
@@ -2807,7 +2839,7 @@ export function initCombat(ctx) {
           if (pv) _lead.addScaledVector(pv, -tof);
           aimPos = _lead;
         }
-        updateTurretAim(playerObj, m, aimPos, dt, reduced);
+        updateTurretAim(playerObj, m, aimPos, dt, reduced, slewMult);
         if (!canFire || !tgt || !aimPos) continue;
         if (ctx.player?.overheated) break;
         if (now + 2 < nextTurretAt[m]) nextTurretAt[m] = 0;
@@ -2875,7 +2907,7 @@ export function initCombat(ctx) {
         if (pv) _lead.addScaledVector(pv, -tof);
         aimPos = _lead;
       }
-      updateTurretAim(playerObj, m, aimPos, dt, reduced);
+      updateTurretAim(playerObj, m, aimPos, dt, reduced, slewMult);
       if (!canFire || !tgt || !aimPos) continue;
       if (ctx.player?.overheated) break;
       if (now + 2 < nextTurretAt[m]) nextTurretAt[m] = 0;
@@ -2937,14 +2969,22 @@ export function initCombat(ctx) {
       _fwd.set(0, 0, -1).applyQuaternion(ship.object.quaternion);
       _nose.copy(ship.object.position).addScaledVector(_fwd, NOSE_OFFSET);
     }
+    if (ship.state && subsystemStatus(ship.state, 'weapons') === 'out') return;
     if (ship.state && Number.isFinite(ship.state.empStallUntil) && ctx.world.time < ship.state.empStallUntil) return;
     _dir.subVectors(aimObj.position, _nose);
     const dist = _dir.length();
     if (dist < 1) return;
     _dir.divideScalar(dist);
-    // Aim error ±2° (§assignment); Star-Snare T4 sensor flash temporarily blinds pursuer aim.
-    const blinded = !!(ship.state && Number.isFinite(ship.state.sensorFlashUntil) && ctx.world.time < ship.state.sensorFlashUntil);
-    const err = blinded ? AIM_ERROR * 4.5 : AIM_ERROR;
+    // Aim error ±2° (§assignment); Star-Snare T4 sensor flash or degraded/offline sensors worsen aim.
+    const snsStatus = ship.state ? subsystemStatus(ship.state, 'sensors') : 'ok';
+    const blinded = !!(
+      ship.state
+      && (
+        (Number.isFinite(ship.state.sensorFlashUntil) && ctx.world.time < ship.state.sensorFlashUntil)
+        || snsStatus === 'out'
+      )
+    );
+    const err = blinded ? AIM_ERROR * 4.5 : (snsStatus === 'dmg' ? AIM_ERROR * 2.0 : AIM_ERROR);
     _dir.x += (Math.random() * 2 - 1) * err;
     _dir.y += (Math.random() * 2 - 1) * err;
     _dir.z += (Math.random() * 2 - 1) * err;
@@ -3153,9 +3193,7 @@ export function initCombat(ctx) {
       const now = ctx.world.time;
       const dmg = laserDamage * dt * (WEAPONS.mining.rof || 4);
       const bestShielded = bestShip.state.screen > 0 || bestShip.state.shell > 0;
-      _targetFwd.set(0, 0, -1).applyQuaternion(bestShip.object.quaternion);
-      _tmp.subVectors(playerObj.position, bestShip.object.position);
-      const facet = _targetFwd.dot(_tmp) < 0 ? 'aft' : 'fore';
+      const facet = computeHitFacet(bestShip.object, playerObj.position);
       const scareBefore = scareDamageTotal(bestShip.state);
       const events = applyHit(bestShip.state, {
         damage: dmg,
@@ -3164,7 +3202,7 @@ export function initCombat(ctx) {
         beam: true,
         facet,
         now,
-        preferEngine: prefersEngine(ctx, bestShip),
+        preferSubsystem: preferredSubsystem(ctx, bestShip),
       });
       recordScareDamage(bestShip, true, scareBefore, now);
       if (bestShip.ai && scareDamageTotal(bestShip.state) < scareBefore) {
@@ -3178,6 +3216,7 @@ export function initCombat(ctx) {
           emitShieldDown(ev.layer, { ship: bestShip });
           beamShieldBroke = ev.layer;
         } else if (ev.type === 'engineOut') ctx.emit('engineOut', { ship: bestShip });
+        else if (ev.type === 'subsysOut') ctx.emit('subsysOut', { ship: bestShip, part: ev.part });
         else if (ev.type === 'disabled') ctx.emit('npcDisabled', { ship: bestShip });
         else if (ev.type === 'destroyed') ctx.emit('npcDestroyed', { ship: bestShip });
       }
@@ -3344,10 +3383,8 @@ export function initCombat(ctx) {
       const rr = rEff * DEFENSE.playerHitPadding + PROJ_RADIUS; // padded vs NPCs (§6.1)
       if (!sweptHit(p, _cap, rr)) continue;
 
-      // Facet: attacker aft when the shooter sits behind the target's forward.
-      _targetFwd.set(0, 0, -1).applyQuaternion(s.object.quaternion);
-      _tmp.subVectors(p.shooterPos, s.object.position);
-      const facet = _targetFwd.dot(_tmp) < 0 ? 'aft' : 'fore';
+      // 3-facet impact geometry: 'fore' / 'aft' / 'flank'.
+      const facet = computeHitFacet(s.object, p.shooterPos);
 
       const shielded = s.state.screen > 0 || s.state.shell > 0;
       const scareBefore = scareDamageTotal(s.state);
@@ -3357,7 +3394,7 @@ export function initCombat(ctx) {
         weapon: p.mod,
         facet,
         now,
-        preferEngine: !!(p.fromPlayer && prefersEngine(ctx, s)),
+        preferSubsystem: p.fromPlayer ? preferredSubsystem(ctx, s) : null,
       });
       recordScareDamage(s, p.fromPlayer, scareBefore, now);
       if (s.ai && scareDamageTotal(s.state) < scareBefore) {
@@ -3425,16 +3462,14 @@ export function initCombat(ctx) {
       const dmg = p.damage * falloff;
       const shielded = s.state.screen > 0 || s.state.shell > 0;
       const scareBefore = scareDamageTotal(s.state);
-      _targetFwd.set(0, 0, -1).applyQuaternion(s.object.quaternion);
-      _tmp.subVectors(p.shooterPos, s.object.position);
-      const facet = _targetFwd.dot(_tmp) < 0 ? 'aft' : 'fore';
+      const facet = computeHitFacet(s.object, p.shooterPos);
       const events = applyHit(s.state, {
         damage: dmg,
         family: 'flak',
         weapon: p.mod,
         facet,
         now,
-        preferEngine: prefersEngine(ctx, s),
+        preferSubsystem: preferredSubsystem(ctx, s),
       });
       recordScareDamage(s, true, scareBefore, now);
       if (s.ai && scareDamageTotal(s.state) < scareBefore) s.ai.lastAttacker = 'player';
@@ -3477,16 +3512,14 @@ export function initCombat(ctx) {
         detonated = true;
         const shielded = s.state.screen > 0 || s.state.shell > 0;
         const scareBefore = scareDamageTotal(s.state);
-        _targetFwd.set(0, 0, -1).applyQuaternion(s.object.quaternion);
-        _tmp.subVectors(m.mesh.position, s.object.position);
-        const facet = _targetFwd.dot(_tmp) < 0 ? 'aft' : 'fore';
+        const facet = computeHitFacet(s.object, m.mesh.position);
         const events = applyHit(s.state, {
           damage: m.damage,
           family: 'mine',
           weapon: m.mod,
           facet,
           now,
-          preferEngine: false,
+          preferSubsystem: null,
           engineDrag: m.mod?.engineDrag === true,
           sensorBlind: m.mod?.sensorBlind === true,
         });
@@ -3546,6 +3579,7 @@ export function initCombat(ctx) {
       const ev = events[i];
       if (ev.type === 'shieldDown') emitShieldDown(ev.layer, { player: true });
       else if (ev.type === 'engineOut') ctx.emit('engineOut', { player: true });
+      else if (ev.type === 'subsysOut') ctx.emit('subsysOut', { player: true, part: ev.part });
       else if (ev.type === 'destroyed') {
         // save.js owns the reload flow. Issue #117: name the last hull that
         // hit this life, then forget it so the recovered life starts clean.
@@ -3618,12 +3652,11 @@ export function initCombat(ctx) {
     const rr = PLAYER_HIT_RADIUS + PROJ_RADIUS; // TRUE bounds, no padding (§6.1)
     if (!sweptHit(p, playerObj.position, rr)) return false;
 
-    _targetFwd.set(0, 0, -1).applyQuaternion(playerObj.quaternion);
-    _tmp.subVectors(p.shooterPos, playerObj.position);
-    const fromAft = _targetFwd.dot(_tmp) < 0;
+    const facet = computeHitFacet(playerObj, p.shooterPos);
+    const fromAft = facet === 'aft';
     const shielded = player.screen > 0 || player.shell > 0;
 
-    const events = applyHit(player, { damage: p.damage, family: p.wkey, facet: fromAft ? 'aft' : 'fore', now });
+    const events = applyHit(player, { damage: p.damage, family: p.wkey, facet, now });
     // HUD owns all pixels (incl. subtle screen-edge flash on shield hits) — emit only.
     // Issue #117: the shooter is known here; publish it as primitives.
     const attacker = !p.fromPlayer && p.shooter ? p.shooter : null;
@@ -3782,6 +3815,7 @@ export function initCombat(ctx) {
         if (e.type !== 'npcFire') continue;
         const ship = e.ship;
         if (!ship?.object || !ship.state || ship.state.destroyed || ship.state.disabled) continue;
+        if (subsystemStatus(ship.state, 'weapons') === 'out') continue;
         if (e.weapon === 'missile') {
           // Missing target must not default to the player. First slice: vsPlayer only.
           if (e.target !== 'player') continue;
@@ -3833,7 +3867,8 @@ export function initCombat(ctx) {
       beginCombatBeamsFrame();
       const fireState = { beamOn: false, primaryMiningUsed: false };
       const amMine = !!(ctx.automine && ctx.automine.engaged === true && ctx.automine.wantMine === true);
-      if (player && !player.destroyed && !player.overheated && playerObj) {
+      const weaponsOut = subsystemStatus(player, 'weapons') === 'out';
+      if (player && !player.destroyed && !player.overheated && !weaponsOut && playerObj) {
         if (amMine) {
           fireState.beamOn = updateMining(dt, playerObj, bestFittedMiningMod(ctx), null, false);
         } else if (ctx.input.fireHeld) {
@@ -3893,7 +3928,7 @@ export function initCombat(ctx) {
 
       // 3b. Auto turret(s) — not a weapon group. Slew + fire per hemisphere mount.
       if (playerObj) {
-        const turretLive = !!(player && !player.destroyed && !player.overheated);
+        const turretLive = !!(player && !player.destroyed && !player.overheated && !weaponsOut);
         tryPlayerTurret(now, dt, playerObj, turretLive);
       }
       flushUnusedCombatBeams();

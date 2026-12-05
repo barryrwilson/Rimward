@@ -49,6 +49,7 @@ export const COMMAND_NAMES = freeze([
   'dock',
   'hail',
   'selectTarget',
+  'selectSubsystem',
   'pulse',
   'afterburner',
   'setWeaponGroup',
@@ -112,6 +113,7 @@ export const EVENT_TYPES = freeze([
   'playerFire',
   'shieldDown',
   'engineOut',
+  'subsysOut',
   'npcHit',
   'npcDisabled',
   'npcDestroyed',
@@ -222,6 +224,7 @@ const EVENT_FIELDS = freeze({
   playerFire: freeze(['weapon', 'count']),
   shieldDown: freeze(['layer', 'player', 'actor', 'targetId']),
   engineOut: freeze(['player', 'targetId', 'targetName']),
+  subsysOut: freeze(['part', 'player', 'targetId', 'targetName']),
   npcHit: freeze(['targetId', 'targetName', 'damage', 'count', 'attackerId', 'attackerName', 'attackerUnknown']),
   npcDisabled: freeze(['targetId', 'targetName']),
   npcDestroyed: freeze(['targetId', 'targetName']),
@@ -268,7 +271,7 @@ const EVENT_FIELDS = freeze({
  * ship at all, so the primitive path is also the only one that works there.
  */
 const SHIP_DERIVE = new Set([
-  'engineOut', 'npcHit', 'npcDisabled', 'npcDestroyed', 'npcSurrendered',
+  'engineOut', 'subsysOut', 'npcHit', 'npcDisabled', 'npcDestroyed', 'npcSurrendered',
   'npcEscaped', 'npcSheltered',
 ]);
 
@@ -564,6 +567,12 @@ export function sanitizeEvent(raw) {
       if (typeof n === 'number' && Number.isFinite(n) && n >= 0) out[key] = Math.floor(n);
       continue;
     }
+    if (type === 'subsysOut' && key === 'part') {
+      if (raw.part === 'engine' || raw.part === 'weapons' || raw.part === 'shields' || raw.part === 'sensors') {
+        out.part = raw.part;
+      }
+      continue;
+    }
     const pv = primitiveValue(raw[key]);
     if (pv !== undefined) out[key] = pv;
   }
@@ -788,8 +797,8 @@ export const ROLE_STATUS = freeze({
     'rock identity/ore/hardness, automine channel, cargo/job progress',
   ),
   combat: role(
-    ['selectTarget', 'pulse', 'setWeaponGroup', 'setControl', 'setCombatIntent', 'clearControl', 'afterburner', 'hail', 'hailResolve'],
-    'HUD-derived aim/lead + lease fireHeld; bounded target-specific combat intent, explicit renewal/cancel; hit/shield/destruction ring outcomes; targets.current and targets.nearby ship rows carry contract: true when a live hunt bind names the hull — the CONTRACT word the bracket prints (issue #271)',
+    ['selectTarget', 'selectSubsystem', 'pulse', 'setWeaponGroup', 'setControl', 'setCombatIntent', 'clearControl', 'afterburner', 'hail', 'hailResolve'],
+    'HUD-derived aim/lead + lease fireHeld; bounded target-specific combat intent, explicit renewal/cancel; hit/shield/subsystem/destruction ring outcomes; targets.current and targets.nearby ship rows carry contract: true when a live hunt bind names the hull — the CONTRACT word the bracket prints (issue #271)',
   ),
   hail: role(
     ['hail', 'hailResolve'],
@@ -860,6 +869,9 @@ export const COMMAND_SPECS = freeze({
     note: 'the lock moves on acceptance, but the HUD aim digest that setCombatIntent needs is written once per rendered frame: after selectTarget (or setWeaponGroup) wait one rendered HUD frame — read observe().t advancing — before setCombatIntent, or expect token no-sample. A hidden or suspended tab renders no frames, so the sample never freshens until it is visible again.'
       + ' Issue #316: an id selects only a known hull, or a rock the mining group (3) accepts under the active job\'s ore match, inside the 600 u targeting ceiling. A known target beyond it refuses token range with a detail naming its distance and the ceiling (the lock does not move) — fly closer instead of retrying; an id that names nothing stays no-service, and a bare cycle keeps its old tokens. observe().availability.selectTarget reads reason range with the same sentence when no cycle candidate is inside the ceiling.',
   }),
+  selectSubsystem: cmd({
+    part: "optional 'engine'|'weapons'|'shields'|'sensors'|'hull'|null; omit to cycle (KeyK)",
+  }, ['combat']),
   pulse: cmd({ edge: "'dock'|'hail'|'target'|'reticleLock'" }, ['pilot', 'combat', 'miner', 'explorer', 'rescue']),
   afterburner: freeze({
     args: freeze({}), roles: freeze(['pilot', 'combat']),
