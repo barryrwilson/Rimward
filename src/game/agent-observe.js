@@ -9,7 +9,7 @@ import { bestRememberedPrices } from './price-memory.js';
  * flying player can presently see; scanner-tier gates mirror the HUD.
  */
 
-import { U, COMMODITIES, FACTIONS, ORE_TYPES, MINING_LASERS, miningLaserFor, resolveBand, rankFor, subsystemStatus } from './state.js';
+import { U, COMMODITIES, FACTIONS, SYSTEMS, ORE_TYPES, MINING_LASERS, miningLaserFor, resolveBand, rankFor, subsystemStatus } from './state.js';
 import { healSubsysPart, lockIsShip } from './subsys-aim.js';
 import { standingRead, isDataCommodity, isDataSource, isDataOriginFaction } from './data-trade.js'; // issue #315 / #449
 import { hailOffer, hailEncounterState } from './hail-offer.js';
@@ -705,6 +705,10 @@ function peekFill(ctx, key, buying) {
 function marketBlock(ctx, docked, service) {
   if (!docked || service !== 'market') return null;
   const remembered = bestRememberedPrices(ctx.world);
+  const sysId = str(own(ctx.world, 'currentSystem'));
+  const sysBag = ctx.systems && typeof ctx.systems === 'object' ? ctx.systems : SYSTEMS;
+  const sysDef = sysId && Object.hasOwn(sysBag, sysId) ? sysBag[sysId] : null;
+  const tradesRestrictedHere = sysDef?.tradesRestricted === true;
   const rows = [];
   try {
     const keys = Object.keys(COMMODITIES);
@@ -726,6 +730,7 @@ function marketBlock(ctx, docked, service) {
         holdOwned: split.owned,
         holdConsigned: split.consigned,
         legal: com.legal === true,
+        localLegal: com.legal === true || tradesRestrictedHere,
       };
       const fillB = peekFill(ctx, commodity, true);
       const fillS = peekFill(ctx, commodity, false);
@@ -737,6 +742,7 @@ function marketBlock(ctx, docked, service) {
           const value = availability[key];
           if (Number.isInteger(value) && value >= 0) row[key] = value;
         }
+        if (typeof availability.localLegal === 'boolean') row.localLegal = availability.localLegal;
         row.tradeAllowed = availability.tradeAllowed === true;
         const reason = availability.tradeAllowedReason;
         if (typeof reason === 'string' && reason) row.tradeAllowedReason = reason;

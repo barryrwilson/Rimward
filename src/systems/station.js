@@ -1343,9 +1343,23 @@ export function isSurvivorCargo(row) {
 export function isMarketCommodity(key) {
   return Object.hasOwn(COMMODITIES, key);
 }
-function holdCap(ctx) {
+function baseHoldCap(ctx) {
   const cap = Number(ctx?.cargoCapacity);
   return Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 99;
+}
+function holdCap(ctx) {
+  return baseHoldCap(ctx) + prisonerHandoverRates(ctx).brigCapacity;
+}
+function generalCargoUsed(ctx) {
+  const brig = prisonerHandoverRates(ctx).brigCapacity;
+  let prisoners = 0;
+  let other = 0;
+  for (const c of ctx.cargo ?? []) {
+    if (!c || !Number.isFinite(c.units)) continue;
+    if (isSurvivorCargo(c) && c.source === 'playerKill') prisoners += c.units;
+    else other += c.units;
+  }
+  return other + Math.max(0, prisoners - brig);
 }
 function survivorUnitCount(row, cap) {
   const n = Number(row?.units);
@@ -1665,7 +1679,7 @@ export function confirmArchivePending(ctx, ui, dockFaction) {
         ui.notice = 'Hold is full.';
         return;
       }
-      if (cargoUsed(ctx) + 1 > holdCap(ctx)) {
+      if (generalCargoUsed(ctx) + 1 > baseHoldCap(ctx)) {
         ui.notice = 'Hold is full.';
         return;
       }
@@ -2262,6 +2276,11 @@ export function renderTrafficDesk(h, btn, panel, ctx, ui, dockFaction, redraw) {
   if (lots.length === 0) {
     if (holdHasSurvivor(ctx)) {
       h('div', 'people-note', panel, 'The desk will not take them.');
+    } else {
+      h('div', 'people-note', panel,
+        reduced
+          ? 'Transfer desk — none aboard.'
+          : 'The Chain keeps a transfer desk here for recovered or captured people in the hold. None aboard.');
     }
     return;
   }
@@ -2600,9 +2619,43 @@ function aceContractFields(ctx, ace) {
     detail: `${name} flies an ace frame and bleeds the lanes of ${homeName} dry. The Compact pays on confirmation of the kill — a Named Gun's surrender is never taken as a capture, so only a kill closes this claim.`,
   };
 }
-/** A system whose def flies tradesRestricted sells patent stock openly (§16). */
+/** A system whose def flies tradesRestricted trades restricted components openly (§16). */
 function stationAlwaysTradesRestricted(ctx) {
   return ctx.systems?.[ctx.world.currentSystem]?.tradesRestricted === true;
+}
+/** Per-faction open-trade Market note for `tradesRestricted: true` docks (#450). */
+export function openTradeMarketNote(faction) {
+  switch (faction) {
+    case 'veridian':
+      return 'Restricted components trade openly here — Veridian Combine patent hardware, licensed across the counter. No lockers, no questions.';
+    case 'gilded':
+      return 'Restricted components trade openly at the auction floor — catalogued and cleared at the counter without a locker.';
+    case 'redledger':
+      return 'Restricted components trade openly on Ledger floors — tallied at the counter with terms and receipts, no locker required.';
+    case 'independent':
+      return 'Restricted components trade openly on this rim dock — bought and sold across the counter with no locker gate.';
+    case 'hollow':
+      return 'Restricted components trade openly out here — core customs do not reach this dock, so the counter stays open.';
+    default:
+      return 'Restricted components trade openly at this dock — cleared across the counter without a locker.';
+  }
+}
+/** Per-faction open-trade Bar hint for `tradesRestricted: true` docks (#450). */
+export function openTradeBarHint(faction) {
+  switch (faction) {
+    case 'veridian':
+      return 'A quiet word from the bartender: Combine patent hardware moves across the counter here, licensed and logged. The Combine asks nothing because the Combine already holds the registry.';
+    case 'gilded':
+      return 'A quiet word from the bartender: the Chain catalogues restricted hardware on the open floor. Pay the house fee, keep the seal intact, and no one asks where it came from.';
+    case 'redledger':
+      return 'A quiet word from the bartender: the Ledger clears restricted hardware right at the counter. Every part gets a tally mark and a receipt; provenance is your own business.';
+    case 'independent':
+      return 'A quiet word from the bartender: out on an independent rim berth, restricted hardware changes hands across the open counter. Core customs do not run this floor.';
+    case 'hollow':
+      return 'A quiet word from the bartender: core registries end before the Reach. Restricted hardware moves quietly across the open counter here.';
+    default:
+      return 'A quiet word from the bartender: restricted hardware moves across the open counter here, no locker needed.';
+  }
 }
 function restrictedAllowed(ctx, fenceUnlocked = false) {
   if (stationAlwaysTradesRestricted(ctx)) return true;
@@ -7476,6 +7529,17 @@ export function initStation(ctx) {
           );
         }
       } catch { /* Non-market summary must never block rendering the market table. */ }
+      if (currentDef?.faction === 'gilded') {
+        const transferUnits = trafficLots(ctx).reduce((sum, lot) => sum + lot.units, 0);
+        if (transferUnits > 0) {
+          h(
+            'div',
+            'screen-note market-gilded-transfer-note',
+            panel,
+            `People aboard (${transferUnits}) are handled under People (7) — the Chain's transfer desk does not trade on the commodity floor.`
+          );
+        }
+      }
       const table = h('div', 'market-table', panel);
       h('div', 'market-head', table, 'COMMODITY');
       h('div', 'market-head', table, 'STATUS / STOCK');
@@ -7509,8 +7573,11 @@ export function initStation(ctx) {
           const nameCell = tagRowCommodity(h('div', 'market-cell' + sel, table, nameText), key);
           nameCell.hold = split.held;
           nameCell.holdOwned = split.owned;
-          const status = tagRowCommodity(h('div', 'market-cell' + (com.legal ? '' : ' market-illegal') + sel, table), key);
-          tagRowCommodity(h('div', '', status, com.legal ? 'Legal' : 'RESTRICTED'), key);
+          const locallyOpen = !com.legal && currentDef?.tradesRestricted === true;
+          const statusClass = com.legal ? '' : (locallyOpen ? ' market-open-trade' : ' market-illegal');
+          const statusLabel = com.legal ? 'Legal' : (locallyOpen ? 'Open trade' : 'RESTRICTED');
+          const status = tagRowCommodity(h('div', 'market-cell' + statusClass + sel, table), key);
+          tagRowCommodity(h('div', '', status, statusLabel), key);
           const stock = marketSupplyAt(ctx.world, currentId, key);
           tagRowCommodity(h('div', 'market-stock', status, `${stock.available}/${stock.capacity}`), key);
           const pull = priceEvent && Object.hasOwn(priceEvent.keys, key) ? priceEvent.keys[key] : 0;
@@ -7576,8 +7643,7 @@ export function initStation(ctx) {
           `A ${priceEvent.label} is moving the marked rows. That price is temporary — it drifts back to this dock's baseline once the event passes, so do not count on it at your next visit.`);
       }
       if (currentDef?.tradesRestricted === true) {
-        h('div', 'screen-note', panel,
-          'Restricted components move openly here — Combine patent stock, licensed at the counter. No lockers, no questions.');
+        h('div', 'screen-note market-open-trade-note', panel, openTradeMarketNote(currentDef?.faction));
       } else if (!lockerAllowed()) {
         h('div', 'screen-note', panel,
           `The dockmaster keeps the restricted locker closed — ${restrictedGateClause()}.`);
@@ -8688,8 +8754,7 @@ export function initStation(ctx) {
     h('div', 'screen-sub', panel, `${barName} — dockside bar`);
     for (const line of rumorLines()) h('div', 'bar-rumor', panel, `“${line}”`);
     if (stationAlwaysTradesRestricted(ctx)) {
-      h('div', 'bar-hint', panel,
-        'A quiet word from the bartender: patent stock sells at the counter here, clean and licensed. The Combine asks nothing because the Combine already knows.');
+      h('div', 'bar-hint', panel, openTradeBarHint(currentDef?.faction));
     } else {
       h('div', 'bar-hint', panel,
         'A quiet word from the bartender: if the hold ever carries goods the Compact frowns on, ask for Mara at the repair bays. She knows a fence who pays 55–70% of book and asks nothing. Doors like that open when the right people notice you.');
@@ -9043,9 +9108,27 @@ export function initStation(ctx) {
         render();
       });
     }
+    const gildedTransferLots = faction === 'gilded' ? trafficLots(ctx) : null;
+    let pointedToGildedDesk = false;
     if (elseNames.length > 0) {
+      const hasTransferableOther = trafficLots(ctx).some((lot) => lot.faction !== faction);
+      let tail;
+      if (!hasTransferableOther) {
+        tail = 'Their own docks will take them home.';
+      } else if (faction === 'gilded') {
+        pointedToGildedDesk = true;
+        tail = ui.level === 2 && ui.service === 'people'
+          ? "Their own docks will take them home; the Chain's transfer desk is below."
+          : "Their own docks will take them home; the Chain's transfer desk is under People (7).";
+      } else {
+        tail = "Their own docks will take them home; a Gilded Chain dock's People (7) transfer desk will take them.";
+      }
       h('div', 'people-note', panel,
-        `Some aboard belong with the ${elseNames.join(', ')}. Their own docks will take them home; a Gilded fence will buy them.`);
+        `Some aboard belong with the ${elseNames.join(', ')}. ${tail}`);
+    }
+    if (!pointedToGildedDesk && faction === 'gilded' && ui.level === 1 && gildedTransferLots.length > 0) {
+      h('div', 'people-note', panel,
+        "The Chain's transfer desk is under People (7).");
     }
   }
   function cancelGiftPending() {
@@ -9499,11 +9582,29 @@ export function initStation(ctx) {
       const hunger = ctx.bio?.hunger ?? 0;
       const mood = typeof ctx.bio?.mood === 'string' && ctx.bio.mood ? ctx.bio.mood.toUpperCase() : 'SERENE';
       const hullCount = Array.isArray(ctx.world?.hangar?.hulls) ? ctx.world.hangar.hulls.length : 1;
+      const rescueHere = survivorUnitsForFaction(ctx, currentDef.faction);
+      const prisonersHere = prisonerUnits(ctx, currentId);
+      const trafficHere = currentDef.faction === 'gilded'
+        ? trafficLots(ctx).reduce((sum, lot) => sum + lot.units, 0)
+        : 0;
+      let peopleBadge = null;
+      if (currentDef.faction === 'gilded' && trafficHere > 0) {
+        peopleBadge = rescueHere > 0
+          ? { text: `Return · Transfer (${trafficHere})`, tone: 'warn' }
+          : { text: `Transfer desk · ${trafficHere} aboard`, tone: 'warn' };
+      } else if (rescueHere > 0 && prisonersHere > 0) {
+        peopleBadge = { text: `Return ${rescueHere} · Prisoners ${prisonersHere}`, tone: 'good' };
+      } else if (rescueHere > 0) {
+        peopleBadge = { text: `Return · ${rescueHere} aboard`, tone: 'good' };
+      } else if (prisonersHere > 0) {
+        peopleBadge = { text: `Prisoners · ${prisonersHere} aboard`, tone: 'accent' };
+      }
       const badges = {
         market: { text: `Hold ${usedHold}/${ctx.cargoCapacity}`, tone: usedHold > 0 ? 'good' : '' },
         jobs: { text: activeJobs > 0 ? `${activeJobs} active` : 'Postings', tone: activeJobs > 0 ? 'accent' : '' },
         feed: { text: hunger > 0.45 ? `${mood} · hungry` : mood, tone: hunger > 0.45 ? 'warn' : '' },
         repair: { text: needsRepair ? `${hullPct}% · service needed` : `${hullPct}% hull`, tone: needsRepair ? 'warn' : '' },
+        ...(peopleBadge ? { people: peopleBadge } : {}),
         shipyard: { text: `${hullCount} ${hullCount === 1 ? 'hull' : 'hulls'}`, tone: '' },
         launch: { text: 'Esc / B', tone: '' },
       };
@@ -10584,6 +10685,7 @@ export function initStation(ctx) {
   function peekTradeAvailability(key) {
     if (!isMarketCommodity(key)) return undefined;
     const stock = marketSupplyAt(ctx.world, currentId, key);
+    const localLegal = COMMODITIES[key].legal === true || currentDef?.tradesRestricted === true;
     const allowed = COMMODITIES[key].legal || lockerAllowed();
     const buyUnit = tradeFillUnit(key, true);
     const room = Math.max(0, Math.floor(ctx.cargoCapacity - cargoUsed(ctx)));
@@ -10592,6 +10694,7 @@ export function initStation(ctx) {
       available: stock.available, capacity: stock.capacity,
       buyMax: allowed ? Math.min(99, stock.available, room, cash) : 0,
       sellMax: allowed ? Math.min(99, cargoSplit(ctx, key, holdUnits(ctx, key)).owned) : 0,
+      localLegal,
       tradeAllowed: !!allowed,
       tradeAllowedReason: allowed ? '' : restrictedGateLine(),
     };

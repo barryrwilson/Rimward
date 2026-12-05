@@ -1,3 +1,55 @@
+## Open-trade Market legality/copy, Gilded Chain transfer-desk discoverability & Reinforced Brig holdCap — #450
+
+Implemented on `fix/issue-450-gilded-market-transfer`. Visiting open-trade
+stations (`tradesRestricted: true`, including Gilded Chain `gc_auction`, Red
+Ledger, band-2+ Independent, and Hollow Reach docks) previously rendered
+`Restricted components` in red `.market-illegal` `RESTRICTED` styling, showed
+hardcoded Veridian Combine lore in both Market and Bar, gave no Dock Home badge,
+Market pointer, or empty-hold People note for the Gilded Chain people-transfer
+desk, pointed players to a nonexistent `"Gilded fence"`, and omitted Phase 3
+Reinforced Brig `brigCapacity` from `holdCap(ctx)` in `trafficking.js` and
+`station.js`.
+
+- `src/systems/station.js` & `src/ui/screens.css`:
+  - Renders `restrictedComponents` with `.market-open-trade` (`Open trade`) on
+    `tradesRestricted: true` docks while reserving `.market-illegal`,
+    `RESTRICTED`, and all `#317` closed-locker refusal pins for non-open-trade
+    docks (e.g. Freehold Landing).
+  - Replaces hardcoded Combine copy in both `renderMarket` and `renderBar` with
+    per-faction `openTradeMarketNote(faction)` and `openTradeBarHint(faction)`
+    (`veridian`, `gilded`, `redledger`, `independent`, `hollow`, plus neutral
+    fallback), honoring `docs/FactionShipDesignBible.md` and
+    `docs/Pod02TraffickingDesign.md` §2 forbidden UI words.
+  - Surfaces a `data-badge` pill on Dock Home `7 — People` (`Transfer desk · N
+    aboard`, `Return · Transfer (N)`, `Return · N aboard`, `Prisoners · N
+    aboard`) without altering `button.textContent` or `DOCK_KEY_SERVICES`, adds
+    a quiet passive empty-hold transfer-desk note inside `7 — People` at Gilded
+    Chain docks (zero Offer/Confirm buttons), adds a read-only above-the-fold
+    `.market-gilded-transfer-note` pointer in `1 — Market` at Gilded docks when
+    eligible people are aboard (preserving Wave 66 `marketNoSurvivor`,
+    `priceOf('survivor') === 0`, and `tryTrade('survivor')` refusal), and
+    updates `renderRescue` copy to direct players to `People (7)` / a Gilded
+    Chain dock's `People (7)` transfer desk instead of `"Gilded fence"`.
+  - Aligns `holdCap(ctx)` with `prisoners.js` (`baseHoldCap(ctx) +
+    prisonerHandoverRates(ctx).brigCapacity`) for survivor rescue while keeping
+    Archive data cube purchases bounded by general hold space (`generalCargoUsed`
+    vs `baseHoldCap`).
+- `src/game/trafficking.js`:
+  - Aligns `holdCap(ctx)` with `prisoners.js` (`base + brigCapacity`) so Phase 3
+    Reinforced Brig captives exceeding base `cargoCapacity` transfer cleanly at
+    Gilded Chain desks while over-cap corrupt rows still fail closed.
+- `src/game/agent-observe.js` & `src/systems/station.js` (`peekTradeAvailability`):
+  - Adds additive `localLegal` boolean on `observe().market.rows` and
+    `peekTradeAvailability` without altering existing `legal`, `tradeAllowed`,
+    or `tradeAllowedReason` pins.
+- `scripts/issue-450-gilded-market-transfer-test.mjs` (`npm run
+  test:gilded-market-transfer`, wired into `test:boot`),
+  `scripts/issue-450-gilded-market-transfer-live-probe.mjs` (`npm run
+  test:gilded-market-transfer-live`), and updated `scripts/issue-273-survivor-prisoners-live-probe.mjs`
+  verify all open-trade factions, Freehold parity, Gilded transfer-desk
+  discoverability, Reinforced Brig overflow transfers/returns, and live Chromium
+  DOM/WebGL flows with zero console/page/network errors.
+
 ## Ship Hold / Manifest interface, cargo descriptions, survivor provenance, unload guidance & player jettison — #449
 
 Implemented on `feat/issue-449-hold-manifest`. Players previously had no way
