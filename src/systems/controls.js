@@ -12,6 +12,7 @@ import {
 } from './overlay-policy.js';
 import { decodeKeyCode } from './key-code.js';
 import { COMMANDS, codeOf, conflictFor } from './bindings.js';
+import { pickGamepad, sampleGamepad } from './gamepad.js';
 import { registerBerthInput } from '../game/launch-clearance.js';
 import { defenseApplied } from '../game/agent-defense.js';
 import { combatWeapon, combatSample, createCombat, combatTick, combatView } from '../game/agent-combat.js';
@@ -1260,9 +1261,42 @@ export function initControls(ctx) {
   // Mouse reticle state (null = not moved yet → treated as screen center).
   let mouseX = null;
   let mouseY = null;
+  let lastMouseMoveX = null;
+  let lastMouseMoveY = null;
+  let helmSource = 'mouse'; // 'mouse' | 'stick'
   let fireDown = false;
+  // Joystick state (Web Gamepad API — PXN-2113 Pro & generic flight sticks).
+  const joyPrevButtons = Object.create(null);
+  let joyFireDown = false;
+  let joyDriftDown = false;
+  let joyThrottleAnchor = null;
+  let joyThrottleMovingUntil = 0;
+  let joyThrottleKey = '';
+  let joyConnectedId = '';
+  const JOY_MOUSE_HANDOFF_PX = 4;
+  const JOY_THROTTLE_LATCH_EPS = 0.018;
+  const JOY_THROTTLE_ACTIVE_EPS = 0.004;
+  const JOY_THROTTLE_ACTIVE_SEC = 0.25;
+  const JOY_THROTTLE_STOP_ZONE = 0.03;
+  const resetJoystickHolds = (clearConnected = false) => {
+    joyFireDown = false;
+    joyDriftDown = false;
+    if (clearConnected) {
+      for (const k of Object.keys(joyPrevButtons)) delete joyPrevButtons[k];
+      joyThrottleAnchor = null;
+      joyThrottleMovingUntil = 0;
+      joyThrottleKey = '';
+      if (helmSource === 'stick') {
+        helmSource = 'mouse';
+        mouseX = null;
+        mouseY = null;
+      }
+      joyConnectedId = '';
+    }
+  };
   const releaseFire = () => {
     fireDown = false;
+    joyFireDown = false;
     if (fireKeyCode) pressed.delete(fireKeyCode);
     input.fireHeld = false;
   };
@@ -1276,11 +1310,11 @@ export function initControls(ctx) {
     if (physicalFireBlocked(ctx) || (hailOpen && !hailWasOpen)) releaseFire();
     hailWasOpen = hailOpen;
   };
-  physicalHeld = () => pressed.size > 0 || fireDown;
+  physicalHeld = () => pressed.size > 0 || fireDown || joyFireDown || joyDriftDown;
   // An Escape handoff keeps the live cursor so the first steer sample is the
   // reticle the player sees; every other combat release re-centres it.
   combatRelease = () => { if (!escapeHandoff) mouseX = mouseY = null; pendingAfterburner = pendingAgentAfterburner = false; };
-  discardPhysical = () => { pressed.clear(); fireDown = false; };
+  discardPhysical = () => { pressed.clear(); fireDown = false; joyFireDown = false; joyDriftDown = false; };
 
   /**
    * Issue #163: true when an overlay owns Escape (or the ship is not in open
@@ -1335,6 +1369,7 @@ export function initControls(ctx) {
   const zeroAxesFireDrift = () => {
     pressed.clear();
     fireDown = false;
+    resetJoystickHolds(false);
     // Explicit bounded combat authority survives focus loss (owner decision,
     // issue #61). Release physical holds without discarding the active pilot.
     if (lease?.combat) { mouseX = mouseY = null; expireCombat(ctx); return; }
@@ -1379,8 +1414,13 @@ export function initControls(ctx) {
   const neutralizeForBerth = (mode) => {
     pressed.clear();
     fireDown = false;
+    resetJoystickHolds(false);
+    joyThrottleAnchor = null;
+    joyThrottleMovingUntil = 0;
     mouseX = null;
     mouseY = null;
+    lastMouseMoveX = null;
+    lastMouseMoveY = null;
     lastFTapAt = -Infinity;
     dropLease(ctx, 'berth');
     pendingAfterburner = pendingAgentAfterburner = pendingTarget = pendingHail = pendingDock = pendingCamera = pendingMatchSpeed = pendingReticleLock = pendingAutomine = pendingEnginePart = false;
@@ -1491,8 +1531,17 @@ export function initControls(ctx) {
   // Issue #163: pointer motion and clicks never take the ship from the agent.
   // The cursor is still recorded so the reticle is correct at handoff.
   window.addEventListener('mousemove', (e) => {
-    mouseX = e.clientX;
-    mouseY = e.clientY;
+    const cx = e.clientX;
+    const cy = e.clientY;
+    if (Number.isFinite(cx) && Number.isFinite(cy)) {
+      if (lastMouseMoveX === null || Math.hypot(cx - lastMouseMoveX, cy - lastMouseMoveY) >= JOY_MOUSE_HANDOFF_PX) {
+        helmSource = 'mouse';
+        lastMouseMoveX = cx;
+        lastMouseMoveY = cy;
+      }
+    }
+    mouseX = cx;
+    mouseY = cy;
   });
 
   window.addEventListener('mousedown', (e) => {
@@ -1504,7 +1553,10 @@ export function initControls(ctx) {
     if (fireMouseButton >= 0 && e.button === fireMouseButton) {
       syncFireOwnership();
       // A fire edge while the agent owns the ship is discarded, not buffered.
-      if (!physicalFireBlocked(ctx) && !agentOwnsShip(ctx)) fireDown = true;
+      if (!physicalFireBlocked(ctx) && !agentOwnsShip(ctx)) {
+        fireDown = true;
+        helmSource = 'mouse';
+      }
     }
     if (fireMouseButton === 1 && e.button === 1) e.preventDefault();
     if (fireMouseButton === 2 && e.button === 2) e.preventDefault();
@@ -1523,6 +1575,11 @@ export function initControls(ctx) {
   });
 
   window.addEventListener('blur', zeroAxesFireDrift);
+  window.addEventListener('gamepaddisconnected', () => {
+    resetJoystickHolds(true);
+    const kbOrMouseFire = fireMouseButton >= 0 ? fireDown : (!!fireKeyCode && pressed.has(fireKeyCode));
+    if (!kbOrMouseFire) input.fireHeld = false;
+  });
 
   // Human-readable lines for the HUD (filled once here, per contract).
   config.controls.push(
@@ -1551,6 +1608,94 @@ export function initControls(ctx) {
     update(dt) {
       const has = (code) => pressed.has(code);
 
+      // Discard ownership-crossing holds before sampling joystick edges so an
+      // incoming hail clears any prior hold while a fresh trigger press fires.
+      syncFireOwnership();
+
+      // --- Web Gamepad / Flight Stick poll (PXN-2113 Pro & generic sticks).
+      const gp = pickGamepad();
+      const joyCfg = ctx.settings && ctx.settings.joystick;
+      const gpSample = gp ? sampleGamepad(gp, joyCfg) : null;
+      const joyBlocked = physicalFireBlocked(ctx);
+      const joyAgentOwn = agentOwnsShip(ctx);
+      const joyStationHail = stationOrHailOwns(ctx);
+
+      if (!gpSample) {
+        if (joyConnectedId) resetJoystickHolds(true);
+      } else {
+        const tKey = `${joyCfg?.axes?.throttle ?? ''}:${joyCfg?.invertThrottle !== false ? 1 : 0}`;
+        if (gpSample.id !== joyConnectedId || tKey !== joyThrottleKey) {
+          joyConnectedId = gpSample.id;
+          joyThrottleKey = tKey;
+          joyThrottleAnchor = null;
+          joyThrottleMovingUntil = 0;
+        }
+        const btns = gpSample.buttons;
+        for (const id of Object.keys(btns)) {
+          const nowDown = btns[id] === true;
+          const wasDown = joyPrevButtons[id] === true;
+          const rising = nowDown && !wasDown;
+          joyPrevButtons[id] = nowDown;
+
+          if (id === 'fire') {
+            if (!nowDown) joyFireDown = false;
+            else if (rising && !joyBlocked && !joyAgentOwn) {
+              joyFireDown = true;
+              helmSource = 'stick';
+            }
+            continue;
+          }
+          if (id === 'drift') {
+            if (!nowDown) joyDriftDown = false;
+            else if (rising && !joyBlocked && !joyAgentOwn) {
+              joyDriftDown = true;
+              helmSource = 'stick';
+            }
+            continue;
+          }
+          if (id === 'camera') {
+            // Camera stays live while agent owns ship (view control, issue #163).
+            if (rising && !joyBlocked) pendingCamera = true;
+            continue;
+          }
+          if (!rising || joyBlocked || joyAgentOwn) continue;
+          helmSource = 'stick';
+          if (id === 'afterburner') pendingAfterburner = true;
+          else if (id === 'targetCycle') pendingTarget = true;
+          else if (id === 'reticleLock') pendingReticleLock = true;
+          else if (id === 'matchSpeed') pendingMatchSpeed = true;
+          else if (id === 'dock') {
+            if (!joyStationHail && !shouldSkipDockPulse(ctx)) pendingDock = true;
+          } else if (id === 'hail') {
+            if (!joyStationHail) pendingHail = true;
+          } else if (id === 'automine') {
+            if (!reticleLockBlocked(ctx)) pendingAutomine = true;
+          } else if (id === 'enginePart') pendingEnginePart = true;
+          else if (id === 'fullStop') commandFullStop(ctx);
+          else if (id === 'weaponNext') {
+            if (!joyStationHail) {
+              const cur = (input.weaponGroup >= 1 && input.weaponGroup <= 5) ? input.weaponGroup : 1;
+              input.weaponGroup = (cur % 5) + 1;
+            }
+          } else if (id === 'weaponPrev') {
+            if (!joyStationHail) {
+              const cur = (input.weaponGroup >= 1 && input.weaponGroup <= 5) ? input.weaponGroup : 1;
+              input.weaponGroup = ((cur + 3) % 5) + 1;
+            }
+          }
+        }
+        if (joyBlocked || joyAgentOwn) {
+          joyFireDown = false;
+          joyDriftDown = false;
+          if (gpSample.throttle !== null) {
+            joyThrottleAnchor = gpSample.throttle;
+            joyThrottleMovingUntil = 0;
+          }
+        } else if (gpSample.stickActive) {
+          helmSource = 'stick';
+        }
+      }
+
       // --- Publish one-frame edge pulses (later systems see them this frame).
       // Agent act({ name:'dock' }) sets pendingDock; this publish is the next update.
       input.afterburnerPressed = pendingAfterburner || pendingAgentAfterburner;
@@ -1576,6 +1721,7 @@ export function initControls(ctx) {
       }
 
       // Stale rock / kind lock: jump, scoop, despawn, and systemLoaded drop.
+      let recoveredThisFrame = false;
       const evs = ctx.lastEvents;
       for (let i = 0; i < evs.length; i++) {
         const typ = evs[i].type;
@@ -1588,8 +1734,11 @@ export function initControls(ctx) {
         // player held at the moment of loss must not fly her straight out of
         // the berth (or the autosave point) before she has seen where she is.
         if (typ === 'recovered') {
+          recoveredThisFrame = true;
           input.throttle = 0;
           input.throttleHeld = false;
+          joyThrottleAnchor = null;
+          joyThrottleMovingUntil = 0;
         }
       }
       dropStaleRockLock(ctx);
@@ -1599,7 +1748,8 @@ export function initControls(ctx) {
       dropPartIfNotShip(ctx);
       if (enginePartTap) toggleEnginePart(ctx);
 
-      // --- Reticle steering: offset from screen center, clamped to radius.
+      // --- Reticle / Stick steering: mouse offset from screen center, or
+      // centered boresight when actively flying with the joystick.
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const cx = vw / 2;
@@ -1622,6 +1772,12 @@ export function initControls(ctx) {
       sy = Math.max(-1, Math.min(1, sy * gain));
       if (ctx.settings && ctx.settings.invertX === true) sx = -sx;
       if (ctx.settings && ctx.settings.invertY === true) sy = -sy;
+      if (helmSource === 'stick' && gpSample) {
+        sx = joyBlocked ? 0 : gpSample.steerX;
+        sy = joyBlocked ? 0 : gpSample.steerY;
+        ox = 0;
+        oy = 0;
+      }
       // Issue #163: an agent-engaged helm flies the hull; the reticle still
       // follows the cursor, but the human steer sample is not published.
       const agentHelm = agentOwnsHelm(ctx);
@@ -1650,19 +1806,23 @@ export function initControls(ctx) {
         }
       }
 
-      input.strafeX = (has(snap.strafeRight) ? 1 : 0) - (has(snap.strafeLeft) ? 1 : 0);
-      input.strafeY = (has(snap.strafeUp) ? 1 : 0) - (has(snap.strafeDown) ? 1 : 0);
-      input.roll = (has(snap.rollRight) ? 1 : 0) - (has(snap.rollLeft) ? 1 : 0);
+      const joyLive = gpSample && !joyBlocked && !agentHelm && !joyAgentOwn;
+      const kbStrafeX = (has(snap.strafeRight) ? 1 : 0) - (has(snap.strafeLeft) ? 1 : 0);
+      const kbStrafeY = (has(snap.strafeUp) ? 1 : 0) - (has(snap.strafeDown) ? 1 : 0);
+      const kbRoll = (has(snap.rollRight) ? 1 : 0) - (has(snap.rollLeft) ? 1 : 0);
+      input.strafeX = Math.max(-1, Math.min(1, kbStrafeX + (joyLive ? gpSample.strafeX : 0)));
+      input.strafeY = Math.max(-1, Math.min(1, kbStrafeY + (joyLive ? gpSample.strafeY : 0)));
+      input.roll = Math.max(-1, Math.min(1, kbRoll + (joyLive ? gpSample.roll : 0)));
 
       // --- Held buttons.
-      input.driftHeld = has(snap.drift) || (snap.drift === 'ShiftLeft' && has('ShiftRight'));
+      input.driftHeld = has(snap.drift) || (snap.drift === 'ShiftLeft' && has('ShiftRight')) || joyDriftDown;
       // Discard ownership-crossing holds, rather than merely masking their
       // output: closing the surface requires a fresh press to fire again.
       syncFireOwnership();
-      const fireHeldNow = fireMouseButton >= 0 ? fireDown : has(fireKeyCode);
+      const fireHeldNow = (fireMouseButton >= 0 ? fireDown : has(fireKeyCode)) || joyFireDown;
       input.fireHeld = fireHeldNow && ctx.flags.chartOpen !== true && ctx.flags.holdOpen !== true;
 
-      // --- Persistent throttle setpoint: hold-to-ramp (§5.1).
+      // --- Persistent throttle setpoint: hold-to-ramp (§5.1) + joystick slider.
       const throttleDir = (has(snap.throttleUp) ? 1 : 0) - (has(snap.throttleDown) ? 1 : 0);
       if (throttleDir > 0) input.fullStop = false; // thrust command cancels full stop
       if (throttleDir !== 0) {
@@ -1670,6 +1830,51 @@ export function initControls(ctx) {
           1,
           Math.max(0, input.throttle + throttleDir * THROTTLE_RAMP_RATE * dt),
         );
+        if (gpSample && gpSample.throttle !== null) {
+          joyThrottleAnchor = gpSample.throttle;
+          joyThrottleMovingUntil = 0;
+        }
+      } else if (joyLive && gpSample.throttle !== null) {
+        const tVal = gpSample.throttle;
+        if (recoveredThisFrame) {
+          joyThrottleAnchor = tVal;
+          joyThrottleMovingUntil = 0;
+        } else if (gpSample.throttleMode === 'direct') {
+          if (joyThrottleAnchor === null) {
+            joyThrottleAnchor = tVal;
+          } else if (Math.abs(tVal - joyThrottleAnchor) >= JOY_THROTTLE_LATCH_EPS) {
+            joyThrottleAnchor = tVal;
+            input.throttleHeld = true;
+          }
+          if (tVal <= JOY_THROTTLE_STOP_ZONE) {
+            input.throttle = 0;
+            input.fullStop = true;
+          } else {
+            input.fullStop = false;
+            input.throttle = tVal;
+          }
+        } else {
+          // Default 'latch' mode: ignore untouched slider / pot jitter so R/F,
+          // matchSpeed, recovery, and berth launch stay rock-steady.
+          if (joyThrottleAnchor === null) {
+            joyThrottleAnchor = tVal;
+          } else {
+            const nowSec = wallNow();
+            const eps = nowSec < joyThrottleMovingUntil ? JOY_THROTTLE_ACTIVE_EPS : JOY_THROTTLE_LATCH_EPS;
+            if (Math.abs(tVal - joyThrottleAnchor) >= eps) {
+              joyThrottleAnchor = tVal;
+              joyThrottleMovingUntil = nowSec + JOY_THROTTLE_ACTIVE_SEC;
+              input.throttleHeld = true;
+              if (tVal <= JOY_THROTTLE_STOP_ZONE) {
+                input.throttle = 0;
+                input.fullStop = true;
+              } else {
+                input.fullStop = false;
+                input.throttle = tVal;
+              }
+            }
+          }
+        }
       }
 
       // --- Agent control lease (v2). Re-gated every tick; any unsafe

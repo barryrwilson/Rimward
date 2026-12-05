@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DEFAULT_BINDINGS } from '../systems/bindings.js';
+import { copyDefaultJoystick } from '../systems/gamepad.js';
 import { COMM_REPEAT_SECONDS } from '../game/state.js';
 
 /**
@@ -317,6 +318,7 @@ export function createCtx({ scene, camera, renderer }) {
       voiceVolume: 1, // 0..1 whalesong bus before dry/wet
       uiVolume: 1, // 0..1 UI/HUD cue bus before dry/wet
       bindings: Object.assign({}, DEFAULT_BINDINGS), // command id → KeyboardEvent.code; fire may be MouseN
+      joystick: copyDefaultJoystick('pxn10'), // Web Gamepad / flight stick config (gamepad.js)
     },
 
     // --- event queue. Frozen event types (payload documented at emit sites):

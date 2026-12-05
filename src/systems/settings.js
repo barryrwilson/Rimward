@@ -23,6 +23,19 @@
  */
 
 import { COMMANDS, sanitizeBindings, codeOf, shortLabel, commandLabel, conflictFor } from './bindings.js';
+import {
+  JOYSTICK_AXIS_SLOTS,
+  JOYSTICK_BUTTON_ACTIONS,
+  JOYSTICK_AXIS_PRESETS,
+  copyDefaultJoystick,
+  sanitizeJoystick,
+  pickGamepad,
+  presetKeyForGamepad,
+  readHatStrafe,
+  isButtonPressed,
+  axisLabel,
+  buttonLabel,
+} from './gamepad.js';
 import { rebuildTrackedFromBindings } from './controls.js';
 
 const STORAGE_KEY = 'rimward-settings-v1';
@@ -47,6 +60,7 @@ const FIELDS = {
   voiceVolume: (v) => typeof v === 'number' && v >= 0 && v <= 1,
   uiVolume: (v) => typeof v === 'number' && v >= 0 && v <= 1,
   bindings: (v) => !!v && typeof v === 'object' && !Array.isArray(v),
+  joystick: (v) => !!v && typeof v === 'object' && !Array.isArray(v),
 };
 
 const FIELD_DEFAULTS = {
@@ -108,6 +122,9 @@ export function initSettings(ctx) {
   const s = ctx.settings; // defaults live in ctx.js; we merge storage into it
   let pendingRepairNote = '';
 
+  // Ensure joystick config always exists in sanitized shape even on minimal test ctx.
+  s.joystick = sanitizeJoystick(s.joystick);
+
   // ---------- load (guard parse errors: corrupt/absent = defaults) ----------
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -115,8 +132,11 @@ export function initSettings(ctx) {
       const data = JSON.parse(raw);
       if (data && typeof data === 'object') {
         for (const key of Object.keys(FIELDS)) {
-          if (key === 'bindings') continue;
+          if (key === 'bindings' || key === 'joystick') continue;
           if (Object.hasOwn(data, key) && FIELDS[key](data[key])) s[key] = data[key];
+        }
+        if (Object.hasOwn(data, 'joystick')) {
+          s.joystick = sanitizeJoystick(data.joystick);
         }
         if (Object.hasOwn(data, 'bindings')) {
           const rawB = data.bindings;
@@ -163,6 +183,12 @@ export function initSettings(ctx) {
           const clean = persistBindingsMap(s.bindings);
           s.bindings = clean;
           out.bindings = clean;
+          continue;
+        }
+        if (key === 'joystick') {
+          const cleanJoy = sanitizeJoystick(s.joystick);
+          s.joystick = cleanJoy;
+          out.joystick = cleanJoy;
           continue;
         }
         if (Object.hasOwn(s, key)) out[key] = s[key];
@@ -391,6 +417,638 @@ export function initSettings(ctx) {
     change();
   });
 
+  // ---------- JOYSTICK / FLIGHT STICK (Web Gamepad API, PXN-2113 Pro + generic) ----------
+  let joyListen = null; // null | { kind: 'axis' | 'button', id: string, label: string, isHat?: boolean, baselineAxes: number[] | null, baselineBtns: boolean[] | null }
+  let joyRaf = 0;
+  let refreshJoystickWidgets = () => {};
+  let endJoyListen = () => { joyListen = null; };
+  let startJoyMonitor = () => {};
+  let stopJoyMonitor = () => {};
+  let pollJoyNow = () => {};
+  let clearJoyListenBinding = () => {};
+  let setJoyStatusOuter = () => {};
+
+  try {
+    addSectionHead('JOYSTICK');
+
+    const joyDeviceRow = document.createElement('div');
+    joyDeviceRow.setAttribute('data-rw-joy-device', '1');
+    joyDeviceRow.style.cssText =
+      'padding:7px 10px;margin:0 0 8px;background:#0d1624;border:1px solid #22303f;' +
+      'font-size:12px;letter-spacing:0.04em;color:#7d93ab;';
+    joyDeviceRow.textContent = 'No joystick detected — plug in and press a button on your stick';
+    panel.appendChild(joyDeviceRow);
+
+    // Compact live raw monitor (axes bars + HAT + pressed buttons).
+    const joyMonitor = document.createElement('div');
+    joyMonitor.setAttribute('data-rw-joy-monitor', '1');
+    joyMonitor.style.cssText =
+      'padding:8px 10px;margin:0 0 10px;background:#09101a;border:1px solid #1d2b3c;' +
+      'font-size:11px;letter-spacing:0.04em;color:#8fa6bd;';
+    panel.appendChild(joyMonitor);
+
+    const joyAxesGrid = document.createElement('div');
+    joyAxesGrid.style.cssText =
+      'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;margin-bottom:6px;';
+    joyMonitor.appendChild(joyAxesGrid);
+
+    const joyMonitorFoot = document.createElement('div');
+    joyMonitorFoot.style.cssText =
+      'display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:#7d93ab;' +
+      'border-top:1px solid #1a2736;padding-top:6px;';
+    const joyHatRead = document.createElement('span');
+    joyHatRead.textContent = 'HAT: CENTER';
+    const joyBtnsRead = document.createElement('span');
+    joyBtnsRead.textContent = 'BUTTONS: none';
+    joyMonitorFoot.appendChild(joyHatRead);
+    joyMonitorFoot.appendChild(joyBtnsRead);
+    joyMonitor.appendChild(joyMonitorFoot);
+
+    let monitorAxisNodes = [];
+    function ensureMonitorAxes(count) {
+      if (monitorAxisNodes.length === count) return;
+      while (joyAxesGrid.firstChild) joyAxesGrid.removeChild(joyAxesGrid.firstChild);
+      monitorAxisNodes = [];
+      if (count <= 0) {
+        const empty = document.createElement('div');
+        empty.style.cssText = 'grid-column:1/-1;color:#5f7185;';
+        empty.textContent = 'Press a joystick button to view live axis & button telemetry.';
+        joyAxesGrid.appendChild(empty);
+        return;
+      }
+      for (let i = 0; i < count; i++) {
+        const cell = document.createElement('div');
+        cell.style.cssText = 'display:flex;align-items:center;gap:6px;';
+        const tag = document.createElement('span');
+        tag.textContent = 'A' + i;
+        tag.style.cssText = 'min-width:20px;color:#7d93ab;';
+        const track = document.createElement('div');
+        track.style.cssText =
+          'position:relative;flex:1;height:6px;background:#132030;border:1px solid #22303f;overflow:hidden;';
+        const mid = document.createElement('div');
+        mid.style.cssText =
+          'position:absolute;left:50%;top:0;bottom:0;width:1px;background:#2f455e;';
+        const fill = document.createElement('div');
+        fill.style.cssText =
+          'position:absolute;top:0;bottom:0;left:50%;width:0;background:#6fd2e0;';
+        track.appendChild(mid);
+        track.appendChild(fill);
+        const val = document.createElement('span');
+        val.textContent = '+0.00';
+        val.style.cssText = 'min-width:42px;text-align:right;color:#8fa6bd;font-variant-numeric:tabular-nums;';
+        cell.appendChild(tag);
+        cell.appendChild(track);
+        cell.appendChild(val);
+        joyAxesGrid.appendChild(cell);
+        monitorAxisNodes.push({ tag, fill, val });
+      }
+    }
+    ensureMonitorAxes(0);
+
+    // Enable checkbox
+    const joyEnabledRow = document.createElement('label');
+    joyEnabledRow.style.cssText =
+      'display:flex;align-items:center;gap:10px;padding:5px 2px;min-height:44px;cursor:pointer;letter-spacing:0.06em;';
+    const joyEnabledInput = document.createElement('input');
+    joyEnabledInput.type = 'checkbox';
+    joyEnabledInput.className = 'rw-settings-check';
+    joyEnabledInput.style.cssText = 'accent-color:#6fd2e0;width:16px;height:16px;cursor:pointer;flex-shrink:0;';
+    joyEnabledInput.setAttribute('aria-label', 'Enable joystick');
+    joyEnabledInput.addEventListener('change', () => {
+      s.joystick.enabled = joyEnabledInput.checked;
+      change();
+    });
+    joyEnabledRow.appendChild(joyEnabledInput);
+    joyEnabledRow.appendChild(document.createTextNode('Enable joystick'));
+    panel.appendChild(joyEnabledRow);
+
+    // Axis layout segmented toggle (Flight vs Space)
+    const schemeLabel = document.createElement('div');
+    schemeLabel.textContent = 'AXIS LAYOUT';
+    schemeLabel.style.cssText = SLIDER_CAPTION_CSS;
+    panel.appendChild(schemeLabel);
+
+    const schemeRow = document.createElement('div');
+    schemeRow.style.cssText = 'display:flex;gap:6px;';
+    panel.appendChild(schemeRow);
+
+    const SCHEME_OPTS = [
+      ['flight', 'Flight (X=Roll · Twist=Yaw)'],
+      ['space', 'Space (X=Yaw · Twist=Roll)'],
+    ];
+    const schemeBtns = [];
+    for (const [val, cap] of SCHEME_OPTS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'screen-btn';
+      b.textContent = cap;
+      b.style.cssText = 'width:auto;flex:1;padding:6px 6px;text-align:center;font-size:11px;';
+      b.setAttribute('aria-label', 'Axis layout ' + cap);
+      b.addEventListener('click', () => {
+        s.joystick.scheme = val;
+        refreshJoystickWidgets();
+        change();
+      });
+      schemeBtns.push({ val, b });
+      schemeRow.appendChild(b);
+    }
+
+    // Throttle mode segmented toggle
+    const thrModeLabel = document.createElement('div');
+    thrModeLabel.textContent = 'THROTTLE SLIDER MODE';
+    thrModeLabel.style.cssText = SLIDER_CAPTION_CSS;
+    panel.appendChild(thrModeLabel);
+
+    const thrModeRow = document.createElement('div');
+    thrModeRow.style.cssText = 'display:flex;gap:6px;';
+    panel.appendChild(thrModeRow);
+
+    const THR_OPTS = [
+      ['latch', 'Delta-latched'],
+      ['direct', 'Direct slider'],
+    ];
+    const thrModeBtns = [];
+    for (const [val, cap] of THR_OPTS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'screen-btn';
+      b.textContent = cap;
+      b.style.cssText = 'width:auto;flex:1;padding:6px 6px;text-align:center;font-size:11px;';
+      b.setAttribute('aria-label', 'Throttle mode ' + cap);
+      b.addEventListener('click', () => {
+        s.joystick.throttleMode = val;
+        refreshJoystickWidgets();
+        change();
+      });
+      thrModeBtns.push({ val, b });
+      thrModeRow.appendChild(b);
+    }
+
+    const thrNote = document.createElement('div');
+    thrNote.textContent =
+      'Delta-latched updates speed when the lever moves so R/F, match speed, and respawn stay clean.';
+    thrNote.style.cssText = 'color:#5f7185;font-size:11px;letter-spacing:0.04em;margin:4px 0 6px;';
+    panel.appendChild(thrNote);
+
+    // Per-axis invert checkboxes (2-column compact grid)
+    const invGrid = document.createElement('div');
+    invGrid.style.cssText = 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 10px;margin:4px 0;';
+    panel.appendChild(invGrid);
+
+    const joyInvChecks = {};
+    const JOY_INV_DEFS = [
+      ['invertPitch', 'Invert pitch'],
+      ['invertYaw', 'Invert yaw'],
+      ['invertRoll', 'Invert roll'],
+      ['invertThrottle', 'Invert throttle'],
+    ];
+    for (const [key, label] of JOY_INV_DEFS) {
+      const row = document.createElement('label');
+      row.style.cssText =
+        'display:flex;align-items:center;gap:8px;padding:4px 2px;min-height:44px;cursor:pointer;letter-spacing:0.04em;';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.className = 'rw-settings-check';
+      input.style.cssText = 'accent-color:#6fd2e0;width:16px;height:16px;cursor:pointer;flex-shrink:0;';
+      input.setAttribute('aria-label', 'Joystick ' + label.toLowerCase());
+      input.addEventListener('change', () => {
+        s.joystick[key] = input.checked;
+        change();
+      });
+      joyInvChecks[key] = input;
+      row.appendChild(input);
+      row.appendChild(document.createTextNode(label));
+      invGrid.appendChild(row);
+    }
+
+    // Sliders: Deadzone, Sensitivity, Response curve
+    const joySliderRefreshers = [];
+    function addJoySlider(key, heading, aria, min, max, step, fmt, parse) {
+      const lbl = document.createElement('div');
+      lbl.textContent = heading;
+      lbl.style.cssText = SLIDER_CAPTION_CSS;
+      panel.appendChild(lbl);
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:10px;min-height:44px;';
+      panel.appendChild(row);
+      const sl = document.createElement('input');
+      sl.type = 'range';
+      sl.min = String(min);
+      sl.max = String(max);
+      sl.step = String(step);
+      sl.style.cssText = 'flex:1;accent-color:#6fd2e0;cursor:pointer;min-height:44px;';
+      sl.setAttribute('aria-label', aria);
+      const valEl = document.createElement('span');
+      valEl.style.cssText = 'min-width:44px;text-align:right;color:#dce8f4;';
+      const sync = () => {
+        const cur = s.joystick[key];
+        sl.value = String(cur);
+        valEl.textContent = fmt(cur);
+      };
+      sl.addEventListener('input', () => {
+        s.joystick[key] = parse(Number(sl.value));
+        sync();
+        change();
+      });
+      row.appendChild(sl);
+      row.appendChild(valEl);
+      joySliderRefreshers.push(sync);
+    }
+
+    addJoySlider(
+      'deadzone', 'DEADZONE', 'Joystick deadzone', 0, 0.4, 0.01,
+      (v) => Math.round(v * 100) + '%',
+      (v) => Math.round(Math.max(0, Math.min(0.4, v)) * 100) / 100,
+    );
+    addJoySlider(
+      'sensitivity', 'JOYSTICK SENSITIVITY', 'Joystick sensitivity', 0.25, 3, 0.05,
+      (v) => Number(v).toFixed(2),
+      (v) => Math.round(Math.max(0.25, Math.min(3, v)) * 100) / 100,
+    );
+    addJoySlider(
+      'curve', 'RESPONSE CURVE (EXPO)', 'Joystick response curve', 1, 3, 0.1,
+      (v) => Number(v).toFixed(1) + 'x',
+      (v) => Math.round(Math.max(1, Math.min(3, v)) * 10) / 10,
+    );
+
+    // Axis presets row
+    const presetLabel = document.createElement('div');
+    presetLabel.textContent = 'AXIS PRESETS';
+    presetLabel.style.cssText = SLIDER_CAPTION_CSS;
+    panel.appendChild(presetLabel);
+
+    const presetRow = document.createElement('div');
+    presetRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;';
+    panel.appendChild(presetRow);
+
+    const joyStatusEl = document.createElement('div');
+    joyStatusEl.setAttribute('role', 'status');
+    joyStatusEl.setAttribute('aria-live', 'polite');
+    joyStatusEl.style.cssText =
+      'min-height:20px;color:#e8b4a0;font-size:12px;letter-spacing:0.04em;margin:4px 0 6px;';
+    const setJoyStatus = (text, okTone = false) => {
+      try {
+        joyStatusEl.textContent = typeof text === 'string' ? text : '';
+        joyStatusEl.style.color = !joyStatusEl.textContent
+          ? '#5f7185'
+          : (okTone ? '#6fd2e0' : '#e8b4a0');
+      } catch { /* ignore */ }
+    };
+    setJoyStatusOuter = setJoyStatus;
+
+    const PRESET_DEFS = [
+      ['pxn10', 'PXN-2113 Pro (A2)'],
+      ['slider10', '10-Axis (A6 Slider)'],
+      ['stick4', '4-Axis Stick'],
+    ];
+    for (const [key, cap] of PRESET_DEFS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'screen-btn';
+      b.textContent = cap;
+      b.style.cssText = 'width:auto;flex:1;min-width:110px;padding:6px 6px;text-align:center;font-size:11px;';
+      b.setAttribute('aria-label', 'Apply preset ' + cap);
+      b.addEventListener('click', () => {
+        endJoyListen();
+        s.joystick.axes = Object.assign({}, JOYSTICK_AXIS_PRESETS[key]);
+        refreshJoystickWidgets();
+        change();
+        setJoyStatus('Applied ' + cap + ' axis preset.', true);
+      });
+      presetRow.appendChild(b);
+    }
+
+    panel.appendChild(joyStatusEl);
+
+    // Axis & Button capture rows
+    const joyAxisBtns = {};
+    const joyActionBtns = {};
+
+    const axisHead = document.createElement('div');
+    axisHead.textContent = 'AXIS ASSIGNMENTS (click, then move axis · Backspace clears)';
+    axisHead.style.cssText = SLIDER_CAPTION_CSS;
+    panel.appendChild(axisHead);
+
+    function joySlotCaption(kind, id) {
+      if (joyListen && joyListen.kind === kind && joyListen.id === id) {
+        return kind === 'axis' ? 'Move axis…' : 'Press button…';
+      }
+      if (kind === 'axis') return axisLabel(s.joystick.axes[id]);
+      return buttonLabel(s.joystick.buttons[id]);
+    }
+
+    function refreshJoyBindButtons() {
+      for (let i = 0; i < JOYSTICK_AXIS_SLOTS.length; i++) {
+        const slot = JOYSTICK_AXIS_SLOTS[i];
+        const b = joyAxisBtns[slot.id];
+        if (!b) continue;
+        const cap = joySlotCaption('axis', slot.id);
+        const active = !!(joyListen && joyListen.kind === 'axis' && joyListen.id === slot.id);
+        b.textContent = cap;
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+        b.setAttribute('aria-label', slot.label + ' ' + cap);
+        b.style.borderColor = active ? '#6fd2e0' : '#31445c';
+        b.style.color = active ? '#6fd2e0' : '#dce8f4';
+      }
+      for (let i = 0; i < JOYSTICK_BUTTON_ACTIONS.length; i++) {
+        const act = JOYSTICK_BUTTON_ACTIONS[i];
+        const b = joyActionBtns[act.id];
+        if (!b) continue;
+        const cap = joySlotCaption('button', act.id);
+        const active = !!(joyListen && joyListen.kind === 'button' && joyListen.id === act.id);
+        b.textContent = cap;
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+        b.setAttribute('aria-label', 'Joystick ' + act.label + ' ' + cap);
+        b.style.borderColor = active ? '#6fd2e0' : '#31445c';
+        b.style.color = active ? '#6fd2e0' : '#dce8f4';
+      }
+    }
+
+    endJoyListen = () => {
+      joyListen = null;
+      refreshJoyBindButtons();
+    };
+
+    function startJoyListen(kind, id, label, isHat = false) {
+      try {
+        endListen();
+        const gp = pickGamepad();
+        const baselineAxes = gp && gp.axes ? Array.from(gp.axes, Number) : null;
+        const baselineBtns = gp && gp.buttons
+          ? Array.from({ length: gp.buttons.length }, (_, i) => isButtonPressed(gp, i))
+          : null;
+        joyListen = { kind, id, label, isHat, baselineAxes, baselineBtns };
+        refreshJoyBindButtons();
+        if (!gp) {
+          setJoyStatus('Press a button on your joystick to wake it, then ' + (kind === 'axis' ? 'move the axis' : 'press the button') + ' (Esc cancels, Backspace clears).');
+        } else {
+          setJoyStatus((kind === 'axis' ? 'Move the axis for ' : 'Press a stick button for ') + label + ' (Esc cancels, Backspace clears).', true);
+        }
+      } catch {
+        joyListen = null;
+      }
+    }
+
+    function applyJoyBind(kind, id, label, newIdx) {
+      const table = kind === 'axis' ? s.joystick.axes : s.joystick.buttons;
+      const list = kind === 'axis' ? JOYSTICK_AXIS_SLOTS : JOYSTICK_BUTTON_ACTIONS;
+      const fmt = kind === 'axis' ? axisLabel : buttonLabel;
+      const prevIdx = table[id];
+      let swappedWith = '';
+      if (newIdx >= 0) {
+        for (let i = 0; i < list.length; i++) {
+          const other = list[i];
+          if (other.id !== id && table[other.id] === newIdx) {
+            table[other.id] = prevIdx;
+            swappedWith = other.label;
+            break;
+          }
+        }
+      }
+      table[id] = newIdx;
+      endJoyListen();
+      persist();
+      refreshJoystickWidgets();
+      if (newIdx < 0) {
+        setJoyStatus('Cleared ' + label + '.', true);
+      } else if (swappedWith) {
+        setJoyStatus(label + ' → ' + fmt(newIdx) + ' (swapped with ' + swappedWith + ').', true);
+      } else {
+        setJoyStatus(label + ' → ' + fmt(newIdx) + '.', true);
+      }
+    }
+
+    clearJoyListenBinding = () => {
+      if (!joyListen) return;
+      applyJoyBind(joyListen.kind, joyListen.id, joyListen.label, -1);
+    };
+
+    for (let i = 0; i < JOYSTICK_AXIS_SLOTS.length; i++) {
+      const slot = JOYSTICK_AXIS_SLOTS[i];
+      const row = document.createElement('div');
+      row.setAttribute('data-rw-joy-row', 'axis:' + slot.id);
+      row.style.cssText =
+        'display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;';
+      const name = document.createElement('span');
+      name.textContent = slot.label;
+      name.style.cssText = 'letter-spacing:0.04em;flex:1;';
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.style.cssText = BIND_BTN_CSS;
+      joyAxisBtns[slot.id] = b;
+      b.addEventListener('focus', () => {
+        b.style.outline = '2px solid #6fd2e0';
+        b.style.outlineOffset = '2px';
+      });
+      b.addEventListener('blur', () => { b.style.outline = 'none'; });
+      b.addEventListener('click', () => {
+        startJoyListen('axis', slot.id, slot.label, slot.isHat);
+      });
+      row.appendChild(name);
+      row.appendChild(b);
+      panel.appendChild(row);
+    }
+
+    const btnHead = document.createElement('div');
+    btnHead.textContent = 'BUTTON ASSIGNMENTS (click, then press stick button · Backspace clears)';
+    btnHead.style.cssText = SLIDER_CAPTION_CSS;
+    panel.appendChild(btnHead);
+
+    for (let i = 0; i < JOYSTICK_BUTTON_ACTIONS.length; i++) {
+      const act = JOYSTICK_BUTTON_ACTIONS[i];
+      const row = document.createElement('div');
+      row.setAttribute('data-rw-joy-row', 'button:' + act.id);
+      row.style.cssText =
+        'display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;';
+      const name = document.createElement('span');
+      name.textContent = act.label;
+      name.style.cssText = 'letter-spacing:0.04em;flex:1;';
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.style.cssText = BIND_BTN_CSS;
+      joyActionBtns[act.id] = b;
+      b.addEventListener('focus', () => {
+        b.style.outline = '2px solid #6fd2e0';
+        b.style.outlineOffset = '2px';
+      });
+      b.addEventListener('blur', () => { b.style.outline = 'none'; });
+      b.addEventListener('click', () => {
+        startJoyListen('button', act.id, act.label, false);
+      });
+      row.appendChild(name);
+      row.appendChild(b);
+      panel.appendChild(row);
+    }
+
+    addResetButton(panel, 'Reset joystick', () => {
+      endJoyListen();
+      const preset = presetKeyForGamepad(pickGamepad());
+      s.joystick = copyDefaultJoystick(preset);
+      refreshJoystickWidgets();
+      change();
+      setJoyStatus('Joystick reset to defaults.', true);
+    });
+
+    function pollJoyMonitor() {
+      try {
+        const gp = pickGamepad();
+        if (!gp) {
+          joyDeviceRow.textContent = '○ No joystick detected — plug in and press a button on your stick';
+          joyDeviceRow.style.color = '#7d93ab';
+          joyDeviceRow.style.borderColor = '#22303f';
+          ensureMonitorAxes(0);
+          joyHatRead.textContent = 'HAT: CENTER';
+          joyBtnsRead.textContent = 'BUTTONS: none';
+          return;
+        }
+        const axLen = gp.axes ? gp.axes.length : 0;
+        const btnLen = gp.buttons ? gp.buttons.length : 0;
+        joyDeviceRow.textContent = '● ' + (gp.id || 'Gamepad') + ' — ' + axLen + ' axes · ' + btnLen + ' btns';
+        joyDeviceRow.style.color = '#6fd2e0';
+        joyDeviceRow.style.borderColor = '#31576b';
+
+        ensureMonitorAxes(axLen);
+        for (let i = 0; i < axLen; i++) {
+          const v = Number(gp.axes[i]);
+          const node = monitorAxisNodes[i];
+          if (!node) continue;
+          const outOfRange = !Number.isFinite(v) || Math.abs(v) > 1.08;
+          if (outOfRange) {
+            node.val.textContent = 'POV';
+            node.val.style.color = '#5f7185';
+            node.fill.style.left = '50%';
+            node.fill.style.width = '0%';
+            node.tag.style.color = '#7d93ab';
+          } else {
+            const c = Math.max(-1, Math.min(1, v));
+            node.val.textContent = (c >= 0 ? '+' : '') + c.toFixed(2);
+            const active = Math.abs(c) >= 0.08;
+            node.val.style.color = active ? '#6fd2e0' : '#8fa6bd';
+            node.tag.style.color = active ? '#6fd2e0' : '#7d93ab';
+            const pct = Math.abs(c) * 50;
+            node.fill.style.left = (c >= 0 ? 50 : 50 - pct) + '%';
+            node.fill.style.width = pct.toFixed(1) + '%';
+          }
+        }
+
+        const hat = readHatStrafe(gp, s.joystick.axes.hat);
+        joyHatRead.textContent = 'HAT: ' + hat.label;
+        joyHatRead.style.color = hat.label === 'CENTER' ? '#7d93ab' : '#6fd2e0';
+
+        const held = [];
+        for (let i = 0; i < btnLen; i++) {
+          if (isButtonPressed(gp, i)) held.push('Btn ' + (i + 1));
+        }
+        joyBtnsRead.textContent = 'BUTTONS: ' + (held.length ? held.join(', ') : 'none');
+        joyBtnsRead.style.color = held.length ? '#6fd2e0' : '#7d93ab';
+
+        // Handle active joystick bind capture.
+        if (joyListen) {
+          if (joyListen.kind === 'axis') {
+            if (!joyListen.baselineAxes || joyListen.baselineAxes.length !== axLen) {
+              joyListen.baselineAxes = Array.from(gp.axes, Number);
+            } else {
+              let bestIdx = -1;
+              let bestDelta = 0.35;
+              for (let i = 0; i < axLen; i++) {
+                const v = Number(gp.axes[i]);
+                const base = joyListen.baselineAxes[i];
+                if (!Number.isFinite(v) || !Number.isFinite(base)) continue;
+                if (joyListen.isHat) {
+                  // POV hat entering [-1, 1] from out-of-range neutral (e.g. 3.2857 -> -1).
+                  if (Math.abs(base) > 1.08 && Math.abs(v) <= 1.08) {
+                    bestIdx = i;
+                    break;
+                  }
+                  const d = Math.abs(v - base);
+                  if (d >= bestDelta) { bestDelta = d; bestIdx = i; }
+                } else {
+                  if (Math.abs(v) > 1.08 || Math.abs(base) > 1.08) continue;
+                  const d = Math.abs(v - base);
+                  if (d >= bestDelta) { bestDelta = d; bestIdx = i; }
+                }
+              }
+              if (bestIdx >= 0) {
+                applyJoyBind('axis', joyListen.id, joyListen.label, bestIdx);
+              }
+            }
+          } else if (joyListen.kind === 'button') {
+            if (!joyListen.baselineBtns || joyListen.baselineBtns.length !== btnLen) {
+              joyListen.baselineBtns = Array.from({ length: btnLen }, (_, i) => isButtonPressed(gp, i));
+            } else {
+              for (let i = 0; i < btnLen; i++) {
+                const down = isButtonPressed(gp, i);
+                if (!down) {
+                  joyListen.baselineBtns[i] = false;
+                } else if (!joyListen.baselineBtns[i]) {
+                  applyJoyBind('button', joyListen.id, joyListen.label, i);
+                  break;
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        /* never throw from joystick monitor */
+      }
+    }
+
+    pollJoyNow = pollJoyMonitor;
+
+    stopJoyMonitor = () => {
+      if (joyRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(joyRaf);
+      }
+      joyRaf = 0;
+    };
+
+    startJoyMonitor = () => {
+      stopJoyMonitor();
+      pollJoyMonitor();
+      if (typeof requestAnimationFrame !== 'function') return;
+      const step = () => {
+        if (!open) { joyRaf = 0; return; }
+        pollJoyMonitor();
+        joyRaf = requestAnimationFrame(step);
+      };
+      joyRaf = requestAnimationFrame(step);
+    };
+
+    refreshJoystickWidgets = () => {
+      try {
+        s.joystick = sanitizeJoystick(s.joystick);
+        joyEnabledInput.checked = !!s.joystick.enabled;
+        for (let i = 0; i < schemeBtns.length; i++) {
+          const active = s.joystick.scheme === schemeBtns[i].val;
+          const b = schemeBtns[i].b;
+          b.setAttribute('aria-pressed', active ? 'true' : 'false');
+          b.style.borderColor = active ? '#6fd2e0' : '#31445c';
+          b.style.color = active ? '#6fd2e0' : '#9fb2c6';
+          b.style.background = active ? '#162437' : '#131e2e';
+        }
+        for (let i = 0; i < thrModeBtns.length; i++) {
+          const active = s.joystick.throttleMode === thrModeBtns[i].val;
+          const b = thrModeBtns[i].b;
+          b.setAttribute('aria-pressed', active ? 'true' : 'false');
+          b.style.borderColor = active ? '#6fd2e0' : '#31445c';
+          b.style.color = active ? '#6fd2e0' : '#9fb2c6';
+          b.style.background = active ? '#162437' : '#131e2e';
+        }
+        for (const key of Object.keys(joyInvChecks)) {
+          joyInvChecks[key].checked = !!s.joystick[key];
+        }
+        for (let i = 0; i < joySliderRefreshers.length; i++) joySliderRefreshers[i]();
+        refreshJoyBindButtons();
+      } catch {
+        /* never throw from Settings paint */
+      }
+    };
+
+    refreshJoystickWidgets();
+  } catch {
+    /* never throw from Settings paint */
+  }
+
   // --- audio (RW-002 PR2). Mute + master + buses. No preview blips. ---
   const busRefreshers = [];
   let vol = null;
@@ -581,6 +1239,7 @@ export function initSettings(ctx) {
   function startListen(id) {
     try {
       if (typeof id !== 'string' || !id) return;
+      endJoyListen();
       listeningId = id;
       pendingArm = null;
       setStatus('');
@@ -713,9 +1372,14 @@ export function initSettings(ctx) {
     });
     addResetButton(panel, 'Reset all', () => {
       endListen();
+      endJoyListen();
       for (const key of Object.keys(FIELDS)) {
         if (key === 'bindings') {
           s.bindings = sanitizeBindings(null);
+          continue;
+        }
+        if (key === 'joystick') {
+          s.joystick = copyDefaultJoystick(presetKeyForGamepad(pickGamepad()));
           continue;
         }
         if (Object.hasOwn(FIELD_DEFAULTS, key)) s[key] = FIELD_DEFAULTS[key];
@@ -725,6 +1389,7 @@ export function initSettings(ctx) {
       refreshHint();
       refreshBindButtons();
       setStatus('');
+      setJoyStatusOuter('');
     });
   } catch {
     /* never throw from Settings paint */
@@ -740,6 +1405,7 @@ export function initSettings(ctx) {
         refreshVolume();
       }
       refreshSensitivity();
+      refreshJoystickWidgets();
       for (let i = 0; i < busRefreshers.length; i++) busRefreshers[i]();
       refreshBindButtons();
       refreshHint();
@@ -788,7 +1454,7 @@ export function initSettings(ctx) {
 
   panel.addEventListener('keydown', (e) => {
     try {
-      if (!open || listeningId) return;
+      if (!open || listeningId || joyListen) return;
       if (e.key !== 'Tab') return;
       const list = panelFocusables();
       if (!list.length) {
@@ -823,6 +1489,8 @@ export function initSettings(ctx) {
       }
       if (!want) {
         endListen();
+        endJoyListen();
+        stopJoyMonitor();
         swallowMenu = false;
         open = false;
         root.style.display = 'none';
@@ -839,6 +1507,7 @@ export function initSettings(ctx) {
       panel.tabIndex = -1;
       panel.setAttribute('aria-modal', 'true');
       refreshWidgets();
+      startJoyMonitor();
       if (pendingRepairNote) {
         setStatus(pendingRepairNote);
         pendingRepairNote = '';
@@ -852,7 +1521,30 @@ export function initSettings(ctx) {
 
   function onCaptureKeyDown(e) {
     try {
-      if (!open || !listeningId) return;
+      if (!open) return;
+      if (joyListen) {
+        if (e.repeat) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
+        const code = e && e.code;
+        if (code === 'Escape') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          endJoyListen();
+          setJoyStatusOuter('');
+          return;
+        }
+        if (code === 'Backspace' || code === 'Delete') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          clearJoyListenBinding();
+          return;
+        }
+        return;
+      }
+      if (!listeningId) return;
       if (e.repeat) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -922,6 +1614,13 @@ export function initSettings(ctx) {
   window.addEventListener('keydown', (e) => {
     try {
       if (e.repeat) return;
+      if (joyListen) {
+        if (e.code === 'Escape') {
+          endJoyListen();
+          setJoyStatusOuter('');
+        }
+        return;
+      }
       if (listeningId) {
         if (e.code === 'Escape') {
           endListen();
@@ -940,6 +1639,13 @@ export function initSettings(ctx) {
     }
   });
 
+  window.addEventListener('gamepadconnected', () => {
+    try { if (open) pollJoyNow(); } catch { /* ignore */ }
+  });
+  window.addEventListener('gamepaddisconnected', () => {
+    try { if (open) pollJoyNow(); } catch { /* ignore */ }
+  });
+
   ctx.settingsApi = {
     isOpen() {
       try { return open === true; } catch { return false; }
@@ -951,7 +1657,10 @@ export function initSettings(ctx) {
       try { setOpen(!open); } catch { /* never throw */ }
     },
     isListening() {
-      try { return listeningId != null; } catch { return false; }
+      try { return listeningId != null || joyListen != null; } catch { return false; }
+    },
+    pollJoystickNow() {
+      try { if (open) pollJoyNow(); } catch { /* ignore */ }
     },
   };
 
