@@ -97,6 +97,13 @@ const ORBIT_K = 1500; // local copy of solarsystem Kepler constant; do not impor
 // orbiting empty origin space at 50+ u/s.
 const ASTEROID_ORBIT_MULT = 0;
 const KEEP_TRIES = 8;
+/**
+ * Guaranteed rock-free clearance from every station centre to any rock surface.
+ * Covers station hull (96 u), dock ring (120 u), approach funnel (~294 u),
+ * and worst-case 5 s departure corridor (~314 u) with approach headroom.
+ */
+export const STATION_ROCK_CLEARANCE = 320;
+const MAX_ROCK_RADIUS = 17; // >= max rock radius across ORE_TYPES and respawns (16.1 u)
 const WORK_HALF = 0.7;
 const TUMBLE_RANGE2 = 1200 * 1200; // 1.5 * ENCOUNTER_BUBBLE; skip far spin only
 const FIELD_KINDS = { belt: true, sparse: true, cloud: true };
@@ -2791,14 +2798,22 @@ export function initAsteroids(ctx) {
         }
         return false;
       };
-      const bodyHit = () => {
-        const pr = radius + 20;
+      const stationClearR = STATION_ROCK_CLEARANCE + Math.max(radius, MAX_ROCK_RADIUS);
+      const stationClearR2 = stationClearR * stationClearR;
+      const stationHit = () => {
+        const dx = position.x - sx;
+        const dy = position.y - sy;
+        const dz = position.z - sz;
+        if (dx * dx + dy * dy + dz * dz < stationClearR2) return true;
         cylinderOverlap(
-          position.x, position.y, position.z, pr,
+          position.x, position.y, position.z, radius + 20,
           sx, sy, sz, PHY.STATION_CYL_RADIUS, PHY.STATION_CYL_Y0, PHY.STATION_CYL_Y1,
           _keepOut,
         );
-        if (_keepOut.hit) return true;
+        return _keepOut.hit;
+      };
+      const gateHit = () => {
+        const pr = radius + 20;
         for (let g = 0; g < gateList.length; g++) {
           const gp = gateList[g];
           torusOverlap(
@@ -2810,24 +2825,50 @@ export function initAsteroids(ctx) {
         }
         return false;
       };
+      const bodyHit = () => stationHit() || gateHit();
       const reanchor = () => {
         rock.omega = omegaForR(rock.orbitR);
         if (inWork) rock.phase0 = az0 + sectorOff - node;
         // Keep-out at t=0 so orbit elements do not depend on world.time.
         writeOrbitPose(position, rock.orbitR, inc, node, rock.phase0, rock.omega, y0, 0);
       };
+      const stAz = Math.atan2(sz, sx);
+      const pushAwayFromStation = () => {
+        if (!inWork) {
+          const rockAz = Math.atan2(position.z, position.x);
+          let diff = rockAz - stAz;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          rock.phase0 += (diff >= 0 ? 1 : -1) * 0.25;
+        } else {
+          rock.orbitR = bumpR(rock.orbitR);
+        }
+      };
       reanchor();
       for (let k = 0; k < KEEP_TRIES; k++) {
         const rad = radialHit(rock.orbitR) || planetTorusHit();
-        const bod = bodyHit();
-        if (!rad && !bod) break;
-        rock.orbitR = bumpR(rock.orbitR);
-        if (bod && !inWork) rock.phase0 += 0.37;
+        const stHit = stationHit();
+        const gHit = gateHit();
+        if (!rad && !stHit && !gHit) break;
+        if (stHit && !rad && !gHit) {
+          pushAwayFromStation();
+        } else {
+          rock.orbitR = bumpR(rock.orbitR);
+          if ((gHit || stHit) && !inWork) rock.phase0 += 0.37;
+        }
         reanchor();
       }
       let guard = 0;
-      while ((radialHit(rock.orbitR) || planetTorusHit() || bodyHit()) && guard < 24) {
-        rock.orbitR = bumpR(rock.orbitR);
+      while (guard < 96) {
+        const rad = radialHit(rock.orbitR) || planetTorusHit();
+        const stHit = stationHit();
+        const gHit = gateHit();
+        if (!rad && !stHit && !gHit) break;
+        if (stHit && !rad && !gHit && guard < 12) {
+          pushAwayFromStation();
+        } else {
+          rock.orbitR = bumpR(rock.orbitR);
+        }
         reanchor();
         guard += 1;
       }
