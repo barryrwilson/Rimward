@@ -170,7 +170,7 @@ function clamp(n, lo, hi) {
 }
 
 function helmSteerLatched(ctx) {
-  return (ctx.flags && ctx.flags.chartOpen === true)
+  return (ctx.flags && (ctx.flags.chartOpen === true || ctx.flags.holdOpen === true))
     || (ctx.agent && ctx.agent.optIn === true);
 }
 

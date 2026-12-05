@@ -332,7 +332,7 @@ function dockImpact(ctx) {
 }
 
 function helmSteerLatched(ctx) {
-  return (ctx.flags && ctx.flags.chartOpen === true)
+  return (ctx.flags && (ctx.flags.chartOpen === true || ctx.flags.holdOpen === true))
     || berthHeld(ctx)
     || (ctx.agent && ctx.agent.optIn === true);
 }

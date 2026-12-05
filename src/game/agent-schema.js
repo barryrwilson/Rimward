@@ -588,7 +588,10 @@ export function sanitizeEvent(raw) {
       if (Object.hasOwn(out, key) && !(typeof out[key] === 'number' && Number.isFinite(out[key]) && out[key] >= 0)) delete out[key];
     }
     if (Object.hasOwn(out, 'commodity') && !(typeof out.commodity === 'string'
-      && (out.commodity === 'survivor' || Object.hasOwn(COMMODITIES, out.commodity)))) delete out.commodity;
+      && (out.commodity === 'survivor'
+        || out.commodity === 'dataCube'
+        || out.commodity === 'dataCrystal'
+        || Object.hasOwn(COMMODITIES, out.commodity)))) delete out.commodity;
   }
   if (type === 'sunHeat' || type === 'sunKill') {
     // Fixed cause and finite numeric solar fields only; idempotent on observe copies.

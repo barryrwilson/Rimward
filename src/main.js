@@ -54,6 +54,7 @@ import { initSettings } from './systems/settings.js';
 import { initOrigins } from './game/origins.js';
 import { initOnboarding } from './systems/onboarding.js';
 import { initGalaxyChart } from './systems/galaxychart.js';
+import { initHoldManifest } from './systems/hold-manifest.js';
 import { initAgentApi } from './systems/agent-api.js';
 import { initWakes } from './systems/wakes.js';
 import { SYSTEMS } from './game/state.js';
@@ -192,6 +193,7 @@ const systemDefs = [
   ['origins', initOrigins],
   ['onboarding', initOnboarding],
   ['galaxyChart', initGalaxyChart],
+  ['holdManifest', initHoldManifest],
   ['modelsBrowser', initModelsBrowser],
   ['agentApi', initAgentApi],
   ['hud', initHud],

@@ -1,3 +1,62 @@
+## Ship Hold / Manifest interface, cargo descriptions, survivor provenance, unload guidance & player jettison — #449
+
+Implemented on `feat/issue-449-hold-manifest`. Players previously had no way
+outside of Market to inspect their ship's hold, no explanations or unload
+guidance for restricted/archive/survivor cargo, generic `'■ Cargo secured.'`
+scoop toasts, and no way to jettison auto-scooped detritus.
+
+- `src/game/cargo-manifest.js` (new, pure, DOM-free):
+  - Authored `COMMODITY_INFO` descriptions and unload guidance for all 12
+    `COMMODITIES` keys (explaining `Restricted components` as controlled
+    Veridian Combine patent hardware and naming open-trade docks + fence/locker
+    gates; keeping `COMMODITIES` in `state.js` untouched).
+  - `buildHoldManifest(ctx, opts)` groups market commodities (with `#177`
+    owned/consigned splits and station-aware legality when docked), multi-faction
+    `survivor` rows by `(faction, source)` (`Rescued survivor` vs `Captured crew
+    / hunt prisoner`, sanitized crew names, `#443` Reinforced Brig vs general
+    hold split, return/handover/Gilded transfer guidance obeying
+    `docs/Pod02TraffickingDesign.md` §2), and `dataCube`/`dataCrystal` lots
+    (origin faction, `Legal` vs `Captured`, Archive/Fixer guidance).
+  - `jettisonManifestItem(ctx, spec)` lets players jettison/discard owned cargo
+    while blocking `#177` fronted ferry consignments, syncing arrival-manifest
+    accounting, refreshing live cargo-mass flight envelopes
+    (`applyResolvedFitToPlayer` / `applyFlightEnvelope`), and calling
+    `requestAutosave` at dock.
+  - `formatPodCollectedToast(e)` and `nonMarketHoldSummaryParts(ctx, opts)`
+    power informative `podCollected` HUD toasts and Market non-market hold
+    reconciliation.
+- `src/game/pods.js`:
+  - Exports `JETTISON_SCOOP_COOLDOWN` (12 s) and `spawnJettisonedPod(ctx, row)`
+    (deterministic aft/ventral ejection with 0 `Math.random()` draws via
+    `withoutGlobalRandom`), suppresses magnet pull/scoop/`podBlocked` while
+    `ctx.world.time < pod.noScoopUntil`, and extends `podCommodityKey` to
+    recognize `dataCube`/`dataCrystal`.
+- `src/systems/hold-manifest.js` (new) + `src/systems/bindings.js` +
+  `src/systems/overlay-policy.js` + `src/core/ctx.js` + `src/systems/controls.js`
+  + `src/game/autopilot.js` + `src/game/automine.js` + `src/game/subsys-aim.js`
+  + `src/systems/hud.js` + `src/systems/station.js` + `src/ui/screens.css` +
+  `src/main.js` + `scripts/lib/boot-harness.mjs`:
+  - Adds rebindable `hold` (`KeyI`, collision-free, listed in Settings/Controls
+    and HUD Controls help) wired into `overlay-policy.js` (`OVERLAY_IDS` now
+    includes `'hold'`) with session-only `ctx.flags.holdOpen`, `Esc`
+    cancel-then-close, and flight/fire/autopilot/subsystem gates.
+  - Exposes direct `Ship Hold / Manifest (I)` access from Dock Home without
+    modifying frozen `DOCK_KEY_SERVICES` (`1–9, 0`), requiring two-step
+    confirmation for all docked discards and in-flight restricted/survivor/data
+    dumps, and renders a `.market-nonmarket-hold` companion summary in Market so
+    `HOLD used/cap` visibly reconciles people aboard and archive data while
+    keeping `#373` pure-market banner pins intact.
+- `src/game/agent-observe.js` & `src/game/agent-schema.js`:
+  - Preserves `{ commodity, units, owned, consigned }` in `observe().world.cargo`
+    and adds sanitized `faction`, `source`, and `originFaction` on survivor/data
+    rows, adds `observe().flags.holdOpen`, and allows `dataCube`/`dataCrystal`
+    in `podCollected`/`podBlocked` event sanitization.
+- `scripts/issue-449-hold-manifest-test.mjs` (`npm run test:hold-manifest`,
+  wired into `test:boot`) and `scripts/issue-449-hold-manifest-live-probe.mjs`
+  (`npm run test:hold-manifest-live`) verify all in-flight, docked, jettison,
+  toast, mutex, XSS/tone, Market reconciliation, and Agent API flows with zero
+  console/page/network errors.
+
 ## Prevent overlapping Hunt/Bounty contracts and captured/yielded pirate hunt postings — #394
 
 Implemented on `dsh/issue-394-mercenary-missions-synchuntjobs-and-sync`. In the

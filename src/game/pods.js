@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { COMMODITIES, U } from './state.js';
-import { copyDataCargoEntry, dataRowsMatch, isDataCargo } from './data-trade.js';
+import { COMMODITIES, ORE_TYPES, U } from './state.js';
+import { copyDataCargoEntry, dataRowsMatch, isDataCargo, isDataCommodity } from './data-trade.js';
 import { withoutGlobalRandom } from './random-scope.js';
 import { resolveMountedFit } from './ship-fit.js';
 
@@ -35,8 +35,14 @@ import { resolveMountedFit } from './ship-fit.js';
 const _toPlayer = new THREE.Vector3();
 const _shipLast = new THREE.Vector3();
 const _shipDelta = new THREE.Vector3();
+const _jettisonAft = new THREE.Vector3();
+const _jettisonDown = new THREE.Vector3();
+const _jettisonPos = new THREE.Vector3();
+const _jettisonVel = new THREE.Vector3();
 const HOME_SPEED = 32;
 const HOME_TELEPORT = 20;
+/** World-seconds a player-jettisoned pod ignores auto-scoop & magnet pull (#449). */
+export const JETTISON_SCOOP_COOLDOWN = 12;
 let shipLastOk = false;
 let podGeo = null;
 let podMaps = null;
@@ -684,14 +690,14 @@ export function podUnits(pod) {
   return n;
 }
 
-/** Primary commodity key of a pod: 'survivor' wins, else the first known key. */
+/** Primary commodity key of a pod: 'survivor' wins, else the first known commodity or archive data key. */
 export function podCommodityKey(pod) {
   const contents = pod && Array.isArray(pod.contents) ? pod.contents : [];
   let first = '';
   for (let i = 0; i < contents.length; i++) {
     const key = contents[i] && contents[i].commodity;
     if (key === SURVIVOR_COMMODITY) return SURVIVOR_COMMODITY;
-    if (!first && typeof key === 'string' && Object.hasOwn(COMMODITIES, key)) first = key;
+    if (!first && typeof key === 'string' && (Object.hasOwn(COMMODITIES, key) || isDataCommodity(key))) first = key;
   }
   return first;
 }
@@ -723,9 +729,55 @@ export function spawnSurvivorPod(ctx, position, spec, drift = null) {
   const faction = spec && spec.faction;
   if (!isFactionKey(faction)) return null;
   const source = normalizeSurvivorSource(spec && spec.source);
-  const entry = { commodity: SURVIVOR_COMMODITY, units: 1, faction, source };
+  const rawUnits = Number(spec && spec.units);
+  const units = Number.isFinite(rawUnits) && rawUnits >= 1 ? Math.floor(rawUnits) : 1;
+  const entry = { commodity: SURVIVOR_COMMODITY, units, faction, source };
   if (spec && typeof spec.name === 'string' && spec.name.length > 0) entry.name = spec.name;
   return makePod(ctx, [entry], position, drift, SURVIVOR_POD_TINT, 'survivor-pod');
+}
+
+/**
+ * Spawn a player-jettisoned pod astern/ventral of the player hull with a
+ * deterministic ejection drift (zero Math.random() draws) and an anti-re-scoop
+ * cooldown (`pod.noScoopUntil`) so the ship's magnet does not immediately pull
+ * dumped cargo back into the hold (#449).
+ */
+export function spawnJettisonedPod(ctx, row) {
+  if (!ctx || !ctx.scene || !Array.isArray(ctx.pods) || !ctx.world) return null;
+  const playerObj = ctx.ship && ctx.ship.object;
+  if (!playerObj || !playerObj.position) return null;
+  const clean = copyCargoEntry(row);
+  if (!clean || !(Number(clean.units) > 0)) return null;
+
+  _jettisonAft.set(0, 0, 1);
+  _jettisonDown.set(0, -1, 0);
+  if (playerObj.quaternion && typeof _jettisonAft.applyQuaternion === 'function') {
+    _jettisonAft.applyQuaternion(playerObj.quaternion).normalize();
+    _jettisonDown.applyQuaternion(playerObj.quaternion).normalize();
+  }
+  _jettisonPos.copy(playerObj.position)
+    .addScaledVector(_jettisonAft, 18)
+    .addScaledVector(_jettisonDown, 3);
+  _jettisonVel.set(0, 0, 0);
+  if (ctx.ship.velocity && Number.isFinite(ctx.ship.velocity.x)) {
+    _jettisonVel.copy(ctx.ship.velocity);
+  }
+  _jettisonVel.addScaledVector(_jettisonAft, 14).addScaledVector(_jettisonDown, 2);
+
+  let tint = null;
+  let meshName = null;
+  if (isSurvivorCargo(clean)) {
+    tint = SURVIVOR_POD_TINT;
+    meshName = 'survivor-pod';
+  } else if (Object.hasOwn(ORE_TYPES, clean.commodity) && Number.isFinite(ORE_TYPES[clean.commodity]?.podTint)) {
+    tint = ORE_TYPES[clean.commodity].podTint;
+  }
+
+  const pod = withoutGlobalRandom(() => makePod(ctx, [clean], _jettisonPos, _jettisonVel, tint, meshName));
+  const now = Number.isFinite(ctx.world.time) ? ctx.world.time : 0;
+  pod.noScoopUntil = now + JETTISON_SCOOP_COOLDOWN;
+  pod.jettisonedByPlayer = true;
+  return pod;
 }
 /**
  * Build a standalone pod mesh for the models browser (no ctx, no scene, no shared state).
@@ -802,10 +854,15 @@ export function initPods(ctx) {
           continue;
         }
 
+        // Anti-re-scoop cooldown for player-jettisoned pods (#449): drift free
+        // without magnet pull, proximity scoop, or podBlocked noise until the
+        // cooldown expires.
+        const scoopCooling = Number.isFinite(pod.noScoopUntil) && ctx.world.time < pod.noScoopUntil;
+
         // Auto-scoop: magnet in, collect at contact. Respects cargo capacity
         // plus dedicated Reinforced Brig cells for hunt prisoners (#443).
         // Homing ore flies at the live hull, not along the rock's orbit.
-        if (playerObj && !ctx.flags.docked) {
+        if (playerObj && !ctx.flags.docked && !scoopCooling) {
           const fit = resolveMountedFit(ctx);
           const scoopMult = fit && Number.isFinite(fit.scoopRangeMult) && fit.scoopRangeMult > 1
             ? fit.scoopRangeMult

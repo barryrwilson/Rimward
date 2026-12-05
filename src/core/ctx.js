@@ -294,6 +294,7 @@ export function createCtx({ scene, camera, renderer }) {
       hailOpen: false, // hail.js owns; session only, not WORLD_FIELDS
       berthOpen: false, // save.js berth overlay owns; session only, not WORLD_FIELDS
       berthHold: false, // save.js is the writer (optional overlay-policy helper); session only, not WORLD_FIELDS. Not flags.paused.
+      holdOpen: false, // hold-manifest.js owns; session only, not WORLD_FIELDS
     },
 
     // --- client settings (settings.js ONLY writes; song/hud/gate/ship read) ---
@@ -419,6 +420,7 @@ export function createCtx({ scene, camera, renderer }) {
     // flags.hailOpen: hail.js openCard/closeCard is the only writer (session boolean)
     // flags.berthOpen: save.js setBerthOpen is the only writer (session boolean)
     // flags.berthHold: save.js is the writer (optional overlay-policy helper); session only
+    // flags.holdOpen: hold-manifest.js setOpen is the only writer (session boolean)
     events: [],
     lastEvents: [], // previous frame's queue (main.js rotates at frame end)
     emit(type, data = {}) {

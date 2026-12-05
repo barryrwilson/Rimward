@@ -24662,7 +24662,7 @@ removeLiveShip(w42indyCtx, w42indy);
     && typeof policy118.hailCalmOk === 'function'
     && typeof policy118.hailDigitsAllowed === 'function'
     && Array.isArray(policy118.OVERLAY_IDS)
-    && policy118.OVERLAY_IDS.join(',') === 'hail,chart,berth';
+    && policy118.OVERLAY_IDS.join(',') === 'hail,chart,berth,hold';
   const helperSrcExports = /export function canOpenPlayCard/.test(policy118src)
     && /export function canShowHail/.test(policy118src)
     && /export function deferIncomingHail/.test(policy118src)

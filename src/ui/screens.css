@@ -1947,3 +1947,262 @@ body.rw-contrast .drydock-mod-row {
   border-color: #5a7699;
   color: #ffffff;
 }
+
+/* ---------- Ship Hold / Manifest overlay & Dock Home access (#449) ---------- */
+
+.hold-manifest-overlay {
+  z-index: 35;
+}
+
+.hold-manifest-overlay.is-hidden {
+  display: none;
+}
+
+.hold-manifest-panel {
+  min-width: 560px;
+  max-width: 780px;
+  width: min(760px, 94vw);
+}
+
+.hold-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #31445c;
+}
+
+.hold-head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hold-title {
+  font-size: 16px;
+  letter-spacing: 0.24em;
+  color: var(--rw-accent);
+}
+
+.hold-subtitle {
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  color: #7d93ab;
+  text-transform: uppercase;
+}
+
+.hold-close-btn {
+  width: auto;
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+
+.hold-capacity-bar {
+  margin: 0 0 12px;
+  padding: 7px 10px;
+  background: rgba(13, 21, 34, 0.85);
+  border: 1px solid #26374b;
+  border-radius: 2px;
+}
+
+.hold-capacity-text {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: #c8daec;
+}
+
+.hold-section-sub {
+  margin-top: 14px;
+}
+
+.hold-card {
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: #0d1522;
+  border: 1px solid #26374b;
+  border-left: 3px solid var(--rw-accent);
+  border-radius: 2px;
+}
+
+.hold-card-survivor {
+  border-left-color: var(--rw-warm);
+}
+
+.hold-card-data {
+  border-left-color: #9e8bff;
+}
+
+.hold-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.hold-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #e6eef7;
+  letter-spacing: 0.04em;
+}
+
+.hold-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  border-radius: 2px;
+  border: 1px solid #31445c;
+  color: #c8daec;
+  background: rgba(19, 30, 46, 0.85);
+}
+
+.hold-badge-legal,
+.hold-badge-open {
+  border-color: #326b54;
+  color: var(--rw-good);
+  background: rgba(20, 46, 36, 0.55);
+}
+
+.hold-badge-restricted {
+  border-color: #8c3d37;
+  color: #ff9c94;
+  background: rgba(58, 22, 20, 0.55);
+}
+
+.hold-badge-rescued {
+  border-color: #2f6c78;
+  color: var(--rw-accent);
+  background: rgba(16, 44, 52, 0.55);
+}
+
+.hold-badge-prisoner {
+  border-color: #7a5326;
+  color: var(--rw-warm);
+  background: rgba(48, 32, 16, 0.55);
+}
+
+.hold-meta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #b5cbe0;
+}
+
+.hold-desc {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: #a9bdd1;
+}
+
+.hold-guide {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #81a8c4;
+}
+
+.hold-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.hold-action-btn {
+  width: auto;
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+.hold-consigned-note {
+  font-size: 12px;
+  color: var(--rw-warm);
+  letter-spacing: 0.04em;
+}
+
+.hold-confirm-box {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  background: rgba(42, 27, 14, 0.72);
+  border: 1px solid #96632a;
+  border-radius: 2px;
+}
+
+.hold-confirm-text {
+  color: #ffd89c;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+
+.hold-empty {
+  padding: 10px 4px;
+  color: #9fb2c6;
+}
+
+.market-nonmarket-hold {
+  padding: 6px 10px;
+  background: rgba(16, 26, 40, 0.85);
+  border: 1px solid #2b425c;
+  border-left: 3px solid var(--rw-warm);
+  border-radius: 2px;
+  color: #cddceb;
+  font-size: 12.5px;
+}
+
+.station-hold-bar {
+  margin: 10px 0 6px;
+}
+
+.station-hold-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-color: #36526d;
+  background: #101b2a;
+}
+
+.station-hold-btn[data-badge]::after {
+  content: attr(data-badge);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #7d93ab;
+  white-space: nowrap;
+}
+
+.station-hold-btn[data-badge-tone='good']::after {
+  color: var(--rw-good);
+}
+
+@media (max-width: 680px) {
+  .hold-manifest-panel {
+    min-width: 0;
+    width: 96vw;
+    padding: 14px;
+  }
+}
+
+body.rw-colorblind .hold-badge-restricted {
+  border-color: #D55E00;
+  color: #ffb88c;
+  background: rgba(68, 34, 12, 0.65);
+}
+
+body.rw-contrast .hold-card,
+body.rw-contrast .hold-capacity-bar {
+  background: #060b14;
+  border-color: #5a7699;
+}
+
+body.rw-contrast .hold-desc,
+body.rw-contrast .hold-guide,
+body.rw-contrast .hold-meta {
+  color: #d6e4f2;
+}

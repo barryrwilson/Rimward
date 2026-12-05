@@ -4,6 +4,7 @@ import { WEAPONS, HEAT, POWER, U, FACTIONS, COMMODITIES, SYSTEMS, resolveBand, O
 import { hailOffer } from '../game/hail-offer.js';
 import { escapeStatus } from '../game/npc-escape.js';
 import { consignedHoldUnits } from '../game/consignment.js'; // issue #177: fronted units are named in the CARGO meter
+import { formatPodCollectedToast } from '../game/cargo-manifest.js'; // issue #449: informative pod scoop toasts
 import { selectedWeaponKey, isLauncherId, LAUNCHER_IDS } from '../game/weapon-fit.js';
 import { canFirePsionic, psionicCatalogOk } from '../game/psionic.js';
 import { isBeautiful } from './organic.js';
@@ -1018,7 +1019,7 @@ function toastForEvent(e, ctx, mem) {
       }
       return { text: '▲ SAVE BLOCKED — ' + (e.reason ?? 'hostiles near'), cls: 'warn' };
     case 'podCollected':
-      return { text: '■ Cargo secured.', cls: 'good' };
+      return formatPodCollectedToast(e);
     case 'mineBlocked':
       // wave 51: beam hit rock harder than the installed head. combat.js
       // already throttles to one emit per second per asteroid, so no
@@ -2845,7 +2846,8 @@ export function initHud(ctx) {
           && !(ctx.gate && ctx.gate.jumping)
           && flags.hailOpen !== true
           && flags.chartOpen !== true
-          && flags.berthOpen !== true);
+          && flags.berthOpen !== true
+          && flags.holdOpen !== true);
         if (!homeCue) {
           homeDistNow = 0;
           hideHomeGlass();
