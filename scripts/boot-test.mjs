@@ -1294,6 +1294,23 @@ for (const s of ctx.ships) {
   if (hostile && s.object) s.object.position.set(9000, 9000, 9000);
 }
 tick(5, 'hostiles parked');
+// Wave 5 death-tenderness & bio-visual checks exercise living-ship companion
+// behavior; mount an independent living hull for this section and restore
+// Greenhand's Freehold built starter immediately after.
+const { remountPlayerHull: w5Remount } = await import('../src/systems/ship.js');
+const { sanitizeHangar: w5SanitizeHangar } = await import('../src/game/hangar.js');
+const w5PrevHangar = ctx.world.hangar ? JSON.parse(JSON.stringify(ctx.world.hangar)) : undefined;
+const w5PrevKind = ctx.player.hullKind;
+const w5PrevFaction = ctx.player.faction;
+ctx.player.hullKind = 'living';
+ctx.player.faction = 'independent';
+ctx.world.hangar = {
+  mountedId: 'hull_starter',
+  hulls: [{ id: 'hull_starter', hullKind: 'living', classKey: 'light', faction: 'independent', name: 'She' }],
+};
+w5SanitizeHangar(ctx);
+w5Remount(ctx);
+tick(10, 'wave5 living bio settle');
 // Save with the discoveries banked: the real dock path fires 'docked' →
 // trySave, the same autosave wave 4 relies on.
 dockAtCurrentStation('dock hollowreach (mystery save)');
@@ -1390,6 +1407,11 @@ const w5bioVisualChecks = {
 };
 console.log('wave5 bio visuals:', JSON.stringify(w5bioVisualChecks), `fleshScale=${flesh?.scale?.x?.toFixed(3)} scars=${scarMeshes.filter((m) => m.visible).length}/${scarMeshes.length} emissiveR=${emissiveR.toFixed(3)} (serene ${sereneR.toFixed(3)}, before ${emissiveRBefore.toFixed(3)})`);
 if (!Object.values(w5bioVisualChecks).every(Boolean)) { console.log('WAVE5 BIO VISUALS FAIL'); errors++; }
+ctx.player.hullKind = w5PrevKind;
+ctx.player.faction = w5PrevFaction;
+if (w5PrevHangar !== undefined) ctx.world.hangar = w5PrevHangar;
+w5SanitizeHangar(ctx);
+w5Remount(ctx);
 
 // ---- Hotfix: itemized repair pricing + save boundary heal ----
 // 1. Priced repair via the real dock → service-key → button path. Damage is
@@ -12244,6 +12266,10 @@ removeLiveShip(w42indyCtx, w42indy);
   const here = dirname(fileURLToPath(import.meta.url));
   const hudSrc = readFileSync(join(here, '..', 'src/systems/hud.js'), 'utf8');
   const hudRoot = document.getElementById('hud');
+  const hadKind = Object.prototype.hasOwnProperty.call(ctx.player, 'hullKind');
+  const prevKind = ctx.player.hullKind;
+  ctx.player.hullKind = 'living';
+  tick(15, 'wave62 hullKind living 5hz');
   const defaultFamily = hudRoot?.dataset?.family === 'bio';
   const hairSelf = [...walkDom(hudRoot)].some((n) =>
     typeof n.className === 'string'
@@ -12259,8 +12285,6 @@ removeLiveShip(w42indyCtx, w42indy);
   const builtMech = hudFamily({ player: { hullKind: 'built', faction: 'freehold' } }) === 'mech';
   const livingBio = hudFamily({ player: { hullKind: 'living', faction: 'unknowables' } }) === 'bio';
 
-  const hadKind = Object.prototype.hasOwnProperty.call(ctx.player, 'hullKind');
-  const prevKind = ctx.player.hullKind;
   ctx.player.hullKind = 'built';
   tick(15, 'wave62 hullKind built 5hz');
   const afterBuilt = hudRoot?.dataset?.family === 'mech';
@@ -12559,6 +12583,7 @@ removeLiveShip(w42indyCtx, w42indy);
   };
 
   const prevKind = ctx.player.hullKind;
+  const prevFaction = ctx.player.faction;
   const prevHangar = ctx.world.hangar;
   ctx.player.hullKind = 'built';
   ctx.world.hangar = {
@@ -12574,16 +12599,18 @@ removeLiveShip(w42indyCtx, w42indy);
   tick(2, 'death consumed (wave64 freshStart)');
   dispatchKey('Enter');
   const freshHangar = ctx.world.hangar;
+  const expectFreshKind = ctx.world.origin === 'beautiful' || !ctx.world.origin ? 'living' : 'built';
   const fresh = {
-    oneLiving: freshHangar?.hulls?.length === 1 && freshHangar.hulls[0]?.hullKind === 'living',
+    oneStarter: freshHangar?.hulls?.length === 1 && freshHangar.hulls[0]?.hullKind === expectFreshKind && freshHangar.hulls[0]?.classKey === 'light',
     mounted: freshHangar?.mountedId === freshHangar?.hulls?.[0]?.id,
-    leftoverGone: ctx.player.hullKind === 'living',
+    leftoverGone: ctx.player.hullKind === expectFreshKind && ctx.player.classKey === 'light',
     cargoEmpty: ctx.cargo.length === 0,
     cap20: ctx.cargoCapacity === 20,
     worldZeros: ctx.world.scanner === 0 && ctx.world.miningLaser === 0 && ctx.world.concealedMounts === false,
   };
   if (prevKind !== undefined) ctx.player.hullKind = prevKind;
   else delete ctx.player.hullKind;
+  if (prevFaction !== undefined) ctx.player.faction = prevFaction;
   if (prevHangar !== undefined) ctx.world.hangar = prevHangar;
 
   const w64 = {
@@ -12787,6 +12814,9 @@ removeLiveShip(w42indyCtx, w42indy);
   ctx.flags.matchSpeed = true;
   ctx.bio.mood = 'keen';
   ctx.bio.bond = 0.44;
+  ctx.player.hullKind = 'living';
+  ctx.player.classKey = 'light';
+  ctx.player.faction = 'independent';
   ctx.world.hangar = {
     mountedId: 'hull_starter',
     hulls: [
@@ -12798,6 +12828,7 @@ removeLiveShip(w42indyCtx, w42indy);
     ],
   };
   sanitizeHangar(ctx);
+  remountPlayerHull(ctx);
   parkMounted(ctx);
   const liveLiving = {
     path: ctx.ship.hullPath === 'living',
@@ -15236,6 +15267,16 @@ removeLiveShip(w42indyCtx, w42indy);
     };
   }
 
+  const w72SwimKind = ctx.player.hullKind;
+  const w72SwimFac = ctx.player.faction;
+  const w72SwimHangar = ctx.world.hangar;
+  ctx.player.hullKind = 'living';
+  ctx.player.faction = 'independent';
+  ctx.world.hangar = {
+    mountedId: 'hull_living_swim',
+    hulls: [{ id: 'hull_living_swim', hullKind: 'living', classKey: 'light', faction: 'independent', name: 'She' }],
+  };
+  remountPlayerHull(ctx);
   const live = ctx.ship?.living;
   const swim = {
     swim: !!live?.swim,
@@ -15244,6 +15285,10 @@ removeLiveShip(w42indyCtx, w42indy);
     base: !!live?.base,
     make: typeof makeLivingHull === 'function',
   };
+  ctx.player.hullKind = w72SwimKind;
+  ctx.player.faction = w72SwimFac;
+  ctx.world.hangar = w72SwimHangar;
+  remountPlayerHull(ctx);
 
   const hudPins = {
     noWriteKind: !/player\.hullKind\s*=/.test(hud72src),
@@ -15533,8 +15578,20 @@ removeLiveShip(w42indyCtx, w42indy);
         && !Object.prototype.hasOwnProperty.call(ctx.player, 'grafted');
       escStanding = ctx.world.reputation?.beautiful === standingPreEsc;
 
-      if (starterId) {
-        switchTo(ctx, starterId);
+      let livingId = ctx.world.hangar.hulls.find((h) => h.hullKind === 'living')?.id;
+      if (!livingId) {
+        livingId = 'hull_living_72';
+        ctx.world.hangar.hulls.push({
+          id: livingId,
+          hullKind: 'living',
+          classKey: 'light',
+          faction: 'beautiful',
+          name: 'Soft Awakening',
+        });
+        sanitizeHangar(ctx);
+      }
+      if (livingId) {
+        switchTo(ctx, livingId);
         dispatchKey('Digit1');
         tick(1, 'wave72 mount living');
       }

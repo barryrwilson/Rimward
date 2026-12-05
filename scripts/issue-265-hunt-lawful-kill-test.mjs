@@ -104,7 +104,8 @@ function finishHull(live) {
 }
 
 for (const el of nodes()) if (el.dataset?.titleAction === 'new') { el.click(); break; }
-dom.dispatchKey('Digit1');
+// Pick Beautiful Ones Initiate (Digit4), the living-ship origin, to exercise the bio feral/atrocity gate.
+dom.dispatchKey('Digit4');
 ctx.flags.paused = false;
 ctx.flags.combat = false;
 ctx.agent.optIn = true;

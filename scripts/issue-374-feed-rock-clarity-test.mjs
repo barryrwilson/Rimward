@@ -23,7 +23,8 @@ for (const n of dom.walkDom(document.body)) {
     break;
   }
 }
-dom.dispatchKey('Digit1');
+// Pick Beautiful Ones Initiate (Digit4), the living-ship origin, to exercise Feed & tend.
+dom.dispatchKey('Digit4');
 ctx.agent.optIn = true;
 initAgentApi(ctx);
 const api = window.rimward;

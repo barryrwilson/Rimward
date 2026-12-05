@@ -252,9 +252,9 @@ const STARTER_GRACE_SECONDS = {
 };
 const STARTER_SYSTEM = {
   greenhand: 'freehold',
-  beautiful: 'freehold',
-  marked: 'freehold',
-  ledgerDebt: 'freehold',
+  beautiful: 'bt_cradle',
+  marked: 'gc_auction',
+  ledgerDebt: 'rl_toll',
   drifter: 'redmarch',
 };
 const GRACE_CLAMP_SECONDS = 180;

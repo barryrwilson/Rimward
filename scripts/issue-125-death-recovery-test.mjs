@@ -78,17 +78,21 @@ const deathLine = () => {
   return null;
 };
 
-// Marked origin (Digit3): fear 15, veridian −15, redledger +10.
+// Marked origin (Digit3): starts in The Auction (gc_auction), fear 15, veridian −15, redledger +10.
 for (const node of dom.walkDom(document.body)) if (node.dataset?.titleAction === 'new') { node.click(); break; }
 dom.dispatchKey('Digit3');
 ctx.flags.paused = false;
 tick(30);
 ctx.flags.docked = false;
-pin('fixture: Marked origin in Freehold', ctx.world.origin === 'marked' && ctx.world.currentSystem === 'freehold'
-  && ctx.world.reputation.veridian === -15, { origin: ctx.world.origin, rep: ctx.world.reputation });
+pin('fixture: Marked origin starts in The Auction', ctx.world.origin === 'marked' && ctx.world.currentSystem === 'gc_auction'
+  && ctx.world.reputation.veridian === -15, { origin: ctx.world.origin, sys: ctx.world.currentSystem, rep: ctx.world.reputation });
 
 // ---- 1. patrol law is local ------------------------------------------------
 {
+  const gildedLive = { ai: { role: 'patrol' }, role: 'patrol', record: { faction: 'gilded' }, state: { faction: 'gilded' } };
+  pin('a Marked player is no patrol target in The Auction on standing alone',
+    mayHuntPlayer(ctx, gildedLive) === false, ctx.world.reputation);
+  ctx.world.currentSystem = 'freehold';
   const bank = ctx.world.recordBanks.freehold;
   // Issue #339 appended deterministic ambient crowd records to every bank
   // (crowd ids use the `crowd-...` namespace, featured cast keeps `rec-N`).

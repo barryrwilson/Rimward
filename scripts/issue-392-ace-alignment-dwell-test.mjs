@@ -255,10 +255,15 @@ await check('D1 live 3D flight starter light hull engages Carver Illyx (ace) acr
   // (#331/#336), the active engage lease finishes the kill in live 3D flight
   // inside ~15 s and terminates with 'target-destroyed'.
   live.state.hull = 1;
+  live.state.screen = 0;
+  live.state.shell = 0;
   live.object.position.set(1000, 20, 520);
+  if (!ctx.ships.includes(live)) ctx.ships.push(live);
   ctx.ship.object.position.set(1000, 20, 800);
+  ctx.ship.object.quaternion.identity();
   ctx.ship.velocity.set(0, 0, -80);
   ctx.ship.speed = 80;
+  ctx.targets.current = live;
   npc.update(dt);
   ctx.scene.updateMatrixWorld();
   ctx.camera.updateMatrixWorld();

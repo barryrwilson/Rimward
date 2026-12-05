@@ -1,4 +1,16 @@
-import { createShipState, SHIP_CLASSES, FACTIONS, DEFENSE, SUBSYSTEM_KEYS, cargoHoldFor, cargoHoldMax, HOLD_RACK_STEP } from './state.js';
+import {
+  createShipState,
+  SHIP_CLASSES,
+  FACTIONS,
+  DEFENSE,
+  SUBSYSTEM_KEYS,
+  ORIGINS,
+  SYSTEMS,
+  YARD_HULL_NAMES,
+  cargoHoldFor,
+  cargoHoldMax,
+  HOLD_RACK_STEP,
+} from './state.js';
 import {
   sanitizeCargoList,
   sanitizeFaction,
@@ -528,38 +540,82 @@ function packLiveHull(ctx, rowId) {
   return sanitizeHangarRecord(raw);
 }
 
-function buildStarterRow(ctx, { stock = false } = {}) {
+const DEFAULT_START_SYSTEM = 'freehold';
+const LIVING_STARTER_ORIGIN = 'beautiful';
+
+/**
+ * Authored starter hull spec for a chosen origin id.
+ * Only 'beautiful' (Beautiful Ones Initiate) starts with a living ship
+ * (Beautiful Ones light GLB). Every other origin starts with the smallest
+ * mechanical hull ('light', hullKind 'built') of the starting system's faction.
+ * Missing/unknown origin falls back to the legacy independent living light so
+ * pre-origin / legacy v1 save migrations stay backwards-compatible.
+ */
+export function starterShipSpecForOrigin(originId) {
+  if (typeof originId !== 'string' || !originId || RESERVED_IDS.has(originId) || !Object.hasOwn(ORIGINS, originId)) {
+    return {
+      startSystem: DEFAULT_START_SYSTEM,
+      faction: 'independent',
+      classKey: 'light',
+      hullKind: 'living',
+      name: null,
+    };
+  }
+  const fx = ORIGINS[originId]?.effects || {};
+  const startSystem = (typeof fx.startSystem === 'string' && Object.hasOwn(SYSTEMS, fx.startSystem))
+    ? fx.startSystem
+    : DEFAULT_START_SYSTEM;
+  const sysFaction = SYSTEMS[startSystem]?.faction;
+  const isLiving = originId === LIVING_STARTER_ORIGIN;
+  const faction = isLiving
+    ? 'beautiful'
+    : (typeof sysFaction === 'string' && sysFaction && !RESERVED_IDS.has(sysFaction) ? sysFaction : 'freehold');
+  const classKey = 'light';
+  const hullKind = isLiving ? 'living' : 'built';
+  const names = Object.hasOwn(YARD_HULL_NAMES, faction) ? YARD_HULL_NAMES[faction] : null;
+  const name = Array.isArray(names) && typeof names[0] === 'string' ? names[0] : null;
+  return { startSystem, faction, classKey, hullKind, name };
+}
+
+function buildStarterRow(ctx, { stock = false, originId, keepCargo = false } = {}) {
   const p = ctx.player;
   const world = ctx.world ?? {};
-  const classKey = classKeyOf(p?.classKey);
-  const factionRaw = sanitizeFaction(p?.faction);
+  const hasExplicitOrigin = typeof originId === 'string' && Object.hasOwn(ORIGINS, originId);
+  const useOriginSpec = hasExplicitOrigin || (stock && typeof world.origin === 'string' && Object.hasOwn(ORIGINS, world.origin));
+  const spec = useOriginSpec ? starterShipSpecForOrigin(hasExplicitOrigin ? originId : world.origin) : null;
+  const classKey = spec ? spec.classKey : classKeyOf(p?.classKey);
+  const factionRaw = spec ? spec.faction : sanitizeFaction(p?.faction);
   const faction = (factionRaw && !RESERVED_IDS.has(factionRaw)) ? factionRaw : 'independent';
+  const hullKind = spec ? spec.hullKind : 'living';
+  const fresh = stock ? createShipState(classKey, { name: spec?.name ?? world.shipName ?? p?.name, faction, personality: 0 }) : null;
+  const name = spec?.name
+    ?? (typeof world.shipName === 'string' ? world.shipName : p?.name);
   const raw = {
     id: STARTER_ID,
     faction,
     classKey,
-    name: typeof world.shipName === 'string' ? world.shipName : p?.name,
+    name,
     scanner: stock ? 0 : world.scanner,
     miningLaser: stock ? 0 : world.miningLaser,
     concealedMounts: stock ? false : world.concealedMounts,
     cargoCapacity: stock ? cargoHoldFor(classKey) : ctx.cargoCapacity,
-    cargo: stock ? [] : ctx.cargo,
-    hull: p?.hull,
-    hullMax: p?.hullMax,
-    screen: p?.screen,
-    screenMax: p?.screenMax,
-    shell: p?.shell,
-    shellMax: p?.shellMax,
-    engine: p?.engine,
-    engineMax: p?.engineMax,
-    weapons: p?.weapons,
-    weaponsMax: p?.weaponsMax,
-    shields: p?.shields,
-    shieldsMax: p?.shieldsMax,
-    sensors: p?.sensors,
-    sensorsMax: p?.sensorsMax,
-    heat: p?.heat,
-    hullKind: 'living',
+    cargo: (stock && !keepCargo) ? [] : ctx.cargo,
+    hull: fresh ? fresh.hull : p?.hull,
+    hullMax: fresh ? fresh.hullMax : p?.hullMax,
+    screen: fresh ? fresh.screen : p?.screen,
+    screenMax: fresh ? fresh.screenMax : p?.screenMax,
+    shell: fresh ? fresh.shell : p?.shell,
+    shellMax: fresh ? fresh.shellMax : p?.shellMax,
+    engine: fresh ? fresh.engine : p?.engine,
+    engineMax: fresh ? fresh.engineMax : p?.engineMax,
+    weapons: fresh ? fresh.weapons : p?.weapons,
+    weaponsMax: fresh ? fresh.weaponsMax : p?.weaponsMax,
+    shields: fresh ? fresh.shields : p?.shields,
+    shieldsMax: fresh ? fresh.shieldsMax : p?.shieldsMax,
+    sensors: fresh ? fresh.sensors : p?.sensors,
+    sensorsMax: fresh ? fresh.sensorsMax : p?.sensorsMax,
+    heat: fresh ? 0 : p?.heat,
+    hullKind,
   };
   if (stock) {
     raw.fit = buildStockFit(classKey);
@@ -567,20 +623,21 @@ function buildStarterRow(ctx, { stock = false } = {}) {
   }
   const row = sanitizeHangarRecord(raw);
   if (row) {
-    row.hullKind = 'living';
+    row.hullKind = hullKind;
     delete row.grafted;
     applyUnknowablesKind(row, row.faction);
     return row;
   }
   const fallback = sanitizeHangarRecord({
     id: STARTER_ID,
-    hullKind: 'living',
-    faction: 'independent',
+    hullKind,
+    faction: spec ? spec.faction : 'independent',
     classKey: 'light',
+    name: spec?.name ?? undefined,
     fit: buildStockFit('light'),
     presets: [],
   });
-  fallback.hullKind = 'living';
+  fallback.hullKind = hullKind;
   delete fallback.grafted;
   return fallback;
 }
@@ -597,13 +654,18 @@ function capHulls(rows, mountedId) {
   return rows.filter((r) => keep.has(r.id));
 }
 
-function writeStarterHangar(ctx, { stock = false } = {}) {
-  const starter = buildStarterRow(ctx, { stock });
+function writeStarterHangar(ctx, { stock = false, originId, keepCargo = false } = {}) {
+  const starter = buildStarterRow(ctx, { stock, originId, keepCargo });
   ctx.world.hangar = { mountedId: starter.id, hulls: [starter] };
-  // Starter migrate is living. Align the player so a later park cannot wipe it.
+  // Align player with the starter row so a later park cannot wipe it.
   if (ctx.player) {
-    ctx.player.hullKind = 'living';
+    ctx.player.faction = starter.faction;
+    ctx.player.classKey = starter.classKey;
+    ctx.player.hullKind = starter.hullKind;
     delete ctx.player.grafted;
+  }
+  if (typeof starter.name === 'string' && starter.name) {
+    ctx.world.shipName = starter.name;
   }
   return starter;
 }
@@ -1095,7 +1157,7 @@ function rebuildCombatFlags(p) {
 function loadMountedRow(ctx, row) {
   const p = ctx.player;
   const personality = p?.personality;
-  const baseline = createShipState(row.classKey, { name: row.name, faction: row.faction });
+  const baseline = createShipState(row.classKey, { name: row.name, faction: row.faction, personality: 0 });
   delete baseline.personality;
   delete baseline.cargo;
   if (p) {
@@ -1451,10 +1513,20 @@ export function removeHangarRow(ctx, id) {
   return { ok: true, row };
 }
 
-/** Death no-save: one living starter. Do not keep parked rows. */
+/** Origin choice: mount the origin's starter hull, keep origin cargo, remount mesh. */
+export function applyOriginStarterHull(ctx, originId) {
+  if (!ctx?.world) return null;
+  const starter = writeStarterHangar(ctx, { stock: true, originId, keepCargo: true });
+  loadMountedRow(ctx, starter);
+  applyMountedFlight(ctx);
+  return starter;
+}
+
+/** Death no-save: one stock starter for the active origin. Do not keep parked rows. */
 export function rebuildStarterHangar(ctx) {
   if (!ctx.world) return;
   const starter = writeStarterHangar(ctx, { stock: true });
+  loadMountedRow(ctx, starter);
   mirrorStarterGear(ctx, starter);
   if (!Array.isArray(ctx.cargo)) ctx.cargo = [];
   else ctx.cargo.length = 0;

@@ -2,6 +2,9 @@ import {
   ORIGINS, COMMODITIES, SYSTEMS, JUMP, FACTIONS, rankFor,
   SHIP_CLASSES, MINING_LASERS,
 } from './state.js';
+import { starterShipSpecForOrigin, applyOriginStarterHull } from './hangar.js';
+import { resolveShipFit } from './ship-fit.js';
+import { PHY } from './physics.js';
 import { disengage } from './autopilot.js';
 import { disengageAutomine } from './automine.js';
 import { settingsOwnsScreen } from '../systems/overlay-policy.js';
@@ -88,7 +91,7 @@ function buildBaselineTable(sys) {
   return table;
 }
 
-/** Move the ship just off the target system's station, facing system center. */
+/** Move the ship clear outside the target system's station, facing outward from the star. */
 function parkShip(ctx, sys) {
   try {
     if (!Object.hasOwn(SYSTEMS, sys)) return;
@@ -96,7 +99,14 @@ function parkShip(ctx, sys) {
     if (!p) return;
     const obj = ctx.ship.object;
     if (!obj) return;
-    obj.position.set(p[0] + 40, p[1] + 10, p[2] + 60);
+    const standOff = PHY.STATION_CYL_RADIUS + 44; // 140 u: clear of 96 u station hull and 120 u dock ring
+    const rx = p[0];
+    const rz = p[2];
+    const rLen = Math.hypot(rx, rz);
+    const ux = rLen > 1e-3 ? rx / rLen : 0;
+    const uz = rLen > 1e-3 ? rz / rLen : 1;
+    obj.position.set(p[0] + ux * standOff, p[1] + 10, p[2] + uz * standOff);
+    // Object3D.lookAt aims +Z toward the star, so the ship's -Z nose faces outward.
     obj.lookAt(0, 0, 0);
     ctx.ship.velocity.set(0, 0, 0);
     ctx.ship.speed = 0;
@@ -142,6 +152,7 @@ function applyEffects(ctx, id) {
         if (!mystery.found.includes(clueId)) mystery.found.push(clueId);
       }
     }
+    applyOriginStarterHull(ctx, id);
     if (typeof fx.startSystem === 'string' && Object.hasOwn(SYSTEMS, fx.startSystem)) {
       const sys = fx.startSystem;
       ctx.world.currentSystem = sys;
@@ -179,17 +190,25 @@ function signedAmount(n) {
   return String(n);
 }
 
-function hullPreviewLine() {
-  const light = SHIP_CLASSES.light;
-  const hull = light && typeof light.hull === 'number' ? light.hull : 100;
-  const hold = light && typeof light.cargo === 'number' ? light.cargo : 20;
+function hullPreviewLine(id) {
+  const spec = starterShipSpecForOrigin(id);
+  const cls = Object.hasOwn(SHIP_CLASSES, spec.classKey) ? SHIP_CLASSES[spec.classKey] : SHIP_CLASSES.light;
+  const resolved = resolveShipFit({ classKey: spec.classKey, faction: spec.faction });
+  const hull = typeof resolved?.hullMax === 'number'
+    ? resolved.hullMax
+    : (cls && typeof cls.hull === 'number' ? cls.hull : 100);
+  const hold = typeof resolved?.cargoCapacity === 'number'
+    ? resolved.cargoCapacity
+    : (cls && typeof cls.cargo === 'number' ? cls.cargo : 20);
   let mk = 'Mk I';
   const laser = Array.isArray(MINING_LASERS) ? MINING_LASERS[0] : null;
   if (laser && typeof laser.name === 'string') {
     const m = laser.name.match(/Mk\s*[IVXLCDM]+/i);
     if (m) mk = m[0];
   }
-  return `Hull light ${hull}${DOT}${mk}${DOT}hold ${hold}`;
+  const fac = factionPaintName(spec.faction);
+  const kindLabel = spec.hullKind === 'living' ? 'living' : 'mech';
+  return `Hull ${fac} ${spec.classKey} (${kindLabel}) ${hull}${DOT}${mk}${DOT}hold ${hold}`;
 }
 
 function moneyPreviewLine(credits) {
@@ -318,34 +337,35 @@ function hasNegativeStanding(fx) {
   return false;
 }
 
-function experiencePreviewLine(fx, credits) {
-  const living = Object.hasOwn(fx, 'setBond')
+function experiencePreviewLine(id, fx, credits) {
+  const living = starterShipSpecForOrigin(id).hullKind === 'living'
+    || Object.hasOwn(fx, 'setBond')
     || Object.hasOwn(fx, 'setHunger')
     || Object.hasOwn(fx, 'addCargo');
   const experienced = credits < 0
     || Object.hasOwn(fx, 'setFear')
-    || Object.hasOwn(fx, 'startSystem')
-    || hasNegativeStanding(fx);
+    || hasNegativeStanding(fx)
+    || (Object.hasOwn(fx, 'startSystem') && !living);
   if (experienced) return 'Experienced';
   if (living) return 'New player \u2014 living-ship care';
   return 'New player';
 }
 
-function previewLinesFor(fx) {
+function previewLinesFor(id, fx) {
   const credits = previewCredits(fx);
   return [
-    hullPreviewLine(),
+    hullPreviewLine(id),
     moneyPreviewLine(credits),
     standingsPreviewLine(fx),
     dangerPreviewLine(fx, credits),
-    experiencePreviewLine(fx, credits),
+    experiencePreviewLine(id, fx, credits),
   ].filter((t) => typeof t === 'string' && t);
 }
 
-function appendPreview(parent, fx) {
+function appendPreview(parent, id, fx) {
   const box = document.createElement('div');
   box.className = 'rw-origin-preview';
-  for (const text of previewLinesFor(fx)) {
+  for (const text of previewLinesFor(id, fx)) {
     const el = document.createElement('div');
     el.className = 'rw-origin-preview-line';
     el.textContent = text;
@@ -419,7 +439,7 @@ export function initOrigins(ctx) {
         label.className = 'rw-origin-choice';
         label.textContent = `[${i + 1}] ${rec.name} — ${rec.line}`;
         row.appendChild(label);
-        appendPreview(row, rec.effects);
+        appendPreview(row, id, rec.effects);
         row.addEventListener('click', () => { choose(id); });
         list.appendChild(row);
       } catch {

@@ -305,7 +305,8 @@ await check('E0 the real game boots with the war dest bank loaded', async () => 
   const booted = await bootGameSystems();
   ctx = booted.ctx; systems = booted.systems; binds = booted.binds;
   for (const el of nodesIn(document.body)) if (el.dataset?.titleAction === 'new') { el.click(); break; }
-  dom.dispatchKey('Digit1');
+  // Pick Beautiful Ones Initiate (Digit4), the living-ship origin, to exercise the bio feral/atrocity gate.
+  dom.dispatchKey('Digit4');
   ctx.flags.paused = false;
   ctx.flags.combat = false;
   ctx.agent.optIn = true;

@@ -45,6 +45,14 @@ const MOOD_FACTORS = {
   feral: [1.08, 0.95],
 };
 
+/** True while the player is flying a living hull (including legacy unset hullKind). */
+export function isLivingPlayerHull(ctx) {
+  const p = ctx?.player;
+  if (!p) return true;
+  if (p.faction === 'unknowables') return true;
+  return p.hullKind !== 'built';
+}
+
 export function initBio(ctx) {
   const bio = ctx.bio;
   // Growth tracking (JSON-plain; save.js spreads ctx.bio). Defensive
@@ -63,6 +71,26 @@ export function initBio(ctx) {
     update(dt) {
       const now = ctx.world.time;
       bio.songEvent = null; // cleared each frame; re-set below on mood change
+
+      const living = isLivingPlayerHull(ctx);
+      if (!living) {
+        // Mechanical hulls have no living companion: preserve world atrocity
+        // witness events, keep neutral flight factors, and pause bio drift.
+        const evs = ctx.lastEvents;
+        for (let i = 0; i < evs.length; i++) {
+          const e = evs[i];
+          if (e.type !== 'npcDestroyed') continue;
+          const st = e.ship && e.ship.state;
+          const rec = e.ship && e.ship.record;
+          if (st && (st.surrendered || st.disabled) && !isHuntQuarry(ctx, rec) && !isKillContractQuarry(ctx, rec)) {
+            ctx.emit('atrocity');
+          }
+        }
+        bio.speedFactor = 1;
+        bio.turnFactor = 1;
+        prevHunger = bio.hunger;
+        return;
+      }
 
       // --- consume last frame's events (indexed loop: no per-frame allocs) ---
       const evs = ctx.lastEvents;

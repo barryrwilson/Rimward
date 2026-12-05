@@ -1403,23 +1403,28 @@ export function rankFor(rep) {
 export const ORIGINS = {
   greenhand: {
     name: 'Freehold Greenhand',
-    line: 'A berth, a living ship, and no story yet.',
+    line: 'A berth, a Freehold runabout, and no story yet.',
     effects: {},
   },
   ledgerDebt: {
     name: 'Ledger Debt',
     line: 'The Red Ledger owns your hull papers. Fly it off.',
-    effects: { addCredits: -1500, reputation: { redledger: -10, freehold: 10 } },
+    effects: { startSystem: 'rl_toll', addCredits: -1500, reputation: { redledger: -5, freehold: 10 } },
   },
   marked: {
     name: 'Marked',
     line: 'Veridian space has your face on a board. Someone downstream taught them to be careful.',
-    effects: { setFear: 15, reputation: { veridian: -15, redledger: 10 } },
+    effects: { startSystem: 'gc_auction', setFear: 15, reputation: { veridian: -15, redledger: 10 } },
   },
   beautiful: {
     name: 'Beautiful Ones Initiate',
     line: 'You were raised among grown ships. Yours chose you back.',
-    effects: { setBond: 0.35, setHunger: 0.4, addCargo: [{ commodity: 'livingRock', units: 2 }] },
+    effects: {
+      startSystem: 'bt_cradle',
+      setBond: 0.35,
+      setHunger: 0.4,
+      addCargo: [{ commodity: 'livingRock', units: 2 }],
+    },
   },
   drifter: {
     name: 'Rim Drifter',
@@ -1782,7 +1787,7 @@ export const ORIGIN_ARCS = {
     marked: 'The board in Veridian spacedock comes down. No announcement; one morning your face simply is not there. The Combine does not apologize — it un-remembers.',
     beautiful: 'She stretches the whole length of her new growth against the dark and hums, content. Whatever she is becoming, she is becoming it with you.',
     drifter: 'The tally ends where you are standing. You came in with more questions than money; you leave this one answered, and the rest no longer feel like debts.',
-    greenhand: 'A berth, a living ship — and now a story. The Drift will want to hear it.',
+    greenhand: 'A berth, a Freehold runabout — and now a story. The Drift will want to hear it.',
   },
 };
 

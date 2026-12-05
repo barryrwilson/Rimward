@@ -79,7 +79,7 @@ const HINTS = [
     when: (ctx) => ctx.input.weaponGroup === 3,
     text: 'hold LMB near an asteroid to mine' },
   { id: 'feed',
-    when: (ctx) => ctx.bio.hunger > 0.5,
+    when: (ctx) => (ctx.player?.faction === 'unknowables' || ctx.player?.hullKind !== 'built') && ctx.bio.hunger > 0.5,
     text: 'she is hungry — dock and feed her' },
   { id: 'repair',
     when: () => repairReady,

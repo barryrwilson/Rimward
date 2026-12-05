@@ -8,6 +8,7 @@ import {
   parkMounted,
   healPlayerHullKind,
   rebuildStarterHangar,
+  starterShipSpecForOrigin,
   syncMountedToPlayer,
   syncMountedWeaponMirrors,
   applyMountedFlight,
@@ -1804,26 +1805,32 @@ function faceAwayFromSun(ctx) {
 function freshStart(ctx) {
   pendingAutosaves.delete(ctx);
   const fromSystem = ctx.world.currentSystem;
-  const name = ctx.world.shipName ?? ctx.player?.name;
+  const spec = starterShipSpecForOrigin(ctx.world?.origin);
+  const name = spec.name ?? ctx.world.shipName ?? ctx.player?.name;
   if (ctx.player) {
-    Object.assign(ctx.player, createShipState('light', { name }));
+    Object.assign(ctx.player, createShipState(spec.classKey, { name, faction: spec.faction }));
     healPlayerHullKind(ctx);
-    ctx.player.hullKind = 'living';
+    ctx.player.faction = spec.faction;
+    ctx.player.hullKind = spec.hullKind;
   }
   ctx.cargo.length = 0;
   ctx.cargoCapacity = 20;
   sanitizeLocker(ctx);
   rebuildStarterHangar(ctx);
   applyMountedFlight(ctx);
-  // The companion SURVIVES death wounded — never factory-reset (§ Bio
+  // A living companion SURVIVES death wounded — never factory-reset (§ Bio
   // companion: ordinary defeat creates recovery and tenderness, not
-  // surprise permanent loss). She carried you home; keep her bond and
-  // memories, add the wound.
+  // surprise permanent loss). Mechanical starters keep neutral bio factors.
   const bio = ctx.bio;
-  bio.wounds = Math.min(1, (bio.wounds ?? 0) + 0.4);
-  bio.mood = 'pained';
-  bio.hunger = Math.max(0.4, bio.hunger ?? 0);
-  bio.bond = Math.min(1, (bio.bond ?? 0) + 0.02);
+  if (spec.hullKind === 'living') {
+    bio.wounds = Math.min(1, (bio.wounds ?? 0) + 0.4);
+    bio.mood = 'pained';
+    bio.hunger = Math.max(0.4, bio.hunger ?? 0);
+    bio.bond = Math.min(1, (bio.bond ?? 0) + 0.02);
+  } else if (bio) {
+    bio.speedFactor = 1;
+    bio.turnFactor = 1;
+  }
   const home = ctx.systems?.freehold?.station?.position ?? [120, 20, 620];
   if (ctx.ship.object) {
     ctx.ship.object.position.set(home[0], home[1] + 10, home[2] + 60);
@@ -1916,8 +1923,10 @@ export function initSave(ctx) {
       // death respawn, where the first ordinary throttle flight must survive.
       faceAwayFromSun(ctx);
       // Death-recovery aftermath: she remembers the dark (§ Bio companion).
-      // Guarded to this death reload — the boot-time load path never sets it.
-      ctx.bio.mood = 'anxious';
+      // Guarded to this death reload and living hulls — boot load and built hulls skip it.
+      if (ctx.player?.faction === 'unknowables' || ctx.player?.hullKind !== 'built') {
+        ctx.bio.mood = 'anxious';
+      }
     } else {
       freshStart(ctx);
     }

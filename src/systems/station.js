@@ -6771,6 +6771,7 @@ export function initStation(ctx) {
       render();
     },
     feedBiomass() {
+      if (!isLivingPlayerHull()) { ui.notice = 'Feed & tend applies only to a living ship.'; render(); return false; }
       if (ctx.bio.hunger <= 0) { ui.notice = 'She is sated; she noses the berth lights instead.'; render(); return false; }
       if (ctx.world.credits < FEED_COST) { ui.notice = 'Not enough UU.'; render(); return false; }
       ctx.world.credits -= FEED_COST;
@@ -6782,6 +6783,7 @@ export function initStation(ctx) {
       return true;
     },
     feedRock() {
+      if (!isLivingPlayerHull()) { ui.notice = 'Feed & tend applies only to a living ship.'; render(); return false; }
       if (holdUnits(ctx, 'livingRock') < 1) {
         const rawOreUnits = holdUnits(ctx, 'rawOre');
         ui.notice = rawOreUnits > 0
@@ -6799,6 +6801,7 @@ export function initStation(ctx) {
       return true;
     },
     tendWounds() {
+      if (!isLivingPlayerHull()) { ui.notice = 'Feed & tend applies only to a living ship.'; render(); return false; }
       if (ctx.bio.wounds <= 0) { ui.notice = 'No wounds to tend.'; render(); return false; }
       if (ctx.world.credits < TEND_COST) { ui.notice = 'Not enough UU.'; render(); return false; }
       ctx.world.credits -= TEND_COST;
@@ -8762,8 +8765,19 @@ export function initStation(ctx) {
     btn(panel, `1 — Buy a round (${ROUND_COST} UU)`, act.buyRound);
   }
 
+  function isLivingPlayerHull() {
+    const p = ctx.player;
+    return !p || p.faction === 'unknowables' || p.hullKind !== 'built';
+  }
+
   // ---- feed & tend (bio.js agreed: station writes hunger/bond on purchase) ----
   function renderFeed(panel) {
+    if (!isLivingPlayerHull()) {
+      h('div', 'screen-sub', panel, 'FEED & TEND — living hulls only');
+      h('div', 'screen-note', panel,
+        'Your mounted ship is a mechanical hull. Feed & tend applies only to a living ship — switch to one in Shipyard or seek one from the Beautiful Ones.');
+      return;
+    }
     const rockHeld = holdUnits(ctx, 'livingRock');
     const rawOreHeld = holdUnits(ctx, 'rawOre');
     h('div', 'screen-sub', panel, 'FEED & TEND — the living ship');
@@ -9576,9 +9590,10 @@ export function initStation(ctx) {
       const activeJobs = jobsList.filter(j => j && j.state === 'accepted').length;
       const hullMax = Math.max(1, ctx.player?.hullMax || 100);
       const hullPct = Math.round(((ctx.player?.hull ?? hullMax) / hullMax) * 100);
+      const isLiving = isLivingPlayerHull();
       const needsRepair = hullPct < 100
         || (ctx.player?.engine ?? 1) < (ctx.player?.engineMax ?? 1)
-        || (ctx.bio?.wounds ?? 0) > 0.05;
+        || (isLiving && (ctx.bio?.wounds ?? 0) > 0.05);
       const hunger = ctx.bio?.hunger ?? 0;
       const mood = typeof ctx.bio?.mood === 'string' && ctx.bio.mood ? ctx.bio.mood.toUpperCase() : 'SERENE';
       const hullCount = Array.isArray(ctx.world?.hangar?.hulls) ? ctx.world.hangar.hulls.length : 1;
@@ -9602,7 +9617,9 @@ export function initStation(ctx) {
       const badges = {
         market: { text: `Hold ${usedHold}/${ctx.cargoCapacity}`, tone: usedHold > 0 ? 'good' : '' },
         jobs: { text: activeJobs > 0 ? `${activeJobs} active` : 'Postings', tone: activeJobs > 0 ? 'accent' : '' },
-        feed: { text: hunger > 0.45 ? `${mood} · hungry` : mood, tone: hunger > 0.45 ? 'warn' : '' },
+        feed: isLiving
+          ? { text: hunger > 0.45 ? `${mood} · hungry` : mood, tone: hunger > 0.45 ? 'warn' : '' }
+          : { text: 'Living hull only', tone: '' },
         repair: { text: needsRepair ? `${hullPct}% · service needed` : `${hullPct}% hull`, tone: needsRepair ? 'warn' : '' },
         ...(peopleBadge ? { people: peopleBadge } : {}),
         shipyard: { text: `${hullCount} ${hullCount === 1 ? 'hull' : 'hulls'}`, tone: '' },

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createShipState, U, POWER, JUMP, subsystemStatus } from '../game/state.js';
 import { hoverTurnRateFor } from '../game/flight-feel.js';
+import { withoutGlobalRandom } from '../game/random-scope.js';
 import { PHY } from '../game/physics.js';
 import { collectBodies, resolveMover } from '../game/collision.js';
 import { P, SHIP_SCALE, scaleFor } from '../game/ship-scale.js';
@@ -670,12 +671,14 @@ function loadPlatedAsset(ctx, rig) {
     .then(() => primeShipAsset(faction, classKey, 'trader'))
     .then(() => {
       if (!platedUpgradeWanted(ctx, rig, seq)) return false;
-      const inner = buildPlayerPlatedMesh(classKey, faction);
+      const inner = withoutGlobalRandom(() => buildPlayerPlatedMesh(classKey, faction));
       // buildPlayerPlatedMesh is synchronous, so the guard above still holds.
       // A null here means the prime resolved without the SKU: keep the box.
       if (!inner) return false;
-      swapPlatedInner(rig, inner);
-      syncPlayerTurrets(ctx, rig, true);
+      withoutGlobalRandom(() => {
+        swapPlatedInner(rig, inner);
+        syncPlayerTurrets(ctx, rig, true);
+      });
       return true;
     })
     .catch((error) => {
@@ -747,9 +750,11 @@ export function remountPlayerHull(ctx) {
 
   const classKey = ctx.player?.classKey || 'light';
   const faction = effectiveFaction(ctx);
-  const next = (kind === 'built' || usesLivingAsset(faction))
-    ? buildBuiltVisual(classKey, faction, kind)
-    : buildLivingVisual(classKey);
+  const next = withoutGlobalRandom(() => (
+    (kind === 'built' || usesLivingAsset(faction))
+      ? buildBuiltVisual(classKey, faction, kind)
+      : buildLivingVisual(classKey)
+  ));
 
   next.root.position.copy(pos);
   next.root.quaternion.copy(quat);
@@ -761,7 +766,9 @@ export function remountPlayerHull(ctx) {
   ship.speed = 0;
   ship.camSnap = true;
   publishHullPath(ship, next);
-  syncPlayerTurrets(ctx, next, true);
+  withoutGlobalRandom(() => {
+    syncPlayerTurrets(ctx, next, true);
+  });
 
   if (!currentRig || currentRig.root === oldRoot) currentRig = next;
   if (prev && prev.root === oldRoot) disposeRig(ctx, prev);
@@ -1097,9 +1104,11 @@ export function initShip(ctx) {
         const turnMult = Number.isFinite(shipCfg.turnMult) && shipCfg.turnMult > 0
           ? shipCfg.turnMult
           : 1;
+        const bioSpeedFactor = rig.kind === 'built' ? 1 : (ctx.bio?.speedFactor ?? 1);
+        const bioTurnFactor = rig.kind === 'built' ? 1 : (ctx.bio?.turnFactor ?? 1);
         let turn =
           hoverTurnRateFor(ctx.player?.classKey || 'light', ship.speed, turnMult) *
-          ctx.bio.turnFactor *
+          bioTurnFactor *
           engineTurnMult;
         // Locked hull in front but off the nose: a small extra pull so a
         // chase can finish the last degrees into the sights.
@@ -1166,7 +1175,7 @@ export function initShip(ctx) {
             const relFwd = (input.fullStop || helmIdle || throttleEff < 0.02)
               ? (input.fullStop || helmIdle ? 0 : arrivalFwd)
               : (shipCfg.creep + throttleEff * (shipCfg.maxSpeed - shipCfg.creep)) *
-                ctx.bio.speedFactor *
+                bioSpeedFactor *
                 engineSpeedMult *
                 burnMult *
                 corridorMult;
@@ -1208,7 +1217,7 @@ export function initShip(ctx) {
                 : arrivalIdle
                   ? arrivalFwd
                   : (shipCfg.creep + throttleEff * (shipCfg.maxSpeed - shipCfg.creep)) *
-                  ctx.bio.speedFactor *
+                  bioSpeedFactor *
                   engineSpeedMult *
                   burnMult *
                   corridorMult *
@@ -1424,23 +1433,23 @@ export function initShip(ctx) {
       }
 
       // Idle hover: gentle bob + sway while (nearly) stationary, fading out
-      // with speed. Anxious adds a tremor (§14.6). Applied to the flesh child
-      // so flight + camera are clean.
+      // with speed. Anxious adds a tremor (§14.6) on living hulls only.
+      // Applied to the flesh child so flight + camera are clean.
+      const isLivingRig = rig.kind !== 'built';
       const idleWeight = 1 - Math.min(ship.speed / 3, 1);
       flesh.position.y = Math.sin(t * 0.8) * 0.12 * idleWeight;
-      const jitter = ANXIOUS_JITTER_AMP * mood.jitter * idleWeight;
+      const jitter = isLivingRig ? ANXIOUS_JITTER_AMP * mood.jitter * idleWeight : 0;
       flesh.position.x = jitter * Math.sin(t * 37.3) * Math.sin(t * 21.7);
       flesh.position.z = jitter * Math.sin(t * 29.1 + 1.3);
       flesh.rotation.z =
         bankAngle + Math.sin(t * 0.5) * 0.03 * idleWeight; // auto-bank + idle sway
 
-      // Whole-body breath + growth (§14): a subtle scale pulse whose rate
-      // and depth follow mood, composed over a hull that grows up to +15%
-      // with ctx.bio.growth. Applied to the flesh child only — flight
-      // transforms (root position/rotation) are never touched.
-      const breathTarget =
-        (1 + bioGrowth * GROWTH_SCALE_MAX) *
-        (1 + mood.breathDepth * Math.sin(t * Math.PI * 2 * mood.breathHz));
+      // Whole-body breath + growth (§14): living hulls pulse with mood and grow
+      // up to +15% with ctx.bio.growth; built mechanical hulls stay rigid at 1.
+      const breathTarget = isLivingRig
+        ? (1 + bioGrowth * GROWTH_SCALE_MAX) *
+          (1 + mood.breathDepth * Math.sin(t * Math.PI * 2 * mood.breathHz))
+        : 1;
       breathScale += (breathTarget - breathScale) * (1 - Math.exp(-BREATH_SCALE_LERP * dt));
       flesh.scale.setScalar(breathScale);
       // ================================================
