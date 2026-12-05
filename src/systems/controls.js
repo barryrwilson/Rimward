@@ -868,7 +868,9 @@ function cycleTarget(ctx) {
     }
     const cur = ctx && ctx.targets ? ctx.targets.current : null;
     const idx = cands.findIndex((c) => c.ref === cur);
-    ctx.targets.current = cands[(idx + 1) % cands.length].ref;
+    const nextRef = cands[(idx + 1) % cands.length].ref;
+    if (nextRef !== cur) ctx.targets.part = null;
+    ctx.targets.current = nextRef;
   } catch {
     /* never throw */
   }
@@ -1083,6 +1085,7 @@ export function agentSelectTarget(ctx, id) {
     if (typeof id === 'number' && !Number.isFinite(id)) return 'no-service';
     const hit = matchCycleCand(ctx, collectCycleCands(ctx), id);
     if (hit) {
+      if (ctx.targets.current !== hit) ctx.targets.part = null;
       ctx.targets.current = hit;
       return '';
     }
@@ -1234,6 +1237,7 @@ function tryReticleLock(ctx) {
     missReticleLock(ctx);
     return;
   }
+  if (ctx.targets.current !== hit) ctx.targets.part = null;
   ctx.targets.current = hit;
   ctx.emit('reticleLock', { hit: true });
 }

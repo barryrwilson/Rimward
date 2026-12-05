@@ -62,7 +62,7 @@ import { COMM_REPEAT_SECONDS } from '../game/state.js';
  *   instrumentation; never persisted and absent by default). asteroids.js
  *   writes perf.metrics.asteroidMatrixWrites once per frame when present.
  * - targets: written by controls.js (selection) + npc.js (availability).
- *   targets.part is controls.js only, live `'engine'|null`, not WORLD_FIELDS.
+ *   targets.part is controls.js / agent-api.js only, live `'engine'|'weapons'|'shields'|'sensors'|null`, not WORLD_FIELDS.
  *   targets.aim is hud.js only: the player-visible selected-target aim digest
  *   (bracket/lead projection + ship-local bearings), refreshed per HUD frame,
  *   JSON-plain, session-only; identity/time stamped for controls' combat owner
@@ -346,6 +346,7 @@ export function createCtx({ scene, camera, renderer }) {
     //   lane. The hull stays live, lockable, damageable and hostile-capable —
     //   this is NOT immunity, docking, a bounty, or a lock release.
     // 'shieldDown' {layer:'screen'|'shell'}      'engineOut' {ship|player}
+    // 'subsysOut' {ship|player, part:'weapons'|'shields'|'sensors'}  // Phase 4 (#444): grouped subsystem offline
     // 'podSpawned' {pod}     'podCollected' {pod, units, commodity?}
     // 'podBlocked' {pod, units, free}   // pods.js (issue #115): scoop refused,
     //   the hold cannot take `units`; `free` is the spare capacity now. One

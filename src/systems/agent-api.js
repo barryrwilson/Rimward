@@ -6,6 +6,7 @@
  */
 
 import { COMMODITIES } from '../game/state.js';
+import { SUBSYS_PARTS, lockIsShip, cycleSubsysPart, setSubsysPart } from '../game/subsys-aim.js';
 import { tradeQty } from '../game/trade-order.js';
 import { plotRoute, clearRoute, sanitizeSystemId } from '../game/nav.js';
 import { clearQueuedDock } from '../game/dock-queue.js';
@@ -680,6 +681,47 @@ function dispatchLive(ctx, name, args) {
       return afterControls(ctx, name, token, false, token === 'range' ? agentSelectTargetDetail() : '');
     }
     return afterControls(ctx, name, agentSelectTarget(ctx), true);
+  }
+  if (name === 'selectSubsystem') {
+    if (ctx.flags && ctx.flags.docked === true) return fail(ctx, name, 'docked');
+    if (ctx.flags && ctx.flags.chartOpen === true) return fail(ctx, name, 'overlay', 'galaxy chart open', 'galaxy chart open');
+    if (ctx.gate && ctx.gate.jumping === true) return fail(ctx, name, 'jumping');
+    if (!ctx.targets || !lockIsShip(ctx.targets.current)) {
+      const tok = ctx.targets?.current ? 'lock-kind' : 'no-service';
+      return fail(ctx, name, tok, 'lock a live ship before selecting a subsystem');
+    }
+    if (!Object.hasOwn(args, 'part')) {
+      const next = cycleSubsysPart(ctx);
+      return remember(ctx, actResult({
+        ok: true,
+        error: '',
+        name,
+        token: '',
+        notice: next ? `Target subsystem: ${next.toUpperCase()}` : 'Target subsystem: HULL',
+      }));
+    }
+    const rawPart = args.part;
+    if (rawPart === null || rawPart === '' || rawPart === 'hull') {
+      setSubsysPart(ctx, null);
+      return remember(ctx, actResult({
+        ok: true,
+        error: '',
+        name,
+        token: '',
+        notice: 'Target subsystem: HULL',
+      }));
+    }
+    if (typeof rawPart === 'string' && SUBSYS_PARTS.includes(rawPart)) {
+      setSubsysPart(ctx, rawPart);
+      return remember(ctx, actResult({
+        ok: true,
+        error: '',
+        name,
+        token: '',
+        notice: `Target subsystem: ${rawPart.toUpperCase()}`,
+      }));
+    }
+    return fail(ctx, name, 'bad-args', 'part must be engine, weapons, shields, sensors, hull, or null');
   }
   if (name === 'pulse') {
     if (!Object.hasOwn(args, 'edge')) return fail(ctx, name, 'unknown');

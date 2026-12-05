@@ -6,7 +6,7 @@
  * SHIP_CLASSES + HULL_SOCKETS + FACTION_AFFINITIES + MODULE_CATALOG + row.fit.
  */
 
-import { SHIP_CLASSES, HEAT, POWER, DEFENSE, U, cargoHoldFor } from './state.js';
+import { SHIP_CLASSES, HEAT, POWER, DEFENSE, U, cargoHoldFor, subsystemStatus } from './state.js';
 import {
   HULL_SOCKETS,
   CORE_SLOT_IDS,
@@ -554,7 +554,11 @@ export function resolveShipFit(row, opts = {}) {
   const screenFraction = shields?.screenFraction ?? DEFENSE.screenFraction;
   const screenMax = Math.round(totalShield * screenFraction);
   const shellMax = Math.round((totalShield - screenMax) * (am.shellMult ?? 1.0));
+  const subsysHpMult = r2(1 + subsysHpBonus);
   const engineMax = Math.round(cls.engine * (1 + subsysHpBonus));
+  const weaponsMax = engineMax;
+  const shieldsMax = engineMax;
+  const sensorsMax = engineMax;
   const shieldRegenMult = r2((shields?.regenMult ?? 1.0) * (1 + shieldRegenBonus) * (am.screenRegenMult ?? 1.0));
   const screenDelay = r2((shields?.screenDelay ?? DEFENSE.screenRechargeDelay) * shieldDelayMult);
   const shellDelay = r2((shields?.shellDelay ?? DEFENSE.shellRechargeDelay) * (am.shieldRebootMult ?? 1.0) * shieldDelayMult);
@@ -608,6 +612,10 @@ export function resolveShipFit(row, opts = {}) {
     shellMax,
     shieldMax: screenMax + shellMax,
     engineMax,
+    weaponsMax,
+    shieldsMax,
+    sensorsMax,
+    subsysHpMult,
     subsysBleedResist: r2(clamp(subsysBleedResist, 0, 0.75)),
     shieldRegenMult,
     screenDelay,
@@ -1009,14 +1017,20 @@ export function resolveMountedFit(ctx) {
   return stats;
 }
 
-/** Effective player sensor targeting range (U.TARGET_RANGE * sensor lockRangeMult). */
+/** Effective player sensor targeting range (U.TARGET_RANGE * sensor lockRangeMult * sensor health). */
 export function effectiveTargetRange(ctx) {
   const base = U.TARGET_RANGE;
   const row = mountedRowForFit(ctx);
-  if (!row || !isObj(row.fit)) return base;
-  const fit = resolveMountedFit(ctx);
-  const mult = fit && Number.isFinite(fit.lockRangeMult) && fit.lockRangeMult > 0 ? fit.lockRangeMult : 1;
-  return Math.round(base * mult);
+  let mult = 1;
+  if (row && isObj(row.fit)) {
+    const fit = resolveMountedFit(ctx);
+    if (fit && Number.isFinite(fit.lockRangeMult) && fit.lockRangeMult > 0) {
+      mult = fit.lockRangeMult;
+    }
+  }
+  const sns = subsystemStatus(ctx?.player, 'sensors');
+  const snsMult = (sns === 'dmg' || sns === 'out') ? 0.6 : 1;
+  return Math.round(base * mult * snsMult);
 }
 
 /**

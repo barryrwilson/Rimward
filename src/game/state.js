@@ -74,7 +74,15 @@ export function cargoHoldMax(classKey) {
 // screens are cheap laminate; shell and engine sit between. Cost scales
 // strictly and linearly with the integrity missing, so damage severity IS the
 // amount down — there is no separate surcharge band above it.
-export const REPAIR_RATES = Object.freeze({ hull: 0.9, screen: 0.3, shell: 0.5, engine: 0.6 });
+export const REPAIR_RATES = Object.freeze({
+  hull: 0.9,
+  screen: 0.3,
+  shell: 0.5,
+  engine: 0.6,
+  weapons: 0.55,
+  shields: 0.5,
+  sensors: 0.45,
+});
 
 // Issue #208 owner decision: repair scales with hull class and damage taken,
 // never with cargo value. A bigger hull is dearer to make whole than its larger
@@ -192,23 +200,54 @@ export const REACTIVE_DEFENSE = Object.freeze({ hull: 0.4, engine: 0.3, defenses
   heatHigh: 0.9, heatLow: 0.75, cueAge: 0.25, minEpisode: 1, maxEpisode: 3,
   quiet: 0.75, reengage: 2, driftTime: 0.35, burnTime: 0.5 });
 
-// ---------- Defense model (§6.4/§6.5) ----------
+// ---------- Defense model (§6.4/§6.5 + Phase 4 #444 grouped subsystems) ----------
+export const SUBSYSTEM_KEYS = Object.freeze(['engine', 'weapons', 'shields', 'sensors']);
+const SUBSYSTEM_SET = new Set(SUBSYSTEM_KEYS);
+
 export const DEFENSE = {
   screenFraction: 0.4, // outer layer share of total shield
   screenRechargeDelay: 3, // s after last hit
   screenRechargeTime: 12, // s to full
   shellRechargeDelay: 15, // s clean out-of-combat interval
   shellRechargeTime: 20, // s to full — inner layer recovers slower than screen
-  engineOutAt: 0.3, // engine integrity fraction
+  engineOutAt: 0.3, // subsystem offline integrity fraction (<= 30%)
+  subsysOutAt: 0.3, // alias for 4-channel offline threshold
+  subsysDegradedAt: 0.5, // degraded when 30% < f < 50%
+  subsysRebootFrac: 0.35, // out-of-combat reboot floor (35%)
+  weaponsRebootDelay: 12, // s without hit before weapons reboot to 35%
+  shieldsRebootDelay: 15, // s calm before shields emitter reboots to 35%
+  sensorsRebootDelay: 10, // s calm before sensors reboot to 35%
   aftEngineMult: 2, // aft hits ×2 engine damage
+  foreBleedFrac: 0.3, // fore hits 30% bleed to weapons (or sensors when hull < 50%)
+  flankBleedFrac: 0.25, // flank hits 25% bleed to shields or weapons
   disableAtHull: 0.15, // non-boss ships disable instead of exploding
   overkillSeconds: 2, // continued fire destroys a disabled ship
   playerHitPadding: 1.25, // player projectiles vs NPCs §6.1
 };
 
 /**
+ * Pure 3-state classifier for one grouped subsystem channel:
+ *   'ok'  -> Nominal  (f >= 50%)
+ *   'dmg' -> Degraded (30% < f < 50%)
+ *   'out' -> Offline  (f <= 30% or *Out === true)
+ * Missing/non-finite fields on minimal legacy fixtures fail safe to 'ok'.
+ */
+export function subsystemStatus(state, channel) {
+  if (!state || typeof state !== 'object' || !SUBSYSTEM_SET.has(channel)) return 'ok';
+  if (state[channel + 'Out'] === true) return 'out';
+  const max = state[channel + 'Max'];
+  const cur = state[channel];
+  if (!Number.isFinite(max) || max <= 0 || !Number.isFinite(cur)) return 'ok';
+  const f = cur / max;
+  if (f <= DEFENSE.engineOutAt) return 'out';
+  if (f < DEFENSE.subsysDegradedAt) return 'dmg';
+  return 'ok';
+}
+
+/**
  * Create a ship state record (player or NPC).
  * Screen = outer 40% of shield, Shell = inner 60% (§6.4).
+ * Phase 4 (#444): 4 grouped subsystem channels (engine, weapons, shields, sensors).
  */
 export function createShipState(classKey, opts = {}) {
   const cls = SHIP_CLASSES[classKey];
@@ -221,10 +260,14 @@ export function createShipState(classKey, opts = {}) {
     screen: screenMax, screenMax,
     shell: cls.shield - screenMax, shellMax: cls.shield - screenMax,
     engine: cls.engine, engineMax: cls.engine,
+    weapons: cls.engine, weaponsMax: cls.engine,
+    shields: cls.engine, shieldsMax: cls.engine,
+    sensors: cls.engine, sensorsMax: cls.engine,
     heat: 0, overheated: false,
     power: POWER.max,
     lastHitAt: -1e9, lastCombatAt: -1e9,
-    engineOut: false, disabled: false, destroyed: false, surrendered: false,
+    engineOut: false, weaponsOut: false, shieldsOut: false, sensorsOut: false,
+    disabled: false, destroyed: false, surrendered: false,
     disabledDamage: 0, disabledSince: null,
     cargo: opts.cargo ?? [], // [{ commodity, units }]
     bookValue: cls.hull * 12, // UU, for ransom/prize math §7.8
@@ -260,9 +303,11 @@ export const WEAPON_FAMILY_DEFAULTS = Object.freeze({
 
 /**
  * Apply a hit. Returns an array of event descriptors (may be empty).
- * facet: 'fore'|'aft' — determined by attacker geometry at call site.
- * preferEngine: Wave 100 player engine-select after shields; skip hull
- * on that hit until engineOut. NPC shots must pass false/omit.
+ * facet: 'fore'|'aft'|'flank' — determined by attacker geometry at call site.
+ * preferSubsystem: Phase 4 (#444) player subsystem-select after shields
+ * ('engine'|'weapons'|'shields'|'sensors'); skips hull on that hit until *Out.
+ * preferEngine: Wave 100 backward-compatible alias for preferSubsystem: 'engine'.
+ * NPC shots must pass false/null/omit.
  * Optional weapon/override fields carry Phase 3 T1-T4 multipliers, shell
  * pierce, power drain, EMP stall, resolve shock, and armor bleed resist.
  */
@@ -272,10 +317,12 @@ export function applyHit(state, {
   facet = 'fore',
   now,
   preferEngine = false,
+  preferSubsystem = null,
   weapon = null,
   shieldMult: optShieldMult,
   hullMult: optHullMult,
   engineMult: optEngineMult,
+  subsysMult: optSubsysMult,
   shieldPierce: optShieldPierce,
   beam: optBeam,
   powerDrain: optPowerDrain,
@@ -298,6 +345,7 @@ export function applyHit(state, {
   const shieldMult = optShieldMult ?? weapon?.shieldMult ?? w.shieldMult ?? 1;
   const hullMult = optHullMult ?? weapon?.hullMult ?? w.hullMult ?? 1;
   const engineMult = optEngineMult ?? weapon?.engineMult ?? weapon?.subsysMult ?? w.engineMult ?? w.subsysMult ?? 1;
+  const subsysMult = optSubsysMult ?? optEngineMult ?? weapon?.subsysMult ?? weapon?.engineMult ?? w.subsysMult ?? w.engineMult ?? 1;
   const rawPierce = optShieldPierce ?? weapon?.shieldPierce ?? w.shieldPierce ?? 0;
   const shieldPierce = Number.isFinite(rawPierce) ? Math.max(0, Math.min(0.6, rawPierce)) : 0;
   const bleedResist = Number.isFinite(state.subsysBleedResist)
@@ -306,6 +354,66 @@ export function applyHit(state, {
   const isEmp = family === 'emp' || weapon?.family === 'emp';
   const engineDrag = optEngineDrag === true || weapon?.engineDrag === true;
   const sensorBlind = optSensorBlind === true || weapon?.sensorBlind === true;
+
+  const wantedSubsys = (typeof preferSubsystem === 'string' && SUBSYSTEM_SET.has(preferSubsystem))
+    ? preferSubsystem
+    : (preferEngine === true ? 'engine' : null);
+
+  const canTargetSubsys = (ch) => !!(
+    ch
+    && state[ch + 'Out'] !== true
+    && Number.isFinite(state[ch + 'Max'])
+    && state[ch + 'Max'] > 0
+    && Number.isFinite(state[ch])
+  );
+
+  const damageSubsys = (ch, rawDmg) => {
+    if (!(rawDmg > 0) || !canTargetSubsys(ch)) return;
+    const max = state[ch + 'Max'];
+    state[ch] = Math.max(0, state[ch] - rawDmg);
+    if (state[ch] / max <= DEFENSE.engineOutAt) {
+      state[ch + 'Out'] = true;
+      if (ch === 'engine') events.push({ type: 'engineOut' });
+      else events.push({ type: 'subsysOut', part: ch });
+    }
+  };
+
+  // Pick flank bleed channel deterministically (no RNG): prefer shields while
+  // intact and at >= weapons fraction, else weapons (or whichever is still online).
+  const pickFlankChannel = () => {
+    const shdUp = canTargetSubsys('shields');
+    const wpnUp = canTargetSubsys('weapons');
+    if (shdUp && !wpnUp) return 'shields';
+    if (wpnUp && !shdUp) return 'weapons';
+    if (!shdUp && !wpnUp) return null;
+    const shdFrac = state.shields / state.shieldsMax;
+    const wpnFrac = state.weapons / state.weaponsMax;
+    return shdFrac >= wpnFrac ? 'shields' : 'weapons';
+  };
+
+  const applyDirectionalBleed = (rawAmt, resistMul) => {
+    if (!(rawAmt > 0) || family === 'impact') return;
+    if (facet === 'aft') {
+      damageSubsys('engine', rawAmt * engineMult * DEFENSE.aftEngineMult * resistMul);
+    } else if (facet === 'fore') {
+      const hullFrac = (Number.isFinite(state.hullMax) && state.hullMax > 0 && Number.isFinite(state.hull))
+        ? state.hull / state.hullMax
+        : 1;
+      const foreCh = hullFrac < 0.5 ? 'sensors' : 'weapons';
+      damageSubsys(foreCh, rawAmt * DEFENSE.foreBleedFrac * subsysMult * resistMul);
+    } else if (facet === 'flank') {
+      const flankCh = pickFlankChannel();
+      if (flankCh) {
+        damageSubsys(flankCh, rawAmt * DEFENSE.flankBleedFrac * subsysMult * resistMul);
+      }
+    }
+    if (facet !== 'aft' && (isEmp || engineDrag)) {
+      damageSubsys('engine', rawAmt * engineMult * resistMul);
+    }
+    if (sensorBlind) {
+      damageSubsys('sensors', rawAmt * 0.45 * subsysMult * resistMul);
+    }
+  };
 
   let remaining = damage;
   let pierceRaw = 0;
@@ -327,52 +435,41 @@ export function applyHit(state, {
     if (state.shell <= 0) { state.shell = 0; events.push({ type: 'shieldDown', layer: 'shell' }); }
   }
 
-  // Railgun T3/T4 shell pierce (hull/engines) & EMP T4 screen bleed (engines/subsystems).
+  // Railgun T3/T4 shell pierce (subsystems/hull) & EMP T4 screen bleed (subsystems).
   if (pierceRaw > 0) {
+    const subsysFirst = canTargetSubsys(wantedSubsys);
+    const resistMul = 1 - bleedResist;
     if (isEmp) {
-      if (!state.engineOut && state.engineMax > 0) {
-        const engDmg = pierceRaw * engineMult * (1 - bleedResist);
-        state.engine = Math.max(0, state.engine - engDmg);
-        if (state.engine / state.engineMax <= DEFENSE.engineOutAt) {
-          state.engineOut = true;
-          events.push({ type: 'engineOut' });
-        }
+      if (subsysFirst) {
+        const mult = wantedSubsys === 'engine' ? engineMult : subsysMult;
+        damageSubsys(wantedSubsys, pierceRaw * mult * resistMul);
+      } else {
+        damageSubsys('engine', pierceRaw * engineMult * resistMul);
+        if (facet !== 'aft') applyDirectionalBleed(pierceRaw * 0.5, resistMul);
       }
     } else {
-      const engineFirst = preferEngine === true && !state.engineOut && state.engineMax > 0;
-      if (!state.engineOut && state.engineMax > 0) {
-        const engShare = (engineFirst || facet === 'aft') ? 1.0 : 0.5;
-        const aftMul = facet === 'aft' ? DEFENSE.aftEngineMult : 1;
-        const resistMul = engineFirst ? 1 : (1 - bleedResist);
-        const engDmg = pierceRaw * engShare * engineMult * aftMul * resistMul;
-        state.engine = Math.max(0, state.engine - engDmg);
-        if (state.engine / state.engineMax <= DEFENSE.engineOutAt) {
-          state.engineOut = true;
-          events.push({ type: 'engineOut' });
-        }
-      }
-      if (!engineFirst) {
+      if (subsysFirst) {
+        const mult = wantedSubsys === 'engine' ? engineMult : subsysMult;
+        const aftMul = (wantedSubsys === 'engine' && facet === 'aft') ? DEFENSE.aftEngineMult : 1;
+        damageSubsys(wantedSubsys, pierceRaw * mult * aftMul);
+      } else {
+        applyDirectionalBleed(pierceRaw, resistMul);
         state.hull = Math.max(0, state.hull - pierceRaw * hullMult);
       }
     }
   }
 
   if (remaining > 0) {
-    const engineFirst = preferEngine === true && !state.engineOut && state.engineMax > 0;
-    // Aft hits pressure engines first (§6.5). Engine-select (Wave 100)
-    // does the same after shields, from any aspect, and skips hull until out.
-    // EMP bursts & snare mines also shock engines directly.
-    if (engineFirst || ((facet === 'aft' || isEmp || engineDrag) && !state.engineOut)) {
-      const aftMul = facet === 'aft' ? DEFENSE.aftEngineMult : 1;
-      const resistMul = engineFirst ? 1 : (1 - bleedResist);
-      const engineDmg = remaining * engineMult * aftMul * resistMul;
-      state.engine = Math.max(0, state.engine - engineDmg);
-      if (state.engineMax > 0 && state.engine / state.engineMax <= DEFENSE.engineOutAt) {
-        state.engineOut = true;
-        events.push({ type: 'engineOut' });
-      }
-    }
-    if (!engineFirst) {
+    const subsysFirst = canTargetSubsys(wantedSubsys);
+    // Subsystem-select (KeyK / Wave 100 preferEngine generalized to 4 channels):
+    // after shields, routes remaining damage x subsysMult directly into that
+    // channel and skips hull on that hit until it goes *Out.
+    if (subsysFirst) {
+      const mult = wantedSubsys === 'engine' ? engineMult : subsysMult;
+      const aftMul = (wantedSubsys === 'engine' && facet === 'aft') ? DEFENSE.aftEngineMult : 1;
+      damageSubsys(wantedSubsys, remaining * mult * aftMul);
+    } else {
+      applyDirectionalBleed(remaining, 1 - bleedResist);
       state.hull = Math.max(0, state.hull - remaining * hullMult);
     }
   }
@@ -423,22 +520,25 @@ export function applyHit(state, {
   return events;
 }
 
-/** Shield recharge + heat cooling + dynamic fit hooks. Call once per frame per live ship. */
+/** Shield recharge + heat cooling + dynamic fit & 4-channel subsystem recovery. Call once per frame per live ship. */
 export function tickShipState(state, now, dt) {
   if (state.destroyed) return;
-  const screenDelay = Number.isFinite(state.screenDelay) && state.screenDelay > 0
-    ? state.screenDelay : DEFENSE.screenRechargeDelay;
-  const shellDelay = Number.isFinite(state.shellDelay) && state.shellDelay > 0
-    ? state.shellDelay : DEFENSE.shellRechargeDelay;
-  const shieldRegenMult = Number.isFinite(state.shieldRegenMult) && state.shieldRegenMult > 0
-    ? state.shieldRegenMult : 1;
-  if (state.screen < state.screenMax && now - state.lastHitAt >= screenDelay) {
+  const shdStatus = subsystemStatus(state, 'shields');
+  const shdDelayMult = shdStatus === 'dmg' ? 1.5 : 1;
+  const shdRegenFactor = shdStatus === 'out' ? 0 : (shdStatus === 'dmg' ? 0.7 : 1);
+  const screenDelay = (Number.isFinite(state.screenDelay) && state.screenDelay > 0
+    ? state.screenDelay : DEFENSE.screenRechargeDelay) * shdDelayMult;
+  const shellDelay = (Number.isFinite(state.shellDelay) && state.shellDelay > 0
+    ? state.shellDelay : DEFENSE.shellRechargeDelay) * shdDelayMult;
+  const shieldRegenMult = (Number.isFinite(state.shieldRegenMult) && state.shieldRegenMult > 0
+    ? state.shieldRegenMult : 1) * shdRegenFactor;
+  if (shdRegenFactor > 0 && state.screen < state.screenMax && now - state.lastHitAt >= screenDelay) {
     state.screen = Math.min(
       state.screenMax,
       state.screen + (state.screenMax / DEFENSE.screenRechargeTime) * shieldRegenMult * dt,
     );
   }
-  if (state.shell < state.shellMax && now - state.lastCombatAt >= shellDelay) {
+  if (shdRegenFactor > 0 && state.shell < state.shellMax && now - state.lastCombatAt >= shellDelay) {
     state.shell = Math.min(
       state.shellMax,
       state.shell + (state.shellMax / DEFENSE.shellRechargeTime) * shieldRegenMult * dt,
@@ -463,8 +563,8 @@ export function tickShipState(state, now, dt) {
     state.power = Math.max(0, Math.min(powerMax, state.power));
     state.powerDrainThisFrame = false;
   }
-  // Field Repair Rig (Phase 3 #443): slow out-of-combat hull & engine trickle
-  // recovery (or reduced trickle under fire on T4 Beautiful Symbiont).
+  // Field Repair Rig (Phase 3 #443 + Phase 4 #444): out-of-combat hull & 4-channel
+  // subsystem recovery (or reduced trickle under fire on T4 Beautiful Symbiont).
   const fr = state.fieldRepair;
   if (fr && !state.disabled && (fr.hullPerSec > 0 || fr.subsysPerSec > 0)) {
     const calmDelay = Number.isFinite(fr.calmDelay) && fr.calmDelay >= 0 ? fr.calmDelay : 10;
@@ -474,10 +574,20 @@ export function tickShipState(state, now, dt) {
       if (fr.hullPerSec > 0 && state.hull < state.hullMax) {
         state.hull = Math.min(state.hullMax, state.hull + fr.hullPerSec * scale * dt);
       }
-      if (fr.subsysPerSec > 0 && state.engine < state.engineMax) {
-        state.engine = Math.min(state.engineMax, state.engine + fr.subsysPerSec * scale * dt);
-        if (state.engineOut && state.engineMax > 0 && state.engine / state.engineMax > DEFENSE.engineOutAt) {
-          state.engineOut = false;
+      if (fr.subsysPerSec > 0) {
+        const step = fr.subsysPerSec * scale * dt;
+        for (let i = 0; i < SUBSYSTEM_KEYS.length; i++) {
+          const ch = SUBSYSTEM_KEYS[i];
+          const maxKey = ch + 'Max';
+          const outKey = ch + 'Out';
+          const max = state[maxKey];
+          if (!Number.isFinite(max) || max <= 0 || !Number.isFinite(state[ch])) continue;
+          if (state[ch] < max) {
+            state[ch] = Math.min(max, state[ch] + step);
+            if (state[outKey] && state[ch] / max > DEFENSE.engineOutAt) {
+              state[outKey] = false;
+            }
+          }
         }
       }
     }
@@ -486,10 +596,26 @@ export function tickShipState(state, now, dt) {
   if (state.resolveShock > 0 && (!Number.isFinite(state.resolveShockUntil) || now >= state.resolveShockUntil)) {
     state.resolveShock = Math.max(0, state.resolveShock - 8 * dt);
   }
-  // Engine-out ships limp back slowly when left alone (no hard lockout §4.4).
-  if (state.engineOut && now - state.lastCombatAt >= 30 && state.engine / state.engineMax < DEFENSE.engineOutAt + 0.05) {
+  // Out-of-combat subsystem auto-reboot (no hard lockouts §4.4 / Phase 4 #444):
+  // Engine: existing 30 s calm limp-back past 35%.
+  if (state.engineOut && state.engineMax > 0 && now - state.lastCombatAt >= 30 && state.engine / state.engineMax < DEFENSE.engineOutAt + 0.05) {
     state.engine = Math.min(state.engineMax, state.engine + state.engineMax * 0.02 * dt);
     if (state.engine / state.engineMax > DEFENSE.engineOutAt) state.engineOut = false;
+  }
+  // Weapons: after 12 s without hit, reboots to 35%.
+  if (state.weaponsOut && state.weaponsMax > 0 && now - state.lastHitAt >= DEFENSE.weaponsRebootDelay) {
+    state.weapons = Math.max(state.weapons, state.weaponsMax * DEFENSE.subsysRebootFrac);
+    state.weaponsOut = false;
+  }
+  // Shields: after 15 s calm, reboots to 35%.
+  if (state.shieldsOut && state.shieldsMax > 0 && now - state.lastCombatAt >= DEFENSE.shieldsRebootDelay) {
+    state.shields = Math.max(state.shields, state.shieldsMax * DEFENSE.subsysRebootFrac);
+    state.shieldsOut = false;
+  }
+  // Sensors: after 10 s calm, reboots to 35%.
+  if (state.sensorsOut && state.sensorsMax > 0 && now - state.lastCombatAt >= DEFENSE.sensorsRebootDelay) {
+    state.sensors = Math.max(state.sensors, state.sensorsMax * DEFENSE.subsysRebootFrac);
+    state.sensorsOut = false;
   }
 }
 

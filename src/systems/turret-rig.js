@@ -584,7 +584,7 @@ function shortestAngleDelta(from, to) {
  * Smoothly slew turret `mountIndex` toward `targetWorldPos` (or back to forward
  * rest when `targetWorldPos` is null) and decay barrel recoil.
  */
-export function updateTurretAim(host, mountIndex, targetWorldPos, dt, reducedMotion = false) {
+export function updateTurretAim(host, mountIndex, targetWorldPos, dt, reducedMotion = false, slewMult = 1) {
   const rig = host?.userData?.turretRig;
   const mount = rig?.mounts?.[mountIndex];
   if (!mount) return;
@@ -616,7 +616,8 @@ export function updateTurretAim(host, mountIndex, targetWorldPos, dt, reducedMot
     }
   }
 
-  const rate = tracking ? SLEW_RATE : REST_RATE;
+  const mul = Number.isFinite(slewMult) && slewMult > 0 ? slewMult : 1;
+  const rate = (tracking ? SLEW_RATE : REST_RATE) * mul;
   const step = reducedMotion ? 1 : (1 - Math.exp(-rate * Math.max(dt, 0)));
   mount.yaw += shortestAngleDelta(mount.yaw, wantYaw) * step;
   mount.pitch += (wantPitch - mount.pitch) * step;

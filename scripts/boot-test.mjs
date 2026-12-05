@@ -25321,6 +25321,9 @@ removeLiveShip(w42indyCtx, w42indy);
     if (Number.isFinite(p131.screenMax)) p131.screen = p131.screenMax;
     if (Number.isFinite(p131.shellMax)) p131.shell = p131.shellMax;
     if (Number.isFinite(p131.engineMax)) p131.engine = p131.engineMax;
+    if (Number.isFinite(p131.weaponsMax)) p131.weapons = p131.weaponsMax;
+    if (Number.isFinite(p131.shieldsMax)) p131.shields = p131.shieldsMax;
+    if (Number.isFinite(p131.sensorsMax)) p131.sensors = p131.sensorsMax;
   }
   const creditsBeforeRepair = ctx.world.credits;
   let repairWhole = null;

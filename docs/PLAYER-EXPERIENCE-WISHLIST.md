@@ -1695,7 +1695,11 @@ hide while jumping. Subsystem targeting Wave 100 (`docs/OwnerDecisionsWave100.md
 brief `docs/Tgt03SubsystemDesign.md`): KeyK engine after
 shields; ENGINE tgt-rail bar. Remaining CLOS brief Wave 101
 (`docs/Tgt03ClosureDesign.md`): core rail next to DIST;
-`+N`/`-N`/`0 u/s`; first impl Wave 102.
+`+N`/`-N`/`0 u/s`; first impl Wave 102. Outfitting Phase 4 (#444):
+expanded KeyK to 4 grouped subsystem channels (`engine`, `weapons`,
+`shields`, `sensors`), Plant aux `ENG / WPN / SHD / SNS` readout,
+Target rail `SUBSYS` bar & T4 Omniscient tags, directional routing,
+NPC obedience, Agent API parity, and 4-channel yard repairs.
 
 Candidate sensor/targeting-computer capabilities include:
 

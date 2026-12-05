@@ -9,7 +9,8 @@ import { bestRememberedPrices } from './price-memory.js';
  * flying player can presently see; scanner-tier gates mirror the HUD.
  */
 
-import { U, COMMODITIES, FACTIONS, ORE_TYPES, MINING_LASERS, miningLaserFor, resolveBand, rankFor } from './state.js';
+import { U, COMMODITIES, FACTIONS, ORE_TYPES, MINING_LASERS, miningLaserFor, resolveBand, rankFor, subsystemStatus } from './state.js';
+import { healSubsysPart, lockIsShip } from './subsys-aim.js';
 import { standingRead } from './data-trade.js'; // issue #315: the desk's own standing read
 import { hailOffer, hailEncounterState } from './hail-offer.js';
 import { lookupLiveNavGate, lookupLiveNavHopKind, lookupNearestLiveGate } from '../systems/gate.js';
@@ -29,7 +30,7 @@ import { overlayCause } from '../systems/overlay-policy.js'; // issue #267: name
 import { sunZone } from './collision.js';
 import { buildStockFit, getHullLayout } from './hull-sockets.js';
 import { getModule } from './modules.js';
-import { resolveShipFit } from './ship-fit.js';
+import { resolveShipFit, effectiveTargetRange } from './ship-fit.js';
 import {
   VERSION,
   NEARBY_CAP,
@@ -319,6 +320,34 @@ function shipCondition(ctx, t, row) {
   if (shell !== null) row.shell = shell;
   if (engine !== null) row.engine = engine;
   if (hull !== null) row.hull = hull;
+  row.targetSubsystem = healSubsysPart(ctx?.targets?.part);
+  row.subsystems = subsystemsBlock(st);
+}
+
+/** Grouped 4-channel subsystem integrity & offline flags (Phase 4 — #444). */
+function subsystemsBlock(st) {
+  if (!st || typeof st !== 'object') return null;
+  const read = (ch) => {
+    const val = finiteOrNull(st[ch]);
+    const max = finiteOrNull(st[ch + 'Max']);
+    const f = (val !== null && max !== null && max > 0)
+      ? Math.max(0, Math.min(1, val / max))
+      : 1;
+    const status = subsystemStatus(st, ch);
+    return {
+      val: val ?? 0,
+      max: max ?? 0,
+      frac: f,
+      out: status === 'out' || st[ch + 'Out'] === true,
+      state: status === 'out' ? 'out' : (status === 'dmg' ? 'degraded' : 'nominal'),
+    };
+  };
+  return {
+    engine: read('engine'),
+    weapons: read('weapons'),
+    shields: read('shields'),
+    sensors: read('sensors'),
+  };
 }
 
 /** Locked-rock ore readout — the same fields the bracket prints (hud.js 2591-2614). */
@@ -380,7 +409,7 @@ function aimDigestOf(ctx) {
 
 
 function nearbyTargets(ctx, origin, current, group, quat) {
-  const rangeMax = U.TARGET_RANGE;
+  const rangeMax = effectiveTargetRange(ctx);
   const range2 = rangeMax * rangeMax;
   const rows = [];
   const seen = new Set();
@@ -1059,6 +1088,11 @@ function availabilityBlock(ctx, phase, control) {
           rangeDetail = read.detail;
         }
       }
+    } else if (name === 'selectSubsystem') {
+      if (docked) reason = 'docked';
+      else if (flags.chartOpen === true) { reason = 'overlay'; overlayDetail = 'galaxy chart open'; }
+      else if (ctx.gate && ctx.gate.jumping === true) reason = 'jumping';
+      else if (!lockIsShip(ctx.targets?.current)) reason = ctx.targets?.current ? 'lock-kind' : 'no-service';
     } else if (name === 'setWeaponGroup' || name === 'afterburner' || name === 'approachDock') {
       if (docked) reason = 'docked';
     } else if (name === 'setControl' || name === 'setCombatIntent') {
@@ -1286,6 +1320,7 @@ export function buildObservation(ctx) {
       heat: playerNum(player, 'heat'),
       overheated: !!(player && player.overheated === true),
       engineOut: !!(player && player.engineOut === true),
+      subsystems: subsystemsBlock(player),
       burnerActive: ship.burnerActive === true,
       driftActive: ship.driftActive === true,
       fleeEngaged: !!(ctx.flee && ctx.flee.engaged === true),
@@ -1373,6 +1408,7 @@ export function buildObservation(ctx) {
       market: marketBlock(ctx, docked, service),
       targets: {
         current: describeTarget(ctx, origin, current, true, quat),
+        part: healSubsysPart(ctx?.targets?.part),
         nearby: nearbyTargets(ctx, origin, current, group, object ? object.quaternion : null),
         aim: aimDigestOf(ctx),
       },

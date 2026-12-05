@@ -1,5 +1,5 @@
 import '../ui/screens.css';
-import { createShipState, SHIP_CLASSES, SYSTEMS, FACTIONS, U, JUMP, COMMODITIES, ORE_TYPES } from './state.js';
+import { createShipState, SHIP_CLASSES, SYSTEMS, FACTIONS, U, JUMP, COMMODITIES, ORE_TYPES, DEFENSE, SUBSYSTEM_KEYS } from './state.js';
 import { COURIER_SHADOW } from './state.js';
 import { sanitizeShadowState, isShadowRecordId, shadowRecordId, shadowConflictJobValid } from './courier-shadow.js';
 import {
@@ -1465,10 +1465,20 @@ function sanitizeRestored(ctx) {
   const p = ctx.player;
   if (p) {
     const fresh = createShipState(SHIP_CLASSES[p.classKey] ? p.classKey : 'light', { name: p.name, faction: p.faction });
-    for (const k of ['hull', 'hullMax', 'screen', 'screenMax', 'shell', 'shellMax', 'engine', 'engineMax', 'heat', 'lastHitAt', 'lastCombatAt', 'disabledDamage']) {
+    for (const k of [
+      'hull', 'hullMax', 'screen', 'screenMax', 'shell', 'shellMax',
+      'engine', 'engineMax', 'weapons', 'weaponsMax', 'shields', 'shieldsMax', 'sensors', 'sensorsMax',
+      'heat', 'lastHitAt', 'lastCombatAt', 'disabledDamage',
+    ]) {
       if (!Number.isFinite(p[k])) p[k] = fresh[k];
     }
-    for (const k of ['hull', 'screen', 'shell', 'engine']) p[k] = Math.min(p[k], p[k + 'Max']);
+    for (const k of ['hull', 'screen', 'shell', 'engine', 'weapons', 'shields', 'sensors']) {
+      p[k] = Math.max(0, Math.min(p[k], p[k + 'Max']));
+    }
+    for (const ch of SUBSYSTEM_KEYS) {
+      const max = p[ch + 'Max'];
+      p[ch + 'Out'] = max > 0 ? (p[ch] / max) <= DEFENSE.engineOutAt : false;
+    }
     if (!Number.isFinite(p.heat) || p.heat < 0) p.heat = 0;
   }
   if (!Number.isFinite(ctx.world.credits)) ctx.world.credits = 350; // fresh-start purse §9

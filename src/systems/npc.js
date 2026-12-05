@@ -11,6 +11,7 @@ import {
   NAMED_GUNS,
   createShipState,
   tickShipState,
+  subsystemStatus,
   computeResolve,
   resolveBand,
   cargoValue,
@@ -926,7 +927,8 @@ function classBurn(cls) {
 function speedCap(live, now = _npcNow) {
   const st = live && live.state;
   const cruise = classCruise(shipClassOf(live));
-  const base = st && st.engineOut ? cruise * 0.3 : cruise;
+  const eng = subsystemStatus(st, 'engine');
+  const base = eng === 'out' ? cruise * 0.3 : (eng === 'dmg' ? cruise * 0.75 : cruise);
   if (st && Number.isFinite(st.empStallUntil) && now > 0 && now < st.empStallUntil) {
     return base * 0.55;
   }
@@ -1349,9 +1351,10 @@ function steerLive(live, targetPos, speed, dt, turnRate) {
     dest = applyAvoidBias(live, dest, _aimAvoid);
   }
   const aim = dest;
+  const engTurnMult = subsystemStatus(live.state, 'engine') === 'dmg' ? 0.75 : 1;
   const rate = Number.isFinite(turnRate) && turnRate > 0
     ? turnRate
-    : turnRateFor(live.state.classKey, speed);
+    : turnRateFor(live.state.classKey, speed) * engTurnMult;
   const dist = steer(live.object, aim, speed, rate, dt);
   _fwd.copy(NEG_Z).applyQuaternion(live.object.quaternion);
   const vel = live.ai && live.ai.velocity;
@@ -2182,6 +2185,8 @@ function tryNpcTurret(ctx, live, now, dist, targetPos) {
   const ai = live.ai;
   if (!ai || !targetPos) return;
   if (ai.phase !== 'attack') return;
+  const wpnStatus = subsystemStatus(live.state, 'weapons');
+  if (wpnStatus === 'out') return;
   if (!canNpcTurret(ctx, live)) return;
   if (now < (ai.turretFireAt ?? 0)) return;
   if (dist >= WEAPONS.turret.range) return;
@@ -2193,6 +2198,7 @@ function tryNpcTurret(ctx, live, now, dist, targetPos) {
   const tgt = ai.target;
   if (tgt === 'player') {
     ai.turretFireAt = now + NPC_TURRET_INTERVAL;
+    if (wpnStatus === 'dmg') ai.turretFireAt += NPC_TURRET_INTERVAL * 0.25;
     ctx.emit('npcFire', { ship: live, weapon: 'turret', target: 'player', mountIndex });
     return;
   }
@@ -2201,6 +2207,7 @@ function tryNpcTurret(ctx, live, now, dist, targetPos) {
   if (!tgt.object || !tgt.state || tgt.state.destroyed) return;
   if (tgt === live) return;
   ai.turretFireAt = now + NPC_TURRET_INTERVAL;
+  if (wpnStatus === 'dmg') ai.turretFireAt += NPC_TURRET_INTERVAL * 0.25;
   ctx.emit('npcFire', { ship: live, weapon: 'turret', target: tgt, mountIndex });
 }
 
@@ -3068,7 +3075,10 @@ function engageTarget(ctx, live, dt, now, targetPos, reducedMotion) {
     return;
   }
   if (ai.band === 'bargaining' || ai.demanding) return; // no fire while talking
-  const interval = ai.acePhase === 3 && ai.mode === 'duel' ? ACE_FURY_INTERVAL : shaken ? NPC_FIRE_INTERVAL * 1.5 : NPC_FIRE_INTERVAL;
+  const wpnStatus = subsystemStatus(live.state, 'weapons');
+  if (wpnStatus === 'out') return; // Phase 4 (#444): weapons offline halts NPC fire & turrets
+  const baseInterval = ai.acePhase === 3 && ai.mode === 'duel' ? ACE_FURY_INTERVAL : shaken ? NPC_FIRE_INTERVAL * 1.5 : NPC_FIRE_INTERVAL;
+  const interval = wpnStatus === 'dmg' ? baseInterval * 1.35 : baseInterval;
   if (now >= ai.fireAt && dist < WEAPONS.cannon.range && facingDot(live.object, targetPos) > FIRE_FACE_DOT) {
     ai.fireAt = now + interval;
     if (ai.target === 'player' && canNpcDart(live)) {
@@ -3494,8 +3504,10 @@ function updateHunt(ctx, live, dt, now, reducedMotion) {
   const enemyLockMult = playerFit && Number.isFinite(playerFit.enemyLockMult) && playerFit.enemyLockMult > 0
     ? playerFit.enemyLockMult
     : 1;
-  const playerDetectBubble = U.ENCOUNTER_BUBBLE * enemyLockMult;
-  const playerDemandRange = U.TARGET_RANGE * Math.max(0.5, enemyLockMult);
+  const npcSns = subsystemStatus(live.state, 'sensors');
+  const npcSnsMult = npcSns === 'out' ? 0.5 : (npcSns === 'dmg' ? 0.6 : 1);
+  const playerDetectBubble = U.ENCOUNTER_BUBBLE * enemyLockMult * npcSnsMult;
+  const playerDemandRange = U.TARGET_RANGE * Math.max(0.5, enemyLockMult) * npcSnsMult;
 
   if (
     ai.role === 'patrol' &&
@@ -3762,7 +3774,9 @@ function updateDuel(ctx, live, dt, now, reducedMotion) {
     updateLoiter(live, dt);
     return;
   }
-  if (dist > U.ENCOUNTER_BUBBLE) {
+  const npcSnsDuel = subsystemStatus(st, 'sensors');
+  const duelBubble = U.ENCOUNTER_BUBBLE * (npcSnsDuel === 'out' ? 0.5 : (npcSnsDuel === 'dmg' ? 0.6 : 1));
+  if (dist > duelBubble) {
     ai.intent = false;
     ai.phase = null;
     const approachSpeed = speedCap(live);
@@ -3789,7 +3803,9 @@ function updateDuel(ctx, live, dt, now, reducedMotion) {
   ai.intent = true;
   const glow = live.object.userData.glow;
   const cap = speedCap(live);
-  const burning = !st.engineOut;
+  const engDuel = subsystemStatus(st, 'engine');
+  const burning = engDuel !== 'out';
+  const effBurn = engDuel === 'dmg' ? burn * 0.75 : burn;
   let speed = cap;
 
   if (ai.band === 'bargaining') {
@@ -3822,7 +3838,7 @@ function updateDuel(ctx, live, dt, now, reducedMotion) {
       speed = cap * 0.70;
     } else if (cycle < 3) {
       _aim.copy(playerPos);
-      speed = burning ? burn : cap;
+      speed = burning ? effBurn : cap;
     } else {
       _v2.subVectors(live.object.position, playerPos).normalize();
       _aim.copy(playerPos).addScaledVector(_v2, 250);
@@ -3830,8 +3846,8 @@ function updateDuel(ctx, live, dt, now, reducedMotion) {
     }
   } else {
     // Fury: abeam / extend, never copy the player position.
-    const mode = applyCombatEnvelope(live.object, playerPos, burning ? burn : cap, pVel, sign, _aim);
-    speed = mode === ENV_EXTEND ? cap * 0.70 : burning ? burn : cap;
+    const mode = applyCombatEnvelope(live.object, playerPos, burning ? effBurn : cap, pVel, sign, _aim);
+    speed = mode === ENV_EXTEND ? cap * 0.70 : burning ? effBurn : cap;
   }
   if (canGunPass(ai, now, dist)) _aim.copy(playerPos);
   steerLive(live, _aim, speed, dt);
@@ -3878,7 +3894,10 @@ function updateDuel(ctx, live, dt, now, reducedMotion) {
     return;
   }
   glow.scale.setScalar(1.3);
-  const interval = ai.acePhase === 3 ? ACE_FURY_INTERVAL : NPC_FIRE_INTERVAL;
+  const wpnDuel = subsystemStatus(st, 'weapons');
+  if (wpnDuel === 'out') return;
+  const baseDuelInterval = ai.acePhase === 3 ? ACE_FURY_INTERVAL : NPC_FIRE_INTERVAL;
+  const interval = wpnDuel === 'dmg' ? baseDuelInterval * 1.35 : baseDuelInterval;
   if (now >= ai.fireAt && dist < WEAPONS.cannon.range && facingDot(live.object, playerPos) > FIRE_FACE_DOT) {
     ai.fireAt = now + interval;
     if (canNpcDart(live)) {
@@ -3937,7 +3956,10 @@ function updateFlee(ctx, live, dt) {
   const rec = live.record;
   const now = ctx.world ? ctx.world.time : 0;
   let plan = readEscape(rec);
-  let fleeSpeed = st.engineOut ? classCruise(cls) * 0.3 : classBurn(cls);
+  const engFlee = subsystemStatus(st, 'engine');
+  let fleeSpeed = engFlee === 'out'
+    ? classCruise(cls) * 0.3
+    : (engFlee === 'dmg' ? classBurn(cls) * 0.75 : classBurn(cls));
   if (Number.isFinite(st.empStallUntil) && now < st.empStallUntil) {
     fleeSpeed *= 0.55;
   }
