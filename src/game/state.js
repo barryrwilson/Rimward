@@ -234,45 +234,138 @@ export function createShipState(classKey, opts = {}) {
   };
 }
 
+// Phase 3 (#443): baseline family damage profiles for the expanded 16-family
+// catalog. Preserves exact WEAPONS keys for legacy/NPC callers while allowing
+// applyHit to resolve new families cleanly even without an explicit module row.
+export const WEAPON_FAMILY_DEFAULTS = Object.freeze({
+  energy: Object.freeze({ shieldMult: 1, hullMult: 1, engineMult: 1 }),
+  beam: Object.freeze({ beam: true, shieldMult: 1, hullMult: 1, engineMult: 1 }),
+  plasma: Object.freeze({ shieldMult: 1, hullMult: 1.2, engineMult: 1 }),
+  kinetic: Object.freeze({ shieldMult: 0.75, hullMult: 1.35, engineMult: 1 }),
+  rail: Object.freeze({ shieldMult: 1, hullMult: 1, engineMult: 1.2, subsysMult: 1.2 }),
+  flak: Object.freeze({ shieldMult: 1, hullMult: 1, engineMult: 1 }),
+  disruptor: Object.freeze({ shieldMult: 2, hullMult: 0.25, engineMult: 2 }),
+  emp: Object.freeze({ shieldMult: 1.8, hullMult: 0.15, engineMult: 2.0, subsysMult: 2.0 }),
+  mining: Object.freeze({ beam: true, shieldMult: 1, hullMult: 1, engineMult: 1 }),
+  tractor: Object.freeze({ beam: true, shieldMult: 0, hullMult: 0, engineMult: 0 }),
+  missile: Object.freeze({ shieldMult: 1, hullMult: 1, engineMult: 1 }),
+  torpedo: Object.freeze({ shieldMult: 1.1, hullMult: 1.25, engineMult: 1.1 }),
+  swarm: Object.freeze({ shieldMult: 1, hullMult: 1, engineMult: 1 }),
+  mine: Object.freeze({ shieldMult: 1, hullMult: 1.1, engineMult: 1.2 }),
+  turret_energy: Object.freeze({ shieldMult: 1, hullMult: 1, engineMult: 1 }),
+  turret_pd: Object.freeze({ shieldMult: 1, hullMult: 0.85, engineMult: 1 }),
+  turret_kinetic: Object.freeze({ shieldMult: 0.75, hullMult: 1.3, engineMult: 1 }),
+  psionic: Object.freeze({ shieldMult: 1, hullMult: 1, engineMult: 1 }),
+});
+
 /**
  * Apply a hit. Returns an array of event descriptors (may be empty).
  * facet: 'fore'|'aft' — determined by attacker geometry at call site.
  * preferEngine: Wave 100 player engine-select after shields; skip hull
  * on that hit until engineOut. NPC shots must pass false/omit.
+ * Optional weapon/override fields carry Phase 3 T1-T4 multipliers, shell
+ * pierce, power drain, EMP stall, resolve shock, and armor bleed resist.
  */
-export function applyHit(state, { damage, family = 'energy', facet = 'fore', now, preferEngine = false }) {
-  const w = Object.hasOwn(WEAPONS, family) ? WEAPONS[family] : {};
+export function applyHit(state, {
+  damage,
+  family = 'energy',
+  facet = 'fore',
+  now,
+  preferEngine = false,
+  weapon = null,
+  shieldMult: optShieldMult,
+  hullMult: optHullMult,
+  engineMult: optEngineMult,
+  shieldPierce: optShieldPierce,
+  beam: optBeam,
+  powerDrain: optPowerDrain,
+  stallSec: optStallSec,
+  resolveShock: optResolveShock,
+  engineDrag: optEngineDrag,
+  sensorBlind: optSensorBlind,
+}) {
+  const w = Object.hasOwn(WEAPONS, family)
+    ? WEAPONS[family]
+    : (Object.hasOwn(WEAPON_FAMILY_DEFAULTS, family) ? WEAPON_FAMILY_DEFAULTS[family] : {});
+  const isBeam = optBeam === true || weapon?.beam === true || w.beam === true;
   // Unknowable fields couple only to beam weapons; a projectile miss must
   // not stall screen/shell recharge.
-  if (isUnknowable(state.faction) && w.beam !== true) return [];
+  if (isUnknowable(state.faction) && !isBeam) return [];
   const events = [];
   state.lastHitAt = now;
   state.lastCombatAt = now;
 
-  let remaining = damage;
-  // Disruptor: strong vs shields/engines, weak vs hull (§6.3).
-  const shieldMult = w.shieldMult ?? 1;
-  const hullMult = w.hullMult ?? 1;
+  const shieldMult = optShieldMult ?? weapon?.shieldMult ?? w.shieldMult ?? 1;
+  const hullMult = optHullMult ?? weapon?.hullMult ?? w.hullMult ?? 1;
+  const engineMult = optEngineMult ?? weapon?.engineMult ?? weapon?.subsysMult ?? w.engineMult ?? w.subsysMult ?? 1;
+  const rawPierce = optShieldPierce ?? weapon?.shieldPierce ?? w.shieldPierce ?? 0;
+  const shieldPierce = Number.isFinite(rawPierce) ? Math.max(0, Math.min(0.6, rawPierce)) : 0;
+  const bleedResist = Number.isFinite(state.subsysBleedResist)
+    ? Math.max(0, Math.min(0.75, state.subsysBleedResist))
+    : 0;
+  const isEmp = family === 'emp' || weapon?.family === 'emp';
+  const engineDrag = optEngineDrag === true || weapon?.engineDrag === true;
+  const sensorBlind = optSensorBlind === true || weapon?.sensorBlind === true;
 
-  if (state.screen > 0) {
+  let remaining = damage;
+  let pierceRaw = 0;
+  if (shieldPierce > 0 && (state.screen > 0 || state.shell > 0)) {
+    pierceRaw = damage * shieldPierce;
+    remaining = Math.max(0, damage - pierceRaw);
+  }
+
+  if (remaining > 0 && state.screen > 0) {
     const absorbed = Math.min(state.screen, remaining * shieldMult);
     state.screen -= absorbed;
-    remaining -= absorbed / shieldMult;
+    remaining -= shieldMult > 0 ? absorbed / shieldMult : remaining;
     if (state.screen <= 0) { state.screen = 0; events.push({ type: 'shieldDown', layer: 'screen' }); }
   }
   if (remaining > 0 && state.shell > 0) {
     const absorbed = Math.min(state.shell, remaining * shieldMult);
     state.shell -= absorbed;
-    remaining -= absorbed / shieldMult;
+    remaining -= shieldMult > 0 ? absorbed / shieldMult : remaining;
     if (state.shell <= 0) { state.shell = 0; events.push({ type: 'shieldDown', layer: 'shell' }); }
   }
+
+  // Railgun T3/T4 shell pierce (hull/engines) & EMP T4 screen bleed (engines/subsystems).
+  if (pierceRaw > 0) {
+    if (isEmp) {
+      if (!state.engineOut && state.engineMax > 0) {
+        const engDmg = pierceRaw * engineMult * (1 - bleedResist);
+        state.engine = Math.max(0, state.engine - engDmg);
+        if (state.engine / state.engineMax <= DEFENSE.engineOutAt) {
+          state.engineOut = true;
+          events.push({ type: 'engineOut' });
+        }
+      }
+    } else {
+      const engineFirst = preferEngine === true && !state.engineOut && state.engineMax > 0;
+      if (!state.engineOut && state.engineMax > 0) {
+        const engShare = (engineFirst || facet === 'aft') ? 1.0 : 0.5;
+        const aftMul = facet === 'aft' ? DEFENSE.aftEngineMult : 1;
+        const resistMul = engineFirst ? 1 : (1 - bleedResist);
+        const engDmg = pierceRaw * engShare * engineMult * aftMul * resistMul;
+        state.engine = Math.max(0, state.engine - engDmg);
+        if (state.engine / state.engineMax <= DEFENSE.engineOutAt) {
+          state.engineOut = true;
+          events.push({ type: 'engineOut' });
+        }
+      }
+      if (!engineFirst) {
+        state.hull = Math.max(0, state.hull - pierceRaw * hullMult);
+      }
+    }
+  }
+
   if (remaining > 0) {
     const engineFirst = preferEngine === true && !state.engineOut && state.engineMax > 0;
     // Aft hits pressure engines first (§6.5). Engine-select (Wave 100)
     // does the same after shields, from any aspect, and skips hull until out.
-    if (engineFirst || (facet === 'aft' && !state.engineOut)) {
+    // EMP bursts & snare mines also shock engines directly.
+    if (engineFirst || ((facet === 'aft' || isEmp || engineDrag) && !state.engineOut)) {
       const aftMul = facet === 'aft' ? DEFENSE.aftEngineMult : 1;
-      const engineDmg = remaining * (w.engineMult ?? 1) * aftMul;
+      const resistMul = engineFirst ? 1 : (1 - bleedResist);
+      const engineDmg = remaining * engineMult * aftMul * resistMul;
       state.engine = Math.max(0, state.engine - engineDmg);
       if (state.engineMax > 0 && state.engine / state.engineMax <= DEFENSE.engineOutAt) {
         state.engineOut = true;
@@ -281,6 +374,30 @@ export function applyHit(state, { damage, family = 'energy', facet = 'fore', now
     }
     if (!engineFirst) {
       state.hull = Math.max(0, state.hull - remaining * hullMult);
+    }
+  }
+
+  // Secondary electronic & ordnance effects (Phase 3 #443)
+  const powerDrain = optPowerDrain ?? weapon?.powerDrain ?? 0;
+  if (Number.isFinite(powerDrain) && powerDrain > 0 && Number.isFinite(state.power)) {
+    state.power = Math.max(0, state.power - powerDrain);
+  }
+  const stallSec = optStallSec ?? weapon?.stallSec ?? (engineDrag ? 2.5 : 0);
+  if (Number.isFinite(stallSec) && stallSec > 0) {
+    const prevStall = Number.isFinite(state.empStallUntil) ? state.empStallUntil : -1e9;
+    state.empStallUntil = Math.max(prevStall, now + stallSec);
+  }
+  if (sensorBlind) {
+    const prevFlash = Number.isFinite(state.sensorFlashUntil) ? state.sensorFlashUntil : -1e9;
+    state.sensorFlashUntil = Math.max(prevFlash, now + 3.5);
+  }
+  const resolveShock = optResolveShock ?? weapon?.resolveShock ?? 0;
+  if (Number.isFinite(resolveShock) && resolveShock > 0) {
+    const prevShock = Number.isFinite(state.resolveShock) ? state.resolveShock : 0;
+    state.resolveShock = Math.min(35, prevShock + resolveShock);
+    state.resolveShockUntil = now + 8;
+    if (Number.isFinite(state.resolve)) {
+      state.resolve = Math.max(0, state.resolve - resolveShock);
     }
   }
 
@@ -306,25 +423,68 @@ export function applyHit(state, { damage, family = 'energy', facet = 'fore', now
   return events;
 }
 
-/** Shield recharge + heat cooling. Call once per frame per live ship. */
+/** Shield recharge + heat cooling + dynamic fit hooks. Call once per frame per live ship. */
 export function tickShipState(state, now, dt) {
   if (state.destroyed) return;
-  if (state.screen < state.screenMax && now - state.lastHitAt >= DEFENSE.screenRechargeDelay) {
-    state.screen = Math.min(state.screenMax, state.screen + (state.screenMax / DEFENSE.screenRechargeTime) * dt);
+  const screenDelay = Number.isFinite(state.screenDelay) && state.screenDelay > 0
+    ? state.screenDelay : DEFENSE.screenRechargeDelay;
+  const shellDelay = Number.isFinite(state.shellDelay) && state.shellDelay > 0
+    ? state.shellDelay : DEFENSE.shellRechargeDelay;
+  const shieldRegenMult = Number.isFinite(state.shieldRegenMult) && state.shieldRegenMult > 0
+    ? state.shieldRegenMult : 1;
+  if (state.screen < state.screenMax && now - state.lastHitAt >= screenDelay) {
+    state.screen = Math.min(
+      state.screenMax,
+      state.screen + (state.screenMax / DEFENSE.screenRechargeTime) * shieldRegenMult * dt,
+    );
   }
-  if (state.shell < state.shellMax && now - state.lastCombatAt >= DEFENSE.shellRechargeDelay) {
-    state.shell = Math.min(state.shellMax, state.shell + (state.shellMax / DEFENSE.shellRechargeTime) * dt);
+  if (state.shell < state.shellMax && now - state.lastCombatAt >= shellDelay) {
+    state.shell = Math.min(
+      state.shellMax,
+      state.shell + (state.shellMax / DEFENSE.shellRechargeTime) * shieldRegenMult * dt,
+    );
   }
+  const coolPerSec = Number.isFinite(state.coolPerSec) && state.coolPerSec > 0
+    ? state.coolPerSec : HEAT.coolPerSec;
+  const overheatUnlockAt = Number.isFinite(state.overheatUnlockAt) && state.overheatUnlockAt >= 0
+    ? state.overheatUnlockAt : HEAT.overheatUnlockAt;
   if (state.heat > 0) {
-    state.heat = Math.max(0, state.heat - HEAT.coolPerSec * dt);
-    if (state.overheated && state.heat <= HEAT.overheatUnlockAt) state.overheated = false;
+    state.heat = Math.max(0, state.heat - coolPerSec * dt);
+    if (state.overheated && state.heat <= overheatUnlockAt) state.overheated = false;
   }
   if (Number.isFinite(state.power)) {
+    const powerMax = Number.isFinite(state.powerMax) && state.powerMax > 0
+      ? state.powerMax : POWER.max;
+    const powerRegen = Number.isFinite(state.powerRegen) && state.powerRegen > 0
+      ? state.powerRegen : POWER.regenPerSec;
     if (state.powerDrainThisFrame !== true) {
-      state.power += POWER.regenPerSec * dt;
+      state.power += powerRegen * dt;
     }
-    state.power = Math.max(0, Math.min(POWER.max, state.power));
+    state.power = Math.max(0, Math.min(powerMax, state.power));
     state.powerDrainThisFrame = false;
+  }
+  // Field Repair Rig (Phase 3 #443): slow out-of-combat hull & engine trickle
+  // recovery (or reduced trickle under fire on T4 Beautiful Symbiont).
+  const fr = state.fieldRepair;
+  if (fr && !state.disabled && (fr.hullPerSec > 0 || fr.subsysPerSec > 0)) {
+    const calmDelay = Number.isFinite(fr.calmDelay) && fr.calmDelay >= 0 ? fr.calmDelay : 10;
+    const isCalm = now - state.lastCombatAt >= calmDelay;
+    const scale = isCalm ? 1 : (fr.underFire === true ? 0.25 : 0);
+    if (scale > 0) {
+      if (fr.hullPerSec > 0 && state.hull < state.hullMax) {
+        state.hull = Math.min(state.hullMax, state.hull + fr.hullPerSec * scale * dt);
+      }
+      if (fr.subsysPerSec > 0 && state.engine < state.engineMax) {
+        state.engine = Math.min(state.engineMax, state.engine + fr.subsysPerSec * scale * dt);
+        if (state.engineOut && state.engineMax > 0 && state.engine / state.engineMax > DEFENSE.engineOutAt) {
+          state.engineOut = false;
+        }
+      }
+    }
+  }
+  // Swarm resolve shock decays once its window expires.
+  if (state.resolveShock > 0 && (!Number.isFinite(state.resolveShockUntil) || now >= state.resolveShockUntil)) {
+    state.resolveShock = Math.max(0, state.resolveShock - 8 * dt);
   }
   // Engine-out ships limp back slowly when left alone (no hard lockout §4.4).
   if (state.engineOut && now - state.lastCombatAt >= 30 && state.engine / state.engineMax < DEFENSE.engineOutAt + 0.05) {

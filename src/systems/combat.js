@@ -5,7 +5,10 @@ import { scaleFor } from '../game/ship-scale.js';
 import { isUnknowable } from '../game/faction-style.js';
 import { PHY } from '../game/physics.js';
 import { sunZone } from '../game/collision.js';
-import { spendMissileAmmo } from '../game/hangar.js';
+import { spendMissileAmmo, spendSlotAmmo } from '../game/hangar.js';
+import { getModule } from '../game/modules.js';
+import { resolveMountedFit, mountedRowForFit, effectiveTargetRange } from '../game/ship-fit.js';
+import { getHardpointMuzzleWorld } from './hardpoint-rig.js';
 import { isLauncherId, isTurretId, turretCountFor, LAUNCHER_IDS, TURRET_IDS } from '../game/weapon-fit.js';
 import {
   isInTurretHemisphere,
@@ -202,17 +205,34 @@ const _rippleLocal = { x: 0, y: 0, z: 0 };
 // Seeker scratch — module-scope, no per-frame alloc on the missile path.
 const _seekFwd = new THREE.Vector3();
 const _seekWant = new THREE.Vector3();
+// Phase 3 (#443) multi-socket / swarm / mine / tractor scratch (zero per-frame alloc).
+const _sockOrigin = new THREE.Vector3();
+const _sockFwd = new THREE.Vector3();
+const _fanRight = new THREE.Vector3();
+const _fanUp = new THREE.Vector3();
+const _fanDir = new THREE.Vector3();
+const _pullVec = new THREE.Vector3();
+const _flakDiff = new THREE.Vector3();
 // Shared lock wrapper for NPC darts vs the player (event-time write, no alloc).
 const _npcPlayerLock = { object: null, state: null };
 
-const POOL_SIZE = 64;
-const MISSILE_POOL = 8; // player dart rack; do not share the 64-bolt pool
-const NPC_MISSILE_POOL = 4; // separate NPC seekers; do not starve the player 8
-const TURRET_LIVE_CAP = 2; // player turret bolts share the 64-pool; leave room for cannon
+const BASE_POOL_SIZE = 64;
+const POOL_SIZE = 96; // Phase 3 (#443): expanded pre-allocated bolt pool
+const MISSILE_POOL = 8; // player darts & heavy torpedoes (Wave 68/83 exact pool cap)
+const SWARM_POOL = 16; // dedicated micro-seeker swarm salvo pool (never starves darts/torps)
+const NPC_MISSILE_POOL = 4; // separate NPC seekers; do not starve player ordnance (Wave 83 cap)
+const MINE_POOL = 12; // aft proximity mines & pursuit breakers
+const COMBAT_BEAM_POOL = 4; // continuous beam lasers, active tractor, utility turret beams
+const TURRET_LIVE_CAP = 2; // per-turret live bolt cap out of bolt pool
 const NPC_TURRET_LIVE_CAP = 4; // NPC turret live cap; fromPlayer === false && wkey === 'turret'
 const FLASH_POOL = 16;
 const MUZZLE_POOL = 16;
 const RIPPLE_POOL = 16;
+const CHAFF_TRIGGER_RANGE = 140; // u: auto-deploy chaff when incoming dart closes
+const MINE_ARM_SEC = 0.55;
+const MINE_TTL = 28;
+const MINE_PROX_RADIUS = 28;
+const MINE_LOCK_BREAK_RANGE = 380;
 const PROJ_RADIUS = 0.4;
 const PLAYER_HIT_RADIUS = 2.4; // true visual bounds of the living hull (§6.1)
 const NOSE_OFFSET = 3.0; // projectile spawns just past the nose
@@ -223,8 +243,29 @@ const GROUP_WEAPON = { 1: 'cannon', 2: 'disruptor', 3: 'mining' };
 // GROUP_WEAPON[4] maps to the seated launcher wkey ('missile' for dart).
 // Empty group 4: no missile shot (HUD later shows 4 · —). Do not fall through to cannon via ?? 'cannon'.
 // Group 5 → 'psionic' only when the catalog row is complete. Unknown groups (0, 6, 7, …) return null.
-// §6.3 family identity: cannon = cyan bolt, disruptor = violet, mining = salvage green, missile = amber, psionic = coral-rose & opalescent aqua, turret = golden-yellow tracer.
-const FAMILY_COLORS = { energy: 0x53f2ff, disruptor: 0xc86bff, mining: 0x51ff9e, missile: 0xff8a2a, psionic: 0xff4d9e, turret: 0xffe04a };
+// §6.3 + Phase 3 family identity colors.
+const FAMILY_COLORS = {
+  energy: 0x53f2ff,
+  beam: 0x70f8ff,
+  plasma: 0xff6a1a,
+  kinetic: 0xffd97a,
+  rail: 0xc8f4ff,
+  flak: 0xffaa44,
+  disruptor: 0xc86bff,
+  emp: 0x6b8cff,
+  mining: 0x51ff9e,
+  tractor: 0x44d4ff,
+  missile: 0xff8a2a,
+  torpedo: 0xff3d1a,
+  swarm: 0xffb833,
+  mine: 0xff4455,
+  psionic: 0xff4d9e,
+  turret: 0xffe04a,
+  turret_energy: 0xffe04a,
+  turret_pd: 0xfff2a6,
+  turret_kinetic: 0xffc866,
+  turret_util: 0x58e8c8,
+};
 
 // Impact sparks (wave-54: stronger than wave-6 6 / 0.35 s / 16 u/s).
 const SPARKS_PER_BURST = 11;
@@ -763,8 +804,59 @@ export function initCombat(ctx) {
   for (const fam of Object.keys(streakMats)) {
     patchBoltStreakMaterial(streakMats[fam], fam, fx.boltUniforms);
   }
-  const pool = [];
-  for (let i = 0; i < POOL_SIZE; i++) {
+  // Phase 3 (#443): shared materials for expanded weapon families, wrapped in
+  // withoutGlobalRandom so boot RNG sequence stays byte-identical.
+  withoutGlobalRandom(() => {
+    const extraFams = [
+      ['plasma', 1.85, 0.95],
+      ['kinetic', 1.55, 0.90],
+      ['rail', 1.95, 0.96],
+      ['flak', 1.70, 0.92],
+      ['emp', 1.80, 0.94],
+      ['torpedo', 1.95, 0.96],
+      ['swarm', 1.75, 0.95],
+      ['turret_pd', 1.65, 0.92],
+      ['turret_kinetic', 1.55, 0.92],
+    ];
+    for (let i = 0; i < extraFams.length; i++) {
+      const [fam, glowBoost, streakOp] = extraFams[i];
+      const hex = FAMILY_COLORS[fam] ?? FAMILY_COLORS.energy;
+      const pm = new THREE.MeshBasicMaterial({
+        color: hex,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+      });
+      pm.userData.shared = true;
+      patchBoltCoreMaterial(pm, fam === 'emp' ? 'disruptor' : (fam === 'torpedo' || fam === 'swarm' || fam === 'plasma' ? 'missile' : 'energy'), fx.boltUniforms);
+      projMats[fam] = pm;
+
+      const gm = new THREE.SpriteMaterial({
+        map: glowTex,
+        color: new THREE.Color(hex).multiplyScalar(glowBoost),
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+      });
+      gm.userData.shared = true;
+      glowMats[fam] = gm;
+
+      const sm = new THREE.MeshBasicMaterial({
+        color: hex,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: streakOp,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      sm.userData.shared = true;
+      patchBoltStreakMaterial(sm, fam === 'emp' ? 'disruptor' : 'energy', fx.boltUniforms);
+      streakMats[fam] = sm;
+    }
+  });
+
+  function makeBoltSlot(index) {
     const mesh = new THREE.Mesh(projGeo, projMats.energy);
     mesh.visible = false;
     const glow = new THREE.Sprite(glowMats.energy);
@@ -792,12 +884,12 @@ export function initCombat(ctx) {
       return { group, helix, foreRing, gyroRing };
     });
     scene.add(mesh);
-    pool.push({
+    return {
       mesh,
       glow,
       streak,
       psiRig,
-      psiPhase: 0,
+      psiPhase: (index * 1.17) % (Math.PI * 2),
       active: false,
       vel: new THREE.Vector3(),
       shooterPos: new THREE.Vector3(), // for aft/fore facet at hit time
@@ -807,15 +899,26 @@ export function initCombat(ctx) {
       wkey: 'cannon', // WEAPONS key (applyHit family lookup)
       family: 'energy', // §6.3 identity string (events/applyHit)
       visualFamily: 'energy', // projectile/muzzle/spark visual key ('turret' distinct gold)
+      mod: null, // Phase 3 frozen MODULE_CATALOG entry (no alloc)
+      burstRadius: 0, // Flak proximity detonation radius
       damage: 0,
       speed: 0,
       range: 0,
       traveled: 0,
-    });
+    };
   }
+  const pool = [];
+  for (let i = 0; i < BASE_POOL_SIZE; i++) pool.push(makeBoltSlot(i));
+  withoutGlobalRandom(() => {
+    for (let i = BASE_POOL_SIZE; i < POOL_SIZE; i++) {
+      const slot = makeBoltSlot(i);
+      slot.mesh.userData.shared = true;
+      pool.push(slot);
+    }
+  });
 
-  // Separate missile pools. Sharing the 64-bolt pool would starve cannon.
-  // Player rack cap 8; NPC seekers cap 4. Exhausted pool drops the shot.
+  // Separate missile pools. Sharing the bolt pool would starve guns.
+  // Player ordnance pool = 24 (darts, torpedoes, 4-7 swarm salvos); NPC = 6.
   function makeSeekerSlot(poolTag) {
     const mesh = new THREE.Mesh(projGeo, projMats.missile);
     mesh.visible = false;
@@ -839,6 +942,10 @@ export function initCombat(ctx) {
       fromPlayer: poolTag === 'playerMissile',
       wkey: 'missile',
       family: 'missile',
+      visualFamily: 'missile',
+      mod: null,
+      turn: WEAPONS.missile.turn,
+      chaffChecked: false,
       damage: 0,
       speed: 0,
       range: 0,
@@ -850,6 +957,126 @@ export function initCombat(ctx) {
   for (let i = 0; i < MISSILE_POOL; i++) missilePool.push(makeSeekerSlot('playerMissile'));
   const npcMissilePool = [];
   for (let i = 0; i < NPC_MISSILE_POOL; i++) npcMissilePool.push(makeSeekerSlot('npcMissile'));
+  const swarmPool = [];
+  withoutGlobalRandom(() => {
+    for (let i = 0; i < SWARM_POOL; i++) {
+      const slot = makeSeekerSlot('playerSwarm');
+      slot.fromPlayer = true;
+      slot.mesh.userData.shared = true;
+      swarmPool.push(slot);
+    }
+  });
+
+  // Phase 3 (#443): Pre-allocated aft proximity mine pool (12 slots, shared geo/mat)
+  // and continuous combat/tractor/utility beam pool (4 slots, mutated in place).
+  const { minePool, combatBeams } = withoutGlobalRandom(() => {
+    const mineGeo = new THREE.OctahedronGeometry(0.95, 0);
+    mineGeo.userData.shared = true;
+    const mineMat = new THREE.MeshBasicMaterial({
+      color: FAMILY_COLORS.mine,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    mineMat.userData.shared = true;
+    const mineGlowMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: new THREE.Color(FAMILY_COLORS.mine).multiplyScalar(1.7),
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    mineGlowMat.userData.shared = true;
+    const _mines = [];
+    for (let i = 0; i < MINE_POOL; i++) {
+      const mesh = new THREE.Mesh(mineGeo, mineMat);
+      mesh.visible = false;
+      mesh.userData.shared = true;
+      mesh.userData.pool = 'playerMine';
+      const glow = new THREE.Sprite(mineGlowMat);
+      glow.scale.set(5.4, 5.4, 1);
+      glow.userData.shared = true;
+      mesh.add(glow);
+      scene.add(mesh);
+      _mines.push({
+        mesh,
+        glow,
+        active: false,
+        vel: new THREE.Vector3(),
+        shooterPos: new THREE.Vector3(),
+        age: 0,
+        ttl: MINE_TTL,
+        armAt: MINE_ARM_SEC,
+        proxRadius: MINE_PROX_RADIUS,
+        damage: 26,
+        mod: null,
+        family: 'mine',
+      });
+    }
+
+    const _beams = [];
+    for (let i = 0; i < COMBAT_BEAM_POOL; i++) {
+      const lineGeo = new THREE.BufferGeometry();
+      const lineArr = new Float32Array(6);
+      lineGeo.setAttribute('position', new THREE.BufferAttribute(lineArr, 3));
+      lineGeo.userData.shared = true;
+      const lineMat = new THREE.LineBasicMaterial({
+        color: FAMILY_COLORS.beam,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.96,
+        depthWrite: false,
+      });
+      lineMat.userData.shared = true;
+      const line = new THREE.Line(lineGeo, lineMat);
+      line.visible = false;
+      line.frustumCulled = false;
+      line.userData.shared = true;
+      line.userData.pool = 'combatBeam';
+      scene.add(line);
+
+      const quadGeo = new THREE.BufferGeometry();
+      const quadArr = new Float32Array(12);
+      quadGeo.setAttribute('position', new THREE.BufferAttribute(quadArr, 3));
+      quadGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), 2));
+      quadGeo.setIndex([0, 2, 1, 1, 2, 3]);
+      quadGeo.userData.shared = true;
+      const quadMat = new THREE.MeshBasicMaterial({
+        color: FAMILY_COLORS.beam,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+      });
+      quadMat.userData.shared = true;
+      const quad = new THREE.Mesh(quadGeo, quadMat);
+      quad.visible = false;
+      quad.frustumCulled = false;
+      quad.userData.shared = true;
+      scene.add(quad);
+
+      const hitMat = new THREE.SpriteMaterial({
+        map: glowTex,
+        color: FAMILY_COLORS.beam,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      });
+      hitMat.userData.shared = true;
+      const hitGlow = new THREE.Sprite(hitMat);
+      hitGlow.scale.set(2.2, 2.2, 1);
+      hitGlow.visible = false;
+      hitGlow.userData.shared = true;
+      scene.add(hitGlow);
+
+      _beams.push({ line, lineGeo, lineArr, quad, quadGeo, quadArr, hitGlow, used: false });
+    }
+    return { minePool: _mines, combatBeams: _beams };
+  });
 
   // --- Impact flash pool: per-sprite materials (opacity animated per sprite) ---
   const flashes = [];
@@ -1328,7 +1555,89 @@ export function initCombat(ctx) {
 
   // Per-weapon fire cooldowns (rof), in world time.
   const nextFireAt = { cannon: 0, disruptor: 0, missile: 0, turret: 0, psionic: 0 };
-  const nextTurretAt = [0, 0]; // per-mount player turret cooldowns (1–2 turrets)
+  const slotNextFireAt = Object.create(null); // Phase 3 (#443): per-socket ROF clocks
+  const nextTurretAt = [0, 0, 0, 0]; // per-mount player turret cooldowns (up to 4 turrets)
+
+  function beginCombatBeamsFrame() {
+    for (let i = 0; i < combatBeams.length; i++) combatBeams[i].used = false;
+  }
+
+  function hideAllCombatBeams() {
+    for (let i = 0; i < combatBeams.length; i++) {
+      const b = combatBeams[i];
+      b.used = false;
+      b.line.visible = false;
+      b.quad.visible = false;
+      b.hitGlow.visible = false;
+    }
+  }
+
+  function flushUnusedCombatBeams() {
+    for (let i = 0; i < combatBeams.length; i++) {
+      const b = combatBeams[i];
+      if (!b.used) {
+        b.line.visible = false;
+        b.quad.visible = false;
+        b.hitGlow.visible = false;
+      }
+    }
+  }
+
+  function paintCombatBeam(origin, end, colorHex, width, showHit) {
+    let slot = null;
+    for (let i = 0; i < combatBeams.length; i++) {
+      if (!combatBeams[i].used) {
+        slot = combatBeams[i];
+        break;
+      }
+    }
+    if (!slot) return false;
+    slot.used = true;
+    const arr = slot.lineArr;
+    arr[0] = origin.x; arr[1] = origin.y; arr[2] = origin.z;
+    arr[3] = end.x; arr[4] = end.y; arr[5] = end.z;
+    slot.lineGeo.attributes.position.needsUpdate = true;
+    slot.line.material.color.setHex(colorHex);
+    slot.line.visible = true;
+
+    _tmp.subVectors(end, origin);
+    const len2 = _tmp.lengthSq();
+    if (len2 > 1e-6) _tmp.multiplyScalar(1 / Math.sqrt(len2));
+    else _tmp.set(0, 0, -1);
+    if (ctx.camera?.getWorldDirection) ctx.camera.getWorldDirection(_camFwd);
+    else _camFwd.set(0, 0, -1);
+    _beamRight.crossVectors(_tmp, _camFwd);
+    if (_beamRight.lengthSq() < 1e-6) _beamRight.set(1, 0, 0);
+    else _beamRight.normalize();
+    const w0 = width * 0.65;
+    const w1 = width;
+    const qa = slot.quadArr;
+    qa[0] = origin.x + _beamRight.x * w0; qa[1] = origin.y + _beamRight.y * w0; qa[2] = origin.z + _beamRight.z * w0;
+    qa[3] = origin.x - _beamRight.x * w0; qa[4] = origin.y - _beamRight.y * w0; qa[5] = origin.z - _beamRight.z * w0;
+    qa[6] = end.x + _beamRight.x * w1;    qa[7] = end.y + _beamRight.y * w1;    qa[8] = end.z + _beamRight.z * w1;
+    qa[9] = end.x - _beamRight.x * w1;    qa[10] = end.y - _beamRight.y * w1;   qa[11] = end.z - _beamRight.z * w1;
+    slot.quadGeo.attributes.position.needsUpdate = true;
+    slot.quad.material.color.setHex(colorHex);
+    slot.quad.visible = true;
+
+    if (showHit) {
+      slot.hitGlow.position.copy(end);
+      slot.hitGlow.material.color.setHex(colorHex);
+      slot.hitGlow.scale.set(width * 9, width * 9, 1);
+      slot.hitGlow.visible = true;
+    } else {
+      slot.hitGlow.visible = false;
+    }
+    return true;
+  }
+
+  function clearAllMines() {
+    for (let i = 0; i < minePool.length; i++) {
+      minePool[i].active = false;
+      minePool[i].mesh.visible = false;
+      minePool[i].mod = null;
+    }
+  }
 
   // Session-only engagement memory so player turrets return fire on attackers
   // and assist on ships the player actively fires upon (never persisted).
@@ -1383,15 +1692,16 @@ export function initCombat(ctx) {
 
   function addHeat(amount) {
     const p = ctx.player;
-    if (!p) return;
+    if (!p || !(amount > 0)) return;
+    const maxHeat = Number.isFinite(p.heatMax) && p.heatMax > 0 ? p.heatMax : HEAT.max;
     p.heat += amount;
-    if (p.heat >= HEAT.max) {
-      p.heat = HEAT.max;
-      p.overheated = true; // lockout until HEAT.overheatUnlockAt (§6.3); tickShipState cools/clears
+    if (p.heat >= maxHeat) {
+      p.heat = maxHeat;
+      p.overheated = true; // lockout until overheatUnlockAt (§6.3); tickShipState cools/clears
     }
   }
 
-  function spawnProjectile(fromPlayer, wkey, w, origin, dir, shooterPos) {
+  function spawnProjectile(fromPlayer, wkey, w, origin, dir, shooterPos, mod = null, slotId = '') {
     for (let i = 0; i < pool.length; i++) {
       const p = pool[i];
       if (p.active) continue;
@@ -1400,10 +1710,18 @@ export function initCombat(ctx) {
       p.shooter = null;
       p.vsPlayer = false;
       p.wkey = wkey;
+      p.mod = mod || null;
+      p.burstRadius = mod && Number.isFinite(mod.burstRadius) ? mod.burstRadius : 0;
       p.mesh.userData.fromPlayer = fromPlayer;
       p.mesh.userData.wkey = wkey;
-      const isTurret = wkey === 'turret';
-      const visualFam = isTurret ? 'turret' : w.family;
+      p.mesh.userData.slotId = slotId || '';
+      p.mesh.userData.family = w.family;
+      p.mesh.userData.modId = mod?.id || '';
+      const isTurret = wkey === 'turret' || w.family === 'turret_energy' || w.family === 'turret_pd' || w.family === 'turret_kinetic';
+      const visualFam = w.family === 'turret_pd' ? 'turret_pd'
+        : w.family === 'turret_kinetic' ? 'turret_kinetic'
+        : isTurret ? 'turret'
+        : w.family;
       p.family = w.family;
       p.visualFamily = visualFam;
       p.damage = w.damage;
@@ -1416,7 +1734,11 @@ export function initCombat(ctx) {
       p.glow.material = glowMats[visualFam] ?? glowMats.energy;
       p.streak.material = streakMats[visualFam] ?? streakMats.energy;
       const gs = isTurret ? GLOW_SCALE_ENERGY * 0.80
-        : w.family === 'disruptor' ? GLOW_SCALE_DISRUPTOR * 1.15
+        : w.family === 'disruptor' || w.family === 'emp' ? GLOW_SCALE_DISRUPTOR * 1.15
+        : w.family === 'plasma' ? GLOW_SCALE_DISRUPTOR * 1.25
+        : w.family === 'rail' ? GLOW_SCALE_ENERGY * 1.15
+        : w.family === 'kinetic' ? GLOW_SCALE_ENERGY * 0.72
+        : w.family === 'flak' ? GLOW_SCALE_MISSILE * 0.95
         : w.family === 'missile' ? GLOW_SCALE_MISSILE * 1.1
         : w.family === 'psionic' ? GLOW_SCALE_PSIONIC
         : GLOW_SCALE_ENERGY;
@@ -1426,9 +1748,29 @@ export function initCombat(ctx) {
         p.streak.scale.set(0.78, 0.78, 1.25);
         p.streak.visible = true;
         if (p.psiRig) p.psiRig.group.visible = false;
-      } else if (w.family === 'disruptor') {
+      } else if (w.family === 'disruptor' || w.family === 'emp') {
         p.mesh.scale.set(1.42, 1.42, 1.42);
         p.streak.scale.set(1.5, 1.5, 0.88);
+        p.streak.visible = true;
+        if (p.psiRig) p.psiRig.group.visible = false;
+      } else if (w.family === 'plasma') {
+        p.mesh.scale.set(1.65, 1.65, 2.0);
+        p.streak.scale.set(1.45, 1.45, 1.15);
+        p.streak.visible = true;
+        if (p.psiRig) p.psiRig.group.visible = false;
+      } else if (w.family === 'rail') {
+        p.mesh.scale.set(0.65, 0.65, 3.8);
+        p.streak.scale.set(0.95, 0.95, 2.4);
+        p.streak.visible = true;
+        if (p.psiRig) p.psiRig.group.visible = false;
+      } else if (w.family === 'kinetic') {
+        p.mesh.scale.set(0.55, 0.55, 1.75);
+        p.streak.scale.set(0.70, 0.70, 1.15);
+        p.streak.visible = true;
+        if (p.psiRig) p.psiRig.group.visible = false;
+      } else if (w.family === 'flak') {
+        p.mesh.scale.set(1.15, 1.15, 1.5);
+        p.streak.scale.set(1.1, 1.1, 0.95);
         p.streak.visible = true;
         if (p.psiRig) p.psiRig.group.visible = false;
       } else if (w.family === 'psionic') {
@@ -1458,6 +1800,9 @@ export function initCombat(ctx) {
   function deactivate(p) {
     p.active = false;
     p.mesh.visible = false;
+    p.mod = null;
+    p.burstRadius = 0;
+    p.chaffChecked = false;
     if (p.psiRig) p.psiRig.group.visible = false;
     if (p.lock !== undefined) p.lock = null;
   }
@@ -1724,34 +2069,41 @@ export function initCombat(ctx) {
     }
   }
 
+  /** Aim ray from an arbitrary 3D muzzle origin using reticle ray + CONVERGE_DOT frontal cone. */
+  function aimDirFromOrigin(origin, w, playerObj, outDir) {
+    _fwd.set(0, 0, -1).applyQuaternion(playerObj.quaternion); // nose = local -Z
+    reticleAimPoint(ctx, w.range || U.WEAPON_EXCHANGE, _aim);
+    outDir.subVectors(_aim, origin);
+    if (outDir.lengthSq() < 1e-6) outDir.copy(_fwd);
+    else outDir.normalize();
+    // Slight convergence toward the target's lead point (§6.2), frontal cone only.
+    const t = ctx.targets.current;
+    if (t && !t.lockKind && t.object && t.state && !t.state.destroyed) {
+      _tmp.subVectors(t.object.position, origin);
+      const dist = _tmp.length();
+      const maxConv = effectiveTargetRange(ctx);
+      if (dist > 1 && dist < maxConv) {
+        _tmp.divideScalar(dist);
+        if (_tmp.dot(_fwd) > CONVERGE_DOT) {
+          _lead.copy(t.object.position);
+          if (w.speed > 0 && w.beam !== true) {
+            const tof = dist / w.speed;
+            const tv = t.ai?.velocity;
+            if (tv) _lead.addScaledVector(tv, tof);
+            const pv = ctx.ship?.velocity;
+            if (pv) _lead.addScaledVector(pv, -tof);
+          }
+          outDir.subVectors(_lead, origin).normalize();
+        }
+      }
+    }
+  }
+
   /** Nose + reticle ray (same as guns). Writes _fwd/_nose/_dir. Does not snap spawn onto a lock. */
   function playerMuzzleDir(w, playerObj) {
     _fwd.set(0, 0, -1).applyQuaternion(playerObj.quaternion); // nose = local -Z
     _nose.copy(playerObj.position).addScaledVector(_fwd, NOSE_OFFSET);
-    reticleAimPoint(ctx, w.range || U.WEAPON_EXCHANGE, _aim);
-    _dir.subVectors(_aim, _nose);
-    if (_dir.lengthSq() < 1e-6) _dir.copy(_fwd);
-    else _dir.normalize();
-    // Slight convergence toward the target's lead point (§6.2), frontal cone only.
-    const t = ctx.targets.current;
-    if (t && !t.lockKind && t.object && t.state && !t.state.destroyed) {
-      _tmp.subVectors(t.object.position, _nose);
-      const dist = _tmp.length();
-      if (dist > 1 && dist < U.TARGET_RANGE) {
-        _tmp.divideScalar(dist);
-        if (_tmp.dot(_fwd) > CONVERGE_DOT) {
-          // Relative lead, same as the HUD pip. NPC ai.velocity is the
-          // commanded heading×speed from steerLive.
-          const tof = dist / w.speed;
-          _lead.copy(t.object.position);
-          const tv = t.ai?.velocity;
-          if (tv) _lead.addScaledVector(tv, tof);
-          const pv = ctx.ship?.velocity;
-          if (pv) _lead.addScaledVector(pv, -tof);
-          _dir.subVectors(_lead, _nose).normalize();
-        }
-      }
-    }
+    aimDirFromOrigin(_nose, w, playerObj, _dir);
   }
 
   function firePlayerGun(wkey, w, playerObj, now) {
@@ -1764,7 +2116,8 @@ export function initCombat(ctx) {
         fx.triggerPsionicCast(_nose, _dir, ctx.flags.firstPerson === true);
         ctx.emit('playerFire', { weapon: 'psionic' });
       } else ctx.emit('playerFire', { weapon: wkey });
-      addHeat(w.heatPerShot);
+      const heatMult = Number.isFinite(ctx.player?.heatGenMult) ? ctx.player.heatGenMult : 1;
+      addHeat(w.heatPerShot * heatMult);
       if (wkey === 'psionic' && Number.isFinite(w.powerPerShot) && ctx.player) {
         const cur = Number.isFinite(ctx.player.power) ? ctx.player.power : 0;
         ctx.player.power = Math.max(0, cur - w.powerPerShot);
@@ -1772,7 +2125,7 @@ export function initCombat(ctx) {
     }
   }
 
-  function occupySeeker(pool, fromPlayer, wkey, w, origin, dir, shooterPos) {
+  function occupySeeker(pool, fromPlayer, wkey, w, origin, dir, shooterPos, mod = null, slotId = '') {
     for (let i = 0; i < pool.length; i++) {
       const p = pool[i];
       if (p.active) continue;
@@ -1783,6 +2136,15 @@ export function initCombat(ctx) {
       p.lock = null;
       p.wkey = wkey;
       p.family = w.family;
+      p.visualFamily = w.family;
+      p.mod = mod || null;
+      p.turn = Number.isFinite(w.turn) && w.turn > 0 ? w.turn : WEAPONS.missile.turn;
+      p.chaffChecked = false;
+      p.mesh.userData.fromPlayer = fromPlayer;
+      p.mesh.userData.wkey = wkey;
+      p.mesh.userData.slotId = slotId || '';
+      p.mesh.userData.family = w.family;
+      p.mesh.userData.modId = mod?.id || '';
       p.damage = w.damage;
       p.speed = w.speed;
       p.range = w.range;
@@ -1792,9 +2154,19 @@ export function initCombat(ctx) {
       p.mesh.material = projMats[w.family] ?? projMats.missile;
       p.glow.material = glowMats[w.family] ?? glowMats.missile;
       p.streak.material = streakMats[w.family] ?? streakMats.missile;
-      p.glow.scale.set(GLOW_SCALE_MISSILE * 1.15, GLOW_SCALE_MISSILE * 1.15, 1);
-      p.mesh.scale.set(0.95, 0.95, 2.55);
-      p.streak.scale.set(1.3, 1.3, 1.25);
+      if (w.family === 'torpedo') {
+        p.glow.scale.set(GLOW_SCALE_MISSILE * 1.65, GLOW_SCALE_MISSILE * 1.65, 1);
+        p.mesh.scale.set(1.55, 1.55, 3.6);
+        p.streak.scale.set(1.85, 1.85, 1.45);
+      } else if (w.family === 'swarm') {
+        p.glow.scale.set(GLOW_SCALE_MISSILE * 0.72, GLOW_SCALE_MISSILE * 0.72, 1);
+        p.mesh.scale.set(0.62, 0.62, 1.75);
+        p.streak.scale.set(0.82, 0.82, 0.95);
+      } else {
+        p.glow.scale.set(GLOW_SCALE_MISSILE * 1.15, GLOW_SCALE_MISSILE * 1.15, 1);
+        p.mesh.scale.set(0.95, 0.95, 2.55);
+        p.streak.scale.set(1.3, 1.3, 1.25);
+      }
       p.mesh.position.copy(origin);
       orientBolt(p);
       p.mesh.visible = true;
@@ -1803,13 +2175,39 @@ export function initCombat(ctx) {
     return null; // dry pool: drop the shot
   }
 
-  function spawnMissile(wkey, w, origin, dir, shooterPos) {
-    return occupySeeker(missilePool, true, wkey, w, origin, dir, shooterPos);
+  function spawnMissile(wkey, w, origin, dir, shooterPos, mod = null, slotId = '') {
+    const targetPool = wkey === 'swarm' ? swarmPool : missilePool;
+    return occupySeeker(targetPool, true, wkey, w, origin, dir, shooterPos, mod, slotId);
+  }
+
+  function spawnAftMine(mod, origin, dir, shooterPos, slotId = '') {
+    for (let i = 0; i < minePool.length; i++) {
+      const m = minePool[i];
+      if (m.active) continue;
+      m.active = true;
+      m.age = 0;
+      m.ttl = MINE_TTL;
+      m.armAt = MINE_ARM_SEC;
+      m.proxRadius = MINE_PROX_RADIUS;
+      m.damage = mod.damage || 26;
+      m.mod = mod;
+      m.family = 'mine';
+      m.shooterPos.copy(shooterPos);
+      m.vel.copy(dir).multiplyScalar(14);
+      m.mesh.position.copy(origin);
+      m.mesh.userData.slotId = slotId || '';
+      m.mesh.userData.modId = mod.id || '';
+      m.mesh.userData.family = 'mine';
+      m.mesh.visible = true;
+      return m;
+    }
+    return null;
   }
 
   // NPC dart: own pool, no spendMissileAmmo, not spawnNpcShot (that is a bolt).
   function spawnNpcMissile(ship, aimObj, playerState, playerObj) {
     if (!aimObj?.position || !ship?.object) return null;
+    if (ship.state && Number.isFinite(ship.state.empStallUntil) && ctx.world.time < ship.state.empStallUntil) return null;
     const w = WEAPONS.missile;
     _fwd.set(0, 0, -1).applyQuaternion(ship.object.quaternion);
     _nose.copy(ship.object.position).addScaledVector(_fwd, NOSE_OFFSET);
@@ -1821,9 +2219,13 @@ export function initCombat(ctx) {
     if (!dart) return null;
     dart.shooter = ship;
     dart.vsPlayer = true;
-    _npcPlayerLock.object = playerObj;
-    _npcPlayerLock.state = playerState;
-    dart.lock = _npcPlayerLock;
+    // Star-Snare T4 sensor flash: pursuer launches unguided
+    const blinded = !!(ship.state && Number.isFinite(ship.state.sensorFlashUntil) && ctx.world.time < ship.state.sensorFlashUntil);
+    if (!blinded) {
+      _npcPlayerLock.object = playerObj;
+      _npcPlayerLock.state = playerState;
+      dart.lock = _npcPlayerLock;
+    }
     spawnMuzzle(_nose, w.family);
     return dart;
   }
@@ -1859,6 +2261,311 @@ export function initCombat(ctx) {
     ctx.emit('playerFire', { weapon: wkey });
     nextFireAt.missile = now + 1 / w.rof;
     spawnMuzzle(_nose, w.family);
+  }
+
+  const _PLAYER_HIT_SRC = Object.freeze({ fromPlayer: true, shooter: null });
+
+  function applyNpcHitEvents(s, dmg, events, p, hitPos, hitVel, vFam, fam, shielded) {
+    const npcWho = p.fromPlayer ? playerAttacker() : attackerIdentity(p.shooter);
+    ctx.emit('npcHit', { ship: s, damage: dmg, ...(npcWho || { attackerUnknown: true }) });
+    let shieldBrokeLayer = null;
+    for (let j = 0; j < events.length; j++) {
+      const ev = events[j];
+      if (ev.type === 'shieldDown') {
+        emitShieldDown(ev.layer, { ship: s });
+        shieldBrokeLayer = ev.layer;
+      } else if (ev.type === 'engineOut') ctx.emit('engineOut', { ship: s });
+      else if (ev.type === 'disabled') ctx.emit('npcDisabled', { ship: s });
+      else if (ev.type === 'destroyed') ctx.emit('npcDestroyed', { ship: s });
+    }
+    spawnHitFx(hitPos, vFam, shielded, s.object);
+    const famHex = FAMILY_COLORS[vFam] ?? FAMILY_COLORS.energy;
+    const isHeavyOrd = fam === 'missile' || fam === 'torpedo' || fam === 'mine' || fam === 'flak';
+    if (shielded) {
+      fx.triggerShieldHit(s.object, s.state, hitPos, famHex, false);
+      if (shieldBrokeLayer) fx.triggerShieldBreak(s.object, s.state, shieldBrokeLayer, false);
+      if (isHeavyOrd) fx.triggerMissileDetonation(hitPos, true);
+      if (fam === 'psionic') fx.triggerPsionicImpact(hitPos, true);
+    } else {
+      fx.triggerHullFlinch(s.object, s.state, hitPos, hitVel, dmg);
+      fx.triggerHullBreach(hitPos, hitVel, s.object, fam, dmg, isHeavyOrd);
+      if (fam === 'psionic') fx.triggerPsionicImpact(hitPos, false);
+    }
+    if (s.state.destroyed) {
+      parkMarksOnHost(s.object);
+      parkRipplesOnHost(s.object);
+      fx.parkOnHost(s.object);
+    }
+  }
+
+  /** Continuous combat beam laser (couples with Unknowables, zero travel lead). */
+  function fireBeamLaserSlot(slotId, mod, resolved, playerObj, origin, now, dt) {
+    const p = ctx.player;
+    const pwrSec = Number.isFinite(mod.powerPerSec) ? mod.powerPerSec : 0;
+    if (pwrSec > 0 && p && (p.power ?? 0) < pwrSec * dt) return;
+    aimDirFromOrigin(origin, mod, playerObj, _dir);
+    let bestT = mod.range || 620;
+    let bestShip = null;
+    for (let i = 0; i < ctx.ships.length; i++) {
+      const s = ctx.ships[i];
+      if (!s?.object || !s.state || s.state.destroyed) continue;
+      const th = rayProxyT(origin, _dir, s, bestT);
+      if (th < 0 || th > bestT) continue;
+      bestT = th;
+      bestShip = s;
+    }
+    _beamEnd.copy(origin).addScaledVector(_dir, bestT);
+    const beamW = mod.size === 'L' ? 0.34 : mod.size === 'M' ? 0.25 : 0.18;
+    const beamCol = mod.tier >= 4 ? 0xa8fff6 : (mod.tier === 3 ? 0x80f4ff : FAMILY_COLORS.beam);
+    paintCombatBeam(origin, _beamEnd, beamCol, beamW, !!bestShip);
+
+    const heatMult = (resolved?.heatGenMult ?? 1) * (resolved?.beamHeatMult ?? 1);
+    const rof = mod.rof || 5;
+    addHeat(mod.heatPerShot * rof * dt * heatMult);
+    if (pwrSec > 0 && p) {
+      p.powerDrainThisFrame = true;
+      p.power = Math.max(0, (p.power ?? 0) - pwrSec * dt);
+    }
+
+    const nextAt = slotNextFireAt[slotId] ?? 0;
+    if (now + 2 < nextAt || now >= nextAt) {
+      slotNextFireAt[slotId] = now + 1 / rof;
+      ctx.emit('playerFire', { weapon: 'beam', family: 'beam', modId: mod.id, slotId });
+    }
+
+    if (bestShip) {
+      const dmg = mod.damage * rof * dt;
+      const shielded = bestShip.state.screen > 0 || bestShip.state.shell > 0;
+      _targetFwd.set(0, 0, -1).applyQuaternion(bestShip.object.quaternion);
+      _tmp.subVectors(playerObj.position, bestShip.object.position);
+      const facet = _targetFwd.dot(_tmp) < 0 ? 'aft' : 'fore';
+      const scareBefore = scareDamageTotal(bestShip.state);
+      const events = applyHit(bestShip.state, {
+        damage: dmg,
+        family: 'beam',
+        weapon: mod,
+        beam: true,
+        facet,
+        now,
+        preferEngine: prefersEngine(ctx, bestShip),
+      });
+      recordScareDamage(bestShip, true, scareBefore, now);
+      if (bestShip.ai && scareDamageTotal(bestShip.state) < scareBefore) {
+        bestShip.ai.lastAttacker = 'player';
+      }
+      markPlayerEngaged(bestShip, now);
+      ctx.emit('npcHit', { ship: bestShip, damage: dmg, ...playerAttacker() });
+      let beamShieldBroke = null;
+      for (let j = 0; j < events.length; j++) {
+        const ev = events[j];
+        if (ev.type === 'shieldDown') {
+          emitShieldDown(ev.layer, { ship: bestShip });
+          beamShieldBroke = ev.layer;
+        } else if (ev.type === 'engineOut') ctx.emit('engineOut', { ship: bestShip });
+        else if (ev.type === 'disabled') ctx.emit('npcDisabled', { ship: bestShip });
+        else if (ev.type === 'destroyed') ctx.emit('npcDestroyed', { ship: bestShip });
+      }
+      if (shielded && now - (bestShip._lastBeamShieldFx || -1e9) >= 0.16) {
+        bestShip._lastBeamShieldFx = now;
+        fx.triggerShieldHit(bestShip.object, bestShip.state, _beamEnd, beamCol, false);
+      }
+      if (beamShieldBroke) fx.triggerShieldBreak(bestShip.object, bestShip.state, beamShieldBroke, false);
+    }
+  }
+
+  /** Active tractor beam: pulls nearby cargo pod toward ship and paints tether beam. */
+  function fireTractorSlot(slotId, mod, resolved, playerObj, origin, now, dt) {
+    const pods = ctx.pods;
+    if (!Array.isArray(pods) || pods.length === 0) return;
+    const activeBase = 90 + (mod.tier || 1) * 25;
+    const reach = Math.max(mod.range || 18, U.SCOOP_RANGE * 3 * (resolved?.scoopRangeMult || 1), activeBase);
+    const reach2 = reach * reach;
+    const anyAngle = mod.combatGrab === true;
+    _fwd.set(0, 0, -1).applyQuaternion(playerObj.quaternion);
+    let bestPod = null;
+    let bestD2 = reach2;
+    const lock = ctx.targets?.current;
+    if (lock && lock.lockKind === 'pod' && lock.pod && lock.pod.mesh) {
+      const d2 = lock.pod.mesh.position.distanceToSquared(playerObj.position);
+      if (d2 <= reach2 && d2 > 1e-4) bestPod = lock.pod;
+    }
+    if (!bestPod) {
+      for (let i = 0; i < pods.length; i++) {
+        const pod = pods[i];
+        if (!pod?.mesh) continue;
+        _pullVec.subVectors(pod.mesh.position, playerObj.position);
+        const d2 = _pullVec.lengthSq();
+        if (d2 > bestD2 || d2 < 1e-4) continue;
+        if (!anyAngle) {
+          const inv = 1 / Math.sqrt(d2);
+          if (_pullVec.x * inv * _fwd.x + _pullVec.y * inv * _fwd.y + _pullVec.z * inv * _fwd.z < 0.15) continue;
+        }
+        bestD2 = d2;
+        bestPod = pod;
+      }
+    }
+    if (!bestPod) return;
+    _pullVec.subVectors(playerObj.position, bestPod.mesh.position);
+    const dist = _pullVec.length();
+    if (dist > 1e-4) {
+      const pullStep = Math.min(dist, (mod.pullSpeed || 18) * dt);
+      bestPod.mesh.position.addScaledVector(_pullVec, pullStep / dist);
+    }
+    paintCombatBeam(origin, bestPod.mesh.position, FAMILY_COLORS.tractor, 0.18, true);
+    const heatMult = (resolved?.heatGenMult ?? 1) * (resolved?.beamHeatMult ?? 1);
+    addHeat((mod.heatPerShot || 0.5) * dt * heatMult);
+    const nextAt = slotNextFireAt[slotId] ?? 0;
+    if (now + 2 < nextAt || now >= nextAt) {
+      slotNextFireAt[slotId] = now + 0.5;
+      ctx.emit('playerFire', { weapon: 'tractor', family: 'tractor', modId: mod.id, slotId });
+    }
+  }
+
+  /** Fire one fitted hardpoint slot assigned to the active fire group (Phase 3 #443). */
+  function firePlayerHardpointSlot(slotEntry, fitEntry, mod, resolved, playerObj, now, dt, stateFlags) {
+    const slotId = slotEntry.slotId;
+    const fam = mod.family;
+    getHardpointMuzzleWorld(playerObj, slotId, resolved.classKey, _sockOrigin, _sockFwd);
+
+    if (fam === 'mining') {
+      const ok = updateMining(dt, playerObj, mod, _sockOrigin, stateFlags.primaryMiningUsed);
+      if (ok) {
+        if (!stateFlags.primaryMiningUsed) stateFlags.beamOn = true;
+        stateFlags.primaryMiningUsed = true;
+      }
+      return;
+    }
+    if (fam === 'beam') {
+      fireBeamLaserSlot(slotId, mod, resolved, playerObj, _sockOrigin, now, dt);
+      return;
+    }
+    if (fam === 'tractor') {
+      fireTractorSlot(slotId, mod, resolved, playerObj, _sockOrigin, now, dt);
+      return;
+    }
+
+    const rofBoost = (fam === 'kinetic' || fam === 'rail' || fam === 'flak'
+      || fam === 'missile' || fam === 'torpedo' || fam === 'swarm')
+      ? (resolved.kineticRofMult || 1)
+      : 1;
+    const effRof = (mod.rof || 1) * rofBoost;
+    if (!(effRof > 0)) return;
+    const prevClock = slotNextFireAt[slotId] ?? 0;
+    const maxCd = Math.max(8, 1 / effRof + 3);
+    if (prevClock - now > maxCd) slotNextFireAt[slotId] = 0;
+    if (now < (slotNextFireAt[slotId] ?? 0)) return;
+    const heatMult = resolved.heatGenMult || 1;
+    const needsAmmo = mod.ammoMax > 0;
+    const haveAmmo = needsAmmo ? (Number.isInteger(fitEntry?.ammo) ? fitEntry.ammo : 0) : 1;
+    if (needsAmmo && haveAmmo <= 0) return; // Dry fire: zero ammo, zero heat, zero spawn
+
+    if (fam === 'mine') {
+      const mine = spawnAftMine(mod, _sockOrigin, _sockFwd, playerObj.position, slotId);
+      if (!mine) return; // Pool exhausted: zero ammo, zero heat
+      const spent = spendSlotAmmo(ctx, slotId, 1);
+      if (!spent) {
+        mine.active = false;
+        mine.mesh.visible = false;
+        mine.mod = null;
+        return;
+      }
+      if (mod.breaksLock) {
+        let broken = 0;
+        const r2 = MINE_LOCK_BREAK_RANGE * MINE_LOCK_BREAK_RANGE;
+        for (let i = 0; i < npcMissilePool.length; i++) {
+          const d = npcMissilePool[i];
+          if (!d.active || !d.vsPlayer || !d.lock) continue;
+          if (d.mesh.position.distanceToSquared(playerObj.position) <= r2) {
+            d.lock = null;
+            broken++;
+          }
+        }
+        if (broken > 0) {
+          ctx.emit('commLine', { text: 'Aft decoy mine dropped — pursuer seeker lock broken.', from: 'ship' });
+        }
+      }
+      spawnMuzzle(_sockOrigin, 'mine');
+      addHeat(mod.heatPerShot * heatMult);
+      ctx.emit('playerFire', { weapon: 'mine', family: 'mine', modId: mod.id, slotId });
+      slotNextFireAt[slotId] = now + 1 / effRof;
+      return;
+    }
+
+    if (fam === 'missile' || fam === 'torpedo' || fam === 'swarm') {
+      const lock = liveMissileLock(playerObj, mod.range);
+      if (!lock) return; // No lock: zero ammo, zero heat
+      aimDirFromOrigin(_sockOrigin, mod, playerObj, _dir);
+      const wkey = fam === 'missile' ? 'missile' : fam;
+      let salvoCount = 1;
+      if (fam === 'swarm') {
+        const want = Math.max(1, mod.salvoCount || 4);
+        _fanRight.set(1, 0, 0).applyQuaternion(playerObj.quaternion);
+        _fanUp.set(0, 1, 0).applyQuaternion(playerObj.quaternion);
+        let spawnedCount = 0;
+        for (let s = 0; s < want; s++) {
+          const ang = (s / want) * Math.PI * 2;
+          const spread = 0.085;
+          _fanDir.copy(_dir)
+            .addScaledVector(_fanRight, Math.cos(ang) * spread)
+            .addScaledVector(_fanUp, Math.sin(ang) * spread)
+            .normalize();
+          const dart = spawnMissile(wkey, mod, _sockOrigin, _fanDir, playerObj.position, mod, slotId);
+          if (!dart) break;
+          dart.lock = lock;
+          spawnedCount++;
+        }
+        if (spawnedCount === 0) return; // Pool exhausted: zero ammo, zero heat
+        const spent = spendSlotAmmo(ctx, slotId, 1);
+        if (!spent) {
+          // Roll back any micro-seekers spawned this frame
+          for (let i = 0; i < swarmPool.length; i++) {
+            const d = swarmPool[i];
+            if (d.active && d.mod === mod && d.traveled === 0 && d.mesh.userData.slotId === slotId) {
+              deactivate(d);
+            }
+          }
+          return;
+        }
+        salvoCount = spawnedCount;
+      } else {
+        const ord = spawnMissile(wkey, mod, _sockOrigin, _dir, playerObj.position, mod, slotId);
+        if (!ord) return; // Pool exhausted: zero ammo, zero heat
+        const spent = spendSlotAmmo(ctx, slotId, 1);
+        if (!spent) {
+          deactivate(ord);
+          return;
+        }
+        ord.lock = lock;
+      }
+      markPlayerEngaged(lock, now, 20);
+      addHeat(mod.heatPerShot * heatMult);
+      spawnMuzzle(_sockOrigin, fam);
+      ctx.emit('playerFire', fam === 'swarm'
+        ? { weapon: wkey, family: fam, modId: mod.id, slotId, salvoCount }
+        : { weapon: wkey, family: fam, modId: mod.id, slotId });
+      slotNextFireAt[slotId] = now + 1 / effRof;
+      if (fam === 'missile') nextFireAt.missile = slotNextFireAt[slotId];
+      return;
+    }
+
+    // Direct-fire guns: energy, plasma, kinetic, rail, flak, disruptor, emp
+    aimDirFromOrigin(_sockOrigin, mod, playerObj, _dir);
+    const wkey = fam === 'energy' ? 'cannon' : (fam === 'disruptor' ? 'disruptor' : fam);
+    const bolt = spawnProjectile(true, wkey, mod, _sockOrigin, _dir, playerObj.position, mod, slotId);
+    if (!bolt) return; // Pool exhausted: zero ammo, zero heat
+    if (needsAmmo) {
+      const spent = spendSlotAmmo(ctx, slotId, 1);
+      if (!spent) {
+        deactivate(bolt);
+        return;
+      }
+    }
+    markManualFireTarget(_sockOrigin, _dir, mod.range, now);
+    spawnMuzzle(_sockOrigin, fam);
+    addHeat(mod.heatPerShot * heatMult);
+    ctx.emit('playerFire', { weapon: wkey, family: fam, modId: mod.id, slotId });
+    slotNextFireAt[slotId] = now + 1 / effRof;
+    if (wkey === 'cannon' || wkey === 'disruptor') nextFireAt[wkey] = slotNextFireAt[slotId];
   }
 
   function countLiveTurretBolts() {
@@ -1923,20 +2630,241 @@ export function initCombat(ctx) {
     return best;
   }
 
+  /** Nearest active hostile seeker inside PD turret `mountIndex`'s hemisphere. */
+  function pickIncomingSeeker(playerObj, range, mountIndex) {
+    const range2 = range * range;
+    let best = null;
+    let bestD2 = range2;
+    for (let i = 0; i < npcMissilePool.length; i++) {
+      const d = npcMissilePool[i];
+      if (!d.active || !d.vsPlayer) continue;
+      const d2 = d.mesh.position.distanceToSquared(playerObj.position);
+      if (d2 > bestD2) continue;
+      if (!isInTurretHemisphere(playerObj, mountIndex, d.mesh.position)) continue;
+      bestD2 = d2;
+      best = d;
+    }
+    return best;
+  }
+
+  /** Utility turret: auto-scoop pods and auto-mine hardness-compatible rocks inside hemisphere. */
+  function tickUtilityTurret(m, slotId, mod, resolved, playerObj, now, dt, canFire, reduced) {
+    let aimPos = null;
+    // 1. Hands-free pod tractoring inside hemisphere
+    const pods = ctx.pods;
+    const pullR = mod.pullRange || 32;
+    const pullR2 = pullR * pullR;
+    let pulledPod = null;
+    if (Array.isArray(pods) && pods.length > 0) {
+      let bestD2 = pullR2;
+      for (let i = 0; i < pods.length; i++) {
+        const pod = pods[i];
+        if (!pod?.mesh) continue;
+        const d2 = pod.mesh.position.distanceToSquared(playerObj.position);
+        if (d2 > bestD2 || d2 < 1e-4) continue;
+        if (!isInTurretHemisphere(playerObj, m, pod.mesh.position)) continue;
+        bestD2 = d2;
+        pulledPod = pod;
+      }
+    }
+    if (pulledPod) {
+      aimPos = pulledPod.mesh.position;
+      updateTurretAim(playerObj, m, aimPos, dt, reduced);
+      _dir.subVectors(aimPos, playerObj.position);
+      if (_dir.lengthSq() > 1e-6) {
+        _dir.normalize();
+        getTurretMuzzleWorld(playerObj, m, _dir, _nose);
+        _pullVec.subVectors(playerObj.position, pulledPod.mesh.position);
+        const dist = _pullVec.length();
+        if (dist > 1e-4) {
+          const step = Math.min(dist, 34 * dt);
+          pulledPod.mesh.position.addScaledVector(_pullVec, step / dist);
+        }
+        paintCombatBeam(_nose, pulledPod.mesh.position, FAMILY_COLORS.tractor, 0.14, true);
+      }
+      return;
+    }
+
+    // 2. Automated asteroid mining (S2-S4, M1-M4 with hardness > 0) inside hemisphere
+    if (mod.hardness > 0 && canFire && !ctx.player?.overheated && ctx.asteroids?.list) {
+      const list = ctx.asteroids.list;
+      const range = mod.range || 125;
+      const range2 = range * range;
+      let targetRock = null;
+      const locked = ctx.targets?.current;
+      if (locked && list.indexOf(locked) >= 0 && locked.radius > 0 && (locked.hardness ?? 1) <= mod.hardness) {
+        const d2 = locked.position.distanceToSquared(playerObj.position);
+        if (d2 <= range2 && isInTurretHemisphere(playerObj, m, locked.position)) {
+          targetRock = locked;
+        }
+      }
+      if (!targetRock) {
+        let bestD2 = range2;
+        for (let i = 0; i < list.length; i++) {
+          const a = list[i];
+          if (!a || !(a.radius > 0) || !a.position) continue;
+          if ((a.hardness ?? 1) > mod.hardness) continue;
+          const d2 = a.position.distanceToSquared(playerObj.position);
+          if (d2 > bestD2) continue;
+          if (!isInTurretHemisphere(playerObj, m, a.position)) continue;
+          bestD2 = d2;
+          targetRock = a;
+        }
+      }
+      if (targetRock) {
+        aimPos = targetRock.position;
+        updateTurretAim(playerObj, m, aimPos, dt, reduced);
+        _dir.subVectors(aimPos, playerObj.position);
+        if (_dir.lengthSq() > 1e-6) {
+          _dir.normalize();
+          getTurretMuzzleWorld(playerObj, m, _dir, _nose);
+          paintCombatBeam(_nose, aimPos, FAMILY_COLORS.turret_util, 0.16, true);
+          const pt = _minePoints[_minePointIdx];
+          _minePointIdx = (_minePointIdx + 1) % _minePoints.length;
+          pt.copy(aimPos);
+          ctx.emit('mineHit', {
+            asteroidId: targetRock.id,
+            actor: 'player',
+            point: pt,
+            laserTier: mod.hardness,
+            extractPerSec: mod.extractPerSec || 1.0,
+          });
+          const heatMult = (resolved?.heatGenMult ?? 1) * (resolved?.beamHeatMult ?? 1);
+          addHeat((mod.heatPerShot || 1.2) * dt * heatMult);
+        }
+        return;
+      }
+    }
+    updateTurretAim(playerObj, m, null, dt, reduced);
+  }
+
   function tryPlayerTurret(now, dt, playerObj, canFire) {
+    const reduced = ctx.settings?.reducedMotion === true;
+    const row = mountedRowForFit(ctx);
+    if (row && row.fit && typeof row.fit === 'object') {
+      const resolved = resolveMountedFit(ctx);
+      const turrets = resolved?.turrets;
+      if (!Array.isArray(turrets) || turrets.length === 0) return;
+      const count = Math.min(4, turrets.length);
+      const liveCap = TURRET_LIVE_CAP * count;
+      const heatMult = resolved.heatGenMult || 1;
+
+      for (let m = 0; m < count; m++) {
+        const tEntry = turrets[m];
+        const mod = getModule(tEntry.modId);
+        if (!mod) continue;
+        const fitEntry = row.fit[tEntry.slotId];
+
+        if (mod.family === 'turret_util') {
+          tickUtilityTurret(m, tEntry.slotId, mod, resolved, playerObj, now, dt, canFire, reduced);
+          continue;
+        }
+
+        // Point-Defense priority: intercept incoming enemy darts/torpedoes inside hemisphere!
+        if (mod.family === 'turret_pd') {
+          const incoming = canFire ? pickIncomingSeeker(playerObj, mod.range, m) : null;
+          if (incoming) {
+            updateTurretAim(playerObj, m, incoming.mesh.position, dt, reduced);
+            if (!ctx.player?.overheated) {
+              if (now + 2 < nextTurretAt[m]) nextTurretAt[m] = 0;
+              if (now >= nextTurretAt[m] && isInTurretHemisphere(playerObj, m, incoming.mesh.position)) {
+                _dir.subVectors(incoming.mesh.position, playerObj.position);
+                if (_dir.lengthSq() > 1e-6) {
+                  _dir.normalize();
+                  getTurretMuzzleWorld(playerObj, m, _dir, _nose);
+                  paintCombatBeam(_nose, incoming.mesh.position, FAMILY_COLORS.turret_pd, 0.11, true);
+                  spawnMuzzle(_nose, 'turret_pd');
+                  kickTurretRecoil(playerObj, m, reduced);
+                  addHeat(mod.heatPerShot * heatMult);
+                  ctx.emit('playerFire', { weapon: 'turret_pd', family: 'turret_pd', modId: mod.id, slotId: tEntry.slotId });
+                  const baseChance = mod.interceptChance ?? 0.65;
+                  const satPenalty = (incoming.mod?.pdSaturation && !mod.antiSwarm) ? 0.65 : 1.0;
+                  if (Math.random() < baseChance * satPenalty) {
+                    spawnFlash(incoming.mesh.position, 'turret_pd', false);
+                    spawnSparks(incoming.mesh.position, 'turret_pd');
+                    deactivate(incoming);
+                  }
+                  nextTurretAt[m] = now + 1 / (mod.rof || 5);
+                  nextFireAt.turret = nextTurretAt[m];
+                }
+              }
+            }
+            continue;
+          }
+        }
+
+        // Combat turret targeting (turret_energy, turret_kinetic, or turret_pd close-range harass fallback)
+        const tgt = canFire ? pickTurretTarget(playerObj, mod.range, m, now) : null;
+        let aimPos = null;
+        if (tgt) {
+          _tmp.subVectors(tgt.object.position, playerObj.position);
+          const dist = _tmp.length();
+          const tof = mod.speed > 0 ? dist / mod.speed : 0;
+          _lead.copy(tgt.object.position);
+          const tv = tgt.ai?.velocity;
+          if (tv) _lead.addScaledVector(tv, tof);
+          const pv = ctx.ship?.velocity;
+          if (pv) _lead.addScaledVector(pv, -tof);
+          aimPos = _lead;
+        }
+        updateTurretAim(playerObj, m, aimPos, dt, reduced);
+        if (!canFire || !tgt || !aimPos) continue;
+        if (ctx.player?.overheated) break;
+        if (now + 2 < nextTurretAt[m]) nextTurretAt[m] = 0;
+        if (now < nextTurretAt[m]) continue;
+        if (!isInTurretHemisphere(playerObj, m, aimPos)) continue;
+        if (countLiveTurretBolts() >= liveCap) continue;
+
+        const isKinetic = mod.family === 'turret_kinetic';
+        if (isKinetic && !(fitEntry?.ammo > 0)) continue; // Dry kinetic turret: zero heat, zero spawn
+
+        _dir.subVectors(aimPos, playerObj.position);
+        if (_dir.lengthSq() < 1e-6) continue;
+        _dir.normalize();
+        getTurretMuzzleWorld(playerObj, m, _dir, _nose);
+        _dir.subVectors(aimPos, _nose);
+        if (_dir.lengthSq() < 1e-6) continue;
+        _dir.normalize();
+
+        const wkey = 'turret';
+        const bolt = spawnProjectile(true, wkey, mod, _nose, _dir, playerObj.position, mod, tEntry.slotId);
+        if (!bolt) continue; // dry pool: no ammo, no heat
+        if (isKinetic) {
+          const spent = spendSlotAmmo(ctx, tEntry.slotId, 1);
+          if (!spent) {
+            deactivate(bolt);
+            continue;
+          }
+        }
+        spawnMuzzle(_nose, mod.family === 'turret_energy' ? 'turret' : mod.family);
+        kickTurretRecoil(playerObj, m, reduced);
+        addHeat(mod.heatPerShot * heatMult);
+        ctx.emit('playerFire', {
+          weapon: mod.family === 'turret_energy' ? 'turret' : mod.family,
+          family: mod.family,
+          modId: mod.id,
+          slotId: tEntry.slotId,
+        });
+        const rof = (mod.rof || 3) * (isKinetic ? (resolved.kineticRofMult || 1) : 1);
+        const interval = 1 / rof;
+        nextTurretAt[m] = now + interval;
+        nextFireAt.turret = nextTurretAt[m];
+      }
+      return;
+    }
+
+    // Legacy fallback for minimal headless fixtures without a hangar row
     if (!isTurretId(ctx.world.turret)) return;
     const count = turretCountFor(ctx.world.turret);
     if (count <= 0) return;
     const wkey = TURRET_IDS[ctx.world.turret].wkey;
     const w = WEAPONS[wkey] || WEAPONS.turret;
-    const reduced = ctx.settings?.reducedMotion === true;
     const liveCap = TURRET_LIVE_CAP * count;
 
     for (let m = 0; m < count; m++) {
       const tgt = canFire ? pickTurretTarget(playerObj, w.range, m, now) : null;
       let aimPos = null;
       if (tgt) {
-        // Relative-velocity lead so turret bolts track moving/orbiting ships.
         _tmp.subVectors(tgt.object.position, playerObj.position);
         const dist = _tmp.length();
         const tof = w.speed > 0 ? dist / w.speed : 0;
@@ -2009,14 +2937,17 @@ export function initCombat(ctx) {
       _fwd.set(0, 0, -1).applyQuaternion(ship.object.quaternion);
       _nose.copy(ship.object.position).addScaledVector(_fwd, NOSE_OFFSET);
     }
+    if (ship.state && Number.isFinite(ship.state.empStallUntil) && ctx.world.time < ship.state.empStallUntil) return;
     _dir.subVectors(aimObj.position, _nose);
     const dist = _dir.length();
     if (dist < 1) return;
     _dir.divideScalar(dist);
-    // Aim error ±2° (§assignment): random angular jitter, then renormalize.
-    _dir.x += (Math.random() * 2 - 1) * AIM_ERROR;
-    _dir.y += (Math.random() * 2 - 1) * AIM_ERROR;
-    _dir.z += (Math.random() * 2 - 1) * AIM_ERROR;
+    // Aim error ±2° (§assignment); Star-Snare T4 sensor flash temporarily blinds pursuer aim.
+    const blinded = !!(ship.state && Number.isFinite(ship.state.sensorFlashUntil) && ctx.world.time < ship.state.sensorFlashUntil);
+    const err = blinded ? AIM_ERROR * 4.5 : AIM_ERROR;
+    _dir.x += (Math.random() * 2 - 1) * err;
+    _dir.y += (Math.random() * 2 - 1) * err;
+    _dir.z += (Math.random() * 2 - 1) * err;
     _dir.normalize();
     const bolt = spawnProjectile(false, wkey, w, _nose, _dir, ship.object.position);
     if (bolt) {
@@ -2027,13 +2958,42 @@ export function initCombat(ctx) {
     return bolt;
   }
 
+  /** Resolve best fitted mining laser for automine (or stock legacy ladder fallback). */
+  function bestFittedMiningMod(ctx) {
+    const row = mountedRowForFit(ctx);
+    if (!row || !row.fit) return null;
+    let best = null;
+    for (const k in row.fit) {
+      if (!Object.prototype.hasOwnProperty.call(row.fit, k)) continue;
+      const mod = getModule(row.fit[k]?.mod);
+      if (!mod || mod.familyKey !== 'mining_laser') continue;
+      if (!best || mod.hardness > best.hardness || (mod.hardness === best.hardness && mod.extractPerSec > best.extractPerSec)) {
+        best = mod;
+      }
+    }
+    return best;
+  }
+
   /** Ray-sphere vs asteroid list; returns true while the beam is on. */
-  function updateMining(dt, playerObj) {
-    // The INSTALLED cutting head, resolved every call: save restores swap
-    // world fields wholesale, so caching this entry across frames goes stale.
-    const laser = miningLaserFor(ctx.world.miningLaser);
+  function updateMining(dt, playerObj, modOverride = null, muzzleOverride = null, secondaryOnly = false) {
+    // Resolve fitted mining laser (S/M Mk I-IV) or fall back to legacy world ladder.
+    const baseLadder = modOverride
+      ? (MINING_LASERS[modOverride.miningIndex ?? 0] ?? MINING_LASERS[0])
+      : miningLaserFor(ctx.world.miningLaser);
+    const laserTier = modOverride ? (modOverride.hardness ?? baseLadder.tier) : baseLadder.tier;
+    const laserRange = modOverride ? (modOverride.range ?? baseLadder.range) : baseLadder.range;
+    const laserExtract = modOverride ? (modOverride.extractPerSec ?? baseLadder.extractPerSec) : baseLadder.extractPerSec;
+    const laserDamage = modOverride ? (modOverride.damage ?? baseLadder.damage) : baseLadder.damage;
+    const laserHeat = modOverride ? (modOverride.heatPerShot ?? baseLadder.heatPerShot) : baseLadder.heatPerShot;
+    const laserBeamColor = baseLadder.beamColor;
+    const laserCoreColor = baseLadder.coreColor;
+    const laserBeamWidth = modOverride && modOverride.size === 'M' ? baseLadder.beamWidth * 1.25 : baseLadder.beamWidth;
+    const heatMult = (Number.isFinite(ctx.player?.heatGenMult) ? ctx.player.heatGenMult : 1)
+      * (Number.isFinite(ctx.player?.beamHeatMult) ? ctx.player.beamHeatMult : 1);
+
     _fwd.set(0, 0, -1).applyQuaternion(playerObj.quaternion);
-    _nose.copy(playerObj.position).addScaledVector(_fwd, NOSE_OFFSET * 0.8);
+    if (muzzleOverride) _nose.copy(muzzleOverride);
+    else _nose.copy(playerObj.position).addScaledVector(_fwd, NOSE_OFFSET * 0.8);
     const t = ctx.targets.current;
     const rockList = ctx.asteroids && ctx.asteroids.list;
     const rockListed = !!(t && rockList && rockList.indexOf(t) >= 0);
@@ -2048,7 +3008,7 @@ export function initCombat(ctx) {
       if (_tmp.lengthSq() < 1e-6) _dir.copy(_fwd);
       else _dir.copy(_tmp).normalize();
     } else {
-      reticleAimPoint(ctx, laser.range, _aim);
+      reticleAimPoint(ctx, laserRange, _aim);
       _dir.subVectors(_aim, _nose);
       if (_dir.lengthSq() < 1e-6) _dir.copy(_fwd);
       else _dir.normalize();
@@ -2066,7 +3026,7 @@ export function initCombat(ctx) {
     }
     // Closest hit along the beam among rocks and Unknowable fields.
     const list = ctx.asteroids?.list;
-    let bestT = laser.range;
+    let bestT = laserRange;
     let bestEntry = null;
     let bestShip = null;
     if (list) {
@@ -2099,101 +3059,99 @@ export function initCombat(ctx) {
     }
     _beamEnd.copy(_nose).addScaledVector(_dir, bestT); // contact point / reach cap
 
-    // Per-frame head re-application: a mid-flight outfitter purchase (or a
-    // save restore) retints/reshapes the live beam immediately. setHex on the
-    // existing material colours — never a new THREE.Color per frame.
-    beamMesh.material.color.setHex(laser.beamColor);
-    beamCore.material.color.setHex(laser.coreColor);
-
-    // Core line endpoints (the original 2-vertex buffer, mutated in place).
-    beamArr[0] = _nose.x;
-    beamArr[1] = _nose.y;
-    beamArr[2] = _nose.z;
-    beamArr[3] = _beamEnd.x;
-    beamArr[4] = _beamEnd.y;
-    beamArr[5] = _beamEnd.z;
-    beamCoreGeo.attributes.position.needsUpdate = true;
-
-    // Tapered ribbon: right = normalise(cross(beamDir, cameraForward)). The
-    // degenerate beam-straight-at-camera case falls back to the camera's
-    // world X so the strip never collapses to a sliver of NaNs.
-    ctx.camera.getWorldDirection(_camFwd);
-    _beamRight.crossVectors(_dir, _camFwd);
-    if (_beamRight.lengthSq() < 1e-6) _beamRight.set(1, 0, 0).applyQuaternion(ctx.camera.quaternion);
-    else _beamRight.normalize();
-    const w0 = laser.beamWidth * LANCE_W0; // muzzle half-width
-    const w1 = laser.beamWidth * LANCE_W1; // contact half-width (focusing cone)
-    beamQuadArr[0] = _nose.x + _beamRight.x * w0;
-    beamQuadArr[1] = _nose.y + _beamRight.y * w0;
-    beamQuadArr[2] = _nose.z + _beamRight.z * w0;
-    beamQuadArr[3] = _nose.x - _beamRight.x * w0;
-    beamQuadArr[4] = _nose.y - _beamRight.y * w0;
-    beamQuadArr[5] = _nose.z - _beamRight.z * w0;
-    beamQuadArr[6] = _beamEnd.x + _beamRight.x * w1;
-    beamQuadArr[7] = _beamEnd.y + _beamRight.y * w1;
-    beamQuadArr[8] = _beamEnd.z + _beamRight.z * w1;
-    beamQuadArr[9] = _beamEnd.x - _beamRight.x * w1;
-    beamQuadArr[10] = _beamEnd.y - _beamRight.y * w1;
-    beamQuadArr[11] = _beamEnd.z - _beamRight.z * w1;
-    beamQuadGeo.attributes.position.needsUpdate = true;
-
-    // Working-frequency breathing. The thin lance leans on the bright core
-    // so it still reads at range. reducedMotion pins both to midpoints.
     const reduced = ctx.settings?.reducedMotion === true;
-    const tierNorm = Math.min(1, Math.max(0, ((laser.tier ?? 1) - 1) / 3));
-    const beamBoost = 1.60 + tierNorm * 0.80; // selective HDR bloom: 1.6× Mk I → 2.4× Mk IV
-    const fxTime = reduced ? 0 : ctx.elapsed;
-    if (reduced) {
-      beamMesh.material.opacity = 0.68;
-      beamCore.material.opacity = 0.95;
+    const tierNorm = Math.min(1, Math.max(0, (laserTier - 1) / 3));
+    const beamBoost = 1.60 + tierNorm * 0.80;
+
+    if (secondaryOnly) {
+      paintCombatBeam(_nose, _beamEnd, laserBeamColor, laserBeamWidth * 0.65, !!(bestShip || bestEntry));
     } else {
-      beamMesh.material.opacity = 0.62 + 0.16 * Math.sin(ctx.elapsed * 26);
-      beamCore.material.opacity = 0.92 + 0.08 * Math.sin(ctx.elapsed * 31);
+      // Per-frame head re-application: a mid-flight outfitter purchase (or a
+      // save restore) retints/reshapes the live beam immediately. setHex on the
+      // existing material colours — never a new THREE.Color per frame.
+      beamMesh.material.color.setHex(laserBeamColor);
+      beamCore.material.color.setHex(laserCoreColor);
+
+      // Core line endpoints (the original 2-vertex buffer, mutated in place).
+      beamArr[0] = _nose.x;
+      beamArr[1] = _nose.y;
+      beamArr[2] = _nose.z;
+      beamArr[3] = _beamEnd.x;
+      beamArr[4] = _beamEnd.y;
+      beamArr[5] = _beamEnd.z;
+      beamCoreGeo.attributes.position.needsUpdate = true;
+
+      // Tapered ribbon: right = normalise(cross(beamDir, cameraForward)).
+      ctx.camera.getWorldDirection(_camFwd);
+      _beamRight.crossVectors(_dir, _camFwd);
+      if (_beamRight.lengthSq() < 1e-6) _beamRight.set(1, 0, 0).applyQuaternion(ctx.camera.quaternion);
+      else _beamRight.normalize();
+      const w0 = laserBeamWidth * LANCE_W0;
+      const w1 = laserBeamWidth * LANCE_W1;
+      beamQuadArr[0] = _nose.x + _beamRight.x * w0;
+      beamQuadArr[1] = _nose.y + _beamRight.y * w0;
+      beamQuadArr[2] = _nose.z + _beamRight.z * w0;
+      beamQuadArr[3] = _nose.x - _beamRight.x * w0;
+      beamQuadArr[4] = _nose.y - _beamRight.y * w0;
+      beamQuadArr[5] = _nose.z - _beamRight.z * w0;
+      beamQuadArr[6] = _beamEnd.x + _beamRight.x * w1;
+      beamQuadArr[7] = _beamEnd.y + _beamRight.y * w1;
+      beamQuadArr[8] = _beamEnd.z + _beamRight.z * w1;
+      beamQuadArr[9] = _beamEnd.x - _beamRight.x * w1;
+      beamQuadArr[10] = _beamEnd.y - _beamRight.y * w1;
+      beamQuadArr[11] = _beamEnd.z - _beamRight.z * w1;
+      beamQuadGeo.attributes.position.needsUpdate = true;
+
+      const fxTime = reduced ? 0 : ctx.elapsed;
+      if (reduced) {
+        beamMesh.material.opacity = 0.68;
+        beamCore.material.opacity = 0.95;
+      } else {
+        beamMesh.material.opacity = 0.62 + 0.16 * Math.sin(ctx.elapsed * 26);
+        beamCore.material.opacity = 0.92 + 0.08 * Math.sin(ctx.elapsed * 31);
+      }
+      beamUniforms.uTime.value = fxTime;
+      beamUniforms.uBoost.value = beamBoost;
+      beamUniforms.uCoreColor.value.setHex(laserCoreColor);
+      beamUniforms.uBeamLen.value = bestT;
+      beamUniforms.uReduced.value = reduced ? 1 : 0;
+      beamMesh.visible = true;
+      beamCore.visible = true;
+
+      const sw0 = w0 * (2.15 + tierNorm * 0.90);
+      const sw1 = w1 * (2.25 + tierNorm * 1.20);
+      beamSheathArr[0] = _nose.x + _beamRight.x * sw0;
+      beamSheathArr[1] = _nose.y + _beamRight.y * sw0;
+      beamSheathArr[2] = _nose.z + _beamRight.z * sw0;
+      beamSheathArr[3] = _nose.x - _beamRight.x * sw0;
+      beamSheathArr[4] = _nose.y - _beamRight.y * sw0;
+      beamSheathArr[5] = _nose.z - _beamRight.z * sw0;
+      beamSheathArr[6] = _beamEnd.x + _beamRight.x * sw1;
+      beamSheathArr[7] = _beamEnd.y + _beamRight.y * sw1;
+      beamSheathArr[8] = _beamEnd.z + _beamRight.z * sw1;
+      beamSheathArr[9] = _beamEnd.x - _beamRight.x * sw1;
+      beamSheathArr[10] = _beamEnd.y - _beamRight.y * sw1;
+      beamSheathArr[11] = _beamEnd.z - _beamRight.z * sw1;
+      beamSheathGeo.attributes.position.needsUpdate = true;
+      sheathUniforms.uColor.value.setHex(laserBeamColor);
+      sheathUniforms.uCoreColor.value.setHex(laserCoreColor);
+      sheathUniforms.uTime.value = fxTime;
+      sheathUniforms.uIntensity.value = (0.24 + tierNorm * 0.62) * (reduced ? 1.0 : (0.92 + 0.12 * Math.sin(ctx.elapsed * 21)));
+      sheathUniforms.uBeamLen.value = bestT;
+      sheathUniforms.uReduced.value = reduced ? 1 : 0;
+      beamSheath.visible = true;
+
+      muzzleFlare.position.copy(_nose);
+      const ms = laserBeamWidth * 3.1 * (reduced ? 1.0 : (1.0 + 0.14 * Math.sin(ctx.elapsed * 29)));
+      muzzleFlare.scale.set(ms, ms, 1);
+      muzzleFlare.material.color.setHex(laserCoreColor).multiplyScalar(1.55 + tierNorm * 0.25);
+      muzzleFlare.material.opacity = reduced ? 0.85 : (0.78 + 0.16 * Math.sin(ctx.elapsed * 23 + 1.1));
+      muzzleFlare.visible = true;
     }
-    beamUniforms.uTime.value = fxTime;
-    beamUniforms.uBoost.value = beamBoost;
-    beamUniforms.uCoreColor.value.setHex(laser.coreColor);
-    beamUniforms.uBeamLen.value = bestT;
-    beamUniforms.uReduced.value = reduced ? 1 : 0;
-    beamMesh.visible = true;
-    beamCore.visible = true;
-
-    // Tier-scaled outer plasma sheath: separate quad ribbon so mine-beam's
-    // lanceThin quad vertices stay untouched.
-    const sw0 = w0 * (2.15 + tierNorm * 0.90);
-    const sw1 = w1 * (2.25 + tierNorm * 1.20);
-    beamSheathArr[0] = _nose.x + _beamRight.x * sw0;
-    beamSheathArr[1] = _nose.y + _beamRight.y * sw0;
-    beamSheathArr[2] = _nose.z + _beamRight.z * sw0;
-    beamSheathArr[3] = _nose.x - _beamRight.x * sw0;
-    beamSheathArr[4] = _nose.y - _beamRight.y * sw0;
-    beamSheathArr[5] = _nose.z - _beamRight.z * sw0;
-    beamSheathArr[6] = _beamEnd.x + _beamRight.x * sw1;
-    beamSheathArr[7] = _beamEnd.y + _beamRight.y * sw1;
-    beamSheathArr[8] = _beamEnd.z + _beamRight.z * sw1;
-    beamSheathArr[9] = _beamEnd.x - _beamRight.x * sw1;
-    beamSheathArr[10] = _beamEnd.y - _beamRight.y * sw1;
-    beamSheathArr[11] = _beamEnd.z - _beamRight.z * sw1;
-    beamSheathGeo.attributes.position.needsUpdate = true;
-    sheathUniforms.uColor.value.setHex(laser.beamColor);
-    sheathUniforms.uCoreColor.value.setHex(laser.coreColor);
-    sheathUniforms.uTime.value = fxTime;
-    sheathUniforms.uIntensity.value = (0.24 + tierNorm * 0.62) * (reduced ? 1.0 : (0.92 + 0.12 * Math.sin(ctx.elapsed * 21)));
-    sheathUniforms.uBeamLen.value = bestT;
-    sheathUniforms.uReduced.value = reduced ? 1 : 0;
-    beamSheath.visible = true;
-
-    // Muzzle charge flare: tight HDR emitter glow anchored to _nose.
-    muzzleFlare.position.copy(_nose);
-    const ms = laser.beamWidth * 3.1 * (reduced ? 1.0 : (1.0 + 0.14 * Math.sin(ctx.elapsed * 29)));
-    muzzleFlare.scale.set(ms, ms, 1);
-    muzzleFlare.material.color.setHex(laser.coreColor).multiplyScalar(1.55 + tierNorm * 0.25);
-    muzzleFlare.material.opacity = reduced ? 0.85 : (0.78 + 0.16 * Math.sin(ctx.elapsed * 23 + 1.1));
-    muzzleFlare.visible = true;
 
     if (bestShip) {
       const now = ctx.world.time;
-      const dmg = laser.damage * dt * (WEAPONS.mining.rof || 4);
+      const dmg = laserDamage * dt * (WEAPONS.mining.rof || 4);
       const bestShielded = bestShip.state.screen > 0 || bestShip.state.shell > 0;
       _targetFwd.set(0, 0, -1).applyQuaternion(bestShip.object.quaternion);
       _tmp.subVectors(playerObj.position, bestShip.object.position);
@@ -2202,14 +3160,13 @@ export function initCombat(ctx) {
       const events = applyHit(bestShip.state, {
         damage: dmg,
         family: 'mining',
+        weapon: modOverride,
+        beam: true,
         facet,
         now,
         preferEngine: prefersEngine(ctx, bestShip),
       });
       recordScareDamage(bestShip, true, scareBefore, now);
-      // Issue #99: ownership of a hull follows real damage. A hit that reduced
-      // nothing (an Unknowable field shrugging the beam off) leaves the trail
-      // to whoever last actually wounded them.
       if (bestShip.ai && scareDamageTotal(bestShip.state) < scareBefore) {
         bestShip.ai.lastAttacker = 'player';
       }
@@ -2226,24 +3183,26 @@ export function initCombat(ctx) {
       }
       if (bestShielded && now - (bestShip._lastBeamShieldFx || -1e9) >= 0.18) {
         bestShip._lastBeamShieldFx = now;
-        fx.triggerShieldHit(bestShip.object, bestShip.state, _beamEnd, laser.beamColor, false);
+        fx.triggerShieldHit(bestShip.object, bestShip.state, _beamEnd, laserBeamColor, false);
       }
       if (beamShieldBroke) fx.triggerShieldBreak(bestShip.object, bestShip.state, beamShieldBroke, false);
-      paintContactGlow(laser.coreColor, reduced, laser.beamWidth);
-      paintCutRing(laser.coreColor, laser.coreColor, false, reduced, tierNorm, beamBoost);
-      addHeat(laser.heatPerShot * WEAPONS.mining.rof * dt);
+      if (!secondaryOnly) {
+        paintContactGlow(laserCoreColor, reduced, laserBeamWidth);
+        paintCutRing(laserCoreColor, laserCoreColor, false, reduced, tierNorm, beamBoost);
+      }
+      addHeat(laserHeat * WEAPONS.mining.rof * dt * heatMult);
     } else if (bestEntry) {
       const oreKey = bestEntry.oreKey ?? 'rawOre';
       const hardness = bestEntry.hardness ?? 1;
       const oreDef = ORE_TYPES[oreKey];
-      const blocked = hardness > laser.tier; // wave-51 hardness gate
-      paintContactGlow(blocked ? BLOCKED_TINT : oreDef.sparkColor, reduced, laser.beamWidth);
-      paintCutRing(blocked ? BLOCKED_TINT : oreDef.sparkColor, laser.coreColor, blocked, reduced, tierNorm, beamBoost);
-      addHeat(laser.heatPerShot * WEAPONS.mining.rof * dt); // tiny continuous heat while on rock
+      const blocked = hardness > laserTier; // wave-51 hardness gate
+      if (!secondaryOnly) {
+        paintContactGlow(blocked ? BLOCKED_TINT : oreDef.sparkColor, reduced, laserBeamWidth);
+        paintCutRing(blocked ? BLOCKED_TINT : oreDef.sparkColor, laserCoreColor, blocked, reduced, tierNorm, beamBoost);
+      }
+      addHeat(laserHeat * WEAPONS.mining.rof * dt * heatMult);
 
       if (blocked) {
-        // The rock scatters the beam and yields nothing. The world tells
-        // first (§13.1): one mineBlocked per second per asteroid id.
         const now = ctx.world.time;
         if (bestEntry.id !== _lastBlockedId || now - _lastBlockedAt >= 1) {
           _lastBlockedId = bestEntry.id;
@@ -2254,9 +3213,7 @@ export function initCombat(ctx) {
           }
           ctx.emit('mineBlocked', { asteroidId: bestEntry.id, oreKey, hardness, needs, line: oreDef.blockedLine });
         }
-        // Legible without a word of UI: amber chips kick BACK along the
-        // beam, faster and shorter-lived — and NO dust (nothing comes off).
-        if (!reduced) {
+        if (!reduced && !secondaryOnly) {
           mineSparkClock += dt;
           if (mineSparkClock >= MINE_SPARK_INTERVAL) {
             mineSparkClock -= MINE_SPARK_INTERVAL;
@@ -2264,35 +3221,31 @@ export function initCombat(ctx) {
             emitMineParticles(mineSparks, _beamEnd, _away, 4 + ((Math.random() * 3) | 0), BLOCKED_TINT, 30, 4, MINE_SPARK_TTL * 0.6);
           }
         }
-        mineDustClock = MINE_DUST_INTERVAL;
+        if (!secondaryOnly) mineDustClock = MINE_DUST_INTERVAL;
       } else {
-        // Productive contact: asteroids.js extracts at extractPerSec ÷
-        // ORE_TYPES.extractResist (its side of the contract).
         const pt = _minePoints[_minePointIdx];
         _minePointIdx = (_minePointIdx + 1) % _minePoints.length;
         pt.copy(_beamEnd);
-        ctx.emit('mineHit', { asteroidId: bestEntry.id, actor: 'player', point: pt, laserTier: laser.tier, extractPerSec: laser.extractPerSec });
-        if (!reduced) {
+        ctx.emit('mineHit', { asteroidId: bestEntry.id, actor: 'player', point: pt, laserTier, extractPerSec: laserExtract });
+        if (!reduced && !secondaryOnly) {
           mineSparkClock += dt;
           if (mineSparkClock >= MINE_SPARK_INTERVAL) {
             mineSparkClock -= MINE_SPARK_INTERVAL;
-            // Chips thrown back off the surface, ore-tinted.
             _away.copy(_dir).negate();
             emitMineParticles(mineSparks, _beamEnd, _away, 5 + ((Math.random() * 3) | 0), oreDef.sparkColor, 14, 7, MINE_SPARK_TTL);
           }
           mineDustClock += dt;
           if (mineDustClock >= MINE_DUST_INTERVAL) {
             mineDustClock -= MINE_DUST_INTERVAL;
-            // Rock powder drifting perpendicular to the beam, dust-tinted.
             _dustDir.copy(_beamRight).multiplyScalar(Math.random() < 0.5 ? -1 : 1);
             emitMineParticles(mineDust, _beamEnd, _dustDir, 2 + ((Math.random() * 2) | 0), oreDef.dustColor, 2.5, 1.6, MINE_DUST_TTL);
           }
         }
       }
-    } else {
+    } else if (!secondaryOnly) {
       beamGlow.visible = false;
       cutRing.visible = false;
-      mineSparkClock = MINE_SPARK_INTERVAL; // primed: first contact frame bursts
+      mineSparkClock = MINE_SPARK_INTERVAL;
       mineDustClock = MINE_DUST_INTERVAL;
     }
     return true;
@@ -2400,53 +3353,155 @@ export function initCombat(ctx) {
       const scareBefore = scareDamageTotal(s.state);
       const events = applyHit(s.state, {
         damage: p.damage,
-        family: p.wkey,
+        family: p.mod ? p.mod.family : p.wkey,
+        weapon: p.mod,
         facet,
         now,
         preferEngine: !!(p.fromPlayer && prefersEngine(ctx, s)),
       });
       recordScareDamage(s, p.fromPlayer, scareBefore, now);
-      // Issue #99: same rule for projectiles — a shot that spent no screen,
-      // shell, hull or engine does not take the trail from the last real hit.
       if (s.ai && scareDamageTotal(s.state) < scareBefore) {
         s.ai.lastAttacker = p.fromPlayer ? 'player' : (p.shooter || 'npc');
       }
-      if (p.fromPlayer && p.wkey !== 'turret') markPlayerEngaged(s, now);
-      // Issue #360: name the shooter on npcHit as primitives, same masking
-      // law as playerHit; a projectile with no known shooter publishes the
-      // explicit unknown marker instead of a guess.
-      const npcWho = p.fromPlayer ? playerAttacker() : attackerIdentity(p.shooter);
-      ctx.emit('npcHit', { ship: s, damage: p.damage, ...(npcWho || { attackerUnknown: true }) });
-      let shieldBrokeLayer = null;
-      for (const ev of events) {
-        if (ev.type === 'shieldDown') {
-          emitShieldDown(ev.layer, { ship: s });
-          shieldBrokeLayer = ev.layer;
-        } else if (ev.type === 'engineOut') ctx.emit('engineOut', { ship: s });
-        else if (ev.type === 'disabled') ctx.emit('npcDisabled', { ship: s });
-        else if (ev.type === 'destroyed') ctx.emit('npcDestroyed', { ship: s });
+      if (p.fromPlayer && p.wkey !== 'turret' && p.family !== 'turret_energy' && p.family !== 'turret_kinetic' && p.family !== 'turret_pd') {
+        markPlayerEngaged(s, now);
       }
       const vFam = p.visualFamily || p.family;
-      spawnHitFx(p.mesh.position, vFam, shielded, s.object);
-      const famHex = FAMILY_COLORS[vFam] ?? FAMILY_COLORS.energy;
-      if (shielded) {
-        fx.triggerShieldHit(s.object, s.state, p.mesh.position, famHex, false);
-        if (shieldBrokeLayer) fx.triggerShieldBreak(s.object, s.state, shieldBrokeLayer, false);
-        if (p.family === 'missile') fx.triggerMissileDetonation(p.mesh.position, true);
-        if (p.family === 'psionic') fx.triggerPsionicImpact(p.mesh.position, true);
-      } else {
-        fx.triggerHullFlinch(s.object, s.state, p.mesh.position, p.vel, p.damage);
-        fx.triggerHullBreach(p.mesh.position, p.vel, s.object, p.family, p.damage, p.family === 'missile');
-        if (p.family === 'psionic') fx.triggerPsionicImpact(p.mesh.position, false);
-      }
-      if (s.state.destroyed) {
-        parkMarksOnHost(s.object);
-        parkRipplesOnHost(s.object);
-        fx.parkOnHost(s.object);
-      }
+      applyNpcHitEvents(s, p.damage, events, p, p.mesh.position, p.vel, vFam, p.family, shielded);
       return true;
     }
     return false;
+  }
+
+  /** Proximity airburst for player Flak shells against incoming darts & nimble ships. */
+  function testFlakProximity(p, now) {
+    const r = p.burstRadius;
+    if (!(r > 0)) return false;
+    const r2 = r * r;
+    // 1. Intercept incoming enemy seekers inside flak airburst envelope
+    let clearedDart = false;
+    for (let i = 0; i < npcMissilePool.length; i++) {
+      const d = npcMissilePool[i];
+      if (!d.active || !d.vsPlayer) continue;
+      if (p.mesh.position.distanceToSquared(d.mesh.position) <= r2) {
+        spawnFlash(d.mesh.position, 'flak', false);
+        spawnSparks(d.mesh.position, 'flak');
+        deactivate(d);
+        clearedDart = true;
+      }
+    }
+    if (clearedDart) {
+      spawnFlash(p.mesh.position, 'flak', false);
+      spawnSparks(p.mesh.position, 'flak');
+      return true;
+    }
+    // 2. Proximity airburst against live non-Unknowable ships
+    let triggered = false;
+    for (let i = 0; i < ctx.ships.length; i++) {
+      const s = ctx.ships[i];
+      if (!s?.object || !s.state || s.state.destroyed) continue;
+      if (isUnknowable(s.state.faction)) continue;
+      ensureShipProxy(s);
+      const effR = r + Math.max(s._proxyRx || 4, s._proxyRy || 4);
+      if (p.mesh.position.distanceToSquared(s.object.position) <= effR * effR) {
+        triggered = true;
+        break;
+      }
+    }
+    if (!triggered) return false;
+    spawnFlash(p.mesh.position, 'flak', false);
+    spawnSparks(p.mesh.position, 'flak');
+    fx.triggerMissileDetonation(p.mesh.position, false);
+    for (let i = 0; i < ctx.ships.length; i++) {
+      const s = ctx.ships[i];
+      if (!s?.object || !s.state || s.state.destroyed) continue;
+      if (isUnknowable(s.state.faction)) continue;
+      ensureShipProxy(s);
+      const effR = r + Math.max(s._proxyRx || 4, s._proxyRy || 4);
+      _flakDiff.subVectors(s.object.position, p.mesh.position);
+      const dist = _flakDiff.length();
+      if (dist > effR) continue;
+      const falloff = Math.max(0.55, 1 - (dist / Math.max(1, effR)) * 0.45);
+      const dmg = p.damage * falloff;
+      const shielded = s.state.screen > 0 || s.state.shell > 0;
+      const scareBefore = scareDamageTotal(s.state);
+      _targetFwd.set(0, 0, -1).applyQuaternion(s.object.quaternion);
+      _tmp.subVectors(p.shooterPos, s.object.position);
+      const facet = _targetFwd.dot(_tmp) < 0 ? 'aft' : 'fore';
+      const events = applyHit(s.state, {
+        damage: dmg,
+        family: 'flak',
+        weapon: p.mod,
+        facet,
+        now,
+        preferEngine: prefersEngine(ctx, s),
+      });
+      recordScareDamage(s, true, scareBefore, now);
+      if (s.ai && scareDamageTotal(s.state) < scareBefore) s.ai.lastAttacker = 'player';
+      markPlayerEngaged(s, now);
+      applyNpcHitEvents(s, dmg, events, p, s.object.position, p.vel, 'flak', 'flak', shielded);
+    }
+    return true;
+  }
+
+  /** Advance armed aft mines and detonate on enemy proximity. */
+  function tickMinePool(dt, now) {
+    const reduced = ctx.settings?.reducedMotion === true;
+    for (let i = 0; i < minePool.length; i++) {
+      const m = minePool[i];
+      if (!m.active) continue;
+      m.age += dt;
+      if (m.age >= m.ttl) {
+        m.active = false;
+        m.mesh.visible = false;
+        m.mod = null;
+        continue;
+      }
+      m.mesh.position.addScaledVector(m.vel, dt);
+      m.vel.multiplyScalar(Math.exp(-1.6 * dt));
+      if (!reduced) {
+        m.mesh.rotation.y += dt * 2.2;
+        const pulse = 4.6 + 1.4 * Math.sin(m.age * 9);
+        m.glow.scale.set(pulse, pulse, 1);
+      }
+      if (m.age < m.armAt) continue;
+
+      let detonated = false;
+      for (let j = 0; j < ctx.ships.length; j++) {
+        const s = ctx.ships[j];
+        if (!s?.object || !s.state || s.state.destroyed) continue;
+        if (isUnknowable(s.state.faction)) continue;
+        ensureShipProxy(s);
+        const effR = m.proxRadius + Math.max(s._proxyRx || 4, s._proxyRy || 4);
+        if (m.mesh.position.distanceToSquared(s.object.position) > effR * effR) continue;
+        detonated = true;
+        const shielded = s.state.screen > 0 || s.state.shell > 0;
+        const scareBefore = scareDamageTotal(s.state);
+        _targetFwd.set(0, 0, -1).applyQuaternion(s.object.quaternion);
+        _tmp.subVectors(m.mesh.position, s.object.position);
+        const facet = _targetFwd.dot(_tmp) < 0 ? 'aft' : 'fore';
+        const events = applyHit(s.state, {
+          damage: m.damage,
+          family: 'mine',
+          weapon: m.mod,
+          facet,
+          now,
+          preferEngine: false,
+          engineDrag: m.mod?.engineDrag === true,
+          sensorBlind: m.mod?.sensorBlind === true,
+        });
+        recordScareDamage(s, true, scareBefore, now);
+        if (s.ai && scareDamageTotal(s.state) < scareBefore) s.ai.lastAttacker = 'player';
+        markPlayerEngaged(s, now);
+        applyNpcHitEvents(s, m.damage, events, _PLAYER_HIT_SRC, m.mesh.position, m.vel, 'mine', 'mine', shielded);
+        break;
+      }
+      if (detonated) {
+        m.active = false;
+        m.mesh.visible = false;
+        m.mod = null;
+      }
+    }
   }
 
   /** Player/NPC shield loss as primitives for the agent ring; HUD still reads ship. */
@@ -2502,13 +3557,46 @@ export function initCombat(ctx) {
   }
 
   function tickSeekerPool(pool, dt, now, player, playerObj) {
+    const chaffR2 = CHAFF_TRIGGER_RANGE * CHAFF_TRIGGER_RANGE;
     for (let i = 0; i < pool.length; i++) {
       const p = pool[i];
       if (!p.active) continue;
+      // Chaff / Countermeasure Bay (Phase 3 #443): auto-deploy 1 charge when an
+      // enemy seeker enters threat distance, giving honest counterplay without a hotkey.
+      if (
+        p.vsPlayer
+        && p.lock === _npcPlayerLock
+        && !p.chaffChecked
+        && player
+        && !player.destroyed
+        && playerObj
+        && !berthHeld(ctx)
+        && (player.chaffCharges | 0) > 0
+        && player.chaffSpoof > 0
+      ) {
+        const isHeavy = p.family === 'torpedo' || p.family === 'swarm';
+        if ((!isHeavy || player.chaffAntiHeavy === true) && p.mesh.position.distanceToSquared(playerObj.position) <= chaffR2) {
+          p.chaffChecked = true;
+          player.chaffCharges = Math.max(0, (player.chaffCharges | 0) - 1);
+          _fwd.set(0, 0, 1).applyQuaternion(playerObj.quaternion);
+          _tmp.copy(playerObj.position).addScaledVector(_fwd, 3.5);
+          spawnFlash(_tmp, 'turret_pd', false);
+          spawnSparks(_tmp, 'turret_pd');
+          if (Math.random() < player.chaffSpoof) {
+            p.lock = null;
+            ctx.emit('commLine', { text: `Chaff deployed — incoming seeker lock broken (${player.chaffCharges} left).`, from: 'ship' });
+          } else {
+            ctx.emit('commLine', { text: `Chaff deployed — seeker held lock (${player.chaffCharges} left).`, from: 'ship' });
+          }
+        }
+      }
       const lock = p.lock;
       const lockLive = !!(lock?.object?.parent && lock.state && !lock.state.destroyed);
       if (!lockLive) p.lock = null;
-      steerSeekerVel(p.vel, p.mesh.position, lockLive ? lock.object.position : null, p.speed, WEAPONS.missile.turn, dt);
+      let turnRate = Number.isFinite(p.turn) && p.turn > 0 ? p.turn : WEAPONS.missile.turn;
+      // Unknowable Hush Rig T4 stealth breaks enemy seeker tracking faster
+      if (p.vsPlayer && player?.stealthLockBreak === true) turnRate *= 0.78;
+      steerSeekerVel(p.vel, p.mesh.position, lockLive ? lock.object.position : null, p.speed, turnRate, dt);
       _prev.copy(p.mesh.position);
       p.mesh.position.addScaledVector(p.vel, dt);
       p.traveled += p.speed * dt;
@@ -2587,6 +3675,12 @@ export function initCombat(ctx) {
           _lastPlayerAttacker = null;
           engagedShips.clear();
           attackedBy.clear();
+          clearAllMines();
+          for (let s = 0; s < swarmPool.length; s++) {
+            if (swarmPool[s].active) deactivate(swarmPool[s]);
+          }
+          hideAllCombatBeams();
+          for (const k in slotNextFireAt) delete slotNextFireAt[k];
           parkAllHullMarks();
           parkAllRipples();
           fx.parkAll();
@@ -2596,6 +3690,7 @@ export function initCombat(ctx) {
       if (ctx.flags.docked) {
         // Station owns the screen while docked: weapons cold, sim frozen.
         hideMiningFx();
+        hideAllCombatBeams();
         return;
       }
       const player = ctx.player;
@@ -2733,46 +3828,77 @@ export function initCombat(ctx) {
         }
       }
 
-      // 3. Player weapons (fire while held, rof-gated, heat-locked §6.3).
+      // 3. Player weapons (configurable fire groups 1–5, multi-socket ROF, heat-locked).
       // Automine mines without fireHeld and ignores weaponGroup (Digit1 cannot cannon).
-      let beamOn = false;
+      beginCombatBeamsFrame();
+      const fireState = { beamOn: false, primaryMiningUsed: false };
       const amMine = !!(ctx.automine && ctx.automine.engaged === true && ctx.automine.wantMine === true);
       if (player && !player.destroyed && !player.overheated && playerObj) {
         if (amMine) {
-          beamOn = updateMining(dt, playerObj);
+          fireState.beamOn = updateMining(dt, playerObj, bestFittedMiningMod(ctx), null, false);
         } else if (ctx.input.fireHeld) {
-          const wkey = groupWeapon(ctx);
-          // Empty group 4 / unknown group / ineligible Digit 5: wkey is null or dry — no shot, no heat. Do not fall through to cannon.
-          if (wkey === 'mining') {
-            beamOn = updateMining(dt, playerObj);
-          } else if (wkey && WEAPONS[wkey]?.family === 'missile') {
-            tryPlayerMissile(wkey, now, playerObj);
-          } else if (wkey && now >= nextFireAt[wkey]) {
-            if (wkey === 'psionic' && !canFirePsionic(ctx)) {
-              // Built non-grafted Digit 5: select only. No spawn, heat, emit, or clock.
-            } else {
-              const w = WEAPONS[wkey];
-              const psiCost = wkey === 'psionic' ? w?.powerPerShot : 0;
-              const psiDry = wkey === 'psionic' && (
-                !Number.isFinite(psiCost) || (player.power ?? 0) < psiCost
-              );
-              if (w && Number.isFinite(w.rof) && w.rof > 0 && !psiDry) {
-                nextFireAt[wkey] = now + 1 / w.rof;
-                firePlayerGun(wkey, w, playerObj, now);
+          const row = mountedRowForFit(ctx);
+          const g = ctx.input.weaponGroup | 0;
+          if (row && row.fit && typeof row.fit === 'object') {
+            const resolved = resolveMountedFit(ctx);
+            const groupSlots = (g >= 1 && g <= 5) ? resolved?.fireGroups?.[g] : null;
+            if (Array.isArray(groupSlots) && groupSlots.length > 0) {
+              for (let sIdx = 0; sIdx < groupSlots.length; sIdx++) {
+                if (player.overheated) break;
+                const slotEntry = groupSlots[sIdx];
+                const mod = getModule(slotEntry.modId);
+                if (!mod) continue;
+                const fitEntry = row.fit[slotEntry.slotId];
+                firePlayerHardpointSlot(slotEntry, fitEntry, mod, resolved, playerObj, now, dt, fireState);
+              }
+            } else if (g === 5 && psionicCatalogOk() && canFirePsionic(ctx)) {
+              // Group 5 stays Psionic on bio-capable hulls when no weapon is mapped to group 5.
+              if (now + 2 < nextFireAt.psionic) nextFireAt.psionic = 0;
+              if (now >= nextFireAt.psionic) {
+                const w = WEAPONS.psionic;
+                const psiCost = w?.powerPerShot;
+                const psiDry = !Number.isFinite(psiCost) || (player.power ?? 0) < psiCost;
+                if (w && Number.isFinite(w.rof) && w.rof > 0 && !psiDry) {
+                  nextFireAt.psionic = now + 1 / w.rof;
+                  firePlayerGun('psionic', w, playerObj, now);
+                }
+              }
+            }
+          } else {
+            // Minimal fixture fallback without hangar row
+            const wkey = groupWeapon(ctx);
+            if (wkey === 'mining') {
+              fireState.beamOn = updateMining(dt, playerObj);
+            } else if (wkey && WEAPONS[wkey]?.family === 'missile') {
+              tryPlayerMissile(wkey, now, playerObj);
+            } else if (wkey && now >= nextFireAt[wkey]) {
+              if (wkey === 'psionic' && !canFirePsionic(ctx)) {
+                // Built non-grafted Digit 5: select only. No spawn, heat, emit, or clock.
+              } else {
+                const w = WEAPONS[wkey];
+                const psiCost = wkey === 'psionic' ? w?.powerPerShot : 0;
+                const psiDry = wkey === 'psionic' && (
+                  !Number.isFinite(psiCost) || (player.power ?? 0) < psiCost
+                );
+                if (w && Number.isFinite(w.rof) && w.rof > 0 && !psiDry) {
+                  nextFireAt[wkey] = now + 1 / w.rof;
+                  firePlayerGun(wkey, w, playerObj, now);
+                }
               }
             }
           }
         }
       }
-      if (!beamOn) hideMiningFx(); // covers destroyed/overheated too (gate above)
+      if (!fireState.beamOn) hideMiningFx(); // covers destroyed/overheated too (gate above)
 
       // 3b. Auto turret(s) — not a weapon group. Slew + fire per hemisphere mount.
       if (playerObj) {
         const turretLive = !!(player && !player.destroyed && !player.overheated);
         tryPlayerTurret(now, dt, playerObj, turretLive);
       }
+      flushUnusedCombatBeams();
 
-      // 4. Projectiles: integrate, then sphere-vs-sphere hit tests.
+      // 4. Projectiles: integrate, then swept hit tests + flak proximity airburst.
       const reducedBolts = ctx.settings?.reducedMotion === true;
       for (let i = 0; i < pool.length; i++) {
         const p = pool[i];
@@ -2795,16 +3921,20 @@ export function initCombat(ctx) {
           const glowPulse = GLOW_SCALE_PSIONIC * (0.92 + 0.14 * Math.cos(p.psiPhase * 1.1));
           p.glow.scale.set(glowPulse, glowPulse, 1);
         }
-        const hit = (p.fromPlayer || !p.vsPlayer)
+        let hit = (p.fromPlayer || !p.vsPlayer)
           ? testNpcHits(p, now)
           : testPlayerHit(p, now, player, playerObj);
+        if (!hit && p.fromPlayer && p.family === 'flak' && p.burstRadius > 0) {
+          hit = testFlakProximity(p, now);
+        }
         if (hit) deactivate(p);
       }
 
-      // 4b. Missiles: seeker then ballistic. Simulate even under reducedMotion (combat, not decoration).
-      // vsPlayer → testPlayerHit only. fromPlayer or NPC-vs-NPC → testNpcHits only.
+      // 4b. Missiles, Torpedoes, Swarms & Aft Mines: simulate even under reducedMotion.
       tickSeekerPool(missilePool, dt, now, player, playerObj);
+      tickSeekerPool(swarmPool, dt, now, player, playerObj);
       tickSeekerPool(npcMissilePool, dt, now, player, playerObj);
+      tickMinePool(dt, now);
 
       // 5. Impact flashes: grow + fade (per-sprite material, mutated in place).
       for (let i = 0; i < flashes.length; i++) {

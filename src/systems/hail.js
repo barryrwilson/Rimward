@@ -24,6 +24,7 @@ import {
 } from './overlay-policy.js';
 import { decodeKeyCode } from './key-code.js';
 import { coverHoldsFor, hailOffer } from '../game/hail-offer.js';
+import { resolveMountedFit } from '../game/ship-fit.js';
 
 /**
  * Combat hail UI (doc §7.6, §12.3): a lower-left card above the aux stack.
@@ -931,7 +932,15 @@ export function initHail(ctx) {
       case 'showTeeth': {
         // Wave 30 hidden-mounts bluff (§29 Q-ship): success odds scale with
         // fear — the whisper does the work before the guns have to.
-        const bluffP = HIDDEN_MOUNTS.bluffBase + ctx2.world.fear * HIDDEN_MOUNTS.bluffPerFear;
+        // Phase 3 (#443): Smuggler/Shielded Holds add +15%–25% bluff odds.
+        const baseBluff = HIDDEN_MOUNTS.bluffBase + ctx2.world.fear * HIDDEN_MOUNTS.bluffPerFear;
+        const fit = resolveMountedFit(ctx2);
+        const smugglerBonus = fit && Number.isFinite(fit.smugglerBluffBonus) && fit.smugglerBluffBonus > 0
+          ? fit.smugglerBluffBonus
+          : 0;
+        const bluffP = smugglerBonus > 0
+          ? Math.max(baseBluff, Math.min(0.95, baseBluff + smugglerBonus))
+          : baseBluff;
         if (Math.random() < bluffP) {
           ai.target = null;
           ai.calmUntil = ctx2.world.time + HIDDEN_MOUNTS.calmSeconds;

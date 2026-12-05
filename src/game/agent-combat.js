@@ -14,6 +14,8 @@ import { PHY } from './physics.js';
 import { effectiveTurnRadius } from './ap-path.js';
 import { hoverTurnRateFor } from './flight-feel.js';
 import { isKillContractQuarry } from './prize.js';
+import { getModule } from './modules.js';
+import { resolveMountedFit, mountedRowForFit, effectiveTargetRange } from './ship-fit.js';
 
 const bodies = { count: 0, items: [] };
 /**
@@ -30,6 +32,27 @@ const attack = intent => intent === 'engage' || intent === 'disable';
 const vector = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 
 export function combatWeapon(ctx) {
+  const row = mountedRowForFit(ctx);
+  if (row && row.fit && typeof row.fit === 'object') {
+    const g = ctx.input?.weaponGroup | 0;
+    const fit = resolveMountedFit(ctx);
+    const slots = (g >= 1 && g <= 5) ? fit?.fireGroups?.[g] : null;
+    if (Array.isArray(slots) && slots.length > 0) {
+      for (let i = 0; i < slots.length; i++) {
+        const mod = getModule(slots[i].modId);
+        if (!mod) continue;
+        if (mod.family === 'mining' || mod.family === 'tractor' || mod.family === 'mine') continue;
+        if (mod.ammoMax > 0) {
+          const entry = row.fit[slots[i].slotId];
+          if (!(Number.isInteger(entry?.ammo) && entry.ammo > 0)) continue;
+        }
+        return mod;
+      }
+      return null;
+    }
+    if (g === 5) return canFirePsionic(ctx) ? (WEAPONS.psionic || null) : null;
+    return null;
+  }
   const key = selectedWeaponKey(ctx);
   if (!key || key === 'mining' || (key === 'psionic' && !canFirePsionic(ctx))) return null;
   if (key === 'missile' && !(ctx.world.missileAmmo > 0)) return null;
@@ -40,10 +63,11 @@ export function combatWeapon(ctx) {
 export function combatSample(ctx, target) {
   const a = ctx.targets?.aim;
   const age = ctx.world.time - a?.t;
+  const maxR = effectiveTargetRange(ctx);
   if (!a || a.targetId !== target.id || a.system !== ctx.world.currentSystem
       || a.weaponGroup !== ctx.input.weaponGroup
       || !(age >= 0 && age <= 0.25) || !vector(a.bearing)
-      || !(a.dist > 0 && a.dist <= U.TARGET_RANGE)
+      || !(a.dist > 0 && a.dist <= maxR)
       || !Number.isFinite(a.closing) || !Number.isFinite(a.speed)) return null;
   return a;
 }
@@ -204,8 +228,9 @@ export function combatTick(ctx, lease) {
   // no fire — and re-arms the moment the hull is inside the envelope again.
   // Withdrawal intents keep the old ending (their target leaving sensor range
   // is the completion), and every acquisition/loss semantic is unchanged.
-  const pursuing = dist > U.TARGET_RANGE && attack(c.intent) && !c.defense.withdrawal;
-  if (!(dist <= U.TARGET_RANGE)) {
+  const maxR = effectiveTargetRange(ctx);
+  const pursuing = dist > maxR && attack(c.intent) && !c.defense.withdrawal;
+  if (!(dist <= maxR)) {
     if (c.intent === 'retreat') return 'retreated';
     if ((c.intent === 'break-off' || c.defense.withdrawal) && c.clearSince !== null && now - c.clearSince >= 2) return 'disengaged';
     if (!pursuing) return 'target-lost';

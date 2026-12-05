@@ -3,6 +3,7 @@ import { withoutGlobalRandom } from '../game/random-scope.js';
 import {
   SHIP_CLASSES,
   COURIER_SHADOW,
+  COMMODITIES,
   FACTIONS,
   U,
   WEAPONS,
@@ -72,6 +73,9 @@ import {
 import { berthHeld, canShowHail } from './overlay-policy.js';
 import { takeScareDamage, awardFirstScare } from '../game/first-scare.js';
 import { hailEncounterState } from '../game/hail-offer.js'; // issue #291: the yielded read the classifier already publishes
+import { resolveMountedFit } from '../game/ship-fit.js';
+
+let _npcNow = 0;
 
 /**
  * NPC system — live GLB ship assets and AI (doc §6.7, §7).
@@ -919,10 +923,14 @@ function classBurn(cls) {
   return cls && Number.isFinite(cls.burn) ? cls.burn : 0;
 }
 
-function speedCap(live) {
+function speedCap(live, now = _npcNow) {
   const st = live && live.state;
   const cruise = classCruise(shipClassOf(live));
-  return st && st.engineOut ? cruise * 0.3 : cruise;
+  const base = st && st.engineOut ? cruise * 0.3 : cruise;
+  if (st && Number.isFinite(st.empStallUntil) && now > 0 && now < st.empStallUntil) {
+    return base * 0.55;
+  }
+  return base;
 }
 
 /** Collision sphere for bounce/avoid. Prefer scale.maxRadius; else 3. */
@@ -2448,6 +2456,9 @@ function updateResolve(ctx, live, now) {
   // the stand-down gate above, so a paid-off or bluffed-into-flight pirate
   // never carries it — one that fights on keeps it for the encounter.
   st.resolve = Math.min(95, st.resolve + (ai.resolveBoost ?? 0));
+  if (Number.isFinite(st.resolveShock) && st.resolveShock > 0) {
+    st.resolve = Math.max(0, st.resolve - st.resolveShock);
+  }
   if (lawfulPatrol && !isKillContractQuarry(ctx, live.record)) {
     st.resolve = Math.max(40, st.resolve);
   }
@@ -2519,7 +2530,7 @@ function intentsFor(ctx, live) {
  */
 function demandIntentsFor(ctx, live) {
   const intents = ['payTribute'];
-  if (ctx.world.concealedMounts === true) intents.push('showTeeth');
+  if (ctx.world.concealedMounts === true || resolveMountedFit(ctx)?.concealed === true) intents.push('showTeeth');
   intents.push('refuseFight');
   return intents;
 }
@@ -3187,17 +3198,75 @@ function applyPlayerDestroyedCalm(ctx) {
  * (wave-32 security LOW, closed wave 34); the spawnLiveShip rematch
  * write-back discipline). Exported for the boot test.
  */
+/**
+ * Cargo value visible to an external pirate scanner (Phase 3 #443).
+ * Without a Smuggler/Shielded Hold, returns exact cargoValueSafe. With one
+ * fitted, illegal contraband (and hot/stolen cargo on T3/T4) plus up to
+ * hiddenCargoCapacity units of highest-value cargo are shielded from scans.
+ */
+export function visiblePlayerCargoValue(ctx) {
+  const cargo = ctx?.cargo;
+  const prices = ctx?.world?.prices;
+  const fit = resolveMountedFit(ctx);
+  if (!fit || !fit.masksContraband || !Array.isArray(cargo) || cargo.length === 0) {
+    return cargoValueSafe(cargo, prices);
+  }
+  const hiddenCap = Number.isFinite(fit.hiddenCargoCapacity) && fit.hiddenCargoCapacity > 0
+    ? Math.floor(fit.hiddenCargoCapacity)
+    : 0;
+  const maskHot = fit.masksHotCargo === true;
+  const exposed = [];
+  for (let i = 0; i < cargo.length; i++) {
+    const row = cargo[i];
+    if (!row || !Number.isFinite(row.units) || row.units <= 0) continue;
+    const key = row.commodity;
+    if (key === 'survivor') continue;
+    const def = typeof key === 'string' && Object.hasOwn(COMMODITIES, key) ? COMMODITIES[key] : null;
+    if (def && def.legal === false) continue;
+    if (maskHot && (row.source === 'stolen' || row.hot === true || isDataCommodity(key))) continue;
+    const unitPrice = (prices && Number.isFinite(prices[key])) ? prices[key] : (def?.base ?? 0);
+    if (unitPrice <= 0) continue;
+    exposed.push({ units: row.units, unitPrice });
+  }
+  if (exposed.length === 0) return 0;
+  if (hiddenCap > 0) {
+    exposed.sort((a, b) => b.unitPrice - a.unitPrice);
+    let hideLeft = hiddenCap;
+    for (let i = 0; i < exposed.length && hideLeft > 0; i++) {
+      const take = Math.min(exposed[i].units, hideLeft);
+      exposed[i].units -= take;
+      hideLeft -= take;
+    }
+  }
+  let total = 0;
+  for (let i = 0; i < exposed.length; i++) total += exposed[i].units * exposed[i].unitPrice;
+  return total;
+}
+
 export function playerInterestChance(ctx, record) {
   if (record?.alwaysHuntsPlayer === true) return 1; // injected hunters (the Ledger's collector)
   // per-record greed — rolled once ever, persisted; non-finite heals
   if (record && !Number.isFinite(record.temper)) record.temper = Math.random();
-  const cargo = clamp01(cargoValueSafe(ctx.cargo, ctx.world.prices) / INTEREST.cargoNormUU);
+  const cargo = clamp01(visiblePlayerCargoValue(ctx) / INTEREST.cargoNormUU);
   // Issue #147 follow-up: word of a towed prize travels — every hull on the
   // player's claimed ledger draws the lane's eyes until the yard settles it.
   const claimed = Array.isArray(ctx.world.claimedHulls) ? ctx.world.claimedHulls.length : 0;
-  const p = INTEREST.base + (record?.temper ?? 0.5) * INTEREST.temperSpan
+  let p = INTEREST.base + (record?.temper ?? 0.5) * INTEREST.temperSpan
     + cargo * INTEREST.cargoSpan - ctx.world.fear * INTEREST.fearRepel
     + claimed * PRIZE_CLAIM.interestPerHull;
+  const fit = resolveMountedFit(ctx);
+  let stealthMult = 1;
+  if (fit) {
+    if (fit.stealthSlowerAggro) stealthMult *= 0.65;
+    if (Number.isFinite(fit.stealthSuspMult) && fit.stealthSuspMult < 1) {
+      stealthMult *= (0.5 + 0.5 * fit.stealthSuspMult);
+    }
+  }
+  if (stealthMult < 1) {
+    p *= stealthMult;
+    const minP = Math.min(INTEREST.min, Math.max(0.02, INTEREST.min * stealthMult));
+    return Math.min(INTEREST.max, Math.max(minP, p));
+  }
   return Math.min(INTEREST.max, Math.max(INTEREST.min, p));
 }
 
@@ -3222,11 +3291,15 @@ function spilledPodCount(ctx, live) {
   return n;
 }
 
-/** The player is magneting this pod (pods.js draws pods inside SCOOP_RANGE × 3). */
+/** The player is magneting this pod (pods.js draws pods inside SCOOP_RANGE × 3 × scoopRangeMult). */
 function playerMagnets(ctx, pod) {
   const pObj = ctx.ship && ctx.ship.object;
   if (!pObj || (ctx.flags && ctx.flags.docked)) return false;
-  return pObj.position.distanceTo(pod.mesh.position) < U.SCOOP_RANGE * 3;
+  const fit = resolveMountedFit(ctx);
+  const scoopMult = fit && Number.isFinite(fit.scoopRangeMult) && fit.scoopRangeMult > 1
+    ? fit.scoopRangeMult
+    : 1;
+  return pObj.position.distanceTo(pod.mesh.position) < U.SCOOP_RANGE * 3 * scoopMult;
 }
 
 /**
@@ -3417,6 +3490,13 @@ function updateHunt(ctx, live, dt, now, reducedMotion) {
   }
 
   // Hostile/scratched patrols drop pirate work only when a player hunt is legal.
+  const playerFit = resolveMountedFit(ctx);
+  const enemyLockMult = playerFit && Number.isFinite(playerFit.enemyLockMult) && playerFit.enemyLockMult > 0
+    ? playerFit.enemyLockMult
+    : 1;
+  const playerDetectBubble = U.ENCOUNTER_BUBBLE * enemyLockMult;
+  const playerDemandRange = U.TARGET_RANGE * Math.max(0.5, enemyLockMult);
+
   if (
     ai.role === 'patrol' &&
     ai.target &&
@@ -3430,7 +3510,7 @@ function updateHunt(ctx, live, dt, now, reducedMotion) {
       now >= (ctx.world.jumpGraceUntil ?? 0) &&
       pObj.position.distanceTo(station) >= LAW_ZONE_RADIUS &&
       live.object.position.distanceTo(station) >= LAW_ZONE_RADIUS &&
-      live.object.position.distanceTo(pObj.position) < U.ENCOUNTER_BUBBLE
+      live.object.position.distanceTo(pObj.position) < playerDetectBubble
     ) {
       setTarget(ai, 'player');
     }
@@ -3461,8 +3541,9 @@ function updateHunt(ctx, live, dt, now, reducedMotion) {
     const inLaw =
       targetPos.distanceTo(station) < LAW_ZONE_RADIUS ||
       live.object.position.distanceTo(station) < LAW_ZONE_RADIUS;
+    const bubbleLimit = ai.target === 'player' ? playerDetectBubble : U.ENCOUNTER_BUBBLE;
     if (inLaw) breakOff(ai); // station law zone: hostile intent never develops
-    else if (live.object.position.distanceTo(targetPos) >= U.ENCOUNTER_BUBBLE) breakOff(ai);
+    else if (live.object.position.distanceTo(targetPos) >= bubbleLimit) breakOff(ai);
   }
 
   // Issue #151: a pirate with a haul to collect or to fence does that before
@@ -3495,7 +3576,7 @@ function updateHunt(ctx, live, dt, now, reducedMotion) {
         now >= (ctx.world.jumpGraceUntil ?? 0) &&
         pObj.position.distanceTo(station) >= LAW_ZONE_RADIUS &&
         live.object.position.distanceTo(station) >= LAW_ZONE_RADIUS &&
-        live.object.position.distanceTo(pObj.position) < U.ENCOUNTER_BUBBLE
+        live.object.position.distanceTo(pObj.position) < playerDetectBubble
       ) {
         setTarget(ai, 'player');
         targetPos = pObj.position;
@@ -3520,7 +3601,7 @@ function updateHunt(ctx, live, dt, now, reducedMotion) {
         !starterGraceBlocksAcquire(ctx, live, now) &&
         pObj.position.distanceTo(station) >= LAW_ZONE_RADIUS &&
         live.object.position.distanceTo(station) >= LAW_ZONE_RADIUS &&
-        live.object.position.distanceTo(pObj.position) < U.ENCOUNTER_BUBBLE &&
+        live.object.position.distanceTo(pObj.position) < playerDetectBubble &&
         playerInterestedIn(ctx, live)
       ) {
         setTarget(ai, 'player');
@@ -3582,7 +3663,7 @@ function updateHunt(ctx, live, dt, now, reducedMotion) {
     now >= hopGraceUntilNow(ctx.world, now) &&
     !starterGraceBlocksAcquire(ctx, live, now) &&
     now - (live.record?.demandedAt ?? -Infinity) >= DEMAND_COOLDOWN &&
-    live.object.position.distanceTo(targetPos) < U.TARGET_RANGE
+    live.object.position.distanceTo(targetPos) < playerDemandRange
   ) {
     let show = true;
     try {
@@ -3594,16 +3675,24 @@ function updateHunt(ctx, live, dt, now, reducedMotion) {
       // Calm: skip emit. Do not leave demanding with no card.
     } else {
       let rolled = NaN;
-      try {
-        rolled = Math.round(ECON.tributeRate * cargoValue(ctx.cargo, ctx.world.prices) * 10);
-      } catch {
-        rolled = NaN;
-      }
-      if (!Number.isFinite(rolled)) {
+      if (playerFit && playerFit.masksContraband) {
         try {
-          rolled = Math.round(ECON.tributeRate * cargoValueSafe(ctx.cargo, ctx.world.prices) * 10);
+          rolled = Math.round(ECON.tributeRate * visiblePlayerCargoValue(ctx) * 10);
         } catch {
           rolled = NaN;
+        }
+      } else {
+        try {
+          rolled = Math.round(ECON.tributeRate * cargoValue(ctx.cargo, ctx.world.prices) * 10);
+        } catch {
+          rolled = NaN;
+        }
+        if (!Number.isFinite(rolled)) {
+          try {
+            rolled = Math.round(ECON.tributeRate * cargoValueSafe(ctx.cargo, ctx.world.prices) * 10);
+          } catch {
+            rolled = NaN;
+          }
         }
       }
       const demand = finiteDemandAmount(rolled);
@@ -3848,7 +3937,10 @@ function updateFlee(ctx, live, dt) {
   const rec = live.record;
   const now = ctx.world ? ctx.world.time : 0;
   let plan = readEscape(rec);
-  const fleeSpeed = st.engineOut ? classCruise(cls) * 0.3 : classBurn(cls);
+  let fleeSpeed = st.engineOut ? classCruise(cls) * 0.3 : classBurn(cls);
+  if (Number.isFinite(st.empStallUntil) && now < st.empStallUntil) {
+    fleeSpeed *= 0.55;
+  }
   // A record that already departed, died or was captured never re-plans: the
   // hull is one frame from despawn and must not acquire a second escape.
   const terminal = !rec || rec.state === 'inTransit' || rec.state === 'dead' || rec.state === 'captured';
@@ -4419,6 +4511,7 @@ export function initNpc(ctx) {
   return {
     update(dt) {
       const now = ctx.world.time;
+      _npcNow = now;
       tickDeathCalm(dt);
       applyPlayerDestroyedCalm(ctx);
       const reducedMotion = ctx.settings.reducedMotion;

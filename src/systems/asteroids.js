@@ -9,6 +9,7 @@ import { PLANET_SLOT_COUNT } from './solarsystem.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { asteroidSceneryLayout } from '../game/asteroid-fields.js';
+import { resolveMountedFit } from '../game/ship-fit.js';
 
 /**
  * Asteroid field — one InstancedMesh PER ORE TYPE of tumbling rocks, built
@@ -3252,6 +3253,7 @@ export function initAsteroids(ctx) {
         }
       }
       const contractedOres = anyPlayerHit ? acceptedMiningOreKeys(ctx) : null;
+      const playerFit = anyPlayerHit ? resolveMountedFit(ctx) : null;
       const yieldUnits = ctx.world.activeEvent?.kind === 'strikeRush' ? 2 : 1; // strike-rush hook
       for (let i = 0; i < n; i++) {
         const rock = rocks[i];
@@ -3270,8 +3272,14 @@ export function initAsteroids(ctx) {
             rock.heatedThisFrame = false; // unlisted: no sweep will clear it
           }
         }
-        // Hard rock resists: effective rate = head rate / extractResist.
-        rock.extract += (rock.rawRate / ORE_TYPES[rock.oreKey].extractResist) * dt;
+        // Hard rock resists: effective rate = head rate × refineryMult / extractResist.
+        const refineryMult = playerCut && playerFit && Number.isFinite(playerFit.refineryMult) && playerFit.refineryMult > 0
+          ? playerFit.refineryMult
+          : 1;
+        const rareBonus = playerCut && playerFit && Number.isFinite(playerFit.refineryRareBonus) && playerFit.refineryRareBonus > 0
+          ? playerFit.refineryRareBonus
+          : 0;
+        rock.extract += ((rock.rawRate * refineryMult) / ORE_TYPES[rock.oreKey].extractResist) * dt;
         const rawDepleteStep = playerCut && rock.oreKey === 'rawOre'
           && rock.hitLaserTier <= MINING_FALLBACK.stockMaxLaserTier
           && !(contractedOres && contractedOres.has('rawOre'))
@@ -3310,7 +3318,14 @@ export function initAsteroids(ctx) {
           if (playerObj && !(ctx.flags && ctx.flags.docked)) {
             _toShip.subVectors(playerObj.position, _podPos);
             const dist = _toShip.length();
-            const reach = miningLaserFor(ctx.world.miningLaser).range * 1.5;
+            const baseRange = Math.max(
+              miningLaserFor(ctx.world.miningLaser).range,
+              playerCut && playerFit && Number.isFinite(playerFit.miningRange) ? playerFit.miningRange : 0,
+            );
+            const scoopMult = playerCut && playerFit && Number.isFinite(playerFit.scoopRangeMult) && playerFit.scoopRangeMult > 1
+              ? playerFit.scoopRangeMult
+              : 1;
+            const reach = baseRange * 1.5 * scoopMult;
             if (dist > 1e-4 && dist <= reach) {
               _drift.addScaledVector(_toShip, ORE_HOME_SPEED / dist);
               home = true;
@@ -3321,7 +3336,8 @@ export function initAsteroids(ctx) {
             _drift.y += (Math.random() - 0.5) * 4;
             _drift.z += (Math.random() - 0.5) * 4;
           }
-          const pod = spawnPod(ctx, [{ commodity: rock.oreKey, units: yieldUnits }], _podPos, _drift, ORE_TYPES[rock.oreKey].podTint);
+          const bonusUnit = rareBonus > 0 && Math.random() < rareBonus ? 1 : 0;
+          const pod = spawnPod(ctx, [{ commodity: rock.oreKey, units: yieldUnits + bonusUnit }], _podPos, _drift, ORE_TYPES[rock.oreKey].podTint);
           if (pod && home) pod.home = true;
           if (rock.ore <= 0) deplete(i, rock);
         }

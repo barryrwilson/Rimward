@@ -16,6 +16,7 @@ import { registerBerthInput } from '../game/launch-clearance.js';
 import { defenseApplied } from '../game/agent-defense.js';
 import { combatWeapon, combatSample, createCombat, combatTick, combatView } from '../game/agent-combat.js';
 import { isKillContractQuarry } from '../game/prize.js';
+import { effectiveTargetRange, activeGroupHasMining } from '../game/ship-fit.js';
 
 /**
  * Controls system — mouse/keyboard → ctx.input (design doc §5.1/§5.5).
@@ -466,8 +467,9 @@ function sampleGap(ctx, target) {
     return 'HUD aim digest age ' + (Number.isFinite(age) ? age.toFixed(2) + ' s' : 'unknown')
       + ' exceeds 0.25 s; no frame rendered since, the simulation may be suspended';
   }
-  if (!(a.dist > 0 && a.dist <= U.TARGET_RANGE)) {
-    return 'target range ' + (Number.isFinite(a.dist) ? String(Math.round(a.dist)) : '?') + ' u exceeds targeting range ' + U.TARGET_RANGE + ' u';
+  const lim = effectiveTargetRange(ctx);
+  if (!(a.dist > 0 && a.dist <= lim)) {
+    return 'target range ' + (Number.isFinite(a.dist) ? String(Math.round(a.dist)) : '?') + ' u exceeds targeting range ' + lim + ' u';
   }
   return 'HUD aim digest is incomplete';
 }
@@ -775,17 +777,18 @@ function shouldSkipWeaponGroupDigits(ctx) {
   }
 }
 
-/** In-range cycle candidates: ships, plus rocks when mining group is 3. Sort later. */
+/** In-range cycle candidates: ships, plus rocks when active group includes a mining/tractor head. Sort later. */
 function collectCycleCands(ctx) {
-  return cycleCandidates(ctx);
+  const lim = effectiveTargetRange(ctx);
+  return cycleCandidates(ctx, lim * lim);
 }
 
 /**
- * Cycle candidates: ships, plus rocks when the mining group is 3. `maxD2`
- * bounds the squared distance (default: the targeting ceiling). Pass Infinity
+ * Cycle candidates: ships, plus rocks when the active group carries mining/tractor. `maxD2`
+ * bounds the squared distance (default: the effective sensor targeting ceiling). Pass Infinity
  * to read every candidate for an honest range refusal (issue #316).
  */
-function cycleCandidates(ctx, maxD2 = U.TARGET_RANGE * U.TARGET_RANGE) {
+function cycleCandidates(ctx, maxD2 = effectiveTargetRange(ctx) * effectiveTargetRange(ctx)) {
   const cands = [];
   const shipObj = ctx && ctx.ship && ctx.ship.object;
   if (!shipObj || !shipObj.position) return cands;
@@ -799,10 +802,8 @@ function cycleCandidates(ctx, maxD2 = U.TARGET_RANGE * U.TARGET_RANGE) {
       cands.push({ ref: s, d2 });
     }
   }
-  // Mining group (3) may also target asteroids (§6.2 mining beam).
-  // When an accepted mining job still has a matching rock in the field,
-  // skip other ores so KeyT does not hunt brine ice first.
-  if (ctx.input && ctx.input.weaponGroup === 3 && ctx.asteroids?.list) {
+  // Any fire group with a fitted mining/tractor tool may target asteroids (§6.2 + Phase 3).
+  if (activeGroupHasMining(ctx) && ctx.asteroids?.list) {
     const list = ctx.asteroids.list;
     let oreKeys = null;
     let matchOn = false;
@@ -952,7 +953,7 @@ function cycleCandLabel(ctx, ref) {
  * runner reads the same reason on both channels.
  */
 function targetRangeDetail(ctx, ref, d2) {
-  const ceiling = U.TARGET_RANGE;
+  const ceiling = effectiveTargetRange(ctx);
   const label = cycleCandLabel(ctx, ref);
   const range = Number.isFinite(d2) ? Math.sqrt(d2) : null;
   if (range === null) {
@@ -979,7 +980,8 @@ export function agentTargetRangeRead(ctx) {
   try {
     if (collectCycleCands(ctx).length) return { inRange: true, detail: '' };
     const cands = cycleCandidates(ctx, Infinity);
-    const limit2 = U.TARGET_RANGE * U.TARGET_RANGE;
+    const lim = effectiveTargetRange(ctx);
+    const limit2 = lim * lim;
     let nearest = null;
     for (let i = 0; i < cands.length; i++) {
       const d2 = cands[i] && cands[i].d2;
@@ -1089,7 +1091,8 @@ export function agentSelectTarget(ctx, id) {
     const far = matchCycleCand(ctx, cycleCandidates(ctx, Infinity), id);
     if (far) {
       const d2 = cycleCandD2(ctx, far);
-      if (Number.isFinite(d2) && d2 > U.TARGET_RANGE * U.TARGET_RANGE) {
+      const lim = effectiveTargetRange(ctx);
+      if (Number.isFinite(d2) && d2 > lim * lim) {
         selectTargetDetail = targetRangeDetail(ctx, far, d2);
         return 'range';
       }

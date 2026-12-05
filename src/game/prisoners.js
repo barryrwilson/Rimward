@@ -1,4 +1,5 @@
 import { FACTIONS } from './state.js';
+import { mountedRowForFit, resolveMountedFit } from './ship-fit.js';
 
 /**
  * Issue #273 — the employer dock's prisoner desk.
@@ -27,6 +28,34 @@ export const PRISONER_HANDOVER = Object.freeze({
   repPerHead: 1,
 });
 
+/**
+ * Effective prisoner handover payout, standing bonus, and dedicated brig cell
+ * capacity from the mounted hull's Reinforced Brig (Phase 3 #443). Falls back
+ * to exact PRISONER_HANDOVER rates when no brig is fitted.
+ */
+export function prisonerHandoverRates(ctx) {
+  const fit = mountedRowForFit(ctx) ? resolveMountedFit(ctx) : null;
+  const brigCapacity = fit && Number.isFinite(fit.brigCapacity) && fit.brigCapacity > 0
+    ? Math.floor(fit.brigCapacity)
+    : 0;
+  const brigBonus = fit && Number.isFinite(fit.brigBonus) && fit.brigBonus > 0
+    ? fit.brigBonus
+    : 0;
+  const standingBonus = fit && Number.isFinite(fit.brigStandingBonus) && fit.brigStandingBonus > 0
+    ? Math.floor(fit.brigStandingBonus)
+    : 0;
+  const uuPerHead = brigBonus > 0
+    ? Math.round(PRISONER_HANDOVER.uuPerHead * (1 + brigBonus))
+    : PRISONER_HANDOVER.uuPerHead;
+  return {
+    uuPerHead,
+    repPerHead: PRISONER_HANDOVER.repPerHead,
+    standingBonus,
+    brigCapacity,
+    brigBonus,
+  };
+}
+
 const SURVIVOR_COMMODITY = 'survivor';
 const SOURCE_KILL = 'playerKill';
 
@@ -46,7 +75,9 @@ function isFactionKey(value) {
 
 function holdCap(ctx) {
   const cap = Number(ctx?.cargoCapacity);
-  return Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 99;
+  const base = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 99;
+  const brig = prisonerHandoverRates(ctx).brigCapacity;
+  return base + brig;
 }
 
 /** Same corrupt-row rule as the traffic desk: a row over the hold cap counts 0. */
@@ -166,14 +197,15 @@ export function applyPrisonerHandover(ctx, origin, dockFaction) {
     keep.push(row);
   }
   if (count === 0) return null;
-  const total = count * PRISONER_HANDOVER.uuPerHead;
+  const rates = prisonerHandoverRates(ctx);
+  const total = count * rates.uuPerHead;
   if (!Number.isFinite(total) || !Number.isFinite(credits + total)) return null;
 
   cargo.length = 0;
   for (let i = 0; i < keep.length; i++) cargo.push(keep[i]);
   world.credits = credits + total;
 
-  const repDelta = count * PRISONER_HANDOVER.repPerHead;
+  const repDelta = count * rates.repPerHead + rates.standingBonus;
   let repApplied = 0;
   const bag = world.reputation;
   if (bag && typeof bag === 'object' && !Array.isArray(bag)

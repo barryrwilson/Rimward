@@ -304,11 +304,12 @@ export function shadowRendezvousSide() {
  * (inclusive)? A retained selection on a hull that has drifted past that range
  * does NOT make it detectable.
  */
-export function shadowDetectable(courierPresent, distance) {
+export function shadowDetectable(courierPresent, distance, maxRange = U.TARGET_RANGE) {
+  const ceiling = fin(maxRange) && maxRange > 0 ? maxRange : U.TARGET_RANGE;
   return courierPresent === true
     && typeof distance === 'number'
     && Number.isFinite(distance)
-    && distance <= U.TARGET_RANGE;
+    && distance <= ceiling;
 }
 
 /**
@@ -1030,19 +1031,25 @@ function rateText(n) {
  * unknown future tier reads as stock rather than minting a cheaper pursuit.
  * Pure: the tier arrives on the frame input; this never reads a live mount.
  */
-export function deepSuspicionGainFor(scannerTier) {
+export function deepSuspicionGainFor(scannerTier, extraMult = 1) {
   const stock = COURIER_SHADOW.deepSuspicionGain;
   const table = COURIER_SHADOW.deepSuspicionByScanner;
-  if (!Array.isArray(table) || table.length === 0) return stock;
-  if (typeof scannerTier !== 'number' || !Number.isInteger(scannerTier)) return stock;
-  if (scannerTier < 0 || scannerTier >= table.length) return stock;
-  const gain = table[scannerTier];
-  return Number.isFinite(gain) && gain > 0 ? gain : stock;
+  let base = stock;
+  if (Array.isArray(table) && table.length > 0
+    && typeof scannerTier === 'number' && Number.isInteger(scannerTier)
+    && scannerTier >= 0 && scannerTier < table.length) {
+    const gain = table[scannerTier];
+    if (Number.isFinite(gain) && gain > 0) base = gain;
+  }
+  if (fin(extraMult) && extraMult > 0 && extraMult !== 1) {
+    return Math.max(0.25, Math.round(base * extraMult * 100) / 100);
+  }
+  return base;
 }
 
 /** The rate sentence every tier shares, derived from the frozen tuning. */
-export function deepSuspicionRateLine(scannerTier) {
-  const gain = deepSuspicionGainFor(scannerTier);
+export function deepSuspicionRateLine(scannerTier, extraMult = 1) {
+  const gain = deepSuspicionGainFor(scannerTier, extraMult);
   const stock = COURIER_SHADOW.deepSuspicionGain;
   const versus = gain === stock ? '' : ` instead of the stock ${rateText(stock)}/s`;
   return `Dossier pursuit at ${COURIER_SHADOW.minRange}–${COURIER_SHADOW.maxRange} units draws `
@@ -1056,8 +1063,8 @@ export function deepSuspicionRateLine(scannerTier) {
  * reach the exposure cap across a whole attempt. The margin is small even
  * then, so it refuses to promise completion.
  */
-export function deepSuspicionCaveat(scannerTier) {
-  const gain = deepSuspicionGainFor(scannerTier);
+export function deepSuspicionCaveat(scannerTier, extraMult = 1) {
+  const gain = deepSuspicionGainFor(scannerTier, extraMult);
   if (gain >= COURIER_SHADOW.deepSuspicionGain) return '';
   if (gain * COURIER_SHADOW.deepSeconds >= COURIER_SHADOW.suspicionMax) return '';
   return `From clean risk it can just finish one uninterrupted ${COURIER_SHADOW.deepSeconds}-second attempt; `
@@ -1065,9 +1072,9 @@ export function deepSuspicionCaveat(scannerTier) {
 }
 
 /** Rate plus caveat — the shared explanation Jobs, Chart, HUD and API read. */
-export function deepSuspicionExplanation(scannerTier) {
-  const caveat = deepSuspicionCaveat(scannerTier);
-  return caveat ? `${deepSuspicionRateLine(scannerTier)} ${caveat}` : deepSuspicionRateLine(scannerTier);
+export function deepSuspicionExplanation(scannerTier, extraMult = 1) {
+  const caveat = deepSuspicionCaveat(scannerTier, extraMult);
+  return caveat ? `${deepSuspicionRateLine(scannerTier, extraMult)} ${caveat}` : deepSuspicionRateLine(scannerTier, extraMult);
 }
 
 /** One text contract for the chart, Jobs, HUD and API. No world writes. */
@@ -1269,13 +1276,22 @@ export function stepShadow(shadow, input, dt) {
 
   const acquired = inp.acquired === true;
   const pursuing = acquired && next.deep?.state === 'pursuing';
-  // Issue #239: read the mounted eye ONCE per frame from this input. Changing
-  // gear, hull or reloading only moves the next frame's rate — it never
-  // touches accumulated evidence, suspicion, the latched warning or grace.
-  const deepGain = deepSuspicionGainFor(inp.scannerTier);
+  // Issue #239 / Phase 3 (#443): read the mounted eye & stealth rig ONCE per
+  // frame from this input. Changing gear, hull or reloading only moves the next
+  // frame's rate — it never touches accumulated evidence, suspicion, the
+  // latched warning or grace.
+  const suspMult = fin(inp.suspicionMult) && inp.suspicionMult > 0 ? inp.suspicionMult : 1;
+  const deepGain = deepSuspicionGainFor(inp.scannerTier, suspMult);
+  const closeMult = fin(inp.stealthCloseMult) && inp.stealthCloseMult > 0 && inp.stealthCloseMult < 1
+    ? inp.stealthCloseMult
+    : 1;
+  const closeGain = closeMult < 1
+    ? Math.max(0.5, Math.round(COURIER_SHADOW.suspicionGain * closeMult * 100) / 100)
+    : COURIER_SHADOW.suspicionGain;
+  const detectRange = fin(inp.lockRange) && inp.lockRange > 0 ? inp.lockRange : U.TARGET_RANGE;
   const ended = inp.accepted !== true || inp.expired === true;
   // The ONE detection rule the public id, the card and the HUD all share.
-  const detectable = shadowDetectable(inp.courierPresent === true, inp.distance);
+  const detectable = shadowDetectable(inp.courierPresent === true, inp.distance, detectRange);
 
   // Contact reason, in the order the player can act on it.
   let reason;
@@ -1322,7 +1338,7 @@ export function stepShadow(shadow, input, dt) {
     // 1. Suspicion first: it owns the warning crossing.
     const before = next.suspicion;
     const delta = dangerous
-      ? (pursuing && inp.distance >= COURIER_SHADOW.minRange ? deepGain : COURIER_SHADOW.suspicionGain) * step
+      ? (pursuing && inp.distance >= COURIER_SHADOW.minRange ? deepGain : closeGain) * step
       : -COURIER_SHADOW.suspicionDecay * step;
     let s = before + delta;
     if (s < 0) s = 0;
@@ -1416,7 +1432,7 @@ export function stepShadow(shadow, input, dt) {
   } else if (reason === 'out-of-range') {
     instruction = detectable
       ? `Hold ${COURIER_SHADOW.minRange}–${COURIER_SHADOW.maxRange} units from ${name}.`
-      : SHADOW_COPY.closeIn(name, U.TARGET_RANGE);
+      : SHADOW_COPY.closeIn(name, Math.round(detectRange));
   } else if (reason === 'occluded') {
     instruction = `Line of sight to ${name} is blocked.`;
   } else {
@@ -1435,11 +1451,11 @@ export function stepShadow(shadow, input, dt) {
     completed,
     deepCompleted,
     deepClosed,
-    suspicionGain: pursuing && inp.distance >= COURIER_SHADOW.minRange ? deepGain : COURIER_SHADOW.suspicionGain,
+    suspicionGain: pursuing && inp.distance >= COURIER_SHADOW.minRange ? deepGain : closeGain,
     // Issue #239: what the mounted eye is worth, published for Jobs, the
     // Chart, the HUD queue and the API rather than recomputed by each.
     deepSuspicionGain: deepGain,
-    deepSuspicionNote: deepSuspicionExplanation(inp.scannerTier),
+    deepSuspicionNote: deepSuspicionExplanation(inp.scannerTier, suspMult),
     dangerous,
     detectable,
     graceRemaining: graceLeft,

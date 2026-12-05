@@ -6,7 +6,7 @@
  * SHIP_CLASSES + HULL_SOCKETS + FACTION_AFFINITIES + MODULE_CATALOG + row.fit.
  */
 
-import { SHIP_CLASSES, HEAT, POWER, DEFENSE, cargoHoldFor } from './state.js';
+import { SHIP_CLASSES, HEAT, POWER, DEFENSE, U, cargoHoldFor } from './state.js';
 import {
   HULL_SOCKETS,
   CORE_SLOT_IDS,
@@ -321,6 +321,7 @@ export function resolveShipFit(row, opts = {}) {
   let concealed = false;
   let smugglerBluffBonus = 0;
   let masksContraband = false;
+  let masksHotCargo = false;
 
   let hullBonus = 0;
   let subsysBleedResist = 0;
@@ -344,6 +345,8 @@ export function resolveShipFit(row, opts = {}) {
 
   let stealthLockMult = 1.0;
   let stealthSuspMult = 1.0;
+  let stealthSlowerAggro = false;
+  let stealthLockBreak = false;
 
   let passengerSeats = 0;
   let passengerBonus = 0;
@@ -353,6 +356,7 @@ export function resolveShipFit(row, opts = {}) {
 
   let chaffMax = 0;
   let chaffSpoof = 0;
+  let chaffAntiHeavy = false;
 
   let ammoBonus = 0;
   let kineticRofBonus = 0;
@@ -379,6 +383,7 @@ export function resolveShipFit(row, opts = {}) {
       hiddenCargoCapacity += mod.holdBonus ?? 0;
       smugglerBluffBonus += mod.bluffBonus ?? 0;
       if (mod.masksContraband) masksContraband = true;
+      if (mod.masksHotCargo) masksHotCargo = true;
     }
     if (mod.hullBonus) hullBonus += mod.hullBonus;
     if (mod.subsysBleedResist) subsysBleedResist += mod.subsysBleedResist;
@@ -406,6 +411,8 @@ export function resolveShipFit(row, opts = {}) {
 
     if (mod.lockRangeMult && mod.lockRangeMult < 1) stealthLockMult *= mod.lockRangeMult;
     if (mod.suspicionMult && mod.suspicionMult < 1) stealthSuspMult *= mod.suspicionMult;
+    if (mod.slowerAggro) stealthSlowerAggro = true;
+    if (mod.lockBreak) stealthLockBreak = true;
 
     if (mod.seatsBonus) passengerSeats += mod.seatsBonus;
     if (mod.fareBonus) passengerBonus += mod.fareBonus;
@@ -416,6 +423,7 @@ export function resolveShipFit(row, opts = {}) {
     if (mod.chaffCharges) {
       chaffMax += mod.chaffCharges;
       if (mod.spoofChance > chaffSpoof) chaffSpoof = mod.spoofChance;
+      if (mod.antiHeavy) chaffAntiHeavy = true;
     }
 
     if (mod.ammoBonus) ammoBonus += mod.ammoBonus;
@@ -430,7 +438,10 @@ export function resolveShipFit(row, opts = {}) {
   const turrets = [];
   let miningTier = 0;
   let miningExtractPerSec = 0;
+  let miningRange = 0;
   let scoopRangeBonus = 0;
+  let tractorPullSpeed = 0;
+  let tractorCombatGrab = false;
   let dpsEstimate = 0;
   const counts = { combatGuns: 0, turrets: 0, ordnance: 0, disruptor: 0 };
 
@@ -446,7 +457,10 @@ export function resolveShipFit(row, opts = {}) {
 
     if (mod.hardness && mod.hardness > miningTier) miningTier = mod.hardness;
     if (mod.extractPerSec && mod.extractPerSec > miningExtractPerSec) miningExtractPerSec = mod.extractPerSec;
+    if (mod.familyKey === 'mining_laser' && mod.range && mod.range > miningRange) miningRange = mod.range;
     if (mod.scoopRangeBonus) scoopRangeBonus += mod.scoopRangeBonus;
+    if (mod.pullSpeed && mod.pullSpeed > tractorPullSpeed) tractorPullSpeed = mod.pullSpeed;
+    if (mod.combatGrab) tractorCombatGrab = true;
 
     const rofFactor = (mod.family === 'kinetic' || mod.family === 'rail' || mod.family === 'flak'
       || mod.family === 'missile' || mod.family === 'torpedo' || mod.family === 'swarm')
@@ -604,15 +618,24 @@ export function resolveShipFit(row, opts = {}) {
     hiddenCargoCapacity,
     scannerTier,
     lockRangeMult,
+    landmarkPing: sensors?.landmarkPing === true,
     readsSubsystems: sensors?.readsSubsystems === true,
     miningTier,
+    miningRange,
     miningExtractPerSec: r2(miningExtractPerSec * refineryMult),
     concealed,
     smugglerBluffBonus: r2(smugglerBluffBonus),
     masksContraband,
+    masksHotCargo,
     suspicionMult,
+    sensorSuspMult: r4(sensors?.suspicionMult ?? 1.0),
+    stealthSuspMult: r4(stealthSuspMult * (am.suspicionMult ?? 1.0)),
+    stealthSlowerAggro,
+    stealthLockBreak,
     enemyLockMult,
     scoopRangeMult,
+    tractorPullSpeed,
+    tractorCombatGrab,
     refineryMult,
     refineryRareBonus: r2(refineryRareBonus),
     passengerSeats,
@@ -628,6 +651,7 @@ export function resolveShipFit(row, opts = {}) {
     },
     chaffMax,
     chaffSpoof: r2(chaffSpoof),
+    chaffAntiHeavy,
     ammoMult,
     kineticRofMult,
     // Weapons & Role
@@ -883,4 +907,155 @@ export function buildFitFromLegacyRow(row, overflowOut = null) {
   }
 
   return fit;
+}
+
+const _ctxFitCache = new WeakMap();
+
+export function mountedRowForFit(ctx) {
+  const hangar = ctx?.world?.hangar;
+  if (!hangar || !Array.isArray(hangar.hulls)) return null;
+  const id = hangar.mountedId;
+  for (let i = 0; i < hangar.hulls.length; i++) {
+    const h = hangar.hulls[i];
+    if (h && h.id === id) return h;
+  }
+  return null;
+}
+
+function fitSnapshotMatches(fit, cache) {
+  if (!fit || !cache || cache.fitRef !== fit) return false;
+  const slots = cache.slots;
+  let count = 0;
+  for (const k in fit) {
+    if (!Object.prototype.hasOwnProperty.call(fit, k)) continue;
+    const e = fit[k];
+    if (!e || typeof e !== 'object') continue;
+    if (count >= slots.length) return false;
+    const c = slots[count];
+    if (c.id !== k || c.mod !== e.mod || c.group !== e.group) return false;
+    count++;
+  }
+  return count === slots.length;
+}
+
+function makeFitSnapshot(fit) {
+  const slots = [];
+  if (fit && typeof fit === 'object') {
+    for (const k in fit) {
+      if (!Object.prototype.hasOwnProperty.call(fit, k)) continue;
+      const e = fit[k];
+      if (!e || typeof e !== 'object') continue;
+      slots.push({ id: k, mod: e.mod, group: e.group });
+    }
+  }
+  return slots;
+}
+
+/**
+ * Pure, zero-allocation-on-hit cached resolver for the live mounted ship's fit.
+ * Safe to import from any pure game module (no save.js/THREE/DOM dependencies).
+ */
+export function resolveMountedFit(ctx) {
+  if (!ctx || typeof ctx !== 'object') return null;
+  const row = mountedRowForFit(ctx);
+  const cargoUnits = sumCargoUnits(ctx.cargo);
+  const cache = _ctxFitCache.get(ctx);
+  if (row && isObj(row.fit)) {
+    if (
+      cache
+      && cache.rowId === row.id
+      && cache.classKey === row.classKey
+      && cache.faction === row.faction
+      && cache.cargoUnits === cargoUnits
+      && fitSnapshotMatches(row.fit, cache)
+    ) {
+      return cache.stats;
+    }
+    const stats = resolveShipFit(row, { cargoUnits });
+    _ctxFitCache.set(ctx, {
+      rowId: row.id,
+      classKey: row.classKey,
+      faction: row.faction,
+      fitRef: row.fit,
+      slots: makeFitSnapshot(row.fit),
+      cargoUnits,
+      stats,
+    });
+    return stats;
+  }
+  const rawClass = ctx.player?.classKey;
+  const layout = getHullLayout(rawClass) ?? HULL_SOCKETS.light;
+  const classKey = layout.classKey;
+  const faction = typeof ctx.player?.faction === 'string' ? ctx.player.faction : 'independent';
+  if (
+    cache
+    && cache.rowId === null
+    && cache.classKey === classKey
+    && cache.faction === faction
+    && cache.cargoUnits === cargoUnits
+  ) {
+    return cache.stats;
+  }
+  const stats = resolveShipFit({ classKey, faction, fit: layout.stockFit }, { cargoUnits });
+  _ctxFitCache.set(ctx, {
+    rowId: null,
+    classKey,
+    faction,
+    fitRef: null,
+    slots: [],
+    cargoUnits,
+    stats,
+  });
+  return stats;
+}
+
+/** Effective player sensor targeting range (U.TARGET_RANGE * sensor lockRangeMult). */
+export function effectiveTargetRange(ctx) {
+  const base = U.TARGET_RANGE;
+  const row = mountedRowForFit(ctx);
+  if (!row || !isObj(row.fit)) return base;
+  const fit = resolveMountedFit(ctx);
+  const mult = fit && Number.isFinite(fit.lockRangeMult) && fit.lockRangeMult > 0 ? fit.lockRangeMult : 1;
+  return Math.round(base * mult);
+}
+
+/**
+ * True iff the currently selected weapon group contains any mining laser or
+ * tractor beam (or is an unmapped Group 3 retaining legacy rock-targeting mode).
+ */
+export function activeGroupHasMining(ctx) {
+  const g = (ctx?.input?.weaponGroup | 0);
+  const row = mountedRowForFit(ctx);
+  if (!row || !isObj(row.fit)) return g === 3;
+  const fit = resolveMountedFit(ctx);
+  const list = fit?.fireGroups?.[g];
+  if (!Array.isArray(list) || list.length === 0) return g === 3;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].family === 'mining' || list[i].family === 'tractor') return true;
+  }
+  return false;
+}
+
+/**
+ * Primary weapon module for HUD RANGE/lead & agent combat in active fire group `g`.
+ * Prefers the first direct-fire / ordnance weapon (with projectile speed for lead,
+ * or beam/mining for range). Returns null when group is empty (or no hangar).
+ */
+export function primaryGroupModule(ctx, groupOverride = null) {
+  const row = mountedRowForFit(ctx);
+  if (!row || !isObj(row.fit)) return null;
+  const g = Number.isInteger(groupOverride) ? groupOverride : (ctx?.input?.weaponGroup | 0);
+  const fit = resolveMountedFit(ctx);
+  const list = fit?.fireGroups?.[g];
+  if (!Array.isArray(list) || list.length === 0) return null;
+  let fallback = null;
+  for (let i = 0; i < list.length; i++) {
+    const mod = getModule(list[i].modId);
+    if (!mod) continue;
+    if (!fallback) fallback = mod;
+    if (mod.family !== 'mining' && mod.family !== 'tractor' && mod.family !== 'mine') {
+      return mod;
+    }
+  }
+  return fallback;
 }

@@ -41,6 +41,7 @@ import {
   commitRefit,
   lockerCount,
   pullModuleToLocker,
+  restockChaff,
   sanitizeHangar,
   sanitizeLocker,
   savePreset,
@@ -751,8 +752,18 @@ export function drydockRestockAll(ctx, ui, { hullId } = {}) {
   const d = ui ? ensureDrydockState(ctx, ui) : null;
   const row = targetHullFor(ctx, ui, hullId);
   if (!row) return { ok: false, token: 'not-offered', notice: 'No hull selected.' };
+  const isMounted = ctx.world?.hangar?.mountedId === row.id;
+  const chaffMissing = isMounted && ctx.player
+    && Number.isFinite(ctx.player.chaffMax) && ctx.player.chaffMax > 0
+    && (Number.isFinite(ctx.player.chaffCharges) ? ctx.player.chaffCharges : 0) < ctx.player.chaffMax;
   const quote = computeAmmoRestockQuote(row);
   if (quote.missingRounds <= 0) {
+    if (chaffMissing) {
+      restockChaff(ctx);
+      const notice = 'Countermeasure chaff launchers reloaded.';
+      if (ui) ui.notice = notice;
+      return { ok: true, rounds: 0, chaffRestocked: true, cost: 0, notice };
+    }
     const notice = 'All magazines are already full.';
     if (ui) ui.notice = notice;
     return { ok: false, token: 'unavailable', notice };
@@ -767,6 +778,7 @@ export function drydockRestockAll(ctx, ui, { hullId } = {}) {
   for (const s of quote.slots) {
     if (row.fit && row.fit[s.slotId]) row.fit[s.slotId].ammo = s.cap;
   }
+  if (isMounted) restockChaff(ctx);
   // Mirror legacy missileAmmo if a missile launcher is mounted
   let missileSum = 0;
   const layout = getHullLayout(row.classKey);
@@ -787,9 +799,11 @@ export function drydockRestockAll(ctx, ui, { hullId } = {}) {
     }
   }
   requestAutosave(ctx);
-  const notice = `Restocked ${quote.missingRounds} rounds (${quote.totalCost} UU).`;
+  const notice = chaffMissing
+    ? `Restocked ${quote.missingRounds} rounds + chaff (${quote.totalCost} UU).`
+    : `Restocked ${quote.missingRounds} rounds (${quote.totalCost} UU).`;
   if (ui) ui.notice = notice;
-  return { ok: true, rounds: quote.missingRounds, cost: quote.totalCost, notice };
+  return { ok: true, rounds: quote.missingRounds, chaffRestocked: chaffMissing, cost: quote.totalCost, notice };
 }
 
 /**
@@ -1475,7 +1489,10 @@ function renderOutfitWorkspace(h, btn, panel, ctx, ui, redraw, switchTab) {
 
       const top = h('div', 'drydock-mod-top', itemBtn);
       h('span', 'drydock-mod-name', top, mod.name);
-      h('span', 'drydock-mod-tag', top, `T${mod.tier} ${mod.size}`);
+      const factionTag = Array.isArray(mod.factions) && mod.factions.length > 0
+        ? ` · ${FACTIONS[mod.factions[0]]?.name ?? mod.factions[0]}`
+        : '';
+      h('span', 'drydock-mod-tag', top, `T${mod.tier} ${mod.size}${factionTag}`);
       const priceText = isCurrent
         ? 'FITTED'
         : c.qty > 0
@@ -1548,10 +1565,16 @@ function renderOutfitWorkspace(h, btn, panel, ctx, ui, redraw, switchTab) {
   resetBtn.disabled = !d.dirty;
   resetBtn.setAttribute?.('data-drydock-reset', 'true');
 
-  if (ammoQuote.missingRounds > 0) {
+  const chaffNeedsReload = row.id === mountedId && ctx.player
+    && Number.isFinite(ctx.player.chaffMax) && ctx.player.chaffMax > 0
+    && (Number.isFinite(ctx.player.chaffCharges) ? ctx.player.chaffCharges : 0) < ctx.player.chaffMax;
+  if (ammoQuote.missingRounds > 0 || chaffNeedsReload) {
+    const restockLabel = ammoQuote.missingRounds > 0
+      ? `Restock All Ammo — ${ammoQuote.missingRounds} rds (${ammoQuote.totalCost} UU)`
+      : 'Reload Chaff Countermeasures (0 UU)';
     const restockBtn = btn(
       cartBox,
-      `Restock All Ammo — ${ammoQuote.missingRounds} rds (${ammoQuote.totalCost} UU)`,
+      restockLabel,
       () => {
         drydockRestockAll(ctx, ui, { hullId: row.id });
         redraw();

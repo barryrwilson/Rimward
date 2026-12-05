@@ -1044,7 +1044,10 @@ export function initShip(ctx) {
           if (p) {
             p.powerDrainThisFrame = true;
             const cur = Number.isFinite(p.power) ? p.power : 0;
-            p.power = Math.max(0, cur - POWER.afterburnerPerSec * dt);
+            const drainMult = Number.isFinite(shipCfg.burnDrainMult) && shipCfg.burnDrainMult > 0
+              ? shipCfg.burnDrainMult
+              : 1;
+            p.power = Math.max(0, cur - POWER.afterburnerPerSec * drainMult * dt);
             if (p.power <= 0) {
               ship.burnerActive = false;
               ship.burnerReadyAt = time + shipCfg.afterburner.cooldown;
@@ -1085,8 +1088,11 @@ export function initShip(ctx) {
 
         // --- Steering: yaw/pitch toward the reticle, roll on Q/E.
         // Mouse up always pitches the nose up in ship space.
+        const turnMult = Number.isFinite(shipCfg.turnMult) && shipCfg.turnMult > 0
+          ? shipCfg.turnMult
+          : 1;
         let turn =
-          hoverTurnRateFor(ctx.player?.classKey || 'light', ship.speed) *
+          hoverTurnRateFor(ctx.player?.classKey || 'light', ship.speed, turnMult) *
           ctx.bio.turnFactor;
         // Locked hull in front but off the nose: a small extra pull so a
         // chase can finish the last degrees into the sights.
@@ -1654,12 +1660,12 @@ export function initShip(ctx) {
             }
           } else if (ev.type === 'playerFire') {
             const w = ev.weapon;
-            if (w === 'cannon' || w === 'disruptor') {
-              const dis = w === 'disruptor';
-              const a = dis ? SHAKE_FIRE_DISRUPTOR : SHAKE_FIRE_CANNON;
+            if (w === 'cannon' || w === 'disruptor' || (w && w !== 'turret' && w !== 'mining' && w !== 'tractor')) {
+              const heavy = w === 'disruptor' || w === 'plasma' || w === 'rail' || w === 'emp' || w === 'torpedo' || w === 'psionic';
+              const a = heavy ? SHAKE_FIRE_DISRUPTOR : SHAKE_FIRE_CANNON;
               if (a > impulse) impulse = a;
-              const z = dis ? RECOIL_DISRUPTOR_Z : RECOIL_CANNON_Z;
-              const y = dis ? RECOIL_DISRUPTOR_Y : RECOIL_CANNON_Y;
+              const z = heavy ? RECOIL_DISRUPTOR_Z : RECOIL_CANNON_Z;
+              const y = heavy ? RECOIL_DISRUPTOR_Y : RECOIL_CANNON_Y;
               if (z > fireZ) fireZ = z;
               if (y > fireY) fireY = y;
             }

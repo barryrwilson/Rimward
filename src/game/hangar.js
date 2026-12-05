@@ -35,6 +35,7 @@ import {
 } from './modules.js';
 import {
   resolveShipFit,
+  resolveMountedFit,
   sanitizeFit,
   deriveLegacyMirrors,
   buildFitFromLegacyRow,
@@ -324,20 +325,31 @@ function isSafeHullId(value) {
   return SAFE_ID.test(value);
 }
 
-function vitalsFromClass(classKey, raw) {
-  const fresh = createShipState(classKey);
+function vitalsFromResolved(resolved, raw) {
   const out = {
-    hullMax: fresh.hullMax,
-    screenMax: fresh.screenMax,
-    shellMax: fresh.shellMax,
-    engineMax: fresh.engineMax,
+    hullMax: resolved.hullMax,
+    screenMax: resolved.screenMax,
+    shellMax: resolved.shellMax,
+    engineMax: resolved.engineMax,
   };
   for (const k of ['hull', 'screen', 'shell', 'engine']) {
-    const n = raw && typeof raw[k] === 'number' && Number.isFinite(raw[k]) ? raw[k] : fresh[k];
-    out[k] = Math.min(n, out[k + 'Max']);
+    const maxKey = k + 'Max';
+    const nextMax = out[maxKey];
+    const hasVal = raw && typeof raw[k] === 'number' && Number.isFinite(raw[k]);
+    const hasOldMax = raw && typeof raw[maxKey] === 'number' && Number.isFinite(raw[maxKey]) && raw[maxKey] > 0;
+    if (!hasVal) {
+      out[k] = nextMax;
+    } else if (hasOldMax && raw[maxKey] !== nextMax) {
+      const missing = Math.max(0, raw[maxKey] - Math.max(0, raw[k]));
+      const kept = Math.max(0, Math.min(nextMax, nextMax - missing));
+      out[k] = raw[k] > 0 && kept <= 0 ? 1 : kept;
+    } else {
+      out[k] = Math.max(0, Math.min(raw[k], nextMax));
+    }
   }
+  const heatMax = resolved.heatMax ?? 100;
   const heat = raw && typeof raw.heat === 'number' && Number.isFinite(raw.heat) && raw.heat >= 0
-    ? raw.heat
+    ? Math.min(raw.heat, heatMax)
     : 0;
   out.heat = heat;
   return out;
@@ -373,7 +385,6 @@ export function sanitizeHangarRecord(raw, opts = {}) {
   const classKey = classKeyOf(own(raw, 'classKey'));
   const factionRaw = sanitizeFaction(own(raw, 'faction'));
   const faction = (factionRaw && !RESERVED_IDS.has(factionRaw)) ? factionRaw : 'independent';
-  const vitals = vitalsFromClass(classKey, raw);
   const rawFit = own(raw, 'fit');
   const hasExplicitFit = isPlainObj(rawFit);
   const overflow = Array.isArray(opts?.overflow) ? opts.overflow : null;
@@ -417,6 +428,9 @@ export function sanitizeHangarRecord(raw, opts = {}) {
       cargoCapacity,
     }, overflow);
   }
+
+  const resolved = resolveShipFit({ classKey, faction, fit });
+  const vitals = vitalsFromResolved(resolved, raw);
 
   const presets = sanitizePresets(own(raw, 'presets'), classKey);
   const row = {
@@ -480,8 +494,14 @@ function packLiveHull(ctx, rowId) {
   };
   if (existing && existing.classKey === classKey && isPlainObj(existing.fit)) {
     const clonedFit = JSON.parse(JSON.stringify(existing.fit));
-    // Sync live missileAmmo spend into the fitted missile hardpoint so parking never resurrects spent darts.
-    if (existing.launcher === 'dart' && Number.isInteger(world.missileAmmo) && world.missileAmmo >= 0) {
+    // Sync legacy missileAmmo spend only when an external caller mutated world.missileAmmo
+    // directly (multi-rack fits keep authoritative per-slot ammo via spendSlotAmmo).
+    if (
+      existing.launcher === 'dart'
+      && Number.isInteger(world.missileAmmo)
+      && world.missileAmmo >= 0
+      && existing.missileAmmo !== world.missileAmmo
+    ) {
       for (const slotId of Object.keys(clonedFit)) {
         const mod = getModule(clonedFit[slotId]?.mod);
         if (mod && mod.family === 'missile') {
@@ -673,6 +693,7 @@ export function syncMountedToPlayer(ctx) {
   else ctx.cargo.length = 0;
   for (const item of row.cargo) ctx.cargo.push({ ...item });
   ctx.cargoCapacity = row.cargoCapacity;
+  applyResolvedFitToPlayer(ctx, row);
 }
 
 function mirrorStarterGear(ctx, starter) {
@@ -759,8 +780,134 @@ export function writeMountedGear(ctx, patch) {
   if (fitTouched) {
     // Rebuild row.fit faithfully from the patched legacy gear so v3 saves stay consistent.
     row.fit = buildFitFromLegacyRow(row);
+    const resolved = resolveShipFit(row, { cargoUnits: usedCargoUnitsOf(ctx.cargo) });
+    applyResolvedFitToPlayer(ctx, row, resolved);
+    applyFlightEnvelope(ctx, row.classKey, resolved);
   }
   return row;
+}
+
+export const resolveMountedShipFit = resolveMountedFit;
+
+/**
+ * Apply resolved non-persisted fit stats (maxes, thermal, power, shields,
+ * armor bleed resist, field repair, chaff) onto the mounted player ship state.
+ * Preserves existing missing damage across max changes (zero free-repair exploit).
+ */
+export function applyResolvedFitToPlayer(ctx, row, resolvedInput = null) {
+  const p = ctx?.player;
+  if (!p) return null;
+  const targetRow = row || mountedHangarRow(ctx);
+  const resolved = resolvedInput ?? (targetRow
+    ? resolveShipFit(targetRow, { cargoUnits: usedCargoUnitsOf(ctx.cargo) })
+    : resolveMountedShipFit(ctx));
+  if (!resolved) return null;
+
+  for (const k of ['hull', 'screen', 'shell', 'engine']) {
+    const maxKey = k + 'Max';
+    const nextMax = resolved[maxKey];
+    const oldMax = Number.isFinite(p[maxKey]) && p[maxKey] > 0 ? p[maxKey] : nextMax;
+    const oldVal = Number.isFinite(p[k]) ? p[k] : nextMax;
+    if (oldMax !== nextMax) {
+      const missing = Math.max(0, oldMax - Math.max(0, oldVal));
+      const nextVal = Math.max(0, Math.min(nextMax, nextMax - missing));
+      p[maxKey] = nextMax;
+      p[k] = oldVal > 0 && nextVal <= 0 ? 1 : nextVal;
+    } else {
+      p[maxKey] = nextMax;
+      p[k] = Math.max(0, Math.min(oldVal, nextMax));
+    }
+    if (targetRow) {
+      targetRow[maxKey] = nextMax;
+      targetRow[k] = p[k];
+    }
+  }
+
+  // Thermal & power parameters (read by tickShipState, combat.js, hud.js)
+  p.heatMax = resolved.heatMax;
+  p.coolPerSec = resolved.coolPerSec;
+  p.overheatUnlockAt = resolved.overheatUnlockAt;
+  p.heatGenMult = resolved.heatGenMult;
+  p.beamHeatMult = resolved.beamHeatMult;
+  if (Number.isFinite(p.heat) && p.heat > p.heatMax) p.heat = p.heatMax;
+
+  const oldPwrMax = Number.isFinite(p.powerMax) && p.powerMax > 0 ? p.powerMax : 100;
+  p.powerMax = resolved.powerMax;
+  p.powerRegen = resolved.powerRegen;
+  if (ctx.flags?.docked || !Number.isFinite(p.power) || p.power >= oldPwrMax - 1e-6) {
+    p.power = p.powerMax;
+  } else {
+    p.power = Math.max(0, Math.min(p.powerMax, p.power));
+  }
+
+  // Defense & recovery parameters
+  p.screenDelay = resolved.screenDelay;
+  p.shellDelay = resolved.shellDelay;
+  p.shieldRegenMult = resolved.shieldRegenMult;
+  p.subsysBleedResist = resolved.subsysBleedResist;
+  p.fieldRepair = {
+    hullPerSec: resolved.fieldRepair.hullPerSec,
+    subsysPerSec: resolved.fieldRepair.subsysPerSec,
+    calmDelay: resolved.fieldRepair.calmDelay,
+    underFire: resolved.fieldRepair.underFire === true,
+  };
+
+  // Countermeasures & stealth parameters
+  p.chaffMax = resolved.chaffMax;
+  p.chaffSpoof = resolved.chaffSpoof;
+  p.chaffAntiHeavy = resolved.chaffAntiHeavy === true;
+  if (ctx.flags?.docked || !Number.isInteger(p.chaffCharges)) {
+    p.chaffCharges = resolved.chaffMax;
+  } else {
+    p.chaffCharges = Math.max(0, Math.min(resolved.chaffMax, p.chaffCharges));
+  }
+  p.stealthLockBreak = resolved.stealthLockBreak === true;
+
+  rebuildCombatFlags(p);
+  return resolved;
+}
+
+/** Restore chaff countermeasure charges to full (called at dock / restock). */
+export function restockChaff(ctx) {
+  const p = ctx?.player;
+  if (!p) return 0;
+  const max = Number.isInteger(p.chaffMax) && p.chaffMax >= 0 ? p.chaffMax : 0;
+  p.chaffCharges = max;
+  return max;
+}
+
+/**
+ * Spend `n` rounds from a specific fitted hardpoint slot on the mounted hull.
+ * Syncs legacy missileAmmo mirrors when the slot holds a missile launcher.
+ * Returns actual rounds spent (0 on empty/invalid; never adds heat).
+ */
+export function spendSlotAmmo(ctx, slotId, n = 1) {
+  if (!Number.isInteger(n) || n <= 0) return 0;
+  if (typeof slotId !== 'string' || !slotId || RESERVED_IDS.has(slotId)) return 0;
+  const row = mountedHangarRow(ctx);
+  if (!row || !isPlainObj(row.fit)) return 0;
+  if (!Object.prototype.hasOwnProperty.call(row.fit, slotId)) return 0;
+  const entry = row.fit[slotId];
+  const mod = entry && typeof entry.mod === 'string' ? getModule(entry.mod) : null;
+  if (!mod || !(mod.ammoMax > 0)) return 0;
+  const have = Number.isInteger(entry.ammo) && entry.ammo >= 0 ? entry.ammo : 0;
+  if (have <= 0) return 0;
+  const spent = Math.min(n, have);
+  entry.ammo = have - spent;
+
+  // Keep legacy missileAmmo mirror synchronized across fitted missile racks.
+  if (mod.family === 'missile') {
+    let totalMissile = 0;
+    for (const k of Object.keys(row.fit)) {
+      const m = getModule(row.fit[k]?.mod);
+      if (m && m.family === 'missile' && Number.isInteger(row.fit[k].ammo) && row.fit[k].ammo > 0) {
+        totalMissile += row.fit[k].ammo;
+      }
+    }
+    row.missileAmmo = totalMissile;
+    if (ctx.world) ctx.world.missileAmmo = totalMissile;
+  }
+  return spent;
 }
 
 /**
@@ -804,23 +951,45 @@ function callRemount(ctx) {
 }
 
 /**
- * Copy authored SHIP_CLASSES onto ctx.config.ship.
- * Do not persist this object. Do not read cruise/burn/creep/stopTime off a hangar row.
+ * Copy authored SHIP_CLASSES onto ctx.config.ship, modulated by the mounted
+ * hull's resolved mass/drive multipliers (bounded 0.78–1.25x for docking safety).
+ * Stock T1 fits have exact 1.0 multipliers. Do not persist ctx.config.ship.
  */
-export function applyFlightEnvelope(ctx, classKey) {
+export function applyFlightEnvelope(ctx, classKey, resolvedInput = null) {
   const key = classKeyOf(classKey);
   const cls = SHIP_CLASSES[key];
   const ship = ctx.config?.ship;
   if (!cls || !ship) return key;
-  ship.maxSpeed = cls.cruise;
-  ship.creep = cls.creep;
+
+  let resolved = resolvedInput;
+  if (!resolved) {
+    const row = mountedHangarRow(ctx);
+    if (row && row.classKey === key) {
+      resolved = resolveMountedShipFit(ctx);
+    }
+  }
+  const rawSpeedMult = Number.isFinite(resolved?.speedMult) && resolved.speedMult > 0 ? resolved.speedMult : 1;
+  const rawStopMult = Number.isFinite(resolved?.stopMult) && resolved.stopMult > 0 ? resolved.stopMult : 1;
+  const rawTurnMult = Number.isFinite(resolved?.turnMult) && resolved.turnMult > 0 ? resolved.turnMult : 1;
+  // Snap tiny ±2% stock-baseline wiggles (e.g. a few cargo pods or Freehold
+  // internal-mass trim on stock racks) to exact class numbers while preserving
+  // full flight-feel modulation for real armor, drive, laden, or stripped refits.
+  const speedMult = Math.abs(rawSpeedMult - 1) < 0.02 ? 1 : rawSpeedMult;
+  const stopMult = Math.abs(rawStopMult - 1) < 0.02 ? 1 : rawStopMult;
+  const turnMult = Math.abs(rawTurnMult - 1) < 0.02 ? 1 : rawTurnMult;
+  const burnDrainMult = Number.isFinite(resolved?.burnDrainMult) && resolved.burnDrainMult > 0 ? resolved.burnDrainMult : 1;
+
+  ship.maxSpeed = cls.cruise * speedMult;
+  ship.creep = cls.creep * Math.max(0.85, Math.min(1.15, speedMult));
   if (!ship.afterburner || typeof ship.afterburner !== 'object') {
     ship.afterburner = { multiplier: 2, burnTime: 6, cooldown: 8 };
   }
   ship.afterburner.multiplier = cls.cruise > 0 ? cls.burn / cls.cruise : 2;
-  const stop = cls.stopTime > 0 ? cls.stopTime : 2;
+  const stop = (cls.stopTime > 0 ? cls.stopTime : 2) * stopMult;
   ship.damping = 1 / stop;
-  ship.acceleration = cls.cruise * LIGHT_ACCEL_PER_CRUISE;
+  ship.acceleration = ship.maxSpeed * LIGHT_ACCEL_PER_CRUISE;
+  ship.turnMult = turnMult;
+  ship.burnDrainMult = burnDrainMult;
   return key;
 }
 
@@ -831,6 +1000,8 @@ function copyShipCfg(cfg) {
     creep: cfg.creep,
     acceleration: cfg.acceleration,
     damping: cfg.damping,
+    turnMult: cfg.turnMult,
+    burnDrainMult: cfg.burnDrainMult,
     afterburner: cfg.afterburner && typeof cfg.afterburner === 'object'
       ? { ...cfg.afterburner }
       : null,
@@ -843,6 +1014,8 @@ function restoreShipCfg(ship, snap) {
   if (snap.creep !== undefined) ship.creep = snap.creep;
   if (snap.acceleration !== undefined) ship.acceleration = snap.acceleration;
   if (snap.damping !== undefined) ship.damping = snap.damping;
+  if (snap.turnMult !== undefined) ship.turnMult = snap.turnMult;
+  if (snap.burnDrainMult !== undefined) ship.burnDrainMult = snap.burnDrainMult;
   if (snap.afterburner && ship.afterburner) Object.assign(ship.afterburner, snap.afterburner);
 }
 
@@ -938,6 +1111,7 @@ function loadMountedRow(ctx, row) {
   else ctx.cargo.length = 0;
   for (const item of sanitizeCargoList(row.cargo)) ctx.cargo.push({ ...item });
   ctx.cargoCapacity = row.cargoCapacity;
+  applyResolvedFitToPlayer(ctx, row);
 }
 
 function switchRefuseReason(ctx, id) {
@@ -983,8 +1157,10 @@ export function switchTo(ctx, id) {
 
 /** Restore / freshStart: envelope from the mounted class, then remount if a mesh exists. */
 export function applyMountedFlight(ctx) {
+  const row = mountedHangarRow(ctx);
   const key = ctx.player?.classKey;
-  applyFlightEnvelope(ctx, key);
+  const resolved = row ? applyResolvedFitToPlayer(ctx, row) : null;
+  applyFlightEnvelope(ctx, key, resolved);
   if (ctx.player?.faction === 'unknowables') ctx.player.hullKind = 'living';
   if (ctx.player) healPlayerGrafted(ctx.player);
   applyAbominationStanding(ctx);
@@ -1297,6 +1473,9 @@ function syncRowMirrors(ctx, row, resolvedInput = null) {
       ctx.cargo.length = 0;
       for (const item of trimmed) ctx.cargo.push(item);
     }
+    const liveResolved = resolveShipFit(row, { cargoUnits: usedCargoUnitsOf(ctx.cargo) });
+    applyResolvedFitToPlayer(ctx, row, liveResolved);
+    applyFlightEnvelope(ctx, row.classKey, liveResolved);
   }
   return mirrors;
 }
