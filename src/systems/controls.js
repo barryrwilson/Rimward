@@ -183,7 +183,7 @@ function stationOrHailOwns(ctx) {
 function physicalFireBlocked(ctx) {
   const f = ctx.flags;
   return f.paused === true || f.docked === true || f.berthHold === true
-    || f.chartOpen === true || f.berthOpen === true
+    || f.chartOpen === true || f.berthOpen === true || f.holdOpen === true
     || (ctx.gate && ctx.gate.selecting === true)
     || playSurfaceBlocked(ctx) || settingsOwnsScreen();
 }
@@ -410,6 +410,7 @@ function leaseGateToken(ctx, combat = false) {
     // the settings panel) so a runner can read the cause without guessing.
     if (f.chartOpen === true) return refuse('overlay', 'galaxy chart open');
     if (f.berthOpen === true) return refuse('overlay', 'berth panel open');
+    if (f.holdOpen === true) return refuse('overlay', 'hold manifest open');
     if (f.hailOpen === true && !combat) return refuse('overlay', 'hail card open');
     let cause = '';
     try { if (typeof overlayCause === 'function') cause = overlayCause(ctx) || ''; } catch { cause = ''; }
@@ -768,7 +769,7 @@ function shouldSkipWeaponGroupDigits(ctx) {
     try {
       if (typeof settingsOwnsScreen === 'function' && settingsOwnsScreen() === true) return true;
     } catch { /* */ }
-    if (f && (f.paused === true || f.chartOpen === true || f.berthOpen === true)) return true;
+    if (f && (f.paused === true || f.chartOpen === true || f.berthOpen === true || f.holdOpen === true)) return true;
     if (ctx && ctx.gate && ctx.gate.selecting === true) return true;
     if (shouldSkipDockPulse(ctx)) return true;
     return false;
@@ -1659,7 +1660,7 @@ export function initControls(ctx) {
       // output: closing the surface requires a fresh press to fire again.
       syncFireOwnership();
       const fireHeldNow = fireMouseButton >= 0 ? fireDown : has(fireKeyCode);
-      input.fireHeld = fireHeldNow && ctx.flags.chartOpen !== true;
+      input.fireHeld = fireHeldNow && ctx.flags.chartOpen !== true && ctx.flags.holdOpen !== true;
 
       // --- Persistent throttle setpoint: hold-to-ramp (§5.1).
       const throttleDir = (has(snap.throttleUp) ? 1 : 0) - (has(snap.throttleDown) ? 1 : 0);
@@ -1717,7 +1718,7 @@ export function initControls(ctx) {
         input.strafeX = lease.strafeX;
         input.strafeY = lease.strafeY;
         input.roll = lease.roll;
-        input.fireHeld = lease.fire && ctx.flags.chartOpen !== true;
+        input.fireHeld = lease.fire && ctx.flags.chartOpen !== true && ctx.flags.holdOpen !== true;
         input.driftHeld = lease.drift;
         if (lease.combat) {
           input.agentBurnerHeld = lease.burner === true;

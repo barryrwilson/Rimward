@@ -100,6 +100,7 @@ export const COMMANDS = Object.freeze([
   Object.freeze({ id: 'pause', defaultCode: 'KeyP', label: 'Pause', helpLine: '{key} — pause' }),
   Object.freeze({ id: 'settings', defaultCode: 'KeyO', label: 'Settings', helpLine: '{key} — settings' }),
   Object.freeze({ id: 'chart', defaultCode: 'KeyM', label: 'Galaxy chart', helpLine: '{key} — galaxy chart' }),
+  Object.freeze({ id: 'hold', defaultCode: 'KeyI', label: 'Hold manifest', helpLine: '{key} — ship hold / manifest' }),
   Object.freeze({ id: 'berth', defaultCode: 'KeyL', label: 'Berth records', helpLine: '{key} — berth records (save/load)' }),
   Object.freeze({
     id: 'hubCycle',

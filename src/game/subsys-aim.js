@@ -37,7 +37,7 @@ export function dropPartIfNotShip(ctx) {
 export function cycleSubsysPart(ctx) {
   if (!ctx || !ctx.targets) return null;
   if (ctx.flags && ctx.flags.docked) return healSubsysPart(ctx.targets.part);
-  if (ctx.flags && ctx.flags.chartOpen) return healSubsysPart(ctx.targets.part);
+  if (ctx.flags && (ctx.flags.chartOpen || ctx.flags.holdOpen)) return healSubsysPart(ctx.targets.part);
   if (ctx.gate && ctx.gate.jumping) return healSubsysPart(ctx.targets.part);
   const cur = ctx.targets.current;
   if (!lockIsShip(cur)) {

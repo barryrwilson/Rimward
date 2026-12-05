@@ -11,7 +11,7 @@ import { bestRememberedPrices } from './price-memory.js';
 
 import { U, COMMODITIES, FACTIONS, ORE_TYPES, MINING_LASERS, miningLaserFor, resolveBand, rankFor, subsystemStatus } from './state.js';
 import { healSubsysPart, lockIsShip } from './subsys-aim.js';
-import { standingRead } from './data-trade.js'; // issue #315: the desk's own standing read
+import { standingRead, isDataCommodity, isDataSource, isDataOriginFaction } from './data-trade.js'; // issue #315 / #449
 import { hailOffer, hailEncounterState } from './hail-offer.js';
 import { lookupLiveNavGate, lookupLiveNavHopKind, lookupNearestLiveGate } from '../systems/gate.js';
 import { losCloseRate } from './los-close.js';
@@ -501,6 +501,8 @@ function cargoRows(ctx) {
   // Issue #177: fronted consignment units ride in the same row as owned stock.
   // The contract's claim is spent over the rows of that commodity in order, so
   // `owned` across the rows is exactly what the market will buy back.
+  // Issue #449: preserve existing fields and add sanitized provenance metadata
+  // (`faction`, `source`, `originFaction`) on survivor and archive data rows.
   const left = new Map();
   for (let i = 0; i < cargo.length; i++) {
     const row = cargo[i];
@@ -511,7 +513,20 @@ function cargoRows(ctx) {
     if (!left.has(commodity)) left.set(commodity, cargoSplit(ctx, commodity).consigned);
     const consigned = Math.max(0, Math.min(units, left.get(commodity)));
     left.set(commodity, left.get(commodity) - consigned);
-    out.push({ commodity, units, owned: units - consigned, consigned });
+    const entry = { commodity, units, owned: units - consigned, consigned };
+    if (commodity === 'survivor') {
+      const rawFaction = own(row, 'faction');
+      if (typeof rawFaction === 'string' && Object.hasOwn(FACTIONS, rawFaction)) {
+        entry.faction = rawFaction;
+      }
+      entry.source = own(row, 'source') === 'playerKill' ? 'playerKill' : 'other';
+    } else if (isDataCommodity(commodity)) {
+      const rawSource = own(row, 'source');
+      if (isDataSource(rawSource)) entry.source = rawSource;
+      const rawOrigin = own(row, 'originFaction');
+      if (isDataOriginFaction(rawOrigin)) entry.originFaction = rawOrigin;
+    }
+    out.push(entry);
   }
   return out;
 }
@@ -1358,6 +1373,7 @@ export function buildObservation(ctx) {
         hailOpen,
         berthOpen: flags.berthOpen === true,
         berthHold: flags.berthHold === true,
+        holdOpen: flags.holdOpen === true,
         matchSpeed: flags.matchSpeed === true,
         camera: cameraMode(flags),
         fullStop: input.fullStop === true,

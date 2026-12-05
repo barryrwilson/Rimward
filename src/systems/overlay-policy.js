@@ -4,7 +4,7 @@
  * Never writes ctx.flags.paused. Never throws.
  */
 
-export const OVERLAY_IDS = Object.freeze(['hail', 'chart', 'berth']);
+export const OVERLAY_IDS = Object.freeze(['hail', 'chart', 'berth', 'hold']);
 
 /** @type {null | { ship: object, intents?: string[], line?: string, demand?: unknown, salvage?: boolean }} */
 let deferredHail = null;
@@ -34,6 +34,7 @@ export function overlayIsOpen(ctx, id) {
     if (id === 'hail') return f.hailOpen === true;
     if (id === 'chart') return f.chartOpen === true;
     if (id === 'berth') return f.berthOpen === true;
+    if (id === 'hold') return f.holdOpen === true;
     return false;
   } catch {
     return false;
@@ -159,7 +160,7 @@ export function canShowHail(ctx, ship) {
     // player was at a desk does not get to hold the one slot and speak later.
     if (dockedAtBerth(ctx)) return false;
     if (!hailCalmOk(ctx, ship)) return false;
-    if (overlayIsOpen(ctx, 'chart') || overlayIsOpen(ctx, 'berth')) return 'defer';
+    if (overlayIsOpen(ctx, 'chart') || overlayIsOpen(ctx, 'berth') || overlayIsOpen(ctx, 'hold')) return 'defer';
     return true;
   } catch {
     return false;
@@ -168,10 +169,11 @@ export function canShowHail(ctx, ship) {
 
 export function canOpenPlayCard(ctx, id) {
   try {
-    if (id !== 'hail' && id !== 'chart' && id !== 'berth') return false;
+    if (id !== 'hail' && id !== 'chart' && id !== 'berth' && id !== 'hold') return false;
     if (id !== 'hail' && overlayIsOpen(ctx, 'hail')) return false;
     if (id !== 'chart' && overlayIsOpen(ctx, 'chart')) return false;
     if (id !== 'berth' && overlayIsOpen(ctx, 'berth')) return false;
+    if (id !== 'hold' && overlayIsOpen(ctx, 'hold')) return false;
     return true;
   } catch {
     return false;
@@ -213,7 +215,7 @@ export function takeDeferredHail(ctx) {
     // Issue #100: a docked pilot is never handed the slot. hail.js empties it
     // on the docking frame, so this is the second lock on the same door.
     if (dockedAtBerth(ctx)) return null;
-    if (overlayIsOpen(ctx, 'chart') || overlayIsOpen(ctx, 'berth')) return null;
+    if (overlayIsOpen(ctx, 'chart') || overlayIsOpen(ctx, 'berth') || overlayIsOpen(ctx, 'hold')) return null;
     deferredHail = null;
     const ship = slot.ship;
     if (!ship || !ship.state || ship.state.destroyed) return null;
@@ -232,7 +234,7 @@ export function hailDigitsAllowed(ctx) {
     if (dockedAtBerth(ctx)) return false; // issue #100: the desk owns the digits
     if (playSurfaceBlocked(ctx)) return false;
     if (settingsOwnsScreen()) return false;
-    if (overlayIsOpen(ctx, 'chart') || overlayIsOpen(ctx, 'berth')) return false;
+    if (overlayIsOpen(ctx, 'chart') || overlayIsOpen(ctx, 'berth') || overlayIsOpen(ctx, 'hold')) return false;
     return true;
   } catch {
     return false;

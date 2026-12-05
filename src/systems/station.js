@@ -98,6 +98,9 @@ import { requestLaneClearance } from './npc.js';
 import { SUSPEND_AFTER_MS } from './controls.js';
 import { COURIER_SHADOW, DOSSIER_CONFLICT } from '../game/state.js';
 import { codeOf, shortLabel } from './bindings.js';
+import { settingsOwnsScreen } from './overlay-policy.js';
+import { nonMarketHoldSummaryParts } from '../game/cargo-manifest.js';
+import { renderHoldManifestBody, holdKeyShortLabel } from './hold-manifest.js';
 import {
   certifyShadowSystem,
   freshShadowState,
@@ -2417,12 +2420,17 @@ function spendArrivedUnits(ctx, commodity, units) {
 export function removeCargo(ctx, commodity, units) {
   if (commodity === 'survivor') return;
   spendArrivedUnits(ctx, commodity, units);
-  for (let i = 0; i < ctx.cargo.length; i++) {
+  let left = units;
+  for (let i = 0; i < ctx.cargo.length && left > 0; i++) {
     const c = ctx.cargo[i];
     if (isSurvivorCargo(c) || c.commodity !== commodity) continue;
-    c.units -= units;
-    if (c.units <= 0) ctx.cargo.splice(i, 1);
-    return;
+    const take = Math.min(c.units, left);
+    c.units -= take;
+    left -= take;
+    if (c.units <= 0) {
+      ctx.cargo.splice(i, 1);
+      i -= 1;
+    }
   }
 }
 export function priceOf(ctx, key) {
@@ -6666,6 +6674,10 @@ export function initStation(ctx) {
     // arrive with the ship. Session-only; reset on every dock.
     arrivalNotices: new Set(),
     justDocked: false,
+    // Issue #449: Dock Home Hold / Manifest view & two-step discard confirmation.
+    // Session-only; DOCK_KEY_SERVICES stays frozen at 1-9, 0.
+    holdOpen: false,
+    holdPending: null,
   };
 
   // h/btn are the single source for everything the docked player sees and can
@@ -7442,8 +7454,28 @@ export function initStation(ctx) {
       if (heldSummaryParts.length > 0) {
         const heldBanner = h('div', 'screen-note market-hold-summary', panel,
           `YOUR HOLD: ${heldSummaryParts.map((p) => p.text).join(' · ')}`);
-        if (heldSummaryParts.length === 1) heldBanner.commodity = heldSummaryParts[0].key;
+        if (heldSummaryParts.length === 1 && heldSummaryParts[0].key) heldBanner.commodity = heldSummaryParts[0].key;
       }
+      // Issue #449: reconcile non-market cargo (people aboard, archive data) right
+      // beside YOUR HOLD with desk pointers so HOLD used/cap never silently
+      // disagrees with Market rows while keeping #373 pure-market banner pins intact.
+      try {
+        const extraHoldParts = nonMarketHoldSummaryParts(ctx, {
+          docked: true,
+          systemId: currentId,
+          lockerAllowed: lockerAllowed(),
+          fenceUnlocked: ui.fenceUnlocked === true,
+        });
+        if (extraHoldParts.length > 0) {
+          const holdKey = holdKeyShortLabel(ctx);
+          h(
+            'div',
+            'screen-note market-nonmarket-hold',
+            panel,
+            `NON-MARKET HOLD: ${extraHoldParts.map((p) => p.text).join(' · ')} · Inspect full Hold / Manifest (${holdKey})`
+          );
+        }
+      } catch { /* Non-market summary must never block rendering the market table. */ }
       const table = h('div', 'market-table', panel);
       h('div', 'market-head', table, 'COMMODITY');
       h('div', 'market-head', table, 'STATUS / STOCK');
@@ -9430,7 +9462,28 @@ export function initStation(ctx) {
     h('div', 'station-credits', head,
       `CREDITS ${ctx.world.credits} UU · HOLD ${cargoUsed(ctx)}/${ctx.cargoCapacity}${consignedHoldNote(ctx)}`);
 
-    if (ui.level === 1) {
+    if (ui.level === 1 && ui.holdOpen) {
+      const holdKey = holdKeyShortLabel(ctx);
+      const back = h('div', 'station-back', panel);
+      btn(back, '← Back to Dock Home (Esc)', () => {
+        ui.holdPending = null;
+        ui.holdOpen = false;
+        ui.notice = '';
+        render();
+      });
+      h('div', 'screen-sub', panel, 'SHIP HOLD & MANIFEST');
+      renderHoldManifestBody(h, btn, panel, ctx, {
+        docked: true,
+        systemId: currentId,
+        lockerAllowed: lockerAllowed(),
+        fenceUnlocked: ui.fenceUnlocked === true,
+        getPending: () => ui.holdPending,
+        setPending: (next) => { ui.holdPending = next; },
+        setNotice: (text) => { ui.notice = typeof text === 'string' ? text : ''; },
+        onRedraw: () => render(),
+      });
+      h('div', 'screen-legend', panel, `Esc back to Dock Home · ${holdKey} close · B launch`);
+    } else if (ui.level === 1) {
       const menu = h('div', 'station-menu', panel);
       const labels = ['Market', 'Jobs board', 'Bar', 'Feed & tend', 'Repair', 'Outfitting', 'People', 'Launch', 'Standing', 'Shipyard'];
       // Compact right-aligned status pills rendered via data-badge CSS ::after
@@ -9464,6 +9517,27 @@ export function initStation(ctx) {
           if (tag.tone) b.setAttribute('data-badge-tone', tag.tone);
         }
       });
+      // Issue #449: direct Ship Hold / Manifest access from Dock Home without
+      // adding an 11th dock digit (DOCK_KEY_SERVICES stays frozen at 1-9, 0)
+      // and placed after the 10 service buttons so cap.buttons[0..9] stay stable.
+      const holdKey = holdKeyShortLabel(ctx);
+      const holdBar = h('div', 'station-hold-bar', panel);
+      const holdBtn = btn(holdBar, `Ship Hold / Manifest (${holdKey})`, () => {
+        ui.justDocked = false;
+        ui.holdOpen = true;
+        ui.holdPending = null;
+        ui.notice = '';
+        render();
+      }, 'screen-btn station-hold-btn');
+      if (typeof holdBtn?.setAttribute === 'function') {
+        const brigCap = prisonerHandoverRates(ctx).brigCapacity;
+        const holdBadge = usedHold > 0
+          ? (brigCap > 0 ? `${usedHold}/${ctx.cargoCapacity} · Brig ${brigCap}` : `${usedHold}/${ctx.cargoCapacity} aboard`)
+          : 'Empty';
+        holdBtn.setAttribute('data-badge', holdBadge);
+        holdBtn.setAttribute('data-hold-trigger', '1');
+        if (usedHold > 0) holdBtn.setAttribute('data-badge-tone', 'good');
+      }
       // Rank surface: how this dock's faction reads you right now (§12.x).
       const rep = standingRead(ctx.world?.reputation, currentDef.faction);
       h('div', 'station-rank', panel,
@@ -9471,7 +9545,7 @@ export function initStation(ctx) {
       const next = nextStandingRung(rep);
       if (next) h('div', 'station-rank', panel, `Next: ${next.name} (${next.min})`);
       renderRescue(panel);
-      h('div', 'screen-legend', panel, '1-9, 0 select service · Esc/B launch');
+      h('div', 'screen-legend', panel, `1-9, 0 select service · ${holdKey} hold manifest · Esc/B launch`);
     } else {
       const back = h('div', 'station-back', panel);
       btn(back, '← Back (Esc)', () => {
@@ -9541,7 +9615,7 @@ export function initStation(ctx) {
     // across the rebuild or the board snaps to the top mid-scroll. Only
     // same-view rebuilds restore: navigation (Back / service select) resets
     // to the top as expected.
-    const view = `${ui.level}:${ui.service}`;
+    const view = `${ui.level}:${ui.service}:${ui.holdOpen ? 'hold' : ''}`;
     // This rebuild replaces any pressed node, so a held activation is already
     // over: drop the hold instead of letting it wedge the periodic refresh.
     releaseBulkHold();
@@ -9677,6 +9751,7 @@ export function initStation(ctx) {
           ui.seedPending || ui.giftPending || ui.restitutionPending
           || ui.outfitPending || ui.graftPending || ui.trainPending || ui.yardPending
           || ui.sellPending || ui.claimPending || ui.trafficPending || ui.dataPending || ui.launderPending
+          || ui.holdPending
         ),
         rows: viewRows(cap),
         actions,
@@ -9698,6 +9773,7 @@ export function initStation(ctx) {
     { re: /^Trade quantity must/, token: 'bad-args' },
     { re: /^Not enough UU/, token: 'uu' },
     { re: /^Hold is full/, token: 'hold' },
+    { re: /^Consigned ferry cargo cannot/, token: 'hold' },
     { re: /^No .+ in the hold/, token: 'hold' },
     { re: /^No room/, token: 'hold' },
     { re: /^That posting is not valid/, token: 'not-offered' },
@@ -9782,6 +9858,8 @@ export function initStation(ctx) {
     if (key === 'jobs') displayedHaulQuotes.clear();
     ui.level = 2;
     ui.service = key;
+    ui.holdOpen = false;
+    ui.holdPending = null;
     ui.notice = '';
     ui.trafficPending = null;
     ui.dataPending = null;
@@ -9810,6 +9888,7 @@ export function initStation(ctx) {
     // on the next ship.js update. Same-tick dock → undock is therefore safe.
     applyBerthFlight(ctx, null);
     applyBerthInput(ctx, 'dock');
+    ctx.holdManifest?.close?.();
     ctx.flags.docked = true;
     // Issue #371: berth umbilical restores regenerating shield layers (screen
     // & shell) on dock so a ship berthing right after an ambush does not get
@@ -9831,6 +9910,8 @@ export function initStation(ctx) {
     if (!bulkStatus.parentNode) overlay.appendChild(bulkStatus);
     ui.level = 1;
     ui.service = null;
+    ui.holdOpen = false;
+    ui.holdPending = null;
     ui.notice = '';
     ui.trafficPending = null;
     ui.trafficBusy = false;
@@ -9963,6 +10044,8 @@ export function initStation(ctx) {
     displayedHaulQuotes.clear();
     ui.open = false;
     ui.service = null;
+    ui.holdOpen = false;
+    ui.holdPending = null;
     ui.bulk = null;
     bulkStatus.textContent = '';
     // Only a launch that actually happened clears the held line. A hold above
@@ -10000,6 +10083,7 @@ export function initStation(ctx) {
   // UI-level keyboard (menu chrome — never writes ctx.input).
   window.addEventListener('keydown', (e) => {
     if (!ui.open) return;
+    if (settingsOwnsScreen() || ctx.settingsApi?.isOpen?.() === true) return;
     const code = decodeKeyCode(e);
     const native = node => node && (/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName) || node.isContentEditable
       || (node.tagName === 'BUTTON' && node.id?.startsWith('market-bulk-')));
@@ -10014,6 +10098,51 @@ export function initStation(ctx) {
         render();
         focusBulk('market-bulk-heading');
       }
+      return;
+    }
+    const holdCode = codeOf(ctx, 'hold') || 'KeyI';
+    if (!e.repeat && code === holdCode) {
+      ui.justDocked = false;
+      if (ui.level === 1 && ui.holdOpen) {
+        ui.holdOpen = false;
+        ui.holdPending = null;
+        ui.notice = '';
+        render();
+        return;
+      }
+      ui.trafficPending = null;
+      ui.dataPending = null;
+      ui.launderPending = null;
+      ui.outfitPending = null;
+      ui.graftPending = null;
+      ui.trainPending = null;
+      ui.renamePendingId = null;
+      ui.restitutionPending = false;
+      ui.giftPending = false;
+      ui.seedPending = false;
+      ui.level = 1;
+      ui.service = null;
+      ui.holdOpen = true;
+      ui.holdPending = null;
+      ui.notice = '';
+      render();
+      flushDisconnectedPreviews();
+      return;
+    }
+    if (ui.level === 1 && ui.holdOpen) {
+      if (code === 'Escape') {
+        if (ui.holdPending) {
+          ui.holdPending = null;
+          ui.notice = '';
+          render();
+          return;
+        }
+        ui.holdOpen = false;
+        ui.notice = '';
+        render();
+        return;
+      }
+      if (code === 'KeyB') { undock(); return; }
       return;
     }
     if (ui.level === 1) {
@@ -10810,6 +10939,7 @@ export function initStation(ctx) {
     peekTradeAvailability,
     peekView,
     perform,
+    noteCargoRemoved: (commodity, units) => spendArrivedUnits(ctx, commodity, units),
     peekDrydock: () => peekDrydockState(ctx, ui),
     switchDrydockTab,
     fitSlot: (args) => {
