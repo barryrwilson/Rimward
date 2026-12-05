@@ -120,6 +120,17 @@ function getSharedAssets() {
 
 const _center = new THREE.Vector3();
 const _size = new THREE.Vector3();
+const _m0 = new THREE.Vector3();
+const _m1 = new THREE.Vector3();
+
+const FALLBACK_HULL_HALF = Object.freeze({
+  light: Object.freeze([3.2, 1.8, 4.4]),
+  cutter: Object.freeze([3.6, 1.9, 5.2]),
+  heavy: Object.freeze([5.0, 2.6, 6.4]),
+  ace: Object.freeze([3.4, 1.7, 5.0]),
+  freighter: Object.freeze([6.4, 3.6, 8.8]),
+  frigate: Object.freeze([9.5, 4.8, 14.5]),
+});
 const _aftQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
 
 /** Map a catalog module to its distinct hardware visual archetype. */
@@ -423,4 +434,55 @@ export function syncHardpointRig(host, fit, classKey, opts = {}) {
 /** Number of active non-turret external hardware pods on `host`. */
 export function hardpointMountCount(host) {
   return host?.userData?.hardpointRig?.mounts?.length ?? 0;
+}
+
+/**
+ * Resolve world-space muzzle origin (and optional forward direction) for curated
+ * hardpoint `slotId` on `host`. Uses the snapped 3D pod mount when mounted, or
+ * deterministic class socket anchor hints on headless test stubs. Zero allocations.
+ */
+export function getHardpointMuzzleWorld(host, slotId, classKey, outPos, outForward = null) {
+  if (!host || !outPos) return false;
+  const rig = host.userData?.hardpointRig;
+  if (rig && Array.isArray(rig.mounts)) {
+    for (let i = 0; i < rig.mounts.length; i++) {
+      const m = rig.mounts[i];
+      if (!m || m.slotId !== slotId) continue;
+      const dirZ = m.facing === 'aft' ? 1 : -1;
+      outPos.copy(m.localPos);
+      outPos.z += dirZ * 0.72 * (m.scale || 0.6);
+      if (rig.mountParent && rig.mountParent !== host) {
+        outPos.multiply(rig.mountParent.scale)
+          .applyQuaternion(rig.mountParent.quaternion)
+          .add(rig.mountParent.position);
+      }
+      outPos.applyQuaternion(host.quaternion).add(host.position);
+      if (outForward) {
+        outForward.set(0, 0, dirZ).applyQuaternion(host.quaternion).normalize();
+      }
+      return true;
+    }
+  }
+  // Headless / unmounted fallback: derive socket world offset from authored anchorHint
+  const layout = getHullLayout(classKey);
+  const slot = layout?.slots?.[slotId];
+  if (slot && slot.anchorHint) {
+    const half = FALLBACK_HULL_HALF[layout.classKey] || FALLBACK_HULL_HALF.light;
+    const h = slot.anchorHint;
+    const n = h.normal || [0, 0, -1];
+    const dirZ = slot.facing === 'aft' ? 1 : -1;
+    const lx = (h.xFrac || 0) * half[0] + n[0] * 0.55;
+    const ly = n[1] * half[1] * 0.72;
+    const lz = (h.zFrac || 0) * half[2] + dirZ * 1.15;
+    _m0.set(lx, ly, lz);
+    outPos.copy(_m0).applyQuaternion(host.quaternion).add(host.position);
+    if (outForward) {
+      outForward.set(0, 0, dirZ).applyQuaternion(host.quaternion).normalize();
+    }
+    return true;
+  }
+  _m1.set(0, 0, -1).applyQuaternion(host.quaternion);
+  outPos.copy(host.position).addScaledVector(_m1, 3.0);
+  if (outForward) outForward.copy(_m1);
+  return false;
 }

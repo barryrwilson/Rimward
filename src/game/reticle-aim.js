@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SYSTEMS, U } from './state.js';
+import { effectiveTargetRange } from './ship-fit.js';
 
 /**
  * Shared HUD-reticle → world point. Combat fires along this ray.
@@ -108,7 +109,8 @@ export function pickReticleLock(ctx) {
   const cam = ctx.camera;
   const shipObj = ctx.ship?.object;
   if (!cam || !shipObj || !fillCamRay(ctx)) return null;
-  const range2 = U.TARGET_RANGE * U.TARGET_RANGE;
+  const lim = effectiveTargetRange(ctx);
+  const range2 = lim * lim;
   const origin = cam.position;
   const from = shipObj.position;
   const disc = { t: Infinity, live: null, wrap: null };

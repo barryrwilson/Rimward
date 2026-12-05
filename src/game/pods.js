@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { COMMODITIES, U } from './state.js';
 import { copyDataCargoEntry, dataRowsMatch, isDataCargo } from './data-trade.js';
 import { withoutGlobalRandom } from './random-scope.js';
+import { resolveMountedFit } from './ship-fit.js';
 
 /**
  * Cargo pods — shared infrastructure (orchestrator-owned).
@@ -801,9 +802,20 @@ export function initPods(ctx) {
           continue;
         }
 
-        // Auto-scoop: magnet in, collect at contact. Respects cargo capacity.
+        // Auto-scoop: magnet in, collect at contact. Respects cargo capacity
+        // plus dedicated Reinforced Brig cells for hunt prisoners (#443).
         // Homing ore flies at the live hull, not along the rock's orbit.
         if (playerObj && !ctx.flags.docked) {
+          const fit = resolveMountedFit(ctx);
+          const scoopMult = fit && Number.isFinite(fit.scoopRangeMult) && fit.scoopRangeMult > 1
+            ? fit.scoopRangeMult
+            : 1;
+          const brigCap = fit && Number.isFinite(fit.brigCapacity) && fit.brigCapacity > 0
+            ? Math.floor(fit.brigCapacity)
+            : 0;
+          const magnetRange = U.SCOOP_RANGE * 3 * scoopMult;
+          const magnetSpeed = 15 * Math.min(2.5, scoopMult);
+          const scoopRange = U.SCOOP_RANGE * scoopMult;
           _toPlayer.subVectors(playerObj.position, pod.mesh.position);
           let dist = _toPlayer.length();
           if (pod.home === true) {
@@ -819,16 +831,35 @@ export function initPods(ctx) {
             pod.mesh.position.addScaledVector(pod.velocity, dt);
             _toPlayer.subVectors(playerObj.position, pod.mesh.position);
             dist = _toPlayer.length();
-            if (dist < U.SCOOP_RANGE * 3 && dist > 1e-4) {
-              pod.mesh.position.addScaledVector(_toPlayer.normalize(), dt * 15);
+            if (dist < magnetRange && dist > 1e-4) {
+              pod.mesh.position.addScaledVector(_toPlayer.normalize(), dt * magnetSpeed);
               _toPlayer.subVectors(playerObj.position, pod.mesh.position);
               dist = _toPlayer.length();
             }
           }
-          if (dist < U.SCOOP_RANGE) {
-            const used = ctx.cargo.reduce((n, c) => n + c.units, 0);
+          if (dist < scoopRange) {
             const incoming = podUnits(pod);
-            if (used + incoming <= ctx.cargoCapacity) {
+            let prisonerUsed = 0;
+            let otherUsed = 0;
+            for (let k = 0; k < ctx.cargo.length; k++) {
+              const c = ctx.cargo[k];
+              if (!c || !Number.isFinite(c.units)) continue;
+              if (c.commodity === 'survivor' && c.source === 'playerKill') prisonerUsed += c.units;
+              else otherUsed += c.units;
+            }
+            let incomingPrisoner = 0;
+            let incomingOther = 0;
+            if (Array.isArray(pod.contents)) {
+              for (let k = 0; k < pod.contents.length; k++) {
+                const item = pod.contents[k];
+                if (!item || !Number.isFinite(item.units)) continue;
+                if (item.commodity === 'survivor' && item.source === 'playerKill') incomingPrisoner += item.units;
+                else incomingOther += item.units;
+              }
+            }
+            const prisonerOverflow = Math.max(0, (prisonerUsed + incomingPrisoner) - brigCap);
+            const generalNeeded = otherUsed + incomingOther + prisonerOverflow;
+            if (generalNeeded <= ctx.cargoCapacity) {
               mergePodContents(ctx.cargo, pod.contents);
               const commodity = podCommodityKey(pod);
               ctx.emit('podCollected', commodity
@@ -841,7 +872,10 @@ export function initPods(ctx) {
               // per free-space value — the pod sits in scoop range every frame,
               // so a per-frame emit would flood the ring; a later sale or
               // jettison changes `free` and earns one fresh receipt.
-              const free = Math.max(0, ctx.cargoCapacity - used);
+              const generalUsedNow = otherUsed + Math.max(0, prisonerUsed - brigCap);
+              const generalFree = Math.max(0, ctx.cargoCapacity - generalUsedNow);
+              const brigFree = Math.max(0, brigCap - prisonerUsed);
+              const free = incomingPrisoner > 0 && incomingOther === 0 ? generalFree + brigFree : generalFree;
               if (pod.blockedFree !== free) {
                 pod.blockedFree = free;
                 ctx.emit('podBlocked', { pod, units: incoming, free });

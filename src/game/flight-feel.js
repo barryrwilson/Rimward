@@ -26,18 +26,26 @@ export const TURN_MAX = {
   frigate: 0.18,
 };
 
+function clampTurnMult(turnMult) {
+  if (typeof turnMult !== 'number' || !Number.isFinite(turnMult) || turnMult <= 0) return 1;
+  if (turnMult < 0.5) return 0.5;
+  if (turnMult > 1.6) return 1.6;
+  return turnMult;
+}
+
 /**
  * Instantaneous turn rate (rad/s).
- * omega = min(TURN_MAX[class], max(speed, 8) / TURN_MIN_RADIUS[class])
- * Unknown classKey falls back to light.
+ * omega = min(TURN_MAX[class], max(speed, 8) / TURN_MIN_RADIUS[class]) * turnMult
+ * Unknown classKey falls back to light. Optional turnMult defaults to 1.
  */
-export function turnRateFor(classKey, speed) {
+export function turnRateFor(classKey, speed, turnMult = 1) {
   const key = Object.hasOwn(TURN_MIN_RADIUS, classKey) ? classKey : 'light';
   const radius = TURN_MIN_RADIUS[key] || TURN_MIN_RADIUS.light;
   const cap = TURN_MAX[key] ?? TURN_MAX.light;
   const s = Number.isFinite(speed) ? Math.abs(speed) : 0;
   const omega = Math.max(s, 8) / radius;
-  return omega < cap ? omega : cap;
+  const base = omega < cap ? omega : cap;
+  return base * clampTurnMult(turnMult);
 }
 
 /**
@@ -57,10 +65,12 @@ export const HOVER_RCS = {
  * Player hover / creep / full-stop rate. Same dogfight law as turnRateFor
  * once speed already exceeds the RCS floor (light ≈ 36 u/s).
  * Unknown classKey falls back to light; non-finite speed is 0 (via turnRateFor).
+ * Optional turnMult defaults to 1.
  */
-export function hoverTurnRateFor(classKey, speed) {
+export function hoverTurnRateFor(classKey, speed, turnMult = 1) {
   const key = Object.hasOwn(TURN_MIN_RADIUS, classKey) ? classKey : 'light';
-  const dogfight = turnRateFor(key, speed);
-  const rcs = Object.hasOwn(HOVER_RCS, key) ? HOVER_RCS[key] : HOVER_RCS.light;
+  const mult = clampTurnMult(turnMult);
+  const dogfight = turnRateFor(key, speed, mult);
+  const rcs = (Object.hasOwn(HOVER_RCS, key) ? HOVER_RCS[key] : HOVER_RCS.light) * mult;
   return dogfight < rcs ? rcs : dogfight;
 }

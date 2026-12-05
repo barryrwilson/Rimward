@@ -26,6 +26,14 @@ import { agentOwnsShip } from './controls.js';
 import { hasSurveyMarker } from '../game/survey-nav.js';
 import { isHuntQuarry } from '../game/prize.js'; // issue #271: a bound quarry reads CONTRACT on the bracket
 import { recoveryPod } from '../game/recovery.js';
+import { getModule } from '../game/modules.js';
+import {
+  resolveMountedFit,
+  mountedRowForFit,
+  primaryGroupModule,
+  effectiveTargetRange,
+  activeGroupHasMining,
+} from '../game/ship-fit.js';
 
 /**
  * RIMWARD HUD (doc §13) — cold frontier instrumentation (§18.4).
@@ -284,9 +292,41 @@ function contactsArcPath() {
 /** Empty groups never fall through to cannon; same selection as combat. */
 export const hudWeaponKey = selectedWeaponKey;
 
+/** Short, clean weapon token for multi-weapon WPN labels (textContent only). */
+function shortWeaponLabel(mod) {
+  if (!mod || typeof mod.name !== 'string') return '—';
+  return mod.name;
+}
+
 /** WPN rail copy. Names and ammo stay textContent; HUD never writes world keys. */
 export function weaponHudLabel(ctx) {
   const g = ctx.input.weaponGroup | 0;
+  const row = mountedRowForFit(ctx);
+  if (row && row.fit && typeof row.fit === 'object') {
+    const resolved = resolveMountedFit(ctx);
+    const slots = (g >= 1 && g <= 5) ? resolved?.fireGroups?.[g] : null;
+    if (!Array.isArray(slots) || slots.length === 0) {
+      if (g === 5 && psionicCatalogOk() && canFirePsionic(ctx)) {
+        return '5 · ' + (WEAPONS.psionic.name || '—');
+      }
+      return (g >= 1 && g <= 5 ? g : 1) + ' · —';
+    }
+    const names = [];
+    const ammos = [];
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i];
+      const mod = getModule(s.modId);
+      if (!mod) continue;
+      names.push(shortWeaponLabel(mod));
+      if (mod.ammoMax > 0) {
+        const entry = row.fit[s.slotId];
+        const a = Number.isInteger(entry?.ammo) && entry.ammo >= 0 ? entry.ammo : 0;
+        ammos.push(String(a));
+      }
+    }
+    if (names.length === 0) return g + ' · —';
+    return g + ' · ' + names.join(' + ') + (ammos.length > 0 ? ' · ' + ammos.join('/') : '');
+  }
   const wKey = hudWeaponKey(ctx);
   if (g === 4) {
     if (!wKey) return '4 · —';
@@ -2196,13 +2236,23 @@ export function initHud(ctx) {
             bracket.style.transform = 'translate3d(' + bxs + 'px,' + bys + 'px,0)';
           }
 
-          // Lead reticle: selected-weapon TOF. Mining hides. Empty group 4
-          // has no speed (no cannon fallback). A seated dart uses missile
-          // speed; the pip is advisory because the shot then turns.
-          const wKeyLead = hudWeaponKey(ctx);
-          const wLead = WEAPONS[wKeyLead];
-          let wSpeed = wKeyLead === 'mining' ? 0 : (wLead?.speed ?? 0);
-          if (wKeyLead === 'psionic' && !canFirePsionic(ctx)) wSpeed = 0;
+          // Lead reticle: primary weapon TOF in active fire group. Beams/mining hide.
+          let wSpeed = 0;
+          const fitRowLead = mountedRowForFit(ctx);
+          if (fitRowLead && fitRowLead.fit) {
+            const pMod = primaryGroupModule(ctx);
+            if (pMod) {
+              wSpeed = (pMod.beam === true || pMod.family === 'mining' || pMod.family === 'tractor' || pMod.family === 'mine')
+                ? 0 : (pMod.speed ?? 0);
+            } else if ((ctx.input.weaponGroup | 0) === 5 && psionicCatalogOk() && canFirePsionic(ctx)) {
+              wSpeed = WEAPONS.psionic.speed ?? 0;
+            }
+          } else {
+            const wKeyLead = hudWeaponKey(ctx);
+            const wLead = WEAPONS[wKeyLead];
+            wSpeed = wKeyLead === 'mining' ? 0 : (wLead?.speed ?? 0);
+            if (wKeyLead === 'psionic' && !canFirePsionic(ctx)) wSpeed = 0;
+          }
           relVel.copy(targetVel).sub(ctx.ship.velocity);
           const showLead = shipTgt && wSpeed > 0;
           if (showLead) {
@@ -2280,13 +2330,23 @@ export function initHud(ctx) {
         }
       }
 
-      // Range pop (Wave D): selected weapon envelope. Mining uses the head.
+      // Range pop (Wave D + Phase 3): active fire group primary weapon envelope.
       {
-        const wKeyR = hudWeaponKey(ctx);
-        let range = wKeyR === 'mining'
-          ? miningLaserFor(ctx.world.miningLaser).range
-          : (WEAPONS[wKeyR]?.range ?? 0);
-        if (wKeyR === 'psionic' && !canFirePsionic(ctx)) range = 0;
+        let range = 0;
+        const fitRowR = mountedRowForFit(ctx);
+        if (fitRowR && fitRowR.fit) {
+          const pModR = primaryGroupModule(ctx);
+          if (pModR) range = pModR.range ?? 0;
+          else if ((ctx.input.weaponGroup | 0) === 5 && psionicCatalogOk() && canFirePsionic(ctx)) {
+            range = WEAPONS.psionic.range ?? 0;
+          }
+        } else {
+          const wKeyR = hudWeaponKey(ctx);
+          range = wKeyR === 'mining'
+            ? miningLaserFor(ctx.world.miningLaser).range
+            : (WEAPONS[wKeyR]?.range ?? 0);
+          if (wKeyR === 'psionic' && !canFirePsionic(ctx)) range = 0;
+        }
         const inRange = !!(shipTgt && range > 0 && targetDistNow <= range);
         if (inRange !== last.inRange) {
           last.inRange = inRange;
@@ -2320,6 +2380,7 @@ export function initHud(ctx) {
       // Wave F contacts: scanner-gated bottom arc. Core ships keep DIST /
       // edge / lead / MATCH. Hide while docked or jumping. No reticle ring.
       {
+        const fitHud = resolveMountedFit(ctx);
         const scanner = contactsScanner(ctx.world.scanner);
         const showArc = contactsGate(scanner, ctx.flags.docked, jumping) && !!shipObj;
         if (showArc !== last.contactsShown) {
@@ -2338,7 +2399,8 @@ export function initHud(ctx) {
             s.haveLast = false;
           }
         } else {
-          const range = scanner >= 2 ? U.ENCOUNTER_BUBBLE * 2 : U.ENCOUNTER_BUBBLE;
+          const lockMult = fitHud && Number.isFinite(fitHud.lockRangeMult) && fitHud.lockRangeMult > 0 ? fitHud.lockRangeMult : 1;
+          const range = (scanner >= 2 ? U.ENCOUNTER_BUBBLE * 2 : U.ENCOUNTER_BUBBLE) * lockMult;
           const cap = scanner >= 2 ? CONTACT_SLOTS : CONTACT_MK1_CAP;
           const lockObj = shipTgt && target ? (target.object || null) : null;
           let nCand = 0;
@@ -2881,8 +2943,11 @@ export function initHud(ctx) {
             emitFamilyTick('bio', 'hullBand', { band: hullBandNow });
           }
         }
-        strainBar.set((player.heat / HEAT.max) * 100);
-        const pwrMax = POWER.max > 0 ? POWER.max : 1;
+        const heatMax = Number.isFinite(player.heatMax) && player.heatMax > 0 ? player.heatMax : HEAT.max;
+        strainBar.set((player.heat / heatMax) * 100);
+        const pwrMax = Number.isFinite(player.powerMax) && player.powerMax > 0
+          ? player.powerMax
+          : (POWER.max > 0 ? POWER.max : 1);
         const pwr = Number.isFinite(player.power) ? player.power : 0;
         powerBar.set((pwr / pwrMax) * 100);
         const oh = !!player.overheated;
@@ -2952,10 +3017,11 @@ export function initHud(ctx) {
         flight.classList.toggle('drift-active', dActive);
       }
 
-      // weapon group + strain readout (group 3 still names the installed head)
+      // weapon group + strain readout (configurable multi-weapon groups 1–5)
       const wLabel = weaponHudLabel(ctx);
       if (wLabel !== last.weapon) { last.weapon = wLabel; weaponName.textContent = wLabel; }
-      const wStrain = player ? Math.round((player.heat / HEAT.max) * 100) + '%' : '—';
+      const wHeatMax = player && Number.isFinite(player.heatMax) && player.heatMax > 0 ? player.heatMax : HEAT.max;
+      const wStrain = player ? Math.round((player.heat / wHeatMax) * 100) + '%' : '—';
       if (wStrain !== last.weaponStrain) { last.weaponStrain = wStrain; weaponStrain.textContent = wStrain; }
 
       // resources (non-critical, fades in combat)
@@ -3281,7 +3347,8 @@ export function initHud(ctx) {
       }
       if (!pKey && !target && shipObj) {
         const p = shipObj.position;
-        const r2 = U.TARGET_RANGE * U.TARGET_RANGE;
+        const lim = effectiveTargetRange(ctx);
+        const r2 = lim * lim;
         for (const s of ctx.ships) {
           if (s.state?.destroyed || !s.object) continue;
           const d = s.object.position;
@@ -3290,7 +3357,7 @@ export function initHud(ctx) {
         }
       }
       // Dock / Jump / Hail / Target win. A rock lock already has a mine target.
-      if (!pKey && (ctx.input.weaponGroup | 0) === 3 && shipObj && !isRockTarget(ctx, target)) {
+      if (!pKey && activeGroupHasMining(ctx) && shipObj && !isRockTarget(ctx, target)) {
         let n = NaN;
         let oreName = null;
         try {
@@ -3302,7 +3369,7 @@ export function initHud(ctx) {
           oreName = null;
         }
         if (Number.isFinite(n)) {
-          pKey = '3';
+          pKey = String(ctx.input.weaponGroup | 0);
           pVerb = oreName
             ? ('Mine · ' + oreName + ' ' + n + 'u')
             : ('Mine · belt ' + n + 'u');
@@ -3310,7 +3377,8 @@ export function initHud(ctx) {
       }
       if (!pKey && !target && shipObj) {
         const p = shipObj.position;
-        const r2 = U.TARGET_RANGE * U.TARGET_RANGE;
+        const lim = effectiveTargetRange(ctx);
+        const r2 = lim * lim;
         const rocks = ctx.asteroids && ctx.asteroids.list;
         if (rocks) {
           for (let i = 0; i < rocks.length; i++) {

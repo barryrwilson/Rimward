@@ -63,7 +63,8 @@ import { flushDisconnectedPreviews } from './yard-preview.js';
 import { syncPlayerHardware } from './ship.js';
 import { decodeKeyCode } from './key-code.js';
 import { JOB_MAX_HOPS, authoredHops, chartedAuthored, longRunDests, postingHops, postingHopsOk, hopPayMult, hopSpanMult, hopsLabel } from '../game/job-distance.js';
-import { writeMountedGear, applyAbominationStanding } from '../game/hangar.js';
+import { writeMountedGear, applyAbominationStanding, restockChaff, applyFlightEnvelope } from '../game/hangar.js';
+import { resolveMountedFit, effectiveTargetRange } from '../game/ship-fit.js';
 import {
   grantSwornGift,
   giftNoticeFor,
@@ -86,7 +87,7 @@ import {
   launcherAmmoMax,
 } from '../game/weapon-fit.js';
 import { trafficLots, applySurvivorSale } from '../game/trafficking.js';
-import { PRISONER_HANDOVER, prisonerUnits, applyPrisonerHandover } from '../game/prisoners.js'; // issue #273: the employer dock takes hunt prisoners
+import { PRISONER_HANDOVER, prisonerHandoverRates, prisonerUnits, applyPrisonerHandover } from '../game/prisoners.js'; // issue #273: the employer dock takes hunt prisoners
 import {
   planLaunch,
   launchBlockedLine,
@@ -3814,6 +3815,25 @@ function passengerStationName(sysId) {
   return SYSTEMS[sysId].station?.name ?? SYSTEMS[sysId].name;
 }
 
+/**
+ * Passenger cabin profile from the mounted hull's fitted Passenger Cabins
+ * (Phase 3 #443). Returns exact stock defaults (0 seats, 1.0× fare, 0 extra
+ * board slots) when no cabin is fitted.
+ */
+function passengerCabinProfile(ctx) {
+  const fit = resolveMountedFit(ctx);
+  const seats = fit && Number.isFinite(fit.passengerSeats) && fit.passengerSeats > 0
+    ? Math.floor(fit.passengerSeats)
+    : 0;
+  const fareBonus = fit && Number.isFinite(fit.passengerBonus) && fit.passengerBonus > 0
+    ? fit.passengerBonus
+    : 0;
+  const seatFareBonus = seats > 0 ? Math.min(1.0, (seats / 4) * 0.10) : 0;
+  const fareMult = 1 + fareBonus + seatFareBonus;
+  const extraSlots = seats > 0 ? Math.min(3, Math.floor(seats / 4)) : 0;
+  return { seats, fareBonus, fareMult, extraSlots };
+}
+
 function passengerPayLine(ctx, job) {
   const originId = Object.hasOwn(SYSTEMS, job.originSystem) ? job.originSystem : ctx.world.currentSystem;
   // Issue 176: the posted destination and its distance, not the primary gate.
@@ -3822,11 +3842,15 @@ function passengerPayLine(ctx, job) {
     : otherSystemId(ctx, originId);
   const destName = passengerStationName(destId) ?? 'the far station';
   const hops = postingHops(originId, destId);
-  const base = Math.round(FERRY_REWARD * hopPayMult(hops));
+  const cabin = passengerCabinProfile(ctx);
+  const base = Math.round(FERRY_REWARD * hopPayMult(hops) * cabin.fareMult);
   const est = job.state === 'accepted'
     ? (Number.isFinite(job.payQuoted) ? clampJobPay(job.payQuoted) : jobPayFor(ctx, originId, base))
     : jobPayFor(ctx, originId, base);
-  return `Escort to ${destName} (${hopsLabel(hops)}) — pays ${est} UU`;
+  const cabinNote = cabin.seats > 0
+    ? ` (${cabin.seats} berths, +${Math.round((cabin.fareMult - 1) * 100)}% cabin fare)`
+    : '';
+  return `Escort to ${destName} (${hopsLabel(hops)}) — pays ${est} UU${cabinNote}`;
 }
 
 function nextPassengerId(jobs, sysId) {
@@ -3875,7 +3899,8 @@ function makePassengerJob(ctx, sysId, slot) {
 
 function syncPassengerJobs(ctx, sysId) {
   if (!Object.hasOwn(SYSTEMS, sysId) || !passengerDestId(ctx, sysId)) return;
-  syncJobSlots(ctx, sysId, 'passenger', PASSENGER_SLOTS_PER_SYSTEM, makePassengerJob);
+  const slots = PASSENGER_SLOTS_PER_SYSTEM + passengerCabinProfile(ctx).extraSlots;
+  syncJobSlots(ctx, sysId, 'passenger', slots, makePassengerJob);
 }
 
 
@@ -3933,9 +3958,10 @@ function tradeRunBase(ctx, job) {
   return Math.round(tradePayBase(ctx, job.commodity, need) * hopPayMult(jobHops(job)));
 }
 
-/** Distance-scaled passenger fare. Derived, so a stuffed reward cannot pay. */
-function passengerRunBase(job) {
-  return Math.round(FERRY_REWARD * hopPayMult(jobHops(job)));
+/** Distance-scaled passenger fare (modulated by fitted Passenger Cabins). Derived, so a stuffed reward cannot pay. */
+function passengerRunBase(job, ctx = null) {
+  const mult = ctx ? passengerCabinProfile(ctx).fareMult : 1;
+  return Math.round(FERRY_REWARD * hopPayMult(jobHops(job)) * mult);
 }
 
 /** Trade card copy. Every card names its destination AND its distance. */
@@ -3997,7 +4023,7 @@ function applyPassengerRunDest(ctx, job, dest) {
   const hops = jobHops(job);
   const destName = passengerStationName(dest) ?? 'the far station';
   job.detail = passengerRunDetail(destName, hops);
-  job.reward = passengerRunBase(job);
+  job.reward = passengerRunBase(job, ctx);
   job.deadline = ctx.world.time + MINING_DEADLINE * hopSpanMult(hops);
   return true;
 }
@@ -4722,9 +4748,10 @@ function shadowFrameInputs(ctx, job) {
     payQuoted: job.payQuoted,
     secondsLeft: job.deadline - ctx.world.time,
     chartBinding: shadowChartBinding(ctx),
-    // Issue #239: the CURRENTLY mounted eye, read raw every frame. The pure
-    // evaluator owns strictness, so a corrupt value reads as stock there.
+    // Issue #239 / Phase 3 (#443): the CURRENTLY mounted eye & stealth rig,
+    // read raw every frame. The pure evaluator owns strictness.
     scannerTier: ctx.world.scanner,
+    ...shadowStealthInputs(ctx),
     liveId: null,
   };
   if (!sameSystem || !out.courierAlive || !shipObj || !Object.hasOwn(SYSTEMS, dest)) return out;
@@ -4746,6 +4773,34 @@ function shadowFrameInputs(ctx, job) {
   out.sightClear = shadowSightClear(pp.x, pp.y, pp.z, cp.x, cp.y, cp.z, shadowBodies(ctx));
   out.liveId = live.id ?? null;
   return out;
+}
+
+/**
+ * Compute extra courier-shadow suspicion and lock-range modifiers from the
+ * mounted fit's Cold-Running Stealth Rig / Wolfeye T3–T4 / hull affinity
+ * (Phase 3 #443). Leaves stock, Wolfeye Mk I, and Wolfeye Mk II without stealth
+ * gear bit-identical (suspicionMult === 1, stealthCloseMult === 1).
+ */
+function shadowStealthInputs(ctx) {
+  const fit = resolveMountedFit(ctx);
+  if (!fit) return { suspicionMult: 1, stealthCloseMult: 1, lockRange: U.TARGET_RANGE };
+  // `deepSuspicionGainFor(ctx.world.scanner)` already accounts for stock (0),
+  // Wolfeye Mk I (1), and Wolfeye Mk II (2). Only apply extra sensor reduction
+  // for T3/T4 sensors (`fit.scannerTier >= 3`) when `ctx.world.scanner >= 2`,
+  // plus any Cold-Running / Stealth Rig multiplier (`fit.stealthSuspMult < 1`).
+  let sensorExtra = 1;
+  if (fit.scannerTier >= 3 && ctx.world?.scanner >= 2
+    && Number.isFinite(fit.sensorSuspMult) && fit.sensorSuspMult > 0 && fit.sensorSuspMult < 0.75) {
+    sensorExtra = fit.sensorSuspMult / 0.75;
+  }
+  const stealthRigMult = Number.isFinite(fit.stealthSuspMult) && fit.stealthSuspMult > 0 && fit.stealthSuspMult < 0.999
+    ? Math.max(0.35, fit.stealthSuspMult)
+    : 1;
+  const combined = sensorExtra * stealthRigMult;
+  const suspicionMult = combined < 0.999 ? Math.max(0.25, combined) : 1;
+  const stealthCloseMult = stealthRigMult;
+  const lockRange = effectiveTargetRange(ctx);
+  return { suspicionMult, stealthCloseMult, lockRange };
 }
 
 function shadowChartBinding(ctx) {
@@ -6061,7 +6116,7 @@ function tickDeliveryJobs(ctx, ui, render) {
       job.state = 'failed';
       const pay = Number.isFinite(job.payQuoted)
         ? clampJobPay(job.payQuoted)
-        : clampJobPay(jobPayFor(ctx, origin, passengerRunBase(job)));
+        : clampJobPay(jobPayFor(ctx, origin, passengerRunBase(job, ctx)));
       noteJobOutcome(ctx, job, 'delivered', pay);
       ctx.world.credits += pay;
       const repLine = rewardDeliveryStanding(ctx, job, SYSTEMS[origin].faction);
@@ -7699,7 +7754,7 @@ export function initStation(ctx) {
         return;
       }
       job.destSystem = dest;
-      job.payQuoted = clampJobPay(jobPayFor(ctx, job.originSystem, passengerRunBase(job)));
+      job.payQuoted = clampJobPay(jobPayFor(ctx, job.originSystem, passengerRunBase(job, ctx)));
       job.deadline = ctx.world.time + MINING_DEADLINE * hopSpanMult(jobHops(job));
     } else if (job.kind === 'explore') {
       if (job.state !== 'offered') {
@@ -8933,8 +8988,12 @@ export function initStation(ctx) {
     const prisoners = prisonerUnits(ctx, currentId);
     if (prisoners > 0) {
       const fname = FACTIONS[faction]?.name ?? 'this dock';
+      const rates = prisonerHandoverRates(ctx);
+      const brigTag = rates.brigCapacity > 0
+        ? ` (Brig ${rates.brigCapacity} cells${rates.standingBonus > 0 ? `, +${rates.standingBonus} bonus standing` : ''})`
+        : '';
       h('div', 'people-note', panel,
-        `${prisoners} prisoner${prisoners === 1 ? '' : 's'} from your hunts. The ${fname} will take them at ${PRISONER_HANDOVER.uuPerHead} UU a head.`);
+        `${prisoners} prisoner${prisoners === 1 ? '' : 's'} from your hunts. The ${fname} will take them at ${rates.uuPerHead} UU a head${brigTag}.`);
       const row = h('div', 'screen-btnrow people-actions', panel);
       btn(row, 'Hand over prisoners', () => {
         const result = applyPrisonerHandover(ctx, currentId, faction);
@@ -9754,6 +9813,7 @@ export function initStation(ctx) {
       if (Number.isFinite(ctx.player.shellMax) && Number.isFinite(ctx.player.shell) && ctx.player.shell < ctx.player.shellMax) {
         ctx.player.shell = ctx.player.shellMax;
       }
+      restockChaff(ctx);
     }
     ensureArrivalHold(ctx);
     displayedHaulQuotes.clear(); // no quote from an earlier berth visit
@@ -9887,6 +9947,9 @@ export function initStation(ctx) {
     if (!applyBerthFlight(ctx, plan)) return hold('no-service', '');
 
     ctx.flags.docked = false;
+    // Phase 3 (#443): refresh mass/drive flight envelope on departure so any
+    // cargo bought/sold/jettisoned at berth takes effect immediately.
+    if (ctx.player?.classKey) applyFlightEnvelope(ctx, ctx.player.classKey);
     // Issue 219: launching keeps the system-arrival manifest.
     displayedHaulQuotes.clear();
     ui.open = false;
@@ -10214,9 +10277,10 @@ export function initStation(ctx) {
     const input = job.state === 'accepted' ? shadowFrameInputs(ctx, job) : {
       accepted: false, payQuoted: job.reward, secondsLeft: job.deadline - ctx.world.time,
       employerStation: spyStationName(job.originSystem, 'the employer dock'), chartBinding: shadowChartBinding(ctx),
-      // Issue #239: an OFFER quotes the same mounted-eye rate an accepted row
-      // would charge, so the terms the player reads before accepting match.
+      // Issue #239 / Phase 3 (#443): an OFFER quotes the same mounted-eye &
+      // stealth-rig rate an accepted row would charge, so terms match.
       scannerTier: ctx.world.scanner,
+      ...shadowStealthInputs(ctx),
     };
     const state = job.shadow;
     const deep = state?.deep;
@@ -10231,8 +10295,8 @@ export function initStation(ctx) {
       // accepted rows from the same input the terms were built from. The tier
       // itself stays out — `ctx.world.scanner` is already observable, and only
       // the rate actually being charged belongs on a mission projection.
-      suspicionGain: deepSuspicionGainFor(input.scannerTier),
-      suspicionNote: deepSuspicionExplanation(input.scannerTier),
+      suspicionGain: deepSuspicionGainFor(input.scannerTier, input.suspicionMult),
+      suspicionNote: deepSuspicionExplanation(input.scannerTier, input.suspicionMult),
     };
     // Issue #240: the derived conflict observation. `evidenceRef` is exactly
     // the first 8 characters of the internal token, matching the human dossier
