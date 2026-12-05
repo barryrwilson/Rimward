@@ -101,7 +101,7 @@ await runLive('survivor-prisoners', async ({ c, result, act, observe, wait, chec
   assert.equal((await snap()).credits, stateAfter.credits, 'no double payout');
 
   // C. A non-employer dock names the real outlets for other-faction survivors:
-  //    their own dock, or a Gilded fence. No prisoner offer is invented here.
+  //    their own dock, or a Gilded Chain dock's People (7) transfer desk. No prisoner offer is invented here.
   await dockAt('veridian');
   await pushSurvivor('redledger', 1, quarry.name);
   await act('openService', { id: 'people' });
@@ -110,7 +110,7 @@ await runLive('survivor-prisoners', async ({ c, result, act, observe, wait, chec
   const elseRow = rowWith(veridian.view, 'Their own docks will take them home');
   assert.ok(elseRow, 'the People pane names where these survivors can go: ' + JSON.stringify((veridian.view?.rows ?? []).map((r) => r.text)));
   assert.match(elseRow.text, /Red Ledger/);
-  assert.match(elseRow.text, /Gilded fence/);
+  assert.match(elseRow.text, /Gilded Chain dock's People \(7\) transfer desk/);
   assert.ok(!rowWith(veridian.view, 'prisoners from your hunts'), 'no prisoner offer where no local quarry of that faction died');
   assert.ok(!actionWith(veridian.view, 'Hand over prisoners'), 'no handover button without eligible crew');
   result.veridian = veridian.view;

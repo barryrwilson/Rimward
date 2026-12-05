@@ -1,4 +1,5 @@
 import { FACTIONS } from './state.js';
+import { prisonerHandoverRates } from './prisoners.js';
 
 /**
  * Gilded Chain people transfer. Authored UU / standing / fear tables and the
@@ -41,7 +42,9 @@ function normalizeSource(source) {
 
 function holdCap(ctx) {
   const cap = Number(ctx?.cargoCapacity);
-  return Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 99;
+  const base = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 99;
+  const brig = prisonerHandoverRates(ctx).brigCapacity;
+  return base + brig;
 }
 
 function survivorUnitCount(row, cap) {

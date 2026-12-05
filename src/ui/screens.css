@@ -412,6 +412,19 @@
   font-size: 12px;
 }
 
+.market-open-trade {
+  color: var(--rw-good);
+  letter-spacing: 0.06em;
+  font-size: 12px;
+}
+
+.market-gilded-transfer-note {
+  padding: 6px 10px;
+  border-left: 2px solid var(--rw-warm);
+  background: rgba(255, 180, 84, 0.06);
+  color: #dfe9f4;
+}
+
 /* Issue #179: a transient event-driven quote, named on the row it moved. */
 .market-event {
   color: var(--rw-warm);
