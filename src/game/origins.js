@@ -206,6 +206,9 @@ function hullPreviewLine(id) {
     const m = laser.name.match(/Mk\s*[IVXLCDM]+/i);
     if (m) mk = m[0];
   }
+  if (spec.hullKind === 'living' && spec.faction === 'independent') {
+    return `Hull Living ${spec.classKey} ${hull}${DOT}${mk}${DOT}hold ${hold}`;
+  }
   const fac = factionPaintName(spec.faction);
   const kindLabel = spec.hullKind === 'living' ? 'living' : 'mech';
   return `Hull ${fac} ${spec.classKey} (${kindLabel}) ${hull}${DOT}${mk}${DOT}hold ${hold}`;

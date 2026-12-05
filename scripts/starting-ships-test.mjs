@@ -4,8 +4,9 @@
  * Verifies:
  *  1. Origin picker previews reflect each origin's hull (faction + light + mech/living),
  *     start system (Cradle for Beautiful Ones Initiate), and experience tier.
- *  2. Exactly one origin (beautiful) starts with a living ship (Beautiful Ones light GLB
- *     in bt_cradle, bio HUD, psionics, starter grace, outward safe spawn).
+ *  2. Exactly one origin (beautiful) starts with the Player Living Hull (procedural
+ *     living light, faction 'independent', in bt_cradle, bio HUD, psionics, starter
+ *     grace, outward safe spawn — NOT the Beautiful Ones faction light GLB).
  *  3. Every other origin starts with the smallest mech hull (light, hullKind: 'built')
  *     of the starting system's faction (freehold for greenhand; redledger in rl_toll
  *     for ledgerDebt; gilded in gc_auction for marked; redledger in redmarch for drifter),
@@ -97,12 +98,13 @@ const EXPECTED = {
   },
   beautiful: {
     system: 'bt_cradle',
-    faction: 'beautiful',
+    faction: 'independent',
     hullKind: 'living',
+    proceduralLiving: true,
     hud: 'bio',
     psionic: true,
     hold: 20,
-    previewHull: 'Hull Beautiful Ones light (living) 100 \u00b7 Mk I \u00b7 hold 20',
+    previewHull: 'Hull Living light 100 \u00b7 Mk I \u00b7 hold 20',
     previewStart: 'Start Cradle',
     previewExp: 'New player \u2014 living-ship care',
   },
@@ -168,14 +170,20 @@ if (singleOrigin) {
   assert.equal(row.classKey, 'light', `${singleOrigin} hangar row classKey`);
   assert.equal(row.hullKind, exp.hullKind, `${singleOrigin} hangar row hullKind`);
 
-  // Verify real faction GLB loads cleanly
-  if (ctx.ship.hullRig?.platedLoad) {
-    const upgraded = await ctx.ship.hullRig.platedLoad;
-    assert.equal(upgraded, true, `${singleOrigin} GLB prime succeeded`);
+  // Verify visual rig: procedural Player Living Hull vs real faction mech GLB
+  if (exp.proceduralLiving) {
+    assert.equal(ctx.ship.hullRig?.plated, null, `${singleOrigin} wears procedural Player Living Hull (no plated GLB)`);
+    assert.equal(ctx.ship.hullRig?.platedIsAsset, false, `${singleOrigin} does not wear a faction GLB asset`);
+    assert.ok(ctx.ship.hullRig?.fleshMat && ctx.ship.hullRig?.veinTex, `${singleOrigin} builds living flesh/vein rig`);
+  } else {
+    if (ctx.ship.hullRig?.platedLoad) {
+      const upgraded = await ctx.ship.hullRig.platedLoad;
+      assert.equal(upgraded, true, `${singleOrigin} GLB prime succeeded`);
+    }
+    assert.equal(ctx.ship.hullRig?.platedIsAsset, true, `${singleOrigin} wears real GLB asset`);
+    assert.equal(ctx.ship.hullRig?.platedFaction, exp.faction, `${singleOrigin} GLB faction matches`);
+    assert.equal(ctx.ship.hullRig?.platedClassKey, 'light', `${singleOrigin} GLB classKey matches`);
   }
-  assert.equal(ctx.ship.hullRig?.platedIsAsset, true, `${singleOrigin} wears real GLB asset`);
-  assert.equal(ctx.ship.hullRig?.platedFaction, exp.faction, `${singleOrigin} GLB faction matches`);
-  assert.equal(ctx.ship.hullRig?.platedClassKey, 'light', `${singleOrigin} GLB classKey matches`);
 
   // Verify HUD root data-family reflects mounted hull
   const hudEl = document.getElementById('hud');
@@ -218,7 +226,7 @@ if (singleOrigin) {
     const fed = ctx.stationDesk.feed({ kind: 'rock' });
     assert.equal(fed.ok, true, 'living hull can feed living rock');
 
-    // Death with no save rebuilds Beautiful Ones living light hull with tenderness wound
+    // Death with no save rebuilds Player Living Hull with tenderness wound
     ctx.stationDesk.undock();
     tick(ctx, systems, 2);
     dom.store.delete('rimward-save-v1');
@@ -227,7 +235,8 @@ if (singleOrigin) {
     tick(ctx, systems, 3);
     dom.dispatchKey('Enter');
     assert.equal(ctx.player.hullKind, 'living', 'beautiful freshStart stays living');
-    assert.equal(ctx.player.faction, 'beautiful', 'beautiful freshStart keeps beautiful faction');
+    assert.equal(ctx.player.faction, 'independent', 'beautiful freshStart keeps Player Living Hull faction');
+    assert.equal(ctx.ship.hullRig?.plated, null, 'beautiful freshStart wears procedural Player Living Hull');
     assert.equal(ctx.bio.mood, 'pained', 'beautiful freshStart retains companion wound tenderness');
   } else if (singleOrigin === 'greenhand') {
     // Living-ship care is paused on built mech hulls

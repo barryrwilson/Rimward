@@ -545,11 +545,11 @@ const LIVING_STARTER_ORIGIN = 'beautiful';
 
 /**
  * Authored starter hull spec for a chosen origin id.
- * Only 'beautiful' (Beautiful Ones Initiate) starts with a living ship
- * (Beautiful Ones light GLB). Every other origin starts with the smallest
- * mechanical hull ('light', hullKind 'built') of the starting system's faction.
- * Missing/unknown origin falls back to the legacy independent living light so
- * pre-origin / legacy v1 save migrations stay backwards-compatible.
+ * Only 'beautiful' (Beautiful Ones Initiate) starts with the Player Living Hull
+ * (procedural living light, faction 'independent'). Every other origin starts
+ * with the smallest mechanical hull ('light', hullKind 'built') of the starting
+ * system's faction. Missing/unknown origin falls back to the legacy independent
+ * living light so pre-origin / legacy v1 save migrations stay backwards-compatible.
  */
 export function starterShipSpecForOrigin(originId) {
   if (typeof originId !== 'string' || !originId || RESERVED_IDS.has(originId) || !Object.hasOwn(ORIGINS, originId)) {
@@ -568,7 +568,7 @@ export function starterShipSpecForOrigin(originId) {
   const sysFaction = SYSTEMS[startSystem]?.faction;
   const isLiving = originId === LIVING_STARTER_ORIGIN;
   const faction = isLiving
-    ? 'beautiful'
+    ? 'independent'
     : (typeof sysFaction === 'string' && sysFaction && !RESERVED_IDS.has(sysFaction) ? sysFaction : 'freehold');
   const classKey = 'light';
   const hullKind = isLiving ? 'living' : 'built';
