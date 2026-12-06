@@ -102,6 +102,7 @@ const plumeGeometry = (() => {
 
 const _size = new THREE.Vector3();
 const _center = new THREE.Vector3();
+const _worldPos = new THREE.Vector3();
 // Flicker phase: a golden-angle walk, not Math.random — the plume must never
 // perturb the shared RNG stream that world generation and the boot test read.
 let phaseWalk = 0;
@@ -217,6 +218,8 @@ export function attachThruster(root, faction, classKey, glowGroup, bead) {
     classKey,
     plumeWidth,
     hullRadius,
+    baseColor: new THREE.Color(style.glow),
+    beaconColor: new THREE.Color(style.beacon),
     level: 0,
     lastElapsed: null,
     phase: (phaseWalk++ * 2.399963) % (Math.PI * 2),
@@ -230,11 +233,15 @@ export function attachThruster(root, faction, classKey, glowGroup, bead) {
  * caller's monotonic clock; the ease derives its own dt from it. `camera`,
  * when given, drives the issue #351 distance fade (null = no fade, the
  * node-test path); `root.position` must be the hull's world position.
+ * Optional `burnIntensity` (0..1, default 0) overdrives the player's built
+ * nozzle flare & plume into white-hot beacon HDR during afterburner while
+ * keeping NPCs and cruise byte-identical.
  */
-export function updateThruster(root, speed, elapsed, reducedMotion = false, camera = null) {
+export function updateThruster(root, speed, elapsed, reducedMotion = false, camera = null, burnIntensity = 0) {
   const th = root && root.userData && root.userData.thruster;
   if (!th) return;
   const spd = Number.isFinite(speed) && speed > 0 ? speed : 0;
+  const burn = Number.isFinite(burnIntensity) && burnIntensity > 0 ? clamp(burnIntensity, 0, 1) : 0;
   const target = clamp(spd / classCruise(th.classKey), 0, LEVEL_MAX);
   const t = Number.isFinite(elapsed) ? elapsed : 0;
   const dt = th.lastElapsed === null ? DT_MAX : clamp(t - th.lastElapsed, 0, DT_MAX);
@@ -244,17 +251,24 @@ export function updateThruster(root, speed, elapsed, reducedMotion = false, came
   const level = th.level;
 
   const lit = Math.min(level, 1);
-  th.bead.scale.copy(th.restScale).multiplyScalar(1 + BEAD_SWELL * lit);
+  th.bead.scale.copy(th.restScale).multiplyScalar(1 + BEAD_SWELL * lit + 0.40 * burn);
 
   // Issue #351 distance fade: the cones fade out with camera distance so
   // gate-lane traffic never glows at landmark scale. The bead is untouched —
   // a lit drive point at range is traffic, a 50 u cone is an artifact.
+  // Use world position when the asset root is nested under a parent group
+  // (e.g. the player's wrap -> flesh -> ship.object rig, where root.position
+  // stays at local 0,0,0 while the ship flies thousands of units from origin).
   const cam = camera && camera.isPerspectiveCamera ? camera : null;
-  const fade = cam
-    ? 1 - clamp((cam.position.distanceTo(root.position) - FADE_START) / (FADE_END - FADE_START), 0, 1)
-    : 1;
+  let fade = 1;
+  if (cam) {
+    const pos = root.parent && !root.parent.isScene
+      ? root.getWorldPosition(_worldPos)
+      : root.position;
+    fade = 1 - clamp((cam.position.distanceTo(pos) - FADE_START) / (FADE_END - FADE_START), 0, 1);
+  }
 
-  if (level < LEVEL_SHOW || fade <= 0) {
+  if ((level < LEVEL_SHOW && burn <= 0.01) || fade <= 0) {
     th.core.visible = false;
     th.halo.visible = false;
     return;
@@ -262,17 +276,22 @@ export function updateThruster(root, speed, elapsed, reducedMotion = false, came
   const flicker = reducedMotion
     ? 1
     : 1 + FLICKER_AMP * Math.sin(t * 37 + th.phase) * Math.sin(t * 23.3 + th.phase * 0.7);
-  const w = th.plumeWidth * (0.6 + 0.4 * lit) * flicker;
+  const effectiveLevel = Math.max(level, burn * 1.15);
+  const w = th.plumeWidth * (0.6 + 0.4 * lit + 0.36 * burn) * flicker;
   // Issue #351: cap the absolute stretch. The cap is expressed on the halo
   // length (PLUME_LEN_CAP), so len saturates at CAP / HALO_LEN and the core
   // keeps its authored CORE_LEN:HALO_LEN proportion under the cap.
-  const len = Math.min(th.hullRadius * level * flicker, PLUME_LEN_CAP / HALO_LEN);
+  const len = Math.min(th.hullRadius * effectiveLevel * (1 + 0.25 * burn) * flicker, PLUME_LEN_CAP / HALO_LEN);
   th.core.visible = true;
   th.halo.visible = true;
   th.core.scale.set(w * CORE_WIDTH, w * CORE_WIDTH, len * CORE_LEN);
   th.halo.scale.set(w * HALO_WIDTH, w * HALO_WIDTH, len * HALO_LEN);
-  th.core.material.uniforms.uOpacity.value = CORE_OPACITY * (0.35 + 0.65 * lit) * fade;
-  th.halo.material.uniforms.uOpacity.value = HALO_OPACITY * (0.3 + 0.7 * lit) * fade;
+  if (th.baseColor && th.beaconColor) {
+    th.core.material.uniforms.uColor.value.copy(th.baseColor).lerp(th.beaconColor, 0.45 * burn);
+    th.halo.material.uniforms.uColor.value.copy(th.baseColor).lerp(th.beaconColor, 0.18 * burn);
+  }
+  th.core.material.uniforms.uOpacity.value = CORE_OPACITY * (0.35 + 0.65 * lit + 0.65 * burn) * fade;
+  th.halo.material.uniforms.uOpacity.value = HALO_OPACITY * (0.3 + 0.7 * lit + 0.45 * burn) * fade;
 }
 
 /** Dispose the instance-owned plume materials. Geometry is shared; keep it. */

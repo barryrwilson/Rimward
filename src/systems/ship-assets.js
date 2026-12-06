@@ -740,7 +740,9 @@ export function updateShipAsset(object, elapsed, reducedMotion = false, camera, 
     updateDistanceBands(object, camera);
     object.userData.lod?.update(camera);
   }
-  updateThruster(object, speed, elapsed, reducedMotion, camera); // built hulls only (no-op otherwise)
+  const rawBurn = object.userData.burnIntensity;
+  const burn = Number.isFinite(rawBurn) && rawBurn > 0 ? Math.min(rawBurn, 1) : 0;
+  updateThruster(object, speed, elapsed, reducedMotion, camera, burn); // built hulls only (no-op otherwise)
   const uniforms = object.userData.swimUniforms;
   if (!uniforms) return;
   const spd = Number.isFinite(speed) ? Math.max(speed, 0) : 0;
@@ -750,8 +752,10 @@ export function updateShipAsset(object, elapsed, reducedMotion = false, camera, 
   uniforms.uSwimTime.value = elapsed;
   uniforms.uSwimAmp.value = reducedMotion ? 0 : 1;
   uniforms.uSwimHz.value =
-    (SWIM_IDLE_HZ + (SWIM_CRUISE_HZ - SWIM_IDLE_HZ) * speedNorm) * cadence.hzScale;
-  uniforms.uSwimSweep.value = reducedMotion ? 0 : cadence.sweepScale;
+    (SWIM_IDLE_HZ + (SWIM_CRUISE_HZ - SWIM_IDLE_HZ) * speedNorm) *
+    cadence.hzScale *
+    (1 + 0.48 * burn);
+  uniforms.uSwimSweep.value = reducedMotion ? 0 : cadence.sweepScale * (1 + 0.36 * burn);
   const gait = gaitFor(object.userData.classKey);
   uniforms.uSwimSpineX.value = gait.spineX;
   uniforms.uSwimFlapY.value = gait.flapY;

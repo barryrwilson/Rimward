@@ -30,6 +30,7 @@ import { berthHeld } from './overlay-policy.js';
 import { registerBerthFlight } from '../game/launch-clearance.js';
 import { applyPadSpeedGovernor } from '../game/pad-speed-governor.js';
 import { corridorMultiplier } from '../game/regions.js';
+import { createAfterburnerFx } from './afterburner-fx.js';
 
 export { applyFlightEnvelope };
 
@@ -65,11 +66,13 @@ export { applyFlightEnvelope };
  * re-aligns to facing over 0.8 s on release). Lateral/vertical strafe
  * rides along the ship's right/up axes.
  *
- * Afterburner trail (wave-6 polish): a pooled THREE.Points ring buffer
- * (preallocated position/color buffers + per-point life array) emitted at
- * the tail while ctx.ship.burnerActive, aged and faded in place via the
- * color buffer (additive blending: black = gone). Hidden otherwise, and
- * suppressed entirely under ctx.settings.reducedMotion.
+ * Afterburner VFX (afterburner-fx.js): restrained, volumetric, turn-bending 3D
+ * systems for Mech (nozzle-anchored 3-layer 3D-FBM plasma jet, standing Mach
+ * shock-diamond core, vacuum-expansion ion bell & fine velocity-aligned micro-
+ * sparks in faction glow/beacon hues) vs Living (skin-hugging FBM bioluminescent
+ * current wave, unfurling 3D pelagic silk fin-veils with transverse caustic
+ * ripples & delicate pinpoint plankton motes in live mood + vein violet hues).
+ * Respects ctx.settings.reducedMotion.
  *
  * Owns ctx.ship (object/velocity/speed/burner/drift state) and ctx.player
  * (state record via createShipState); positions ctx.camera every frame.
@@ -105,6 +108,8 @@ const _lockVel = new THREE.Vector3(); // smoothed lock world velocity (rock MATC
 const _lookTarget = new THREE.Vector3();
 const _moodColor = new THREE.Color(0x4fe0c8); // lerped toward the mood tint
 const _targetColor = new THREE.Color();
+const _eyeBaseColor = new THREE.Color(0x9ffff0);
+const _eyeSurgeColor = new THREE.Color(0xe6fffc);
 
 // Hull bounce: reused every frame. collectBodies / resolveMover write in place.
 const _bodies = { count: 0, items: [] };
@@ -194,17 +199,6 @@ const MOOD_VISUALS = {
 };
 const ANXIOUS_JITTER_AMP = 0.05; // world units of idle flesh tremor
 
-// Afterburner trail (wave-6): pooled ring buffer, teal-white in the
-// bioluminescence family, faded via the color buffer (additive: black = gone).
-const TRAIL_COUNT = 120; // ring-buffer capacity
-const TRAIL_LIFE = 0.9; // s per point
-const TRAIL_EMIT = 2; // points emitted per frame while burning
-const TRAIL_TAIL = 2.3; // units behind ship center (nose = -Z)
-const TRAIL_SPREAD = 0.55; // emission jitter
-const TRAIL_R = 0.62; // teal-white tint (vein family)
-const TRAIL_G = 1.0;
-const TRAIL_B = 0.9;
-
 /**
  * Bioluminescent vein texture: branching random-walk lines on dark flesh.
  *
@@ -264,23 +258,6 @@ export function makeVeinTexture() {
   return tex;
 }
 
-/** Small soft radial dot sprite for the afterburner trail points. */
-function makeSoftDotTexture() {
-  const size = 32;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const g = canvas.getContext('2d');
-  const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.4, 'rgba(255,255,255,0.55)');
-  grad.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, size, size);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 /**
  * Rest-pose scale vs light. Light stays 1 so this sculpt remains P.
  * Other classes use charter target / P. classKey is save-controlled.
@@ -325,6 +302,11 @@ export function makeLivingHull(classKey = 'light') {
 
   let zMin = Infinity;
   let zMax = -Infinity;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let tipLeftIdx = 0;
+  let tipRightIdx = 0;
+  let tailIdx = 0;
 
   for (let i = 0; i < count; i++) {
     const i3 = i * 3;
@@ -353,7 +335,9 @@ export function makeLivingHull(classKey = 'light') {
     base[i3 + 1] = y;
     base[i3 + 2] = z;
     if (z < zMin) zMin = z;
-    if (z > zMax) zMax = z;
+    if (z > zMax) { zMax = z; tailIdx = i; }
+    if (x < minX) { minX = x; tipLeftIdx = i; }
+    if (x > maxX) { maxX = x; tipRightIdx = i; }
   }
 
   const zSpan = zMax - zMin;
@@ -369,7 +353,7 @@ export function makeLivingHull(classKey = 'light') {
   pos.array.set(base);
   pos.needsUpdate = true;
   geo.computeVertexNormals();
-  return { geo, base, zNorm, wingness, count, restScale, sx, sy, sz };
+  return { geo, base, zNorm, wingness, count, restScale, sx, sy, sz, tipLeftIdx, tipRightIdx, tailIdx };
 }
 
 let currentRig = null;
@@ -437,7 +421,7 @@ function buildLivingVisual(classKey = 'light') {
   const flesh = new THREE.Object3D();
   root.add(flesh);
 
-  const { geo, base, zNorm, wingness, count, restScale, sx, sy, sz } =
+  const { geo, base, zNorm, wingness, count, restScale, sx, sy, sz, tipLeftIdx, tipRightIdx, tailIdx } =
     makeLivingHull(classKey);
   const veinTex = makeVeinTexture();
   const fleshMat = new THREE.MeshPhysicalMaterial({
@@ -498,6 +482,9 @@ function buildLivingVisual(classKey = 'light') {
     restScale,
     posAttr,
     arr: posAttr.array,
+    tipLeftIdx,
+    tipRightIdx,
+    tailIdx,
     fleshMat,
     veinTex,
     eyeGeo,
@@ -796,31 +783,11 @@ export function initShip(ctx) {
   root.lookAt(config.world.sunPosition);
   scene.add(root);
 
-  // --- Afterburner trail (wave-6): pooled Points ring buffer, built once.
-  // Positions/colors/life are preallocated; per-frame work is in-place
-  // buffer writes + needsUpdate. World-space (NOT parented to the ship) so
-  // the trail lingers along the flight path.
-  const trailGeo = new THREE.BufferGeometry();
-  const trailPos = new Float32Array(TRAIL_COUNT * 3);
-  const trailCol = new Float32Array(TRAIL_COUNT * 3); // starts black = gone
-  trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
-  trailGeo.setAttribute('color', new THREE.BufferAttribute(trailCol, 3));
-  const trailLife = new Float32Array(TRAIL_COUNT); // >0 = live
-  const trailPoints = new THREE.Points(
-    trailGeo,
-    new THREE.PointsMaterial({
-      size: 0.7,
-      map: makeSoftDotTexture(),
-      vertexColors: true,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-  );
-  trailPoints.frustumCulled = false; // points roam; skip stale culling
-  trailPoints.visible = false;
-  scene.add(trailPoints);
-  let trailHead = 0; // ring-buffer write cursor
+  // --- Afterburner VFX: distinct Mech (plasma jet, Mach diamonds, shock rings,
+  // exhaust ribbon, sparks, speed-needles) vs Living (Fresnel slipstream aura,
+  // wingtip + tail vortex ribbons, scalloped bio-ripples, swirling spores,
+  // bioluminescent filaments). Pooled inside withoutGlobalRandom (zero RNG impact).
+  const afterburnerFx = createAfterburnerFx(scene);
 
   ship.object = root;
   ship.velocity.set(0, 0, 0);
@@ -837,6 +804,9 @@ export function initShip(ctx) {
   let shakePhase = 0; // steps on each impulse so hits do not share a waveform
   let recoilZ = 0; // remaining flesh kick, local +Z (backward)
   let recoilY = 0; // remaining flesh kick, local +Y (up)
+  let burnKickZ = 0; // decaying ignition surge/kick on flesh Z
+  let burnSurge = 0; // eased 0..1 afterburner visual envelope
+  let wasBurnerActive = false; // detects rising edge for ignition burst/kick
   let hullJoltAmp = 0; // unshielded hull-hit shudder on player visual hull
   let hullJoltRoll = 0; // decaying roll kick on bare-hull hits
   let hullJoltPitch = 0; // decaying pitch kick on bare-hull hits
@@ -865,6 +835,10 @@ export function initShip(ctx) {
     ship.speed = 0;
     ship.driftActive = false;
     ship.burnerActive = false;
+    burnSurge = 0;
+    wasBurnerActive = false;
+    burnKickZ = 0;
+    afterburnerFx.reset();
     realigning = false;
     realignT = 0;
     _realignFrom.set(0, 0, 0);
@@ -911,7 +885,10 @@ export function initShip(ctx) {
       // Player destroyed: save.js owns the death/reload flow — emit nothing,
       // move nothing (combat.js emits 'playerDestroyed').
       if (ctx.player?.destroyed) {
-        trailPoints.visible = false; // no ghost trail frozen on the death frame
+        burnSurge = 0;
+        wasBurnerActive = false;
+        burnKickZ = 0;
+        afterburnerFx.reset(); // no ghost trail frozen on the death frame
         return;
       }
 
@@ -1321,6 +1298,14 @@ export function initShip(ctx) {
 
       // ================= LIVING MOTION =================
       const t = ctx.elapsed;
+      const reducedMotion = ctx.settings?.reducedMotion === true;
+      const burnerJustStarted = ship.burnerActive && !wasBurnerActive;
+      wasBurnerActive = ship.burnerActive;
+      const burnTarget = ship.burnerActive && !docked && !ctx.gate.jumping ? 1 : 0;
+      const burnRate = burnTarget > burnSurge ? 10.5 : 4.6;
+      burnSurge += (burnTarget - burnSurge) * (1 - Math.exp(-burnRate * dt));
+      if (Math.abs(burnTarget - burnSurge) < 1e-3) burnSurge = burnTarget;
+
       const speedNorm = Math.min(ship.speed / shipCfg.maxSpeed, 1.5);
 
       // Swim wave: frequency/amplitude scale with speed, never reach zero.
@@ -1343,8 +1328,13 @@ export function initShip(ctx) {
           mood.rate;
         flapAmp = (0.16 + 0.5 * speedNorm) * restScale;
       }
+      if (burnSurge > 0.001) {
+        // Bioluminescent surge sprint: visibly faster, deeper strokes while burning.
+        swimHz *= 1 + 0.48 * burnSurge;
+        flapAmp *= 1 + 0.36 * burnSurge;
+      }
       swimPhase += dt * Math.PI * 2 * swimHz;
-      const bodyAmp = (0.1 + 0.22 * speedNorm) * restScale;
+      const bodyAmp = (0.1 + 0.22 * speedNorm) * restScale * (1 + 0.28 * burnSurge);
 
       // Breath + heartbeat (always on).
       const breathPhase = t * Math.PI * 2 * BREATH_HZ;
@@ -1423,12 +1413,17 @@ export function initShip(ctx) {
           input.throttle *
           thrustCap *
           (ship.burnerActive ? shipCfg.afterburner.multiplier : 1);
-        fleshMat.emissiveIntensity += 0.6 * Math.min(thrust, 1);
-        underLight.intensity = 5 + thrust * 22 + heart * 5;
+        const bioSurgePulse = reducedMotion ? 1 : 0.92 + 0.14 * Math.sin(t * 11.0);
+        fleshMat.emissiveIntensity += 0.6 * Math.min(thrust, 1) + 1.15 * burnSurge * bioSurgePulse;
+        underLight.intensity = 5 + thrust * 22 + heart * 5 + 20 * burnSurge;
+        if (rig.eyeMat) {
+          rig.eyeMat.color.copy(_eyeBaseColor).lerp(_eyeSurgeColor, burnSurge);
+        }
       } else if (rig.plated) {
         // GLB hull (built or faction living): LOD + drive plume / GPU swim.
         // ship.speed is the current velocity magnitude, so the afterburner,
         // vector-hold drift, and living swim cadence all read truthfully.
+        if (rig.plated.userData) rig.plated.userData.burnIntensity = burnSurge;
         animateShipMesh(rig.plated, t, ctx.settings?.reducedMotion === true, camera, ship.speed);
       }
 
@@ -1453,47 +1448,6 @@ export function initShip(ctx) {
       breathScale += (breathTarget - breathScale) * (1 - Math.exp(-BREATH_SCALE_LERP * dt));
       flesh.scale.setScalar(breathScale);
       // ================================================
-
-      // --- Afterburner trail (wave-6): emit at the tail while burning;
-      // age + fade in place. reducedMotion → no emission, trail hidden.
-      const reducedMotion = ctx.settings?.reducedMotion === true;
-      let trailTouched = false;
-      if (!reducedMotion && ship.burnerActive && !docked) {
-        _delta.copy(root.position).addScaledVector(_forward, -TRAIL_TAIL * restScale);
-        for (let n = 0; n < TRAIL_EMIT; n++) {
-          const i = trailHead;
-          trailHead = (trailHead + 1) % TRAIL_COUNT;
-          const i3 = i * 3;
-          trailPos[i3] = _delta.x + (Math.random() - 0.5) * TRAIL_SPREAD;
-          trailPos[i3 + 1] = _delta.y + (Math.random() - 0.5) * TRAIL_SPREAD;
-          trailPos[i3 + 2] = _delta.z + (Math.random() - 0.5) * TRAIL_SPREAD;
-          trailLife[i] = TRAIL_LIFE;
-        }
-        trailTouched = true;
-      }
-      let trailLive = 0;
-      for (let i = 0; i < TRAIL_COUNT; i++) {
-        if (trailLife[i] <= 0) continue;
-        trailLife[i] -= dt;
-        const i3 = i * 3;
-        if (trailLife[i] <= 0) {
-          trailCol[i3] = 0;
-          trailCol[i3 + 1] = 0;
-          trailCol[i3 + 2] = 0;
-          trailTouched = true;
-          continue;
-        }
-        const f = trailLife[i] / TRAIL_LIFE;
-        trailCol[i3] = TRAIL_R * f;
-        trailCol[i3 + 1] = TRAIL_G * f;
-        trailCol[i3 + 2] = TRAIL_B * f;
-        trailLive++;
-      }
-      trailPoints.visible = trailLive > 0 && !reducedMotion;
-      if (trailTouched) {
-        trailGeo.attributes.position.needsUpdate = true;
-        trailGeo.attributes.color.needsUpdate = true;
-      }
 
       // --- Afterburner & gate transit FOV kick (§5.4): +12° while burning,
       // +26° relativistic stretch through the gate fold, easing smoothly back.
@@ -1526,6 +1480,10 @@ export function initShip(ctx) {
       for (let i = 0; i < ctx.lastEvents.length; i++) {
         if (ctx.lastEvents[i] && ctx.lastEvents[i].type === 'systemLoaded') {
           cameraSnapped = false;
+          burnSurge = 0;
+          wasBurnerActive = false;
+          burnKickZ = 0;
+          afterburnerFx.reset();
           break;
         }
       }
@@ -1617,6 +1575,7 @@ export function initShip(ctx) {
         shakeAmp = 0;
         recoilZ = 0;
         recoilY = 0;
+        burnKickZ = 0;
         hullJoltAmp = 0;
         hullJoltRoll = 0;
         hullJoltPitch = 0;
@@ -1689,6 +1648,15 @@ export function initShip(ctx) {
             }
           }
         }
+        if (burnerJustStarted) {
+          // Mech gets a punchy mechanical nozzle ignition shudder; Living gets
+          // a smoother, subtler pelagic muscular surge impulse.
+          const burnImp = isLivingRig
+            ? (camMode === 'first' ? 0.032 : 0.072)
+            : (camMode === 'first' ? 0.062 : 0.135);
+          if (burnImp > impulse) impulse = burnImp;
+          burnKickZ = isLivingRig ? -0.15 * restScale : 0.12 * restScale;
+        }
         shakeAmp *= Math.exp(-SHAKE_DECAY * dt);
         if (impulse > 0) {
           shakeAmp = Math.max(shakeAmp, impulse);
@@ -1697,11 +1665,13 @@ export function initShip(ctx) {
         if (shakeAmp < 1e-4) shakeAmp = 0;
         recoilZ *= Math.exp(-RECOIL_DECAY * dt);
         recoilY *= Math.exp(-RECOIL_DECAY * dt);
+        burnKickZ *= Math.exp(-8.5 * dt);
         if (fireZ > recoilZ) recoilZ = fireZ;
         if (fireY > recoilY) recoilY = fireY;
         if (recoilZ < 1e-4) recoilZ = 0;
         if (recoilY < 1e-4) recoilY = 0;
-        flesh.position.z += recoilZ;
+        if (Math.abs(burnKickZ) < 1e-4) burnKickZ = 0;
+        flesh.position.z += recoilZ + burnKickZ;
         flesh.position.y += recoilY;
         const joltDecay = Math.exp(-9.5 * dt);
         hullJoltAmp *= joltDecay;
@@ -1733,6 +1703,27 @@ export function initShip(ctx) {
           _shakeWorld.set(0, 0, 0);
         }
       }
+
+      // Afterburner 3D VFX runs after final hull & camera transforms so nozzle
+      // jets and pelagic silk fin-veils stay 100% locked to the live hull pose.
+      afterburnerFx.update({
+        dt,
+        elapsed: t,
+        rig,
+        root,
+        camera,
+        camMode,
+        faction: effectiveFaction(ctx),
+        moodKey: bio.mood || 'serene',
+        moodColor: _moodColor,
+        burnerActive: ship.burnerActive,
+        speed: ship.speed,
+        restScale,
+        docked,
+        jumping: ctx.gate.jumping === true,
+        dead: false,
+        reducedMotion,
+      });
     },
   };
 }
