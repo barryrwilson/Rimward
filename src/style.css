@@ -144,6 +144,16 @@ body.rw-contrast .rw-settings-check {
   border-color: #a0cdf5;
 }
 
+body.rw-contrast .rw-settings-check:checked {
+  background: #6fd2e0;
+  border-color: #a0cdf5;
+}
+
+body.rw-contrast.rw-colorblind .rw-settings-check:checked {
+  background: #56B4E9;
+  border-color: #a0cdf5;
+}
+
 body.rw-reduced-motion .rw-settings-check,
 body.rw-reduced-motion .rw-settings-check::after {
   transition: none !important;
