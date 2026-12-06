@@ -1438,7 +1438,7 @@ export function initCombat(ctx) {
       pool.base[i3 + 1] = _pcol.g;
       pool.base[i3 + 2] = _pcol.b;
       if (isSpark) {
-        // White-hot flash at birth; cools toward ore sparkColor in tickMinePool.
+        // White-hot flash at birth; cools toward ore sparkColor in tickMiningParticlePool.
         pool.col[i3] = _pcol.r + (1.0 - _pcol.r) * 0.85;
         pool.col[i3 + 1] = _pcol.g + (0.98 - _pcol.g) * 0.85;
         pool.col[i3 + 2] = _pcol.b + (0.94 - _pcol.b) * 0.80;
@@ -1458,7 +1458,7 @@ export function initCombat(ctx) {
 
   /** Integrate + fade a ring. Under `hide` (reducedMotion) particles stay
    * hidden and frozen but still expire — bursts never strand mid-air. */
-  function tickMinePool(pool, dt, hide) {
+  function tickMiningParticlePool(pool, dt, hide) {
     if (pool.live <= 0) {
       pool.pts.visible = false;
       return;
@@ -1470,6 +1470,7 @@ export function initCombat(ctx) {
       pool.life[i] -= dt;
       const i3 = i * 3;
       if (pool.life[i] <= 0) {
+        pool.life[i] = 0;
         pool.col[i3] = pool.col[i3 + 1] = pool.col[i3 + 2] = 0; // additive black = gone
         continue;
       }
@@ -1506,6 +1507,21 @@ export function initCombat(ctx) {
     pool.pts.visible = !hide && live > 0;
     pool.pts.geometry.attributes.position.needsUpdate = true;
     pool.pts.geometry.attributes.color.needsUpdate = true;
+  }
+
+  function clearMiningParticlePool(pool) {
+    if (pool.live === 0 && !pool.pts.visible) return;
+    pool.live = 0;
+    pool.cursor = 0;
+    pool.life.fill(0);
+    pool.col.fill(0);
+    pool.pts.visible = false;
+    pool.pts.geometry.attributes.color.needsUpdate = true;
+  }
+
+  function clearMiningParticles() {
+    clearMiningParticlePool(mineSparks);
+    clearMiningParticlePool(mineDust);
   }
 
   /** Tight radial flare at the cut. Mutates the pooled sprite only. */
@@ -2060,10 +2076,14 @@ export function initCombat(ctx) {
         parkMarksOnHost(ctx.ship?.object);
         parkRipplesOnHost(ctx.ship?.object);
         fx.parkOnHost(ctx.ship?.object);
+        hideMiningFx();
+        clearMiningParticles();
       } else if (e.type === 'systemLoaded') {
         parkAllHullMarks();
         parkAllRipples();
         fx.parkAll();
+        hideMiningFx();
+        clearMiningParticles();
       }
     }
   }
@@ -2085,6 +2105,8 @@ export function initCombat(ctx) {
       parkMarksOnHost(ctx.ship?.object);
       parkRipplesOnHost(ctx.ship?.object);
       fx.parkOnHost(ctx.ship?.object);
+      hideMiningFx();
+      clearMiningParticles();
     }
   }
 
@@ -2723,7 +2745,7 @@ export function initCombat(ctx) {
       const range2 = range * range;
       let targetRock = null;
       const locked = ctx.targets?.current;
-      if (locked && list.indexOf(locked) >= 0 && locked.radius > 0 && (locked.hardness ?? 1) <= mod.hardness) {
+      if (locked && list.indexOf(locked) >= 0 && locked.radius > 0 && locked.ore > 0 && (locked.hardness ?? 1) <= mod.hardness) {
         const d2 = locked.position.distanceToSquared(playerObj.position);
         if (d2 <= range2 && isInTurretHemisphere(playerObj, m, locked.position)) {
           targetRock = locked;
@@ -2733,7 +2755,7 @@ export function initCombat(ctx) {
         let bestD2 = range2;
         for (let i = 0; i < list.length; i++) {
           const a = list[i];
-          if (!a || !(a.radius > 0) || !a.position) continue;
+          if (!a || !(a.radius > 0) || !(a.ore > 0) || !a.position) continue;
           if ((a.hardness ?? 1) > mod.hardness) continue;
           const d2 = a.position.distanceToSquared(playerObj.position);
           if (d2 > bestD2) continue;
@@ -3073,6 +3095,7 @@ export function initCombat(ctx) {
       for (let i = 0; i < list.length; i++) {
         const a = list[i];
         if (!(a.radius > 0)) continue; // issue #149: removed slot, no beam hit
+        if (!(a.ore > 0)) continue; // issue #458: depleted collapsing slot, no beam hit
         _oc.subVectors(_nose, a.position);
         const b = _oc.dot(_dir);
         const c = _oc.lengthSq() - a.radius * a.radius;
@@ -3480,7 +3503,7 @@ export function initCombat(ctx) {
   }
 
   /** Advance armed aft mines and detonate on enemy proximity. */
-  function tickMinePool(dt, now) {
+  function tickAftMinePool(dt, now) {
     const reduced = ctx.settings?.reducedMotion === true;
     for (let i = 0; i < minePool.length; i++) {
       const m = minePool[i];
@@ -3586,6 +3609,8 @@ export function initCombat(ctx) {
         const who = attackerIdentity(_lastPlayerAttacker);
         _lastPlayerAttacker = null;
         ctx.emit('playerDestroyed', who ? { ...who } : {});
+        hideMiningFx();
+        clearMiningParticles();
       }
     }
   }
@@ -3709,6 +3734,8 @@ export function initCombat(ctx) {
           engagedShips.clear();
           attackedBy.clear();
           clearAllMines();
+          hideMiningFx();
+          clearMiningParticles();
           for (let s = 0; s < swarmPool.length; s++) {
             if (swarmPool[s].active) deactivate(swarmPool[s]);
           }
@@ -3723,6 +3750,7 @@ export function initCombat(ctx) {
       if (ctx.flags.docked) {
         // Station owns the screen while docked: weapons cold, sim frozen.
         hideMiningFx();
+        clearMiningParticles();
         hideAllCombatBeams();
         return;
       }
@@ -3969,7 +3997,7 @@ export function initCombat(ctx) {
       tickSeekerPool(missilePool, dt, now, player, playerObj);
       tickSeekerPool(swarmPool, dt, now, player, playerObj);
       tickSeekerPool(npcMissilePool, dt, now, player, playerObj);
-      tickMinePool(dt, now);
+      tickAftMinePool(dt, now);
 
       // 5. Impact flashes: grow + fade (per-sprite material, mutated in place).
       for (let i = 0; i < flashes.length; i++) {
@@ -4059,8 +4087,8 @@ export function initCombat(ctx) {
       // Under reducedMotion nothing new emits (updateMining gates it) and
       // live particles expire hidden instead of moving.
       const hideMineFx = ctx.settings?.reducedMotion === true;
-      tickMinePool(mineSparks, dt, hideMineFx);
-      tickMinePool(mineDust, dt, hideMineFx);
+      tickMiningParticlePool(mineSparks, dt, hideMineFx);
+      tickMiningParticlePool(mineDust, dt, hideMineFx);
 
       // 8. Volumetric 3D shields, HDR weapon shader clocks, hull flinch springs,
       // molten armor burns, shockwave rings, missile/psionic trails & damage plumes.

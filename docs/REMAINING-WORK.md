@@ -1,3 +1,35 @@
+## Mining particle pool hoisting collision, depleted-rock beam gate & lifecycle cleanup — #458
+
+Fixed the frozen glowing mining-spark/dust artifact left in space after mining
+an asteroid to `0` ore. Inside `initCombat` (`src/systems/combat.js`), two
+same-scope `function tickMinePool` declarations collided via JavaScript hoisting:
+the Wave 51 `mineSparks`/`mineDust` particle integrator was shadowed by the
+Phase 3 aft proximity mine updater, causing `tickMinePool(mineSparks, ...)` and
+`tickMinePool(mineDust, ...)` to pass particle pool objects as `dt` into the aft
+mine loop—leaving emitted sparks/dust frozen, un-faded, and permanently visible
+while corrupting active aft mines.
+
+- `src/systems/combat.js`:
+  - Renamed the colliding functions distinctly to
+    `tickMiningParticlePool(pool, dt, hide)` (for `mineSparks` and `mineDust`,
+    also clamping expired `pool.life[i] = 0`) and `tickAftMinePool(dt, now)`
+    (for `minePool`), and updated all call sites with zero per-frame
+    allocations.
+  - Added `clearMiningParticlePool` / `clearMiningParticles()` and wired
+    immediate cleanup alongside `hideMiningFx()` on `systemLoaded`, docking
+    (`ctx.flags.docked`), and `playerDestroyed`.
+  - Gated `updateMining` and `tickUtilityTurret` asteroid ray/target checks on
+    `a.ore > 0` in addition to `a.radius > 0` so already-depleted rocks in
+    their 0.5 s `collapseSeconds` animation no longer catch the beam, emit
+    `mineHit`, or paint fresh sparks/cut-rings.
+- `scripts/issue-458-mining-particles-test.mjs` (`npm run test:mining-particles`,
+  wired into `test:boot`) and `scripts/issue-458-mining-particles-live-probe.mjs`
+  (`npm run test:mining-particles-live`) verify particle drift/fade/expiration,
+  collapse-window beam gating, aft-mine coexistence without `NaN`, immediate
+  cleanup on `systemLoaded`/dock/death, `reducedMotion` expiry, and live
+  Chromium WebGL manual & automine asteroid depletion with zero console/page/network
+  errors.
+
 ## Open-trade Market legality/copy, Gilded Chain transfer-desk discoverability & Reinforced Brig holdCap — #450
 
 Implemented on `fix/issue-450-gilded-market-transfer`. Visiting open-trade
