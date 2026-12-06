@@ -13,6 +13,12 @@ import {
 import { decodeKeyCode } from './key-code.js';
 import { COMMANDS, codeOf, conflictFor } from './bindings.js';
 import { pickGamepad, sampleGamepad } from './gamepad.js';
+import {
+  syncPairedPxnHid,
+  strongestEnemyHitRumble,
+  triggerRumbleOrReconnect,
+  stopRumble,
+} from './haptics.js';
 import { registerBerthInput } from '../game/launch-clearance.js';
 import { defenseApplied } from '../game/agent-defense.js';
 import { combatWeapon, combatSample, createCombat, combatTick, combatView } from '../game/agent-combat.js';
@@ -1299,7 +1305,12 @@ export function initControls(ctx) {
     joyFireDown = false;
     if (fireKeyCode) pressed.delete(fireKeyCode);
     input.fireHeld = false;
+    if (ctx.flags?.paused === true || ctx.flags?.docked === true) {
+      stopRumble(pickGamepad(), { gameplayOnly: true });
+    }
   };
+  // Silently reconnect any already-paired PXN WebHID device (zero browser popup).
+  syncPairedPxnHid().catch(() => {});
   physicalFireReleases.set(ctx, releaseFire);
   let hailWasOpen = ctx.flags.hailOpen === true;
   const syncFireOwnership = () => {
@@ -1370,6 +1381,7 @@ export function initControls(ctx) {
     pressed.clear();
     fireDown = false;
     resetJoystickHolds(false);
+    stopRumble(pickGamepad());
     // Explicit bounded combat authority survives focus loss (owner decision,
     // issue #61). Release physical holds without discarding the active pilot.
     if (lease?.combat) { mouseX = mouseY = null; expireCombat(ctx); return; }
@@ -1415,6 +1427,7 @@ export function initControls(ctx) {
     pressed.clear();
     fireDown = false;
     resetJoystickHolds(false);
+    stopRumble(pickGamepad());
     joyThrottleAnchor = null;
     joyThrottleMovingUntil = 0;
     mouseX = null;
@@ -1575,11 +1588,21 @@ export function initControls(ctx) {
   });
 
   window.addEventListener('blur', zeroAxesFireDrift);
+  window.addEventListener('gamepadconnected', () => {
+    syncPairedPxnHid().catch(() => {});
+  });
   window.addEventListener('gamepaddisconnected', () => {
     resetJoystickHolds(true);
+    stopRumble();
     const kbOrMouseFire = fireMouseButton >= 0 ? fireDown : (!!fireKeyCode && pressed.has(fireKeyCode));
     if (!kbOrMouseFire) input.fireHeld = false;
   });
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopRumble(pickGamepad());
+      else syncPairedPxnHid().catch(() => {});
+    });
+  }
 
   // Human-readable lines for the HUD (filled once here, per contract).
   config.controls.push(
@@ -1625,10 +1648,12 @@ export function initControls(ctx) {
       } else {
         const tKey = `${joyCfg?.axes?.throttle ?? ''}:${joyCfg?.invertThrottle !== false ? 1 : 0}`;
         if (gpSample.id !== joyConnectedId || tKey !== joyThrottleKey) {
+          const isNewPad = gpSample.id !== joyConnectedId;
           joyConnectedId = gpSample.id;
           joyThrottleKey = tKey;
           joyThrottleAnchor = null;
           joyThrottleMovingUntil = 0;
+          if (isNewPad) syncPairedPxnHid().catch(() => {});
         }
         const btns = gpSample.buttons;
         for (const id of Object.keys(btns)) {
@@ -1723,6 +1748,14 @@ export function initControls(ctx) {
       // Stale rock / kind lock: jump, scoop, despawn, and systemLoaded drop.
       let recoveredThisFrame = false;
       const evs = ctx.lastEvents;
+      if (ctx.flags?.paused === true || ctx.flags?.docked === true || joyCfg?.enabled === false || joyCfg?.vibration === false) {
+        // Silence active gameplay rumble when vibration is disabled or flight is inactive,
+        // without killing Settings preview test pulses or spamming idle USB stop reports.
+        stopRumble(gp, { gameplayOnly: true });
+      } else if (Array.isArray(evs) && evs.length > 0) {
+        const rumblePulse = strongestEnemyHitRumble(evs, ctx.player, joyCfg);
+        if (rumblePulse) triggerRumbleOrReconnect(rumblePulse, gp);
+      }
       for (let i = 0; i < evs.length; i++) {
         const typ = evs[i].type;
         if (typ === 'systemLoaded') {

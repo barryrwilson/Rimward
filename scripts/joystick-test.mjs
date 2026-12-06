@@ -256,7 +256,7 @@ pin('sanitizeJoystick does not pollute prototype', ({}).polluted === undefined);
 // =============================================================================
 // 2. controls.js joystick integration tests
 // =============================================================================
-const { initControls, markAgentHelm } = await import('../src/systems/controls.js');
+const { initControls, markAgentHelm, clearPhysicalFire } = await import('../src/systems/controls.js');
 
 let settingsOpen = false;
 function makeCtx() {
@@ -499,6 +499,306 @@ pin('joystick settings persist cleanly across reload in rimward-settings-v1',
   && sCtx2.settings.joystick.buttons.afterburner === 0
   && sCtx2.settings.joystick.buttons.fire === 1
   && sCtx2.settings.joystick.buttons.dock === -1);
+
+// =============================================================================
+// 4. Haptics (3-tier enemy-fire vibration: PXN WebHID 7-byte + Gamepad API)
+// =============================================================================
+const hapMod = await import('../src/systems/haptics.js');
+hapMod._resetHapticsForTest();
+
+// Exact 7-byte PXN-2113 Pro (EZFRD64.dll) report encoding
+const playHalf = hapMod.buildPxnRumbleReport(0.5);
+const stopRep = hapMod.buildPxnStopReport();
+pin('PXN WebHID play report is exact 7-byte [0x05, 0x01, byte, byte, 0, 0, 0]',
+  playHalf.length === 7 && playHalf[0] === 0x05 && playHalf[1] === 0x01
+  && playHalf[2] === 128 && playHalf[3] === 128 && playHalf[4] === 0 && playHalf[5] === 0 && playHalf[6] === 0);
+pin('PXN WebHID stop report is exact 7-byte [0x05, 0x01, 0, 0, 0, 0, 0]',
+  stopRep.length === 7 && stopRep[0] === 0x05 && stopRep[1] === 0x01
+  && stopRep[2] === 0 && stopRep[3] === 0 && stopRep[4] === 0 && stopRep[5] === 0 && stopRep[6] === 0);
+
+// 3-tier enemy-fire classification
+const defaultJoyCfg = gpMod.copyDefaultJoystick('pxn10');
+const shieldHit = hapMod.classifyEnemyHitRumble(
+  { type: 'playerHit', damage: 10, family: 'energy', shielded: true },
+  { hull: 100, hullMax: 100 },
+  defaultJoyCfg,
+);
+const hullHit = hapMod.classifyEnemyHitRumble(
+  { type: 'playerHit', damage: 15, family: 'kinetic', shielded: false },
+  { hull: 75, hullMax: 100 },
+  defaultJoyCfg,
+);
+const critHit = hapMod.classifyEnemyHitRumble(
+  { type: 'playerHit', damage: 15, family: 'kinetic', shielded: false },
+  { hull: 45, hullMax: 100 },
+  defaultJoyCfg,
+);
+const bumpHit = hapMod.classifyEnemyHitRumble(
+  { type: 'playerHit', damage: 15, family: 'impact', shielded: false },
+  { hull: 30, hullMax: 100 },
+  defaultJoyCfg,
+);
+pin('enemy-fire haptics escalate: shield (light) < hull (heavier) < <50% hull (very heavy)',
+  shieldHit?.tier === 'shield' && hullHit?.tier === 'hull' && critHit?.tier === 'critical'
+  && shieldHit.strength < hullHit.strength && hullHit.strength < critHit.strength
+  && shieldHit.durationMs < hullHit.durationMs && hullHit.durationMs < critHit.durationMs);
+pin('non-weapon impact collisions are ignored for enemy-fire vibration', bumpHit === null);
+pin('vibration:false disables enemy-fire rumble',
+  hapMod.classifyEnemyHitRumble(
+    { type: 'playerHit', damage: 20, family: 'energy', shielded: false },
+    { hull: 20, hullMax: 100 },
+    { ...defaultJoyCfg, vibration: false },
+  ) === null);
+pin('strongestEnemyHitRumble picks heaviest hit in a multi-hit frame',
+  hapMod.strongestEnemyHitRumble([
+    { type: 'playerHit', damage: 8, family: 'energy', shielded: true },
+    { type: 'playerHit', damage: 14, family: 'kinetic', shielded: false },
+  ], { hull: 40, hullMax: 100 }, defaultJoyCfg)?.tier === 'critical');
+
+// Live controls.js + mock WebHID PXN-2113 Pro integration
+const sentReports = [];
+const mockHidDev = {
+  vendorId: 0x11ff,
+  productId: 0x0837,
+  productName: 'PXN-2113 Pro',
+  opened: false,
+  async open() { this.opened = true; },
+  async sendReport(reportId, data) { sentReports.push({ reportId, bytes: Array.from(data) }); },
+};
+const mockNavWithHid = {
+  getGamepads() { return mockGamepads; },
+  hid: {
+    async getDevices() { return [mockHidDev]; },
+    async requestDevice() { return [mockHidDev]; },
+    addEventListener() {},
+  },
+};
+Object.defineProperty(globalThis, 'navigator', { configurable: true, value: mockNavWithHid });
+
+await hapMod.syncPairedPxnHid();
+pin('syncPairedPxnHid opens already-paired PXN-2113 Pro without popup', mockHidDev.opened === true);
+pin('getHapticsStatus reports USB haptics ready for PXN-2113 Pro',
+  hapMod.getHapticsStatus(null).ready === true && hapMod.getHapticsStatus(null).transport === 'webhid');
+
+const hCtx = makeCtx();
+hCtx.player = { hull: 100, hullMax: 100, destroyed: false };
+const hControls = initControls(hCtx);
+mockGamepads = [makePxnGamepad()];
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+// Shield hit -> firm light buzz (byte ~122)
+hCtx.lastEvents = [{ type: 'playerHit', damage: 10, family: 'energy', shielded: true }];
+hControls.update(0.016);
+hCtx.lastEvents = [];
+await flush();
+const rShield = sentReports[sentReports.length - 1];
+pin('controls.js triggers light PXN WebHID buzz on shield hit',
+  rShield && rShield.reportId === 0 && rShield.bytes[0] === 0x05 && rShield.bytes[1] === 0x01
+  && rShield.bytes[2] >= 105 && rShield.bytes[2] <= 145);
+
+// Hull hit (>=50%) overrides weaker active shield pulse -> heavier punch (byte ~166)
+hCtx.player.hull = 70;
+hCtx.lastEvents = [{ type: 'playerHit', damage: 20, family: 'kinetic', shielded: false }];
+hControls.update(0.016);
+hCtx.lastEvents = [];
+await flush();
+const rHull = sentReports[sentReports.length - 1];
+pin('controls.js triggers heavier PXN WebHID punch on bare hull hit (>=50%)',
+  rHull && rHull.bytes[2] > rShield.bytes[2] && rHull.bytes[2] < 220);
+
+// Critical hull hit (<50%) -> max shudder (byte 255)
+hCtx.player.hull = 40;
+hCtx.lastEvents = [{ type: 'playerHit', damage: 20, family: 'kinetic', shielded: false }];
+hControls.update(0.016);
+hCtx.lastEvents = [];
+await flush();
+const rCrit = sentReports[sentReports.length - 1];
+pin('controls.js triggers full-power PXN WebHID rumble below 50% hull',
+  rCrit && rCrit.bytes[2] === 255 && rCrit.bytes[3] === 255);
+
+// Weaker shield hit arriving immediately while critical pulse active must NOT downgrade it
+const countBeforeWeak = sentReports.length;
+hCtx.lastEvents = [{ type: 'playerHit', damage: 5, family: 'energy', shielded: true }];
+hControls.update(0.016);
+hCtx.lastEvents = [];
+await flush();
+pin('weaker shield hit does not downgrade an active heavier hull pulse', sentReports.length === countBeforeWeak);
+
+// Window blur immediately sends stop report [0x05, 0x01, 0, 0, 0, 0, 0]
+dispatchWin('blur');
+await flush();
+const rStop = sentReports[sentReports.length - 1];
+pin('window blur immediately stops PXN WebHID vibration motor',
+  rStop && rStop.bytes[0] === 0x05 && rStop.bytes[1] === 0x01 && rStop.bytes[2] === 0 && rStop.bytes[3] === 0);
+
+// Regression: paused/docked frames must NOT kill Settings preview pulses or spam idle USB stops
+const countBeforeIdlePause = sentReports.length;
+hCtx.flags.paused = true;
+clearPhysicalFire(hCtx);
+clearPhysicalFire(hCtx);
+hCtx.flags.paused = false;
+hCtx.flags.docked = true;
+hControls.update(0.016);
+hControls.update(0.016);
+await flush();
+pin('idle paused/docked frames do not spam USB stop reports', sentReports.length === countBeforeIdlePause);
+
+// Preview pulse triggered while paused/docked must survive subsequent animation frames
+hapMod.triggerRumble(hapMod.buildPreviewRumble('critical', defaultJoyCfg), mockGamepads[0]);
+await flush();
+const countAfterPreviewStart = sentReports.length;
+hCtx.flags.paused = true;
+clearPhysicalFire(hCtx);
+hCtx.flags.paused = false;
+hCtx.flags.docked = true;
+hControls.update(0.016);
+await flush();
+pin('Settings preview rumble survives paused clearPhysicalFire and docked frames',
+  sentReports.length === countAfterPreviewStart && sentReports[sentReports.length - 1].bytes[2] === 255);
+hapMod.stopRumble(mockGamepads[0]);
+await flush();
+hCtx.flags.docked = false;
+
+// Active gameplay rumble IS immediately stopped once upon docking/pausing
+hCtx.player.hull = 35;
+hCtx.lastEvents = [{ type: 'playerHit', damage: 20, family: 'kinetic', shielded: false }];
+hControls.update(0.016);
+hCtx.lastEvents = [];
+await flush();
+const countAfterCombatHit = sentReports.length;
+hCtx.flags.docked = true;
+hControls.update(0.016);
+hControls.update(0.016);
+await flush();
+pin('docking immediately stops active gameplay rumble once without spamming',
+  sentReports.length === countAfterCombatHit + 1
+  && sentReports[sentReports.length - 1].bytes[2] === 0
+  && sentReports[sentReports.length - 1].bytes[3] === 0);
+hCtx.flags.docked = false;
+
+// Multi-interface PXN-2113 Pro selects MI_00 joystick over MI_01 mouse/keyboard
+pin('isPxnHidDevice skips MI_01 keyboard/mouse collections and accepts MI_00 joystick',
+  hapMod.isPxnHidDevice({
+    vendorId: 0x11ff,
+    productId: 0x0837,
+    collections: [{ usagePage: 0x0001, usage: 0x0006, outputReports: [{ reportId: 0 }] }],
+  }) === false
+  && hapMod.isPxnHidDevice({
+    vendorId: 0x11ff,
+    productId: 0x0837,
+    collections: [{ usagePage: 0x0001, usage: 0x0004, outputReports: [{ reportId: 0 }] }],
+  }) === true);
+
+// Auto-connect: syncPairedPxnHid prefers output-report interface and falls through if one fails open()
+hapMod._resetHapticsForTest();
+let failFirstOpened = 0;
+const badOutDev = {
+  vendorId: 0x11ff,
+  productId: 0x0837,
+  productName: 'PXN-2113 Pro (busy)',
+  opened: false,
+  collections: [{ usagePage: 0x0001, usage: 0x0004, outputReports: [{ reportId: 0 }] }],
+  async open() { failFirstOpened++; throw new Error('busy'); },
+};
+const goodOutDev = {
+  vendorId: 0x11ff,
+  productId: 0x0837,
+  productName: 'PXN-2113 Pro (live)',
+  opened: false,
+  collections: [{ usagePage: 0x0001, usage: 0x0004, outputReports: [{ reportId: 0 }] }],
+  async open() { this.opened = true; },
+  async sendReport(reportId, data) { sentReports.push({ reportId, bytes: Array.from(data) }); },
+};
+const noOutDev = {
+  vendorId: 0x11ff,
+  productId: 0x0837,
+  productName: 'PXN-2113 Pro (no-out)',
+  opened: false,
+  collections: [{ usagePage: 0x0001, usage: 0x0004, outputReports: [] }],
+  async open() { this.opened = true; },
+};
+let reqDeviceCalls = 0;
+const multiHidNav = {
+  getGamepads() { return mockGamepads; },
+  hid: {
+    async getDevices() { return [noOutDev, badOutDev, goodOutDev]; },
+    async requestDevice() { reqDeviceCalls++; return []; },
+    addEventListener() {},
+  },
+};
+const chosenDev = await hapMod.syncPairedPxnHid(multiHidNav);
+pin('syncPairedPxnHid prioritizes output-report interface and falls through on open error',
+  chosenDev === goodOutDev && goodOutDev.opened === true && noOutDev.opened === false
+  && failFirstOpened === 1 && reqDeviceCalls === 0);
+
+// Auto-connect: gamepadconnected event opens already-paired PXN WebHID device with zero popup
+hapMod._resetHapticsForTest();
+let gpConnReqCalls = 0;
+const autoDev = {
+  vendorId: 0x11ff,
+  productId: 0x0837,
+  productName: 'PXN-2113 Pro',
+  opened: false,
+  collections: [{ usagePage: 0x0001, usage: 0x0004, outputReports: [{ reportId: 0 }] }],
+  async open() { this.opened = true; },
+  async sendReport(reportId, data) { sentReports.push({ reportId, bytes: Array.from(data) }); },
+};
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    getGamepads() { return mockGamepads; },
+    hid: {
+      async getDevices() { return [autoDev]; },
+      async requestDevice() { gpConnReqCalls++; return [autoDev]; },
+      addEventListener() {},
+    },
+  },
+});
+dispatchWin('gamepadconnected');
+await flush();
+pin('gamepadconnected auto-connects paired PXN WebHID device without requestDevice popup',
+  autoDev.opened === true && gpConnReqCalls === 0 && hapMod.getHapticsStatus(null).ready === true);
+
+// Auto-connect: triggerRumbleOrReconnect lazily opens paired PXN device on hit and sends pulse
+hapMod._resetHapticsForTest();
+autoDev.opened = false;
+const beforeLazyCount = sentReports.length;
+hapMod.triggerRumbleOrReconnect(hapMod.buildPreviewRumble('hull', defaultJoyCfg), mockGamepads[0]);
+await flush();
+pin('triggerRumbleOrReconnect lazily opens paired PXN HID and dispatches rumble report',
+  autoDev.opened === true && sentReports.length === beforeLazyCount + 1
+  && sentReports[sentReports.length - 1].bytes[0] === 0x05
+  && sentReports[sentReports.length - 1].bytes[2] > 100);
+hapMod.stopRumble(mockGamepads[0]);
+await flush();
+Object.defineProperty(globalThis, 'navigator', { configurable: true, value: mockNavWithHid });
+
+// Standard W3C vibrationActuator fallback works when WebHID is not attached
+hapMod._resetHapticsForTest();
+const actuatorCalls = [];
+const xPad = {
+  id: 'Xbox Controller',
+  connected: true,
+  mapping: 'standard',
+  axes: [0, 0, 0, 0],
+  buttons: [],
+  vibrationActuator: {
+    playEffect(type, opts) { actuatorCalls.push({ type, opts }); return Promise.resolve('complete'); },
+    reset() { actuatorCalls.push({ reset: true }); return Promise.resolve('complete'); },
+  },
+};
+const okAct = hapMod.triggerRumble(hapMod.buildPreviewRumble('hull', defaultJoyCfg), xPad);
+pin('standard W3C vibrationActuator receives dual-rumble pulse',
+  okAct === true && actuatorCalls.length === 1 && actuatorCalls[0].type === 'dual-rumble' && actuatorCalls[0].opts.strongMagnitude > 0.5);
+hapMod.stopRumble(xPad);
+
+// Vibration settings sanitizer & Settings UI row check
+const sanVib = gpMod.sanitizeJoystick({ vibration: false, vibrationIntensity: 0.65 });
+pin('sanitizeJoystick preserves vibration toggle and clamps intensity',
+  sanVib.vibration === false && sanVib.vibrationIntensity === 0.65);
+const hapticsUiRow = findByAttr(bodyNode, 'data-rw-joy-haptics', '1');
+pin('Settings UI renders JOYSTICK vibration status bar', !!hapticsUiRow);
 
 console.log(`JOYSTICK: ${checks - fails}/${checks} passed`);
 if (fails) process.exitCode = 1;

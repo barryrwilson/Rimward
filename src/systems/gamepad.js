@@ -85,6 +85,8 @@ export const DEFAULT_JOYSTICK = Object.freeze({
   invertRoll: false,
   invertThrottle: true, // DirectInput sliders report +1 at bottom/idle, -1 at full
   throttleMode: 'latch', // 'latch' (delta-latched) | 'direct'
+  vibration: true, // enemy-fire haptic rumble (WebHID PXN-2113 Pro + Gamepad API)
+  vibrationIntensity: 1, // 0.25..1 master haptic intensity multiplier
   axes: DEFAULT_JOYSTICK_AXES,
   buttons: DEFAULT_JOYSTICK_BUTTONS,
 });
@@ -116,6 +118,8 @@ export function copyDefaultJoystick(presetKey = 'pxn10') {
     invertRoll: DEFAULT_JOYSTICK.invertRoll,
     invertThrottle: DEFAULT_JOYSTICK.invertThrottle,
     throttleMode: DEFAULT_JOYSTICK.throttleMode,
+    vibration: DEFAULT_JOYSTICK.vibration,
+    vibrationIntensity: DEFAULT_JOYSTICK.vibrationIntensity,
     axes: Object.assign({}, axSrc),
     buttons: Object.assign({}, DEFAULT_JOYSTICK_BUTTONS),
   };
@@ -143,6 +147,8 @@ export function sanitizeJoystick(raw) {
     if (typeof raw.invertYaw === 'boolean') out.invertYaw = raw.invertYaw;
     if (typeof raw.invertRoll === 'boolean') out.invertRoll = raw.invertRoll;
     if (typeof raw.invertThrottle === 'boolean') out.invertThrottle = raw.invertThrottle;
+    if (typeof raw.vibration === 'boolean') out.vibration = raw.vibration;
+    out.vibrationIntensity = Math.round(clamp(raw.vibrationIntensity, 0.25, 1, out.vibrationIntensity) * 100) / 100;
 
     if (raw.axes && typeof raw.axes === 'object' && !Array.isArray(raw.axes)) {
       for (let i = 0; i < JOYSTICK_AXIS_SLOTS.length; i++) {

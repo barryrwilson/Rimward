@@ -36,6 +36,14 @@ import {
   axisLabel,
   buttonLabel,
 } from './gamepad.js';
+import {
+  syncPairedPxnHid,
+  requestPxnHidDevice,
+  getHapticsStatus,
+  buildPreviewRumble,
+  triggerRumble,
+  stopRumble,
+} from './haptics.js';
 import { rebuildTrackedFromBindings } from './controls.js';
 
 const STORAGE_KEY = 'rimward-settings-v1';
@@ -671,6 +679,145 @@ export function initSettings(ctx) {
       (v) => Math.round(Math.max(1, Math.min(3, v)) * 10) / 10,
     );
 
+    // --- Vibration / Haptics (enemy-fire 3-tier rumble: PXN WebHID + Gamepad API) ---
+    const vibHead = document.createElement('div');
+    vibHead.textContent = 'VIBRATION (ENEMY FIRE)';
+    vibHead.style.cssText = SLIDER_CAPTION_CSS;
+    panel.appendChild(vibHead);
+
+    const joyHapticsRow = document.createElement('div');
+    joyHapticsRow.setAttribute('data-rw-joy-haptics', '1');
+    joyHapticsRow.style.cssText =
+      'padding:6px 10px;margin:0 0 6px;background:#0d1624;border:1px solid #22303f;' +
+      'font-size:11px;letter-spacing:0.04em;color:#7d93ab;';
+    joyHapticsRow.textContent = '○ Checking joystick vibration…';
+    panel.appendChild(joyHapticsRow);
+
+    const joyVibRow = document.createElement('label');
+    joyVibRow.style.cssText =
+      'display:flex;align-items:center;gap:10px;padding:4px 2px;min-height:44px;cursor:pointer;letter-spacing:0.06em;';
+    const joyVibInput = document.createElement('input');
+    joyVibInput.type = 'checkbox';
+    joyVibInput.className = 'rw-settings-check';
+    joyVibInput.style.cssText = 'accent-color:#6fd2e0;width:16px;height:16px;cursor:pointer;flex-shrink:0;';
+    joyVibInput.setAttribute('aria-label', 'Enable enemy-fire vibration');
+    joyVibInput.addEventListener('change', () => {
+      s.joystick.vibration = joyVibInput.checked;
+      if (!s.joystick.vibration) stopRumble(pickGamepad());
+      change();
+    });
+    joyVibRow.appendChild(joyVibInput);
+    joyVibRow.appendChild(document.createTextNode('Enable enemy-fire vibration (shield / hull / <50% hull)'));
+    panel.appendChild(joyVibRow);
+
+    addJoySlider(
+      'vibrationIntensity', 'VIBRATION INTENSITY', 'Joystick vibration intensity', 0.25, 1, 0.05,
+      (v) => Math.round(v * 100) + '%',
+      (v) => Math.round(Math.max(0.25, Math.min(1, v)) * 100) / 100,
+    );
+
+    let connectUsbBtn = null;
+    let lastHapticsKey = '';
+    const refreshHapticsStatus = () => {
+      try {
+        const st = getHapticsStatus(pickGamepad());
+        const key = (st.ready ? '1' : '0') + '|' + st.transport + '|' + st.label;
+        if (key === lastHapticsKey) return;
+        lastHapticsKey = key;
+        joyHapticsRow.textContent = (st.ready ? '● ' : '○ ') + st.label;
+        joyHapticsRow.style.color = st.ready ? '#6fd2e0' : '#7d93ab';
+        joyHapticsRow.style.borderColor = st.ready ? '#31576b' : '#22303f';
+        if (connectUsbBtn) {
+          if (st.transport === 'webhid') {
+            connectUsbBtn.textContent = 'PXN Vibration Connected (Reconnect USB)';
+            connectUsbBtn.style.borderColor = '#31576b';
+          } else {
+            connectUsbBtn.textContent = 'Connect PXN Vibration (USB — one-time setup)';
+            connectUsbBtn.style.borderColor = '#31445c';
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+
+    const vibActionsRow = document.createElement('div');
+    vibActionsRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px;';
+    panel.appendChild(vibActionsRow);
+
+    connectUsbBtn = document.createElement('button');
+    connectUsbBtn.type = 'button';
+    connectUsbBtn.className = 'screen-btn';
+    connectUsbBtn.textContent = 'Connect PXN Vibration (USB — one-time setup)';
+    connectUsbBtn.style.cssText = 'width:auto;flex:1 1 100%;padding:7px 8px;text-align:center;font-size:11px;';
+    connectUsbBtn.setAttribute('aria-label', 'Connect PXN Vibration USB');
+    connectUsbBtn.addEventListener('click', () => {
+      requestPxnHidDevice().then((dev) => {
+        refreshHapticsStatus();
+        if (dev) {
+          setJoyStatusOuter('PXN USB vibration connected — future loads reconnect automatically.', true);
+          triggerRumble(buildPreviewRumble('hull', s.joystick), pickGamepad());
+        } else {
+          const st = getHapticsStatus(pickGamepad());
+          setJoyStatusOuter(st.lastError
+            ? 'PXN USB connect failed: ' + st.lastError
+            : 'No PXN USB vibration device selected.');
+        }
+      }).catch(() => {});
+    });
+    vibActionsRow.appendChild(connectUsbBtn);
+
+    const VIB_TESTS = [
+      ['shield', 'Test Shield', 'Shield'],
+      ['hull', 'Test Hull', 'Hull'],
+      ['critical', 'Test <50% Hull', '<50% Hull'],
+    ];
+    for (const [tier, cap, name] of VIB_TESTS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'screen-btn';
+      b.textContent = cap;
+      b.style.cssText = 'width:auto;flex:1;min-width:96px;padding:6px 6px;text-align:center;font-size:11px;';
+      b.setAttribute('aria-label', 'Vibration ' + cap);
+      b.addEventListener('click', () => {
+        const gpNow = pickGamepad();
+        const stNow = getHapticsStatus(gpNow);
+        if (stNow.ready) {
+          const ok = triggerRumble(buildPreviewRumble(tier, s.joystick), gpNow);
+          setJoyStatusOuter(
+            ok ? ('Testing ' + name + ' vibration.') : 'Vibration unavailable — check bottom switch.',
+            ok,
+          );
+          return;
+        }
+        // Not connected yet: use this click gesture to pair PXN WebHID directly if supported.
+        if (stNow.webHidSupported) {
+          requestPxnHidDevice().then((dev) => {
+            refreshHapticsStatus();
+            if (dev) {
+              triggerRumble(buildPreviewRumble(tier, s.joystick), pickGamepad());
+              setJoyStatusOuter('Connected & testing ' + name + ' vibration (auto-connects next load).', true);
+            } else {
+              const stAfter = getHapticsStatus(pickGamepad());
+              setJoyStatusOuter(stAfter.lastError
+                ? 'PXN USB connect failed: ' + stAfter.lastError
+                : 'Select your PXN-2113 Pro in the browser USB prompt to enable vibration.');
+            }
+          }).catch(() => {});
+          return;
+        }
+        syncPairedPxnHid().then(() => {
+          refreshHapticsStatus();
+          const ok = triggerRumble(buildPreviewRumble(tier, s.joystick), pickGamepad());
+          setJoyStatusOuter(
+            ok ? ('Testing ' + name + ' vibration.') : 'Browser WebHID / gamepad rumble unavailable.',
+            ok,
+          );
+        }).catch(() => {});
+      });
+      vibActionsRow.appendChild(b);
+    }
+
     // Axis presets row
     const presetLabel = document.createElement('div');
     presetLabel.textContent = 'AXIS PRESETS';
@@ -891,6 +1038,7 @@ export function initSettings(ctx) {
 
     function pollJoyMonitor() {
       try {
+        refreshHapticsStatus();
         const gp = pickGamepad();
         if (!gp) {
           joyDeviceRow.textContent = '○ No joystick detected — plug in and press a button on your stick';
@@ -1004,6 +1152,8 @@ export function initSettings(ctx) {
 
     startJoyMonitor = () => {
       stopJoyMonitor();
+      syncPairedPxnHid().then(refreshHapticsStatus).catch(() => {});
+      refreshHapticsStatus();
       pollJoyMonitor();
       if (typeof requestAnimationFrame !== 'function') return;
       const step = () => {
@@ -1018,6 +1168,8 @@ export function initSettings(ctx) {
       try {
         s.joystick = sanitizeJoystick(s.joystick);
         joyEnabledInput.checked = !!s.joystick.enabled;
+        joyVibInput.checked = s.joystick.vibration !== false;
+        refreshHapticsStatus();
         for (let i = 0; i < schemeBtns.length; i++) {
           const active = s.joystick.scheme === schemeBtns[i].val;
           const b = schemeBtns[i].b;
