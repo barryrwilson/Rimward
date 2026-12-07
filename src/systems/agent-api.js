@@ -556,7 +556,13 @@ function dispatchLive(ctx, name, args) {
   }
   if (name === 'engageAutomine') {
     agentClearFullStop(ctx);
-    const token = tryEngageAutomine(ctx);
+    const hasOre = Object.hasOwn(args, 'ore') && args.ore !== undefined;
+    if (hasOre && typeof args.ore !== 'string') {
+      return fail(ctx, name, 'bad-args', 'ore must be "all" or an ore key.');
+    }
+    const token = hasOre
+      ? tryEngageAutomine(ctx, { ore: args.ore })
+      : tryEngageAutomine(ctx);
     if (token) return fail(ctx, name, token, amLine(token) || token);
     markAgentHelm(ctx);
     return ok(ctx, name);

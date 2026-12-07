@@ -282,6 +282,10 @@ void ap;
 ctx.input.fullStop = true;
 rw.act({ v: 2, name: 'engageAutomine', args: {} });
 pin('engageAutomine clears fullStop', ctx.input.fullStop === false);
+{
+  const amObs = rw.observe().automine;
+  pin('observe.automine exposes installed=false and ore=all', amObs && amObs.installed === false && amObs.ore === 'all');
+}
 
 ctx.flags.docked = true;
 ctx.world.jobs = [{

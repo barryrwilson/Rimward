@@ -214,7 +214,7 @@ const EVENT_FIELDS = freeze({
   navRoute: freeze(['dest', 'hops', 'status']),
   autopilotEngaged: freeze(['dest']),
   autopilotDisengaged: freeze(['reason']),
-  automineEngaged: freeze(['asteroidId']),
+  automineEngaged: freeze(['asteroidId', 'ore']),
   automineDisengaged: freeze(['reason']),
   jumpRequested: freeze(['to']),
   systemLoaded: freeze(['to']),
@@ -859,7 +859,13 @@ export const COMMAND_SPECS = freeze({
     args: freeze({}), roles: freeze(['pilot']),
     note: 'Fly to the current station with sun/body avoidance: autopilot mode dock. Requests beyond 1000 u from the +X stage begin in cruise, with predictive ship/asteroid clearance and braking, then brake to stage within 200 u (1000 u from a blocking station), followed by corridor/settle/docking. Nearby requests and nearby station detours keep creep. Existing named helm/station refusals apply; hostile fire during approach disengages with reason underFire. Issue #268: after a jump, observe() can read nav.status arrived while the gate fade is still charging — the whole fade window publishes nav.settling true, and helm commands stay refused (token jumping) until observe().gate.jumping reads false; wait on gate.jumping before approachDock, dock or setControl.',
   }),
-  engageAutomine: cmd({}, ['miner']),
+  engageAutomine: freeze({
+    args: freeze({
+      ore: 'optional "all" or ore key string (e.g. "rawOre", "slagIron", "livingRock"); defaults to current selector filter',
+    }),
+    roles: freeze(['miner']),
+    note: 'Issue #457: requires an installed Automine Computer module (refuses noModule) and a mounted mining laser (refuses noLaser). Continuously seeks, locks, mines, scoops pods, and advances across matching cuttable asteroids in the system until exhausted, hold full (cargo), cancelled/Escape, manual helm, autopilot, dock, jump, or hostile fire (underFire).',
+  }),
   cancelAutomine: cmd({}, ['miner']),
   dock: cmd({}, ['pilot']),
   undock: cmd({}, ['pilot', 'services']),

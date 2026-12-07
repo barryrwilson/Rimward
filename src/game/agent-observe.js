@@ -31,6 +31,7 @@ import { sunZone } from './collision.js';
 import { buildStockFit, getHullLayout } from './hull-sockets.js';
 import { getModule } from './modules.js';
 import { resolveShipFit, effectiveTargetRange } from './ship-fit.js';
+import { automineOreStatus } from './automine.js';
 import {
   VERSION,
   NEARBY_CAP,
@@ -989,6 +990,18 @@ function apChannel(ctx, paused) {
   return out;
 }
 
+function amChannel(ctx, paused) {
+  const out = channel(ctx && ctx.automine, paused);
+  const status = automineOreStatus(ctx);
+  out.installed = status.installed === true;
+  out.hasLaser = status.hasLaser === true;
+  out.laserTier = status.laserTier;
+  out.ore = status.ore;
+  out.phase = str(ctx?.automine?.phase);
+  out.availableOres = status.availableOres.slice();
+  return out;
+}
+
 function sessionPhase(ctx) {
   const death = ctx && ctx.deathApi;
   if (death && typeof death.isOpen === 'function') {
@@ -1252,6 +1265,7 @@ function shipFitBlock(ctx, player) {
         dpsEstimate: resolved.dpsEstimate,
         miningTier: resolved.miningTier,
         scannerTier: resolved.scannerTier,
+        hasAutomine: resolved.hasAutomine === true,
       },
     };
   } catch {
@@ -1436,7 +1450,7 @@ export function buildObservation(ctx) {
       },
       hail: hailBlock(ctx, hailOpen),
       autopilot: apChannel(ctx, flags.paused === true),
-      automine: channel(ctx.automine, flags.paused === true),
+      automine: amChannel(ctx, flags.paused === true),
       lastIntent: copyLastIntent(agent && agent.lastIntent),
       events: copyEvents(agent),
     };

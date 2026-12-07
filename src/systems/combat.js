@@ -7,7 +7,7 @@ import { PHY } from '../game/physics.js';
 import { sunZone } from '../game/collision.js';
 import { spendMissileAmmo, spendSlotAmmo } from '../game/hangar.js';
 import { getModule } from '../game/modules.js';
-import { resolveMountedFit, mountedRowForFit, effectiveTargetRange } from '../game/ship-fit.js';
+import { resolveMountedFit, mountedRowForFit, effectiveTargetRange, bestFittedMiningMod } from '../game/ship-fit.js';
 import { getHardpointMuzzleWorld } from './hardpoint-rig.js';
 import { isLauncherId, isTurretId, turretCountFor, LAUNCHER_IDS, TURRET_IDS } from '../game/weapon-fit.js';
 import {
@@ -3018,22 +3018,6 @@ export function initCombat(ctx) {
       if (useMount >= 0) kickTurretRecoil(ship.object, useMount, ctx.settings?.reducedMotion === true);
     }
     return bolt;
-  }
-
-  /** Resolve best fitted mining laser for automine (or stock legacy ladder fallback). */
-  function bestFittedMiningMod(ctx) {
-    const row = mountedRowForFit(ctx);
-    if (!row || !row.fit) return null;
-    let best = null;
-    for (const k in row.fit) {
-      if (!Object.prototype.hasOwnProperty.call(row.fit, k)) continue;
-      const mod = getModule(row.fit[k]?.mod);
-      if (!mod || mod.familyKey !== 'mining_laser') continue;
-      if (!best || mod.hardness > best.hardness || (mod.hardness === best.hardness && mod.extractPerSec > best.extractPerSec)) {
-        best = mod;
-      }
-    }
-    return best;
   }
 
   /** Ray-sphere vs asteroid list; returns true while the beam is on. */

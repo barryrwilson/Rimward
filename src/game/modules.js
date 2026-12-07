@@ -786,6 +786,23 @@ addInternalFamily('int_ammo', 'Expanded ballistic & ordnance magazine', [
   rofBonus: r2(t.rof * (size === 'S' ? 1 : size === 'M' ? 1.1 : 1.2)),
 }));
 
+registerModule({
+  id: 'int_automine',
+  name: 'Automine Computer S1',
+  layer: 'internal',
+  category: 'internal',
+  family: 'int_automine',
+  familyKey: 'int_automine',
+  size: 'S',
+  tier: 1,
+  cost: 650,
+  powerMW: 1.0,
+  mass: 1.5,
+  factions: null,
+  role: 'Autonomous system-wide asteroid mining computer',
+  hasAutomine: true,
+});
+
 /** Complete frozen null-prototype module catalog. */
 export const MODULE_CATALOG = Object.freeze(rawModules);
 export const MODULE_IDS = Object.freeze(Object.keys(MODULE_CATALOG));

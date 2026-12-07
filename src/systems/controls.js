@@ -1496,6 +1496,9 @@ export function initControls(ctx) {
         const took = humanTakeover();
         if (!took) {
           try { autopilotCancel(ctx, 'cancel'); } catch { /* never throw */ }
+          if (ctx.automine && ctx.automine.engaged) {
+            disengageAutomine(ctx, 'cancel');
+          }
         }
       }
       return;

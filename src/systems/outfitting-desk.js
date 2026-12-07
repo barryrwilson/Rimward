@@ -83,14 +83,14 @@ const ROLE_FAMILIES = Object.freeze({
     'int_armor', 'int_shield', 'int_heatsink', 'int_chaff', 'int_ammo', 'int_brig',
     'core_reactor', 'core_drives', 'core_shields',
   ]),
-  mining: new Set(['mining', 'turret_util', 'int_refinery', 'int_cargo']),
+  mining: new Set(['mining', 'turret_util', 'int_refinery', 'int_cargo', 'int_automine']),
   trade: new Set(['int_cargo', 'int_smuggler', 'int_cabin', 'mine', 'turret_pd', 'core_drives']),
   stealth: new Set(['int_stealth', 'int_smuggler', 'disruptor', 'emp', 'core_sensors']),
   salvage: new Set(['tractor', 'turret_util', 'int_repair', 'int_cargo']),
   utility: new Set([
     'tractor', 'mine', 'turret_util', 'turret_pd', 'int_repair', 'int_cabin',
-    'int_brig', 'int_chaff', 'int_heatsink', 'core_reactor', 'core_drives',
-    'core_shields', 'core_sensors',
+    'int_brig', 'int_chaff', 'int_heatsink', 'int_automine', 'core_reactor',
+    'core_drives', 'core_shields', 'core_sensors',
   ]),
 });
 
@@ -1009,6 +1009,7 @@ function moduleStatSummary(mod) {
     if (mod.brigCapacity) bits.push(`+${mod.brigCapacity} brig`);
     if (mod.chaffCharges) bits.push(`${mod.chaffCharges} chaff`);
     if (mod.ammoBonus) bits.push(`+${Math.round(mod.ammoBonus * 100)}% ammo`);
+    if (mod.hasAutomine === true) bits.push('automine');
   }
   return bits.join(' · ') || mod.role || '';
 }
