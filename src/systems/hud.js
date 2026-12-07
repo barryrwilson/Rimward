@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import '../ui/hud.css';
-import { WEAPONS, HEAT, POWER, U, FACTIONS, COMMODITIES, SYSTEMS, resolveBand, ORE_TYPES, MINING_LASERS, miningLaserFor, SHIP_CLASSES, SUBSYSTEM_KEYS, subsystemStatus } from '../game/state.js';
+import { WEAPONS, HEAT, POWER, U, FACTIONS, COMMODITIES, SYSTEMS, resolveBand, ORE_TYPES, ORE_KEYS, MINING_LASERS, miningLaserFor, SHIP_CLASSES, SUBSYSTEM_KEYS, subsystemStatus } from '../game/state.js';
 import { hailOffer } from '../game/hail-offer.js';
 import { escapeStatus } from '../game/npc-escape.js';
 import { consignedHoldUnits } from '../game/consignment.js'; // issue #177: fronted units are named in the CARGO meter
@@ -14,6 +14,7 @@ import {
 import { disengage, guardAutopilotSpace, apDestName, apNextName, AP_LINES, DOCK_APPROACH_LINES } from '../game/autopilot.js';
 import {
   tryEngageAutomine, disengageAutomine, amRefuseToken, amLine, guardAutomineSpace,
+  setAutomineOre, automineOreStatus, AM_LINES,
 } from '../game/automine.js';
 import { npcFireToast, INCOMING_FIRE_TOAST } from '../game/npc-fire-toast.js';
 import { contactsGate, contactsScanner } from '../game/contacts-gate.js';
@@ -34,6 +35,7 @@ import {
   primaryGroupModule,
   effectiveTargetRange,
   activeGroupHasMining,
+  hasAutomineInstalled,
 } from '../game/ship-fit.js';
 
 /**
@@ -1070,7 +1072,9 @@ function toastForEvent(e, ctx, mem) {
         // other commLine keeps 'comm' and its existing presentation.
         const dockFailure = line === DOCK_APPROACH_LINES.blocked
           || line === DOCK_APPROACH_LINES.impact;
-        const warnLine = line === AP_LINES.underFire || line === DOCK_APPROACH_LINES.underFire;
+        const warnLine = line === AP_LINES.underFire
+          || line === DOCK_APPROACH_LINES.underFire
+          || line === AM_LINES.underFire;
         return { text: line, cls: dockFailure ? 'comm rw-toast-dock-failure' : warnLine ? 'warn' : 'comm' };
       }
     case 'clueFound':
@@ -2037,12 +2041,46 @@ export function initHud(ctx) {
 
   const amChip = el('div', 'rw-automine is-hidden', chipStack);
   el('span', 'rw-automine-label', amChip, 'AUTOMINE');
-  const amChipState = el('span', 'rw-automine-state', amChip, 'APPROACH');
-  const amChipCancel = el('button', 'rw-automine-cancel', amChip, 'Cancel');
+  const amOreSelect = document.createElement('select');
+  amOreSelect.className = 'rw-automine-ore';
+  amOreSelect.setAttribute('aria-label', 'Automine target ore');
+  const amOreAllOpt = document.createElement('option');
+  amOreAllOpt.value = 'all';
+  amOreAllOpt.textContent = 'All cuttable';
+  amOreSelect.appendChild(amOreAllOpt);
+  const amOreOpts = [];
+  for (let i = 0; i < ORE_KEYS.length; i++) {
+    const key = ORE_KEYS[i];
+    const opt = document.createElement('option');
+    opt.value = key;
+    opt.textContent = COMMODITIES[key]?.name || key;
+    amOreSelect.appendChild(opt);
+    amOreOpts.push(opt);
+  }
+  amOreSelect.addEventListener('keydown', guardAutomineSpace);
+  amOreSelect.addEventListener('change', () => {
+    setAutomineOre(ctx, amOreSelect.value);
+    amOreSelect.blur?.();
+  });
+  amChip.appendChild(amOreSelect);
+  const amChipState = el('span', 'rw-automine-state', amChip, 'STANDBY');
+  const amChipCancel = el('button', 'rw-automine-cancel', amChip, 'Engage');
   amChipCancel.type = 'button';
-  amChipCancel.setAttribute('aria-label', 'Cancel automine');
+  amChipCancel.setAttribute('aria-label', 'Engage automine');
   amChipCancel.addEventListener('keydown', guardAutomineSpace);
-  amChipCancel.addEventListener('click', () => disengageAutomine(ctx, 'cancel'));
+  amChipCancel.addEventListener('click', () => {
+    if (ctx.automine && ctx.automine.engaged) {
+      disengageAutomine(ctx, 'cancel');
+      return;
+    }
+    const token = tryEngageAutomine(ctx, { ore: amOreSelect.value });
+    if (!token) {
+      ctx.input.weaponGroup = 3;
+    } else {
+      const line = amLine(token);
+      if (line) ctx.emit('commLine', { text: line });
+    }
+  });
 
   // Issue #163: while the agent owns the ship (lease or agent-engaged helm)
   // only Escape takes it back. One line, textContent, no gauge.
@@ -2118,7 +2156,8 @@ export function initHud(ctx) {
     navNext: '', navDest: '', navJumps: '', navStatus: '', navDist: '',
     navNextRow: null, navJumpsRow: null, navDistRow: null,
     apShown: null, apDest: '', apNext: '', apRem: '',
-    amShown: null, amState: '', amRockShown: null, amRockLabel: '', amRockDim: null,
+    amShown: null, amState: '', amOreSig: '', amOreVal: '', amBtnLabel: '',
+    amRockShown: null, amRockLabel: '', amRockDim: null,
     agentHelmShown: null,
     yieldName: false, yieldRange: false, yieldLead: false, yieldHome: false,
   };
@@ -2950,15 +2989,54 @@ export function initHud(ctx) {
       }
 
       const amOnFrame = !!(ctx.automine && ctx.automine.engaged);
-      if (amOnFrame !== last.amShown) {
-        last.amShown = amOnFrame;
-        amChip.classList.toggle('is-hidden', !amOnFrame);
+      const amInstalled = hasAutomineInstalled(ctx);
+      const amFl = ctx.flags || {};
+      const amBlockedUi = !!(amFl.docked || (ctx.gate && ctx.gate.jumping)
+        || amFl.chartOpen || amFl.berthOpen || amFl.holdOpen || amFl.hailOpen
+        || ctx.titleApi?.isOpen?.() || ctx.originsApi?.isOpen?.() || ctx.deathApi?.isOpen?.());
+      const amShowChip = amOnFrame || (amInstalled && !amBlockedUi);
+      if (amShowChip !== last.amShown) {
+        last.amShown = amShowChip;
+        amChip.classList.toggle('is-hidden', !amShowChip);
       }
-      if (amOnFrame) {
-        const amState = ctx.automine.wantMine ? 'CUTTING' : 'APPROACH';
+      if (amShowChip) {
+        const amState = amOnFrame
+          ? (ctx.automine.phase === 'scooping'
+            ? 'SCOOPING'
+            : (ctx.automine.wantMine ? 'CUTTING' : 'APPROACH'))
+          : 'STANDBY';
         if (amState !== last.amState) {
           last.amState = amState;
           amChipState.textContent = amState;
+        }
+        const btnLabel = amOnFrame ? 'Cancel' : 'Engage';
+        if (btnLabel !== last.amBtnLabel) {
+          last.amBtnLabel = btnLabel;
+          amChipCancel.textContent = btnLabel;
+          amChipCancel.setAttribute('aria-label', amOnFrame ? 'Cancel automine' : 'Engage automine');
+        }
+        const oreStatus = automineOreStatus(ctx);
+        let oreSig = `${ctx.world?.currentSystem || ''}|${oreStatus.laserTier}`;
+        for (let i = 0; i < oreStatus.ores.length; i++) {
+          oreSig += `|${oreStatus.ores[i].count}`;
+        }
+        if (oreSig !== last.amOreSig) {
+          last.amOreSig = oreSig;
+          amOreAllOpt.textContent = `All cuttable (${oreStatus.availableOres.length} types)`;
+          const roman = ['I', 'II', 'III', 'IV'];
+          for (let i = 0; i < oreStatus.ores.length; i++) {
+            const row = oreStatus.ores[i];
+            const opt = amOreOpts[i];
+            let label = row.label;
+            if (!row.present) label += ' (none)';
+            else if (!row.cuttable) label += ` (${row.count} · Mk ${roman[row.hardness - 1] || row.hardness} req)`;
+            else label += ` (${row.count})`;
+            opt.textContent = label;
+          }
+        }
+        if (oreStatus.ore !== last.amOreVal) {
+          last.amOreVal = oreStatus.ore;
+          amOreSelect.value = oreStatus.ore;
         }
       }
 

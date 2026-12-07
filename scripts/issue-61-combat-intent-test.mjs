@@ -792,8 +792,15 @@ test('issue #163: an agent-engaged helm ignores incidental input and hands back 
   const rockFixture=()=>{
     const f=fixture();const rock={id:0,position:new THREE.Vector3(0,0,-120),radius:6,ore:5,hardness:1};
     f.ctx.asteroids.list=[rock];f.ctx.targets.current=rock;f.ctx.cargo=[];f.ctx.cargoCapacity=20;
+    f.ctx.player.hasAutomine=true;
     f.ctx.input.weaponGroup=3;const am=initAutomine(f.ctx);return {...f,am};
   };
+  {
+    const noMod=fixture();
+    noMod.ctx.asteroids.list=[{id:0,position:new THREE.Vector3(0,0,-120),radius:6,ore:5,hardness:1}];
+    noMod.ctx.cargo=[];noMod.ctx.cargoCapacity=20;
+    assert.equal(noMod.act('engageAutomine').token,'noModule','stock hull without Automine module refuses noModule');
+  }
   for(const [label,name,args] of INCIDENTAL) {
     const f=rockFixture();assert.equal(f.act('engageAutomine').ok,true);
     assert.equal(agentOwnsShip(f.ctx),true,'the bridge marks the automine helm');

@@ -1181,7 +1181,13 @@ export async function runAgentParityWave142(deps) {
       // privilegedFixture staging: park inside the freehold field envelope.
       stageAt142(-450, -30, -250, 'w142 field stage');
       rw142.act({ v: 2, name: 'setWeaponGroup', args: { n: 3 } });
-      // privilegedFixture: clear the hold (the wave-127 cargo-pin
+      // privilegedFixture: equip Automine Computer for the wave 142 automine check, then restore.
+      const mounted142 = ctx.world?.hangar?.hulls?.find((h) => h && h.id === ctx.world.hangar.mountedId) || null;
+      const savedIntS2_142 = mounted142?.fit ? mounted142.fit.int_s2 : undefined;
+      if (mounted142?.fit) mounted142.fit.int_s2 = { mod: 'int_automine' };
+      const savedHasAm142 = ctx.player?.hasAutomine;
+      if (ctx.player) ctx.player.hasAutomine = true;
+      // privilegedFixture staging: clear the hold (the wave-127 cargo-pin
       // convention) — automine refuses 'cargo' on a full hold.
       ctx.cargo.length = 0;
       // privilegedFixture staging: when the field holds the contract ore,
@@ -1222,13 +1228,18 @@ export async function runAgentParityWave142(deps) {
           }
         }
         if (!(ctx.automine && ctx.automine.engaged === true)) {
-          rw142.act({ v: 2, name: 'engageAutomine', args: {} });
+          rw142.act({ v: 2, name: 'engageAutomine', args: { ore: commodity } });
         }
         mineEngaged = !!(ctx.automine && ctx.automine.engaged === true);
         tick(30, 'w142 automine');
         mined = hold142(commodity) - holdBefore >= need;
       }
       rw142.act({ v: 2, name: 'cancelAutomine', args: {} });
+      if (mounted142?.fit) {
+        if (savedIntS2_142 === undefined) delete mounted142.fit.int_s2;
+        else mounted142.fit.int_s2 = savedIntS2_142;
+      }
+      if (ctx.player) ctx.player.hasAutomine = savedHasAm142;
       const oreDelta = hold142(commodity) - holdBefore;
       ensureDocked142('w142 dock mining deliver');
       const delivered = awaitJobState142(mineOffer.id, ['delivered'], 60 * 5, 'w142 mining terminal');

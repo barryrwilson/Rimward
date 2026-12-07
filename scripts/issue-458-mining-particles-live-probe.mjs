@@ -157,6 +157,10 @@ await runLive('issue-458-mining-particles', async ({ c, result, act, observe, wa
   // ---- 2. Automine depletion check ----
   const autoRock = await c.eval(`((excludeId)=>{
     const x=window.__ctx;
+    const h=x.world?.hangar;
+    const row=h&&Array.isArray(h.hulls)?h.hulls.find((r)=>r&&r.id===h.mountedId):null;
+    if(row&&row.fit)row.fit.int_s2={mod:'int_automine'};
+    if(x.player)x.player.hasAutomine=true;
     x.cargo.length=0;
     const list=x.asteroids.list
       .filter((r)=>r.id!==excludeId&&!r.depleted&&r.radius>0&&r.ore>0&&(r.hardness??1)<=1)
@@ -190,9 +194,10 @@ await runLive('issue-458-mining-particles', async ({ c, result, act, observe, wa
     })(${autoRock.id})`);
     if (state.sparks) sawAutoSparks = true;
     if (state.dust) sawAutoDust = true;
-    if (state.ore === 0 && !state.engaged) break;
+    if (state.ore === 0) break;
     await sleep(120);
   }
+  await act('cancelAutomine');
   assert.equal(sawAutoSparks, true, 'automine emitted visible mine-sparks');
   assert.equal(sawAutoDust, true, 'automine emitted visible mine-dust');
 

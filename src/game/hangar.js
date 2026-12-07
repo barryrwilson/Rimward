@@ -939,6 +939,7 @@ export function applyResolvedFitToPlayer(ctx, row, resolvedInput = null) {
     p.chaffCharges = Math.max(0, Math.min(resolved.chaffMax, p.chaffCharges));
   }
   p.stealthLockBreak = resolved.stealthLockBreak === true;
+  p.hasAutomine = resolved.hasAutomine === true;
 
   rebuildCombatFlags(p);
   return resolved;

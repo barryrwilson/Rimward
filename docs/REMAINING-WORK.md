@@ -1,3 +1,56 @@
+## Equippable Automine Computer module, ore selector & continuous system mining — #457
+
+Implemented on `feat/issue-457-automine-module`. Replaced the built-in
+single-rock automine with a purchasable, equippable **Automine Computer**
+module, a resource selector (`All cuttable` or per-ore), and continuous
+system-wide asteroid acquisition:
+
+- `src/game/modules.js` & `src/game/ship-fit.js` & `src/game/hangar.js` &
+  `src/systems/combat.js` & `src/systems/outfitting-desk.js`:
+  - Added `int_automine` (`Automine Computer S1`, `layer: 'internal'`,
+    `size: 'S'`, `tier: 1`, `minRep: 0`, `cost: 650`, `powerMW: 1.0`,
+    `mass: 1.5`, `hasAutomine: true`), stocked at all universal docks via
+    `yardModulesFor` and mountable in internal bays on all 6 ship classes
+    (`light`, `cutter`, `heavy`, `ace`, `freighter`, `frigate`).
+  - Surfaced `hasAutomine`, `hasAutomineInstalled(ctx)`, and shared
+    `bestFittedMiningMod(ctx)` through `ship-fit.js` and `applyResolvedFitToPlayer`
+    in `hangar.js`, deduplicating `combat.js` and adding `'int_automine'` to
+    Outfitting `mining`/`utility` filters and stat summaries. Legacy saves
+    without `int_automine` load cleanly with `hasAutomine === false`.
+- `src/game/automine.js` & `src/systems/controls.js`:
+  - Gated `tryEngageAutomine(ctx, opts)` and `amRefuseToken` on both an
+    installed Automine Computer (`noModule`) and a mounted mining laser
+    (`noLaser`), plus `badOre`, `noMatchingRock`, and general cargo hold
+    capacity (`cargo`, accounting for Reinforced Brig prisoner cells).
+  - Added resource filter (`'all'` or any `ORE_KEYS` entry via
+    `getAutomineOre`, `setAutomineOre`, `automineOreStatus`) and continuous
+    multi-rock system mining (`pickNearestMatchingRock`) that requires no
+    pre-locked rock, prioritizes an already-locked matching cuttable rock, dwells
+    for inbound/nearby mined ore pods (`phase: 'scooping'`), advances across
+    matching cuttable rocks in the system, and disengages cleanly on
+    `exhausted`, `cargo`, open-flight `Escape` (`cancel`), manual helm (`input`),
+    hostile fire (`underFire`), `autopilot`, `docked`, or `jumping`.
+- `src/systems/hud.js` & `src/ui/hud.css`:
+  - Upgraded `#hud .rw-automine` with a text-safe (`textContent`) ore
+    selector (`<select class="rw-automine-ore">`) showing system presence and
+    laser-tier readiness, live status (`STANDBY` / `APPROACH` / `CUTTING` /
+    `SCOOPING`), `Engage` / `Cancel` button, and `.warn` toast routing for
+    `AM_LINES.underFire`.
+- `src/game/agent-schema.js`, `src/systems/agent-api.js`,
+  `src/game/agent-observe.js`:
+  - Added optional `ore` argument to `engageAutomine`, documented `ore` on
+    `automineEngaged`, and exposed `installed`, `hasLaser`, `laserTier`, `ore`,
+    `phase`, and `availableOres` in `observe().automine` (plus `hasAutomine` in
+    `observe().ship.budgets`).
+- `scripts/issue-457-automine-module-test.mjs` (`npm run test:automine-module`,
+  wired into `test:boot`), `scripts/issue-457-automine-module-live-probe.mjs`
+  (`npm run test:automine-module-live`), and updated fixtures in
+  `scripts/boot-test.mjs`, `scripts/issue-61-combat-intent-test.mjs`,
+  `scripts/agent-api-hardening-test.mjs`, `scripts/lib/agent-parity-waves.mjs`,
+  and `scripts/issue-458-mining-particles-live-probe.mjs` verify all module,
+  refusal, multi-rock mining, pod-scoop, interrupt, HUD selector, Agent API,
+  and live Chromium WebGL/DOM flows with zero console/page/network errors.
+
 ## System warp traffic preload & NPC role AI — #459
 
 Preloaded regular system traffic across live, mid, and far tiers during warp

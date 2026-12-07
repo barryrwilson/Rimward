@@ -25318,7 +25318,7 @@ removeLiveShip(w42indyCtx, w42indy);
 
   let amEng = null;
   try { amEng = rw.act({ v: 2, name: 'engageAutomine', args: {} }); } catch { threw131 = true; }
-  const amNoRock = amEng?.ok === false && amEng?.token === 'noRock';
+  const amNoModule = amEng?.ok === false && amEng?.token === 'noModule';
 
   ctx.flags.docked = false;
   let openFlight = null;
@@ -25448,7 +25448,7 @@ removeLiveShip(w42indyCtx, w42indy);
     plotUncharted: !!plotUncharted,
     apEngage: !!apEngage,
     apCancelOk: !!apCancelOk,
-    amNoRock: !!amNoRock,
+    amNoModule: !!amNoModule,
     openNotDocked: !!openNotDocked,
     tradeBadQty: !!tradeBadQty,
     tradeNoUu: !!tradeNoUuOk,

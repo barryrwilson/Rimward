@@ -4,7 +4,13 @@
  */
 
 import * as THREE from 'three';
-import { miningLaserFor } from './state.js';
+import { ORE_TYPES, ORE_KEYS, COMMODITIES, U, miningLaserFor } from './state.js';
+import {
+  hasAutomineInstalled,
+  bestFittedMiningMod,
+  mountedRowForFit,
+  resolveMountedFit,
+} from './ship-fit.js';
 
 const STEER_BREAK = 0.65;
 const FACE_DOT = 0.92;
@@ -14,13 +20,18 @@ const ALIGN_MIN = 0.55;
 const ALIGN_FULL = 0.92;
 const BRAKE_SPAN = 260;
 const HOLD_PAD = 8;
+const SCOOP_DWELL_MAX = 4.5;
 
 const CHANNEL_KEYS = Object.freeze([
-  'engaged', 'yaw', 'pitch', 'throttle', 'wantMine', 'reason',
+  'engaged', 'yaw', 'pitch', 'throttle', 'wantMine', 'reason', 'ore', 'phase',
 ]);
 
 export const AM_LINES = Object.freeze({
+  noModule: 'Automine refused — install an Automine Computer module first.',
+  noLaser: 'Automine refused — mount a mining laser first.',
+  badOre: 'Automine refused — unknown ore filter.',
   noRock: 'Automine refused — lock an asteroid first.',
+  noMatchingRock: 'Automine refused — no matching cuttable asteroids in system.',
   noShip: 'Automine refused — no ship.',
   docked: 'Automine refused — docked.',
   jumping: 'Automine refused — jump in progress.',
@@ -33,18 +44,28 @@ export const AM_LINES = Object.freeze({
   cancel: 'Automine cancelled.',
   input: 'Automine cancelled — manual helm.',
   depleted: 'Automine cancelled — asteroid depleted.',
+  exhausted: 'Automine complete — no matching cuttable asteroids remain.',
   cargoBreak: 'Automine cancelled — hold is full.',
   lostLock: 'Automine cancelled — asteroid lock lost.',
   autopilotBreak: 'Automine cancelled — autopilot.',
+  underFire: 'Automine disengaged — taking fire.',
+  dockedBreak: 'Automine disengaged — docked.',
+  jumpingBreak: 'Automine disengaged — jump in progress.',
 });
 
 const BREAK_LINE = Object.freeze({
   cancel: AM_LINES.cancel,
   input: AM_LINES.input,
   depleted: AM_LINES.depleted,
+  exhausted: AM_LINES.exhausted,
   cargo: AM_LINES.cargoBreak,
   lostLock: AM_LINES.lostLock,
   autopilot: AM_LINES.autopilotBreak,
+  underFire: AM_LINES.underFire,
+  docked: AM_LINES.dockedBreak,
+  jumping: AM_LINES.jumpingBreak,
+  noModule: AM_LINES.noModule,
+  noLaser: AM_LINES.noLaser,
 });
 
 const _aim = new THREE.Vector3();
@@ -56,8 +77,14 @@ const _rockPos = new THREE.Vector3();
 const _hold = new THREE.Vector3();
 const _radial = new THREE.Vector3();
 const _toRock = new THREE.Vector3();
+const _scoopAnchor = new THREE.Vector3();
 
 let steerArmed = true;
+let scoopWaitLeft = 0;
+let scoopWaiting = false;
+let scoopAnchorValid = false;
+
+const consumedHostileFire = new WeakSet();
 
 function emptyChannel() {
   return {
@@ -67,7 +94,15 @@ function emptyChannel() {
     throttle: 0,
     wantMine: false,
     reason: '',
+    ore: 'all',
+    phase: '',
   };
+}
+
+export function normalizeAutomineOre(value) {
+  if (value === undefined || value === null || value === '' || value === 'all') return 'all';
+  if (typeof value === 'string' && Object.hasOwn(ORE_TYPES, value)) return value;
+  return null;
 }
 
 function bindChannel(ctx) {
@@ -83,6 +118,9 @@ function bindChannel(ctx) {
   }
   if (!Object.hasOwn(cur, 'reason')) cur.reason = '';
   if (!Object.hasOwn(cur, 'wantMine')) cur.wantMine = false;
+  const normOre = normalizeAutomineOre(cur.ore);
+  cur.ore = normOre || 'all';
+  if (!Object.hasOwn(cur, 'phase') || typeof cur.phase !== 'string') cur.phase = '';
   return cur;
 }
 
@@ -91,6 +129,12 @@ function zeroCmd(am) {
   am.pitch = 0;
   am.throttle = 0;
   am.wantMine = false;
+}
+
+function resetScoopWait() {
+  scoopWaitLeft = 0;
+  scoopWaiting = false;
+  scoopAnchorValid = false;
 }
 
 function sayLine(ctx, text) {
@@ -105,9 +149,26 @@ function navAutopilotOn(ctx) {
     || (nav && typeof nav === 'object' && !Array.isArray(nav) && nav.autopilot === true));
 }
 
-function laserOf(ctx) {
-  const world = ctx && ctx.world;
-  return miningLaserFor(world && world.miningLaser);
+function fittedMiningLaser(ctx) {
+  const row = mountedRowForFit(ctx);
+  if (row && typeof row.fit === 'object') {
+    const mod = bestFittedMiningMod(ctx);
+    if (!mod) return null;
+    return {
+      tier: Number.isFinite(mod.hardness) ? mod.hardness : 1,
+      range: Number.isFinite(mod.range) ? mod.range : miningLaserFor(0).range,
+      extractPerSec: Number.isFinite(mod.extractPerSec) ? mod.extractPerSec : miningLaserFor(0).extractPerSec,
+      modId: mod.id,
+    };
+  }
+  if (ctx?.player?.hasMiningLaser === false) return null;
+  const legacy = miningLaserFor(ctx?.world?.miningLaser);
+  return {
+    tier: legacy.tier,
+    range: legacy.range,
+    extractPerSec: legacy.extractPerSec,
+    modId: null,
+  };
 }
 
 function isRockLock(ctx, t) {
@@ -136,21 +197,29 @@ function primitiveRockId(rock) {
   return undefined;
 }
 
-function cargoUnits(ctx) {
+function generalCargoUsed(ctx) {
   const rows = ctx && ctx.cargo;
   if (!Array.isArray(rows)) return Infinity;
-  let n = 0;
+  const fit = resolveMountedFit(ctx);
+  const brigCap = fit && Number.isFinite(fit.brigCapacity) && fit.brigCapacity > 0
+    ? Math.floor(fit.brigCapacity)
+    : 0;
+  let prisonerUsed = 0;
+  let otherUsed = 0;
   for (let i = 0; i < rows.length; i++) {
-    const u = rows[i] && rows[i].units;
-    n += Number.isFinite(u) ? u : 0;
+    const r = rows[i];
+    const u = r && r.units;
+    if (!Number.isFinite(u) || u <= 0) continue;
+    if (r.commodity === 'survivor' && r.source === 'playerKill') prisonerUsed += u;
+    else otherUsed += u;
   }
-  return n;
+  return otherUsed + Math.max(0, prisonerUsed - brigCap);
 }
 
 function cargoFull(ctx) {
   const cap = ctx && ctx.cargoCapacity;
   if (!Number.isFinite(cap)) return true;
-  return cargoUnits(ctx) >= cap;
+  return generalCargoUsed(ctx) >= cap;
 }
 
 function rockEmpty(rock) {
@@ -167,6 +236,127 @@ function overheated(ctx) {
 
 function clamp(n, lo, hi) {
   return Math.max(lo, Math.min(hi, n));
+}
+
+function rockOreKey(rock) {
+  if (!rock) return '';
+  if (typeof rock.commodity === 'string' && rock.commodity) return rock.commodity;
+  if (typeof rock.oreKey === 'string' && rock.oreKey) return rock.oreKey;
+  return '';
+}
+
+function rockMatchesFilter(rock, ore, laserTier) {
+  if (!rock || !posOk(rock.position)) return false;
+  if (!(rock.radius > 0) || !(rock.ore > 0)) return false;
+  const hard = Number.isFinite(rock.hardness) ? rock.hardness : 1;
+  if (hard > laserTier) return false;
+  if (ore === 'all') return true;
+  return rockOreKey(rock) === ore;
+}
+
+function pickNearestMatchingRock(ctx, ore, laserTier) {
+  const list = ctx && ctx.asteroids && ctx.asteroids.list;
+  const shipPos = ctx && ctx.ship && ctx.ship.object && ctx.ship.object.position;
+  if (!Array.isArray(list) || !posOk(shipPos)) return null;
+  let best = null;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < list.length; i++) {
+    const rock = list[i];
+    if (!rockMatchesFilter(rock, ore, laserTier)) continue;
+    const dx = rock.position.x - shipPos.x;
+    const dy = rock.position.y - shipPos.y;
+    const dz = rock.position.z - shipPos.z;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 < bestDistSq) {
+      bestDistSq = d2;
+      best = rock;
+    }
+  }
+  return best;
+}
+
+function isHostileFireEvent(e) {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return false;
+  if (e.type === 'npcFire') {
+    if (!Object.hasOwn(e, 'weapon')) return false;
+    const w = e.weapon;
+    if (w !== 'cannon' && w !== 'missile' && w !== 'turret') return false;
+    const target = Object.hasOwn(e, 'target') ? e.target : undefined;
+    if (w === 'missile' || w === 'turret') return target === 'player';
+    return target == null || target === 'player';
+  }
+  if (e.type === 'playerHit') {
+    if (!Object.hasOwn(e, 'family')) return false;
+    const family = e.family;
+    if (typeof family !== 'string' || !family || family === 'impact' || family === 'solar') return false;
+    if (Object.hasOwn(e, 'damage') && e.damage !== undefined) {
+      if (typeof e.damage !== 'number' || !Number.isFinite(e.damage) || !(e.damage > 0)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function scanHostileFireList(list) {
+  if (!Array.isArray(list) || !list.length) return false;
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (!e || typeof e !== 'object' || consumedHostileFire.has(e)) continue;
+    if (isHostileFireEvent(e)) {
+      consumedHostileFire.add(e);
+      return true;
+    }
+  }
+  return false;
+}
+
+function hostileFire(ctx) {
+  if (!ctx) return false;
+  if (ctx.flags && (ctx.flags.docked === true || ctx.flags.paused === true)) return false;
+  if (ctx.gate && ctx.gate.jumping === true) return false;
+  return scanHostileFireList(ctx.lastEvents) || scanHostileFireList(ctx.events);
+}
+
+function hasNearbyMinePod(ctx, anchorPos) {
+  const pods = ctx && ctx.pods;
+  const obj = ctx && ctx.ship && ctx.ship.object;
+  if (!Array.isArray(pods) || pods.length === 0 || !obj || !posOk(obj.position)) return false;
+  const now = Number.isFinite(ctx.world?.time) ? ctx.world.time : 0;
+  const fit = resolveMountedFit(ctx);
+  const scoopMult = fit && Number.isFinite(fit.scoopRangeMult) && fit.scoopRangeMult > 1
+    ? fit.scoopRangeMult
+    : 1;
+  const maxDist = Math.max(180, U.SCOOP_RANGE * 4 * scoopMult);
+  const maxDistSq = maxDist * maxDist;
+  for (let i = 0; i < pods.length; i++) {
+    const pod = pods[i];
+    if (!pod || pod.jettisonedByPlayer === true) continue;
+    if (Number.isFinite(pod.noScoopUntil) && now < pod.noScoopUntil) continue;
+    if (!Array.isArray(pod.contents)) continue;
+    let isOrePod = false;
+    for (let k = 0; k < pod.contents.length; k++) {
+      const c = pod.contents[k];
+      if (c && typeof c.commodity === 'string' && Object.hasOwn(ORE_TYPES, c.commodity)) {
+        isOrePod = true;
+        break;
+      }
+    }
+    if (!isOrePod) continue;
+    if (pod.home === true) return true;
+    const p = pod.mesh && pod.mesh.position;
+    if (!posOk(p)) continue;
+    const dxS = p.x - obj.position.x;
+    const dyS = p.y - obj.position.y;
+    const dzS = p.z - obj.position.z;
+    if (dxS * dxS + dyS * dyS + dzS * dzS <= maxDistSq) return true;
+    if (anchorPos && posOk(anchorPos)) {
+      const dxA = p.x - anchorPos.x;
+      const dyA = p.y - anchorPos.y;
+      const dzA = p.z - anchorPos.z;
+      if (dxA * dxA + dyA * dyA + dzA * dzA <= maxDistSq) return true;
+    }
+  }
+  return false;
 }
 
 function helmSteerLatched(ctx) {
@@ -197,21 +387,112 @@ function inputBreak(ctx) {
   return '';
 }
 
-export function amRefuseToken(ctx) {
-  const rock = lockedRock(ctx);
-  if (!rock) return 'noRock';
-  if (!ctx.ship || !ctx.ship.object) return 'noShip';
+export function getAutomineOre(ctx) {
+  if (!ctx) return 'all';
+  const am = bindChannel(ctx);
+  return am.ore;
+}
+
+export function setAutomineOre(ctx, ore) {
+  if (!ctx) return 'badOre';
+  const norm = normalizeAutomineOre(ore);
+  if (!norm) return 'badOre';
+  const am = bindChannel(ctx);
+  if (am.ore === norm) return '';
+  am.ore = norm;
+  if (am.engaged) {
+    resetScoopWait();
+    const laser = fittedMiningLaser(ctx);
+    const cur = lockedRock(ctx);
+    if (!laser) {
+      disengageAutomine(ctx, 'noLaser');
+      return '';
+    }
+    if (!rockMatchesFilter(cur, norm, laser.tier)) {
+      const next = pickNearestMatchingRock(ctx, norm, laser.tier);
+      if (next && ctx.targets) {
+        ctx.targets.current = next;
+        am.phase = 'approach';
+      } else {
+        if (ctx.targets && cur) ctx.targets.current = null;
+        disengageAutomine(ctx, 'exhausted');
+      }
+    }
+  }
+  return '';
+}
+
+export function automineOreStatus(ctx) {
+  const installed = hasAutomineInstalled(ctx);
+  const laser = fittedMiningLaser(ctx);
+  const laserTier = laser ? laser.tier : 0;
+  const ore = ctx ? getAutomineOre(ctx) : 'all';
+  const counts = Object.create(null);
+  const totals = Object.create(null);
+  for (let i = 0; i < ORE_KEYS.length; i++) {
+    const k = ORE_KEYS[i];
+    counts[k] = 0;
+    totals[k] = 0;
+  }
+  const list = ctx && ctx.asteroids && ctx.asteroids.list;
+  if (Array.isArray(list)) {
+    for (let i = 0; i < list.length; i++) {
+      const rock = list[i];
+      if (!rock || !(rock.radius > 0) || !(rock.ore > 0)) continue;
+      const k = rockOreKey(rock);
+      if (k && Object.hasOwn(counts, k)) {
+        counts[k] += 1;
+        totals[k] += rock.ore;
+      }
+    }
+  }
+  const ores = [];
+  const availableOres = [];
+  for (let i = 0; i < ORE_KEYS.length; i++) {
+    const key = ORE_KEYS[i];
+    const spec = ORE_TYPES[key];
+    const hardness = Number.isFinite(spec?.hardness) ? spec.hardness : 1;
+    const count = counts[key];
+    const present = count > 0;
+    const cuttable = laserTier >= hardness;
+    if (present && cuttable) availableOres.push(key);
+    ores.push({
+      key,
+      label: COMMODITIES[key]?.name || key,
+      hardness,
+      count,
+      totalOre: totals[key],
+      present,
+      cuttable,
+    });
+  }
+  return {
+    installed,
+    hasLaser: !!laser,
+    laserTier,
+    ore,
+    ores,
+    availableOres,
+  };
+}
+
+export function amRefuseToken(ctx, oreOverride) {
+  if (!ctx || !ctx.ship || !ctx.ship.object) return 'noShip';
+  if (!hasAutomineInstalled(ctx)) return 'noModule';
+  const laser = fittedMiningLaser(ctx);
+  if (!laser) return 'noLaser';
   if (ctx.flags && ctx.flags.docked) return 'docked';
   if (ctx.gate && ctx.gate.jumping) return 'jumping';
   if (ctx.flags && ctx.flags.paused) return 'paused';
   if (ctx.flags && ctx.flags.matchSpeed) return 'match';
   if (navAutopilotOn(ctx)) return 'autopilot';
-  const laser = laserOf(ctx);
-  const hard = Number.isFinite(rock.hardness) ? rock.hardness : 1;
-  if (hard > laser.tier) return 'hardness';
-  if (rockEmpty(rock)) return 'empty';
   if (cargoFull(ctx)) return 'cargo';
-  return '';
+  const ore = oreOverride !== undefined ? normalizeAutomineOre(oreOverride) : getAutomineOre(ctx);
+  if (!ore) return 'badOre';
+  const cur = lockedRock(ctx);
+  if (rockMatchesFilter(cur, ore, laser.tier)) return '';
+  if (pickNearestMatchingRock(ctx, ore, laser.tier)) return '';
+  return 'noMatchingRock';
 }
 
 export function amLine(token) {
@@ -230,7 +511,9 @@ export function disengageAutomine(ctx, reason) {
   const am = bindChannel(ctx);
   const was = am.engaged === true;
   am.engaged = false;
+  am.phase = '';
   zeroCmd(am);
+  resetScoopWait();
   am.reason = reason || '';
   if (!was) return;
   if (reason && reason !== 'restore') {
@@ -240,19 +523,31 @@ export function disengageAutomine(ctx, reason) {
   }
 }
 
-export function tryEngageAutomine(ctx) {
+export function tryEngageAutomine(ctx, opts) {
   if (!ctx) return 'noShip';
   const am = bindChannel(ctx);
-  const token = amRefuseToken(ctx);
+  const oreArg = typeof opts === 'string'
+    ? opts
+    : (opts && typeof opts === 'object' && Object.hasOwn(opts, 'ore') ? opts.ore : undefined);
+  const token = amRefuseToken(ctx, oreArg);
   if (token) return token;
-  const rock = lockedRock(ctx);
+  const ore = oreArg !== undefined ? normalizeAutomineOre(oreArg) : am.ore;
+  am.ore = ore || 'all';
+  const laser = fittedMiningLaser(ctx);
+  let rock = lockedRock(ctx);
+  if (!rockMatchesFilter(rock, am.ore, laser.tier)) {
+    rock = pickNearestMatchingRock(ctx, am.ore, laser.tier);
+    if (rock && ctx.targets) ctx.targets.current = rock;
+  }
+  resetScoopWait();
   am.engaged = true;
   am.reason = '';
+  am.phase = 'approach';
   zeroCmd(am);
   steerArmed = helmSteerLatched(ctx) ? false : true;
   const asteroidId = primitiveRockId(rock);
-  if (asteroidId !== undefined) ctx.emit('automineEngaged', { asteroidId });
-  else ctx.emit('automineEngaged', {});
+  if (asteroidId !== undefined) ctx.emit('automineEngaged', { asteroidId, ore: am.ore });
+  else ctx.emit('automineEngaged', { ore: am.ore });
   return '';
 }
 
@@ -267,15 +562,13 @@ function minerHoldPoint(shipPos, rockPos, stand, out) {
   out.copy(rockPos).addScaledVector(_radial, stand / Math.sqrt(lenSq));
 }
 
-function flyAim(ctx, am, dt) {
+function flyAim(ctx, am, laser, rock) {
   const obj = ctx.ship && ctx.ship.object;
-  const rock = lockedRock(ctx);
   if (!obj || !rock || !posOk(obj.position) || !posOk(rock.position)) {
     disengageAutomine(ctx, obj ? 'lostLock' : 'cancel');
     return;
   }
 
-  const laser = laserOf(ctx);
   const range = laser.range;
   const radius = rock.radius || 8;
   const stand = clamp(range * 0.62, radius + 18, range * 0.88);
@@ -324,48 +617,96 @@ function flyAim(ctx, am, dt) {
     && !rockEmpty(rock)
     && !overheated(ctx)
   );
-  void dt;
+  am.phase = am.wantMine ? 'cutting' : 'approach';
 }
 
 function flyTick(ctx, dt) {
   const am = bindChannel(ctx);
   if (!am.engaged) {
+    am.phase = '';
     zeroCmd(am);
     return;
   }
 
+  if (ctx.player && ctx.player.destroyed === true) { disengageAutomine(ctx, 'dead'); return; }
   if (navAutopilotOn(ctx)) { disengageAutomine(ctx, 'autopilot'); return; }
+  if (ctx.flags && ctx.flags.docked === true) { disengageAutomine(ctx, 'docked'); return; }
+  if (ctx.gate && ctx.gate.jumping === true) { disengageAutomine(ctx, 'jumping'); return; }
+
+  if (ctx.flags && ctx.flags.paused === true) {
+    zeroCmd(am);
+    return;
+  }
+
+  if (hostileFire(ctx)) { disengageAutomine(ctx, 'underFire'); return; }
 
   const brk = inputBreak(ctx);
   if (brk) { disengageAutomine(ctx, brk); return; }
 
-  if ((ctx.flags && ctx.flags.paused) || (ctx.flags && ctx.flags.docked) || (ctx.gate && ctx.gate.jumping)) {
-    zeroCmd(am);
-    return;
-  }
-
-  const rock = lockedRock(ctx);
-  if (!rock || !posOk(rock.position)) { disengageAutomine(ctx, 'lostLock'); return; }
-  if (rockEmpty(rock)) { disengageAutomine(ctx, 'depleted'); return; }
+  if (!hasAutomineInstalled(ctx)) { disengageAutomine(ctx, 'noModule'); return; }
+  const laser = fittedMiningLaser(ctx);
+  if (!laser) { disengageAutomine(ctx, 'noLaser'); return; }
   if (cargoFull(ctx)) { disengageAutomine(ctx, 'cargo'); return; }
 
-  flyAim(ctx, am, dt);
+  let rock = lockedRock(ctx);
+  const validMatch = !!(rock && posOk(rock.position) && rockMatchesFilter(rock, am.ore, laser.tier));
+  if (!validMatch) {
+    if (!scoopWaiting) {
+      if (rock && posOk(rock.position)) {
+        _scoopAnchor.copy(rock.position);
+        scoopAnchorValid = true;
+      } else if (ctx.ship?.object?.position && posOk(ctx.ship.object.position)) {
+        _scoopAnchor.copy(ctx.ship.object.position);
+        scoopAnchorValid = true;
+      }
+      if (hasNearbyMinePod(ctx, scoopAnchorValid ? _scoopAnchor : null)) {
+        scoopWaiting = true;
+        scoopWaitLeft = SCOOP_DWELL_MAX;
+        am.phase = 'scooping';
+        zeroCmd(am);
+        return;
+      }
+    } else {
+      scoopWaitLeft -= Math.max(0, Number.isFinite(dt) ? dt : 0);
+      if (scoopWaitLeft > 0 && hasNearbyMinePod(ctx, scoopAnchorValid ? _scoopAnchor : null)) {
+        am.phase = 'scooping';
+        zeroCmd(am);
+        return;
+      }
+    }
+    resetScoopWait();
+
+    rock = pickNearestMatchingRock(ctx, am.ore, laser.tier);
+    if (!rock) {
+      if (ctx.targets && lockedRock(ctx)) ctx.targets.current = null;
+      disengageAutomine(ctx, 'exhausted');
+      return;
+    }
+    if (ctx.targets) ctx.targets.current = rock;
+  } else {
+    resetScoopWait();
+  }
+
+  flyAim(ctx, am, laser, rock);
 }
 
 export function initAutomine(ctx) {
   const am = bindChannel(ctx);
   am.engaged = false;
+  am.phase = '';
   zeroCmd(am);
+  resetScoopWait();
   if (!Object.hasOwn(am, 'reason')) am.reason = '';
   steerArmed = true;
   return {
-    update(_dt, next) {
+    update(dt, next) {
       const c = next || ctx;
       bindChannel(c);
-      if (c.automine && c.automine.engaged) flyTick(c, _dt);
+      if (c.automine && c.automine.engaged) flyTick(c, dt);
       else {
         const ch = c.automine;
         ch.engaged = false;
+        ch.phase = '';
         zeroCmd(ch);
       }
     },

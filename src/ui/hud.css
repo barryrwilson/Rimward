@@ -960,6 +960,22 @@ body.rw-colorblind .rw-facing-end.is-dim {
   padding: 2px 8px;
 }
 
+#hud .rw-automine-ore {
+  pointer-events: auto;
+  cursor: pointer;
+  background: rgba(2, 6, 13, 0.92);
+  border: 1px solid var(--panel-edge);
+  border-radius: 2px;
+  color: var(--cyan);
+  font: inherit;
+  font-size: calc(10px * var(--rw-text-scale, 1));
+  letter-spacing: 0.06em;
+  min-height: 24px;
+  padding: 2px 6px;
+}
+
+#hud .rw-automine-ore:hover,
+#hud .rw-automine-ore:focus-visible,
 #hud .rw-autopilot-cancel:hover,
 #hud .rw-autopilot-cancel:focus-visible,
 #hud .rw-automine-cancel:hover,
@@ -1502,6 +1518,7 @@ body.rw-contrast #hud .rw-banner,
 body.rw-contrast #hud .rw-jump,
 body.rw-contrast #hud .rw-autopilot,
 body.rw-contrast #hud .rw-automine,
+body.rw-contrast #hud .rw-automine-ore,
 body.rw-contrast .rw-onboard-hint {
   background: rgba(0, 2, 6, 0.94);
   border-color: rgba(160, 205, 245, 0.6);

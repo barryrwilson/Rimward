@@ -360,6 +360,7 @@ export function resolveShipFit(row, opts = {}) {
 
   let ammoBonus = 0;
   let kineticRofBonus = 0;
+  let hasAutomine = false;
 
   const internalMassMult = am.internalMassMult ?? 1.0;
   const heavyArmorMassMult = drives?.heavyArmorMassMult ?? 1.0;
@@ -428,6 +429,7 @@ export function resolveShipFit(row, opts = {}) {
 
     if (mod.ammoBonus) ammoBonus += mod.ammoBonus;
     if (mod.rofBonus) kineticRofBonus += mod.rofBonus;
+    if (mod.hasAutomine === true) hasAutomine = true;
   }
 
   const ammoMult = r2(1 + ammoBonus);
@@ -662,6 +664,7 @@ export function resolveShipFit(row, opts = {}) {
     chaffAntiHeavy,
     ammoMult,
     kineticRofMult,
+    hasAutomine,
     // Weapons & Role
     fireGroups,
     turrets,
@@ -1072,4 +1075,41 @@ export function primaryGroupModule(ctx, groupOverride = null) {
     }
   }
   return fallback;
+}
+
+/**
+ * True iff the active ship has an Automine Computer module mounted
+ * (or synthetic test player.hasAutomine when no hangar fit is present).
+ */
+export function hasAutomineInstalled(ctx) {
+  if (!ctx || typeof ctx !== 'object') return false;
+  const row = mountedRowForFit(ctx);
+  if (row && isObj(row.fit)) {
+    return resolveMountedFit(ctx)?.hasAutomine === true;
+  }
+  return ctx.player?.hasAutomine === true;
+}
+
+/**
+ * Return the strongest fitted mining_laser module on the mounted ship's fit,
+ * or null when none is mounted (or when no mounted fit row exists).
+ */
+export function bestFittedMiningMod(ctx) {
+  const row = mountedRowForFit(ctx);
+  if (!row || !isObj(row.fit)) return null;
+  let best = null;
+  for (const k in row.fit) {
+    if (!Object.prototype.hasOwnProperty.call(row.fit, k)) continue;
+    const mod = getModule(row.fit[k]?.mod);
+    if (!mod || mod.familyKey !== 'mining_laser') continue;
+    if (
+      !best
+      || mod.hardness > best.hardness
+      || (mod.hardness === best.hardness && mod.extractPerSec > best.extractPerSec)
+      || (mod.hardness === best.hardness && mod.extractPerSec === best.extractPerSec && (mod.range ?? 0) > (best.range ?? 0))
+    ) {
+      best = mod;
+    }
+  }
+  return best;
 }
