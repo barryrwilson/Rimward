@@ -11,7 +11,7 @@ import { isBeautiful } from './organic.js';
 import {
   initNavGuidance, readNavGuidance, formatNavDist,
 } from './nav-guidance.js';
-import { disengage, guardAutopilotSpace, apDestName, apNextName, DOCK_APPROACH_LINES } from '../game/autopilot.js';
+import { disengage, guardAutopilotSpace, apDestName, apNextName, AP_LINES, DOCK_APPROACH_LINES } from '../game/autopilot.js';
 import {
   tryEngageAutomine, disengageAutomine, amRefuseToken, amLine, guardAutomineSpace,
 } from '../game/automine.js';
@@ -832,7 +832,93 @@ function isRockTarget(ctx, target) {
   return isRockLock(ctx, target);
 }
 
+function formatCountdown(sec) {
+  const s = Math.max(0, Math.ceil(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return m + ':' + (rem < 10 ? '0' : '') + rem;
+}
+
+function generalFreeHold(ctx) {
+  let prisonerUsed = 0;
+  let otherUsed = 0;
+  const cargo = Array.isArray(ctx?.cargo) ? ctx.cargo : EMPTY_LIST;
+  for (let i = 0; i < cargo.length; i++) {
+    const c = cargo[i];
+    if (!c || !Number.isFinite(c.units)) continue;
+    if (c.commodity === 'survivor' && c.source === 'playerKill') prisonerUsed += c.units;
+    else otherUsed += c.units;
+  }
+  let brigCap = 0;
+  try {
+    const fit = resolveMountedFit(ctx);
+    if (fit && Number.isFinite(fit.brigCapacity) && fit.brigCapacity > 0) {
+      brigCap = Math.floor(fit.brigCapacity);
+    }
+  } catch {
+    brigCap = 0;
+  }
+  const cap = Number.isFinite(ctx?.cargoCapacity) ? ctx.cargoCapacity : 0;
+  const generalUsed = otherUsed + Math.max(0, prisonerUsed - brigCap);
+  return Math.max(0, cap - generalUsed);
+}
+
+function activeRecoveryStatus(ctx) {
+  const jobs = Array.isArray(ctx?.world?.jobs) ? ctx.world.jobs : null;
+  if (!jobs || !jobs.length) return null;
+  const curSys = ctx.world.currentSystem;
+  let picked = null;
+  for (let i = 0; i < jobs.length; i++) {
+    const j = jobs[i];
+    if (!j || j.kind !== 'recovery' || j.state !== 'accepted') continue;
+    if (!j.collected && j.originSystem === curSys) { picked = j; break; }
+    if (!picked) picked = j;
+  }
+  if (!picked) return null;
+  if (picked.collected) {
+    const originDef = Object.hasOwn(SYSTEMS, picked.originSystem) ? SYSTEMS[picked.originSystem] : null;
+    const stName = originDef?.station?.name
+      ? stripHudText(originDef.station.name)
+      : (originDef?.name ? stripHudText(originDef.name) : 'issuing dock');
+    const suffix = picked.originSystem && picked.originSystem !== curSys && originDef?.name
+      ? ' (' + stripHudText(originDef.name) + ')'
+      : '';
+    return {
+      text: 'RECOVERY · Pod aboard — return to ' + stName + suffix + ' for payment',
+      warned: false,
+    };
+  }
+  const now = Number.isFinite(ctx.world.time) ? ctx.world.time : 0;
+  if (!Number.isFinite(picked.deadline) || now >= picked.deadline) return null;
+  const timeStr = formatCountdown(picked.deadline - now);
+  if (picked.originSystem !== curSys) {
+    const originDef = Object.hasOwn(SYSTEMS, picked.originSystem) ? SYSTEMS[picked.originSystem] : null;
+    const sysName = originDef?.name ? stripHudText(originDef.name) : (picked.originSystem || 'origin system');
+    return {
+      text: 'RECOVERY · Return to ' + sysName + ' (' + timeStr + ' left)',
+      warned: false,
+    };
+  }
+  const pod = recoveryPod(ctx, picked);
+  const shipPos = ctx.ship?.object?.position;
+  if (!pod || !pod.mesh?.position || !shipPos) return null;
+  const dist = shipPos.distanceTo(pod.mesh.position);
+  const distStr = dist >= 1000 ? (Math.round(dist / 100) / 10) + 'k' : Math.round(dist) + 'u';
+  const freeHold = generalFreeHold(ctx);
+  if (freeHold < 2) {
+    return {
+      text: 'RECOVERY · Recovery pod ' + distStr + ' (' + timeStr + ' left) · Free 2 hold units to scoop',
+      warned: true,
+    };
+  }
+  return {
+    text: 'RECOVERY · Follow gold beacon to Recovery pod (' + distStr + ' · ' + timeStr + ' left) · Scoop within 10u',
+    warned: false,
+  };
+}
+
 function podLockName(pod) {
+  if (pod && pod.recoveryJob) return 'RECOVERY POD';
   const contents = pod && pod.contents;
   if (!contents || !contents.length) return 'CARGO';
   let oreName = '';
@@ -984,7 +1070,8 @@ function toastForEvent(e, ctx, mem) {
         // other commLine keeps 'comm' and its existing presentation.
         const dockFailure = line === DOCK_APPROACH_LINES.blocked
           || line === DOCK_APPROACH_LINES.impact;
-        return { text: line, cls: dockFailure ? 'comm rw-toast-dock-failure' : 'comm' };
+        const warnLine = line === AP_LINES.underFire || line === DOCK_APPROACH_LINES.underFire;
+        return { text: line, cls: dockFailure ? 'comm rw-toast-dock-failure' : warnLine ? 'warn' : 'comm' };
       }
     case 'clueFound':
       mem.frameLines.push(e.line ?? '');
@@ -1335,6 +1422,7 @@ function ensureW2Styles() {
 }
 #hud .rw-mission-status.is-hidden { display: none; }
 #hud .rw-mission-status.is-warned { color: var(--warn, #f0c070); }
+#hud .rw-mission-status.is-recovery { color: #ffd27a; border-left: 3px solid #ffd27a; padding-left: 10px; }
 #hud .rw-jump {
   position: absolute;
   left: 50%;
@@ -1560,8 +1648,13 @@ export function initHud(ctx) {
     const box = el('div', 'rw-chartmark is-hidden', root);
     box.setAttribute('aria-hidden', 'true');
     el('span', 'rw-chartmark-glyph', box);
+    const arrow = el('span', 'rw-chartmark-arrow is-hidden', box);
     const label = el('span', 'rw-chartmark-label', box);
-    chartSlots.push({ box, label, lmId: '', lmName: '', dist: 0, shown: null, x: -1, y: -1, textId: '', textBucket: -1, yield: false });
+    chartSlots.push({
+      box, arrow, label, lmId: '', lmName: '', dist: 0, shown: null, x: -1, y: -1,
+      textId: '', textBucket: -1, yield: false,
+      isRecovery: false, offScreen: false, edgeRight: false, arrowAng: NaN, deadline: NaN, timeSec: -1, nearRange: false,
+    });
   }
 
   // ---------- top-center toasts (comm lines + milestone stings) ----------
@@ -2010,6 +2103,8 @@ export function initHud(ctx) {
     prompt: '',
     promptSalvage: false,
     missionStatus: '',
+    missionRecovery: false,
+    reducedMotion: null,
     posX: NaN, posY: NaN, posZ: NaN,
     homeRowShown: null, homeVal: '', homePipDist: '',
     homePipShown: null, homeChevShown: null,
@@ -2704,23 +2799,69 @@ export function initHud(ctx) {
           if (lm ? ((charted.indexOf(lm.id) === -1 && !hasSurveyMarker(ctx, lm))
             || unvisited.indexOf(lm.id) !== -1) : !pod) continue;
           const s = chartSlots[cmSlot++];
+          const isRecovery = !lm && !!pod;
           s.lmId = lm ? lm.id : job.id;
           s.lmName = lm ? lm.name : 'Recovery pod';
+          s.deadline = isRecovery && Number.isFinite(job.deadline) ? job.deadline : NaN;
           if (lm) chartProj.fromArray(lm.position);
           else chartProj.copy(pod.mesh.position);
           s.dist = fromPos.distanceTo(chartProj);
           chartProj.project(cam);
           let mdx = chartProj.x, mdy = chartProj.y;
-          if (chartProj.z > 1) { mdx = -mdx; mdy = -mdy; } // behind camera: flip
-          let mpx = (mdx * 0.5 + 0.5) * vw;
-          let mpy = (-mdy * 0.5 + 0.5) * vh;
-          // off-screen: edge-clamp like the target arrow's EDGE_MARGIN inset
-          if (mpx < EDGE_MARGIN) mpx = EDGE_MARGIN; else if (mpx > vw - EDGE_MARGIN) mpx = vw - EDGE_MARGIN;
-          if (mpy < EDGE_MARGIN) mpy = EDGE_MARGIN; else if (mpy > vh - EDGE_MARGIN) mpy = vh - EDGE_MARGIN;
+          const behind = chartProj.z > 1;
+          if (behind) { mdx = -mdx; mdy = -mdy; }
+          const onGlass = !behind && mdx >= -0.92 && mdx <= 0.92 && mdy >= -0.88 && mdy <= 0.88;
+          let mpx;
+          let mpy;
+          let ang = 0;
+          if (onGlass) {
+            mpx = (mdx * 0.5 + 0.5) * vw;
+            mpy = (-mdy * 0.5 + 0.5) * vh;
+            if (mpx < EDGE_MARGIN) mpx = EDGE_MARGIN; else if (mpx > vw - EDGE_MARGIN) mpx = vw - EDGE_MARGIN;
+            if (mpy < EDGE_MARGIN) mpy = EDGE_MARGIN; else if (mpy > vh - EDGE_MARGIN) mpy = vh - EDGE_MARGIN;
+          } else {
+            let dirX = mdx * cx;
+            let dirY = -mdy * cy;
+            if (Math.hypot(dirX, dirY) < 1e-4) {
+              dirX = 0;
+              dirY = -1;
+            }
+            const ax = Math.abs(dirX), ay = Math.abs(dirY);
+            let scale = Infinity;
+            if (ax > 1e-4) scale = (cx - EDGE_MARGIN) / ax;
+            if (ay > 1e-4) scale = Math.min(scale, (cy - EDGE_MARGIN) / ay);
+            if (!Number.isFinite(scale)) scale = 1;
+            mpx = cx + dirX * scale;
+            mpy = cy + dirY * scale;
+            ang = Math.atan2(dirY, dirX) + Math.PI / 2;
+          }
           const mrx = Math.round(mpx), mry = Math.round(mpy);
           if (mrx !== s.x || mry !== s.y) {
             s.x = mrx; s.y = mry;
             s.box.style.transform = 'translate3d(' + mrx + 'px,' + mry + 'px,0)';
+          }
+          const offScreen = !onGlass;
+          const edgeRight = isRecovery && mrx > vw * 0.62;
+          if (s.isRecovery !== isRecovery) {
+            s.isRecovery = isRecovery;
+            s.box.classList.toggle('is-recovery', isRecovery);
+          }
+          if (s.offScreen !== offScreen) {
+            s.offScreen = offScreen;
+            s.box.classList.toggle('is-offscreen', offScreen);
+          }
+          if (s.edgeRight !== edgeRight) {
+            s.edgeRight = edgeRight;
+            s.box.classList.toggle('is-edge-right', edgeRight);
+          }
+          const showArrow = isRecovery && offScreen;
+          s.arrow.classList.toggle('is-hidden', !showArrow);
+          if (showArrow) {
+            const qAng = Math.round(ang * 1000) / 1000;
+            if (qAng !== s.arrowAng) {
+              s.arrowAng = qAng;
+              s.arrow.style.transform = 'rotate(' + qAng + 'rad)';
+            }
           }
           if (s.shown !== true) { s.shown = true; s.box.classList.remove('is-hidden'); }
         }
@@ -2728,7 +2869,12 @@ export function initHud(ctx) {
       for (let i = cmSlot; i < CHARTMARK_SLOTS; i++) {
         const s = chartSlots[i];
         if (s.shown !== false) { s.shown = false; s.box.classList.add('is-hidden'); }
+        if (s.isRecovery) { s.isRecovery = false; s.box.classList.remove('is-recovery'); }
+        if (s.offScreen) { s.offScreen = false; s.box.classList.remove('is-offscreen'); }
+        if (s.edgeRight) { s.edgeRight = false; s.box.classList.remove('is-edge-right'); }
+        s.arrow.classList.add('is-hidden');
         s.lmId = '';
+        s.deadline = NaN;
       }
 
       // NAV-02: re-read world.nav every frame (restore has no systemLoaded).
@@ -2963,6 +3109,10 @@ export function initHud(ctx) {
 
           for (let ci = 0; ci < CHARTMARK_SLOTS; ci++) {
             const s = chartSlots[ci];
+            if (s.isRecovery) {
+              applyChartYield(s, false);
+              continue;
+            }
             if (!s.shown || !Number.isFinite(s.x) || !Number.isFinite(s.y)) {
               applyChartYield(s, false);
               continue;
@@ -3061,7 +3211,23 @@ export function initHud(ctx) {
         const s = chartSlots[i];
         if (!s.shown) continue;
         const bucket = s.dist >= 1000 ? Math.round(s.dist / 100) : Math.round(s.dist / 10);
-        if (s.lmId !== s.textId || bucket !== s.textBucket) {
+        if (s.isRecovery) {
+          const timeSec = Number.isFinite(s.deadline) ? Math.max(0, Math.ceil(s.deadline - ctx.world.time)) : -1;
+          const nearRange = s.dist <= 120;
+          if (s.lmId !== s.textId || bucket !== s.textBucket || timeSec !== s.timeSec || nearRange !== s.nearRange) {
+            s.textId = s.lmId;
+            s.textBucket = bucket;
+            s.timeSec = timeSec;
+            s.nearRange = nearRange;
+            const distStr = s.dist >= 1000
+              ? (Math.round(s.dist / 100) / 10) + 'k'
+              : Math.round(s.dist) + 'u';
+            const suffix = nearRange
+              ? ' · SCOOP <10u'
+              : (timeSec >= 0 ? ' · ' + formatCountdown(timeSec) : '');
+            s.label.textContent = s.lmName + ' · ' + distStr + suffix;
+          }
+        } else if (s.lmId !== s.textId || bucket !== s.textBucket) {
           s.textId = s.lmId; s.textBucket = bucket;
           s.label.textContent = s.dist >= 1000
             ? s.lmName + ' · ' + (Math.round(s.dist / 100) / 10) + 'k'
@@ -3193,6 +3359,10 @@ export function initHud(ctx) {
         moodIcon.className = 'rw-bio-icon m-' + mood;
       }
       const reducedMotion = !!(ctx.settings && ctx.settings.reducedMotion);
+      if (reducedMotion !== last.reducedMotion) {
+        last.reducedMotion = reducedMotion;
+        root.classList.toggle('is-reduced-motion', reducedMotion);
+      }
       const moodPeriod = bioPeriodSec(mood, reducedMotion);
       if (moodPeriod !== last.bioPeriod) {
         last.bioPeriod = moodPeriod;
@@ -3576,21 +3746,34 @@ export function initHud(ctx) {
           }
         }
       }
-      // --- Issue #236/#237: persistent mission status line ---
+      // --- Issue #236/#237 & Recovery: persistent mission status line ---
       {
         let line = '';
+        let recoveryBanner = null;
         try {
           const desk = ctx.stationDesk;
           if (desk && typeof desk.peekShadowStatus === 'function') line = desk.peekShadowStatus();
         } catch {
           line = '';
         }
+        if (!line && !ctx.flags.docked) {
+          try {
+            recoveryBanner = activeRecoveryStatus(ctx);
+            if (recoveryBanner && recoveryBanner.text) line = recoveryBanner.text;
+          } catch {
+            recoveryBanner = null;
+          }
+        }
         const text = stripHudText(typeof line === 'string' ? line : '').slice(0, 200);
-        if (text !== last.missionStatus) {
+        const isRecoveryStatus = !!(recoveryBanner && text);
+        const isWarned = text.includes('Give me room') || !!(recoveryBanner && recoveryBanner.warned);
+        if (text !== last.missionStatus || isRecoveryStatus !== last.missionRecovery) {
           last.missionStatus = text;
+          last.missionRecovery = isRecoveryStatus;
           missionStatus.textContent = text;
           missionStatus.classList.toggle('is-hidden', !text);
-          missionStatus.classList.toggle('is-warned', text.includes('Give me room'));
+          missionStatus.classList.toggle('is-warned', isWarned);
+          missionStatus.classList.toggle('is-recovery', isRecoveryStatus);
         }
       }
 

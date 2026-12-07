@@ -66,6 +66,39 @@ function vec2(p) {
   return { x, z };
 }
 
+/** [x, y, z] array or {x, y, z} object -> chart {x, z}. */
+function vec2Any(p) {
+  if (Array.isArray(p)) return vec2(p);
+  if (p && typeof p === 'object' && fin(p.x) && fin(p.z)) return { x: p.x, z: p.z };
+  return null;
+}
+
+/** Active accepted recovery pods in this system. Presentation only. */
+function collectRecoveries(world, sysId) {
+  const out = [];
+  if (!world || typeof world !== 'object') return out;
+  const jobs = Array.isArray(world.jobs) ? world.jobs : EMPTY;
+  const aftermath = Array.isArray(world.aftermath) ? world.aftermath : EMPTY;
+  const now = fin(world.time) ? world.time : 0;
+  for (let i = 0; i < jobs.length; i++) {
+    const j = jobs[i];
+    if (!j || j.kind !== 'recovery' || j.state !== 'accepted' || j.collected) continue;
+    if (j.originSystem !== sysId) continue;
+    if (!fin(j.deadline) || now >= j.deadline) continue;
+    let pos = null;
+    for (let k = 0; k < aftermath.length; k++) {
+      const a = aftermath[k];
+      if (!a || a.id !== j.wreckId || a.kind !== 'wreck' || a.system !== sysId) continue;
+      if (!fin(a.expiresAt) || a.expiresAt <= now) continue;
+      pos = vec2Any(a.position);
+      break;
+    }
+    if (!pos) continue;
+    out.push({ id: typeof j.id === 'string' ? j.id : '', x: pos.x, z: pos.z });
+  }
+  return out;
+}
+
 function clearChildren(node) {
   if (!node) return;
   const kids = node.children;
@@ -118,7 +151,16 @@ export function systemChartIdentity(ctx) {
         + (mystery.deepHinted === true ? '1' : '0')
         + (mystery.deepened === true ? '1' : '0');
     }
-    return sysId + '|' + found + '|' + visited + '|' + hinted;
+    let recSig = '';
+    const jobs = world && Array.isArray(world.jobs) ? world.jobs : EMPTY;
+    const now = world && fin(world.time) ? world.time : 0;
+    for (let i = 0; i < jobs.length; i++) {
+      const j = jobs[i];
+      if (!j || j.kind !== 'recovery' || j.state !== 'accepted' || j.collected) continue;
+      if (j.originSystem !== sysId || !fin(j.deadline) || now >= j.deadline) continue;
+      recSig += (recSig ? ',' : '') + (typeof j.id === 'string' ? j.id : '');
+    }
+    return sysId + '|' + found + '|' + visited + '|' + hinted + '|' + recSig;
   } catch {
     return '';
   }
@@ -220,6 +262,7 @@ export function buildSystemChartModel(ctx) {
     landmarks: [],
     clues: [],
     sites: [],
+    recoveries: [],
     regions: [],
     lanes: [],
     currentRegion: null,
@@ -379,6 +422,13 @@ export function buildSystemChartModel(ctx) {
   }
   const current = regionAt(def, model.player.x, model.player.z);
   if (current && typeof current.id === 'string') model.currentRegion = current.id;
+
+  // ---------- active recovery contracts ----------
+  const recoveries = collectRecoveries(world, sysId);
+  for (let i = 0; i < recoveries.length; i++) {
+    model.recoveries.push(recoveries[i]);
+    grow(recoveries[i].x, recoveries[i].z);
+  }
 
   // ---------- hinted mystery sites ----------
   const siteDefs = [
@@ -715,6 +765,31 @@ export function renderSystemChart(host, ctx) {
   }
   for (let i = 0; i < model.sites.length; i++) {
     addPoi(poiLayer, labelLayer, model.sites[i], 'rw-system-site', markerR, minorSize, model.sites[i].known);
+  }
+  if (Array.isArray(model.recoveries)) {
+    for (let i = 0; i < model.recoveries.length; i++) {
+      const rec = model.recoveries[i];
+      poiLayer.appendChild(svgEl('circle', {
+        class: 'rw-system-recovery-ring',
+        cx: rec.x,
+        cy: rec.z,
+        r: markerR * 1.9,
+      }));
+      poiLayer.appendChild(svgEl('circle', {
+        class: 'rw-system-recovery-core',
+        cx: rec.x,
+        cy: rec.z,
+        r: markerR * 0.75,
+      }));
+      labelLayer.appendChild(textEl(
+        'rw-system-label rw-system-recovery-label',
+        rec.x,
+        rec.z + markerR * 1.9 + labelSize,
+        'RECOVERY POD',
+        { 'text-anchor': 'middle' },
+        labelSize,
+      ));
+    }
   }
 
   const trafficNearEl = legendItem('rw-system-legend-near', '');

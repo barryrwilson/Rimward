@@ -168,8 +168,10 @@ if (caseName === 'cancel') {
     pin('weapon producer emits no physical bodyHit', !ctx.events.some(e => e.type === 'bodyHit'));
     ctx.lastEvents = ctx.events; ctx.events = []; apSystem.update(DT);
   }
-  pin('real NPC projectile strikes player shields without cancelling approach',
-    weaponHit?.shielded === true && ctx.autopilot.engaged && !ctx.input.fullStop, weaponHit);
+  pin('real NPC projectile strike disengages approach as underFire without fullStop',
+    weaponHit?.shielded === true && !ctx.autopilot.engaged && ctx.autopilot.reason === 'underFire' && !ctx.input.fullStop,
+    { weaponHit, engaged: ctx.autopilot.engaged, reason: ctx.autopilot.reason, fullStop: ctx.input.fullStop });
+  begin();
   ctx.lastEvents = [weaponHit, { type: 'bodyHit', kind: 'station', speed: 30 }].filter(Boolean);
   apSystem.update(DT);
   pin('same-frame weapon hit never hides genuine contact', ctx.autopilot.reason === 'impact' && !ctx.autopilot.engaged);

@@ -14,7 +14,7 @@ import { lookupLiveNavHopKind, GATE_BORE_TRIGGER_RADIUS, pointInGateBore } from 
 import { planApPath, throttleForPath, keepRadius, sphereChordHit, AP_KEEP_PAD } from './ap-path.js';
 import { berthHeld } from '../systems/overlay-policy.js';
 import { collectDockCruiseBodies, dockCruiseExitAim, dockCruiseKeepExitAim, dockCruiseShouldBrake, dockHoldCanAdvance, dockTrafficClears } from './dock-cruise.js';
-import { agentPulse, agentCombatActive, agentClearFullStop, commandFullStop, markAgentHelm, agentControlStatus } from '../systems/controls.js';
+import { agentPulse, agentCombatActive, agentClearFullStop, commandFullStop, markAgentHelm, agentControlStatus, registerAutopilotCancel } from '../systems/controls.js';
 import {
   queueDockAt,
   armPendingDock,
@@ -79,6 +79,7 @@ export const AP_LINES = Object.freeze({
   input: 'Autopilot cancelled — manual helm.',
   missingGate: 'Autopilot cancelled — next gate is missing.',
   arrive: 'Arrived — autopilot off.',
+  underFire: 'Autopilot disengaged — taking fire.',
   dockApproach: 'Autopilot refused — dock approach is on.',
 });
 
@@ -108,6 +109,7 @@ export const DOCK_APPROACH_LINES = Object.freeze({
   // Issue #183: the queued-behind-a-route intent hands over, or gives up.
   'queue-stale': 'Dock approach cancelled — the destination berth never came up.',
   'queue-handoff': 'Route complete — dock approach taking the helm.',
+  underFire: 'Dock approach disengaged — taking fire.',
 });
 
 const BREAK_LINE = Object.freeze({
@@ -119,6 +121,7 @@ const BREAK_LINE = Object.freeze({
   hubWrap: AP_LINES.hubWrap,
   missingGate: AP_LINES.missingGate,
   arrive: AP_LINES.arrive,
+  underFire: AP_LINES.underFire,
 });
 
 const _aim = new THREE.Vector3();
@@ -329,6 +332,51 @@ function dockImpact(ctx) {
     if (!dockTouchHarmless(e)) return true;
   }
   return false;
+}
+
+const consumedHostileFire = new WeakSet();
+
+function isHostileFireEvent(e) {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return false;
+  if (e.type === 'npcFire') {
+    if (!Object.hasOwn(e, 'weapon')) return false;
+    const w = e.weapon;
+    if (w !== 'cannon' && w !== 'missile' && w !== 'turret') return false;
+    const target = Object.hasOwn(e, 'target') ? e.target : undefined;
+    if (w === 'missile' || w === 'turret') return target === 'player';
+    return target == null || target === 'player';
+  }
+  if (e.type === 'playerHit') {
+    if (!Object.hasOwn(e, 'family')) return false;
+    const family = e.family;
+    if (typeof family !== 'string' || !family || family === 'impact' || family === 'solar') return false;
+    if (Object.hasOwn(e, 'damage') && e.damage !== undefined) {
+      if (typeof e.damage !== 'number' || !Number.isFinite(e.damage) || !(e.damage > 0)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function scanHostileFireList(list) {
+  if (!Array.isArray(list) || !list.length) return false;
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (!e || typeof e !== 'object' || consumedHostileFire.has(e)) continue;
+    if (isHostileFireEvent(e)) {
+      consumedHostileFire.add(e);
+      return true;
+    }
+  }
+  return false;
+}
+
+function hostileFire(ctx) {
+  if (!ctx) return false;
+  if (ctx.flags && (ctx.flags.docked === true || ctx.flags.paused === true)) return false;
+  if (berthHeld(ctx)) return false;
+  if (ctx.gate && ctx.gate.jumping === true) return false;
+  return scanHostileFireList(ctx.lastEvents) || scanHostileFireList(ctx.events);
 }
 
 function helmSteerLatched(ctx) {
@@ -743,6 +791,11 @@ function runPendingDock(ctx) {
   if (brk) {
     clearQueuedDock();
     sayLine(ctx, DOCK_APPROACH_LINES.input);
+    return;
+  }
+  if (hostileFire(ctx)) {
+    clearQueuedDock();
+    sayLine(ctx, DOCK_APPROACH_LINES.underFire);
     return;
   }
   const ready = destStationReady(ctx, dest);
@@ -1270,6 +1323,14 @@ function dockTick(ctx) {
     disengage(ctx, 'jumping');
     return;
   }
+  if (ctx.player && ctx.player.destroyed === true) {
+    disengage(ctx, 'dead');
+    return;
+  }
+  if (hostileFire(ctx)) {
+    disengage(ctx, 'underFire');
+    return;
+  }
 
   const live = dockPoseStillValid(ctx, ap);
   if (!live) return;
@@ -1682,6 +1743,14 @@ function flyTick(ctx, dt) {
     zeroCmd(ap);
     return;
   }
+  if (ctx.player && ctx.player.destroyed === true) {
+    disengage(ctx, 'dead');
+    return;
+  }
+  if (hostileFire(ctx)) {
+    disengage(ctx, 'underFire');
+    return;
+  }
 
   const loaded = scanEvents(ctx, 'systemLoaded');
   if (loaded) {
@@ -1717,6 +1786,9 @@ export function initAutopilot(ctx) {
   ap.engaged = false;
   zeroCmd(ap);
   if (!Object.hasOwn(ap, 'reason')) ap.reason = '';
+  registerAutopilotCancel((live, reason) => {
+    if (autopilotEngaged(live) || pendingDockDest()) disengage(live, reason);
+  });
   return {
     update(_dt, next) {
       const c = next || ctx;

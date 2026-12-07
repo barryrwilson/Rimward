@@ -251,6 +251,7 @@ let combatNote = null;
 // the helm modules (autopilot.js and agent-flee.js already import this one).
 const helmMarks = new WeakMap();
 let helmRelease = () => {};
+let autopilotCancel = () => {};
 let escapeHandoff = false; // true only inside the Escape takeover drop
 let discardPhysical = () => {};
 // Issue #118: human-readable context for the last argument or target refusal
@@ -377,6 +378,11 @@ export function markAgentHelm(ctx) {
 /** Registered once by agent-api.js: (ctx, reason) disengages every helm path. */
 export function registerAgentHelmRelease(fn) {
   helmRelease = typeof fn === 'function' ? fn : () => {};
+}
+
+/** Registered once by autopilot.js: (ctx, reason) cancels human-owned autopilot on open-flight Escape. */
+export function registerAutopilotCancel(fn) {
+  autopilotCancel = typeof fn === 'function' ? fn : () => {};
 }
 
 /** Idempotent. Returns true when a live lease was dropped. */
@@ -1335,7 +1341,7 @@ export function initControls(ctx) {
     try {
       const f = ctx.flags || {};
       if (f.paused === true || f.docked === true || f.berthHold === true) return true;
-      if (f.hailOpen === true || f.chartOpen === true || f.berthOpen === true) return true;
+      if (f.hailOpen === true || f.chartOpen === true || f.berthOpen === true || f.holdOpen === true) return true;
       if (ctx.gate && ctx.gate.jumping === true) return true;
       if (playSurfaceBlocked(ctx) === true) return true;
       if (settingsOwnsScreen() === true) return true;
@@ -1486,7 +1492,12 @@ export function initControls(ctx) {
     // Issue #163: Escape is the only human takeover while the agent owns the
     // ship. Under an overlay it keeps its overlay meaning (never rebindable).
     if (code === 'Escape') {
-      if (!e.repeat && !overlayOwnsEscape()) humanTakeover();
+      if (!e.repeat && !overlayOwnsEscape()) {
+        const took = humanTakeover();
+        if (!took) {
+          try { autopilotCancel(ctx, 'cancel'); } catch { /* never throw */ }
+        }
+      }
       return;
     }
     // Hail responses already own digits 1–9. Deliberate negotiation takes

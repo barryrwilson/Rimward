@@ -1,3 +1,43 @@
+## Continuous multi-hop autopilot & hostile-fire / Escape disengage — #456
+
+Fixed route autopilot dropping after every intermediate system jump and wired
+immediate disengage when fired upon by hostile ships or cancelled via open-flight
+`Escape`:
+
+- `src/game/nav.js` (`recalcOnLoad`):
+  - Carries a live route autopilot lease (`keepLease = flying`) across every
+    intermediate jump where `bfsPath(here, dest)` succeeds, regardless of
+    whether a dock approach is queued (`#183`), while preserving `sanitizeNav`
+    save-restore `autopilot: false`, `#268` arrival settling, and `#183`
+    queued dock handoffs.
+- `src/systems/controls.js` (`registerAutopilotCancel`, `overlayOwnsEscape`):
+  - Adds `registerAutopilotCancel` and invokes it on open-flight `Escape` when
+    no overlay (`hailOpen`, `chartOpen`, `berthOpen`, `holdOpen`, `paused`,
+    `docked`, `berthHold`, `jumping`, settings/models/title/death) owns the key
+    and `humanTakeover()` had no agent helm to release.
+- `src/game/autopilot.js` (`hostileFire`, `flyTick`, `dockTick`, `runPendingDock`, `initAutopilot`):
+  - Adds `AP_LINES.underFire` (`'Autopilot disengaged — taking fire.'`) and
+    `DOCK_APPROACH_LINES.underFire` (`'Dock approach disengaged — taking fire.'`).
+  - Monitors hostile `npcFire` (`cannon`, `missile`, `turret` targeting
+    `'player'` or omitted ace-duel `cannon`) and non-impact/non-solar
+    `playerHit` events in `ctx.lastEvents` and `ctx.events` (deduped via
+    `WeakSet`), disengaging route, dock, and queued-dock handoff immediately
+    with `reason: 'underFire'` without latching `fullStop`, while ignoring
+    NPC-vs-NPC fire, physical/solar damage, and `gate.jumping === true`.
+  - Disengages on `ctx.player?.destroyed === true` (`reason: 'dead'`) and
+    registers the idle-safe Escape callback.
+- `src/systems/hud.js` & `src/game/agent-schema.js`:
+  - Routes `underFire` disengage `commLine` notices through `.warn` HUD toasts
+    and documents the continuous multi-hop / `underFire` contract in
+    `COMMAND_SPECS.engageAutopilot` and `COMMAND_SPECS.approachDock`.
+- `scripts/issue-456-autopilot-continuity-test.mjs` (`npm run
+  test:autopilot-continuity`, wired into `test:boot`), updated
+  `scripts/issue-183-route-dock-test.mjs` / `scripts/issue-139-dock-corridor-test.mjs`,
+  and `scripts/issue-456-autopilot-live-probe.mjs` (`npm run
+  test:autopilot-continuity-live`) verify multi-hop persistence without queued
+  dock, hostile-fire disengage, Escape/helm takeover, save-restore safety, and
+  live Chromium WebGL/DOM flows with zero console/page/network errors.
+
 ## Mining particle pool hoisting collision, depleted-rock beam gate & lifecycle cleanup — #458
 
 Fixed the frozen glowing mining-spark/dust artifact left in space after mining

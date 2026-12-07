@@ -850,11 +850,14 @@ export const COMMAND_SPECS = freeze({
   recover: cmd({}, ['session']),
   plotRoute: cmd({ dest: 'system id string' }, ['pilot', 'explorer']),
   clearRoute: cmd({}, ['pilot']),
-  engageAutopilot: cmd({}, ['pilot']),
+  engageAutopilot: freeze({
+    args: freeze({}), roles: freeze(['pilot']),
+    note: 'Issue #456: route autopilot stays continuously engaged across every intermediate system warp until arrival at the final destination, disengaging early only on hostile fire (reason underFire), Escape, manual helm takeover, or hard blockers (docked, dead, unreachable/missing gate).',
+  }),
   cancelAutopilot: cmd({}, ['pilot']),
   approachDock: freeze({
     args: freeze({}), roles: freeze(['pilot']),
-    note: 'Fly to the current station with sun/body avoidance: autopilot mode dock. Requests beyond 1000 u from the +X stage begin in cruise, with predictive ship/asteroid clearance and braking, then brake to stage within 200 u (1000 u from a blocking station), followed by corridor/settle/docking. Nearby requests and nearby station detours keep creep. Existing named helm/station refusals apply. Issue #268: after a jump, observe() can read nav.status arrived while the gate fade is still charging — the whole fade window publishes nav.settling true, and helm commands stay refused (token jumping) until observe().gate.jumping reads false; wait on gate.jumping before approachDock, dock or setControl.',
+    note: 'Fly to the current station with sun/body avoidance: autopilot mode dock. Requests beyond 1000 u from the +X stage begin in cruise, with predictive ship/asteroid clearance and braking, then brake to stage within 200 u (1000 u from a blocking station), followed by corridor/settle/docking. Nearby requests and nearby station detours keep creep. Existing named helm/station refusals apply; hostile fire during approach disengages with reason underFire. Issue #268: after a jump, observe() can read nav.status arrived while the gate fade is still charging — the whole fade window publishes nav.settling true, and helm commands stay refused (token jumping) until observe().gate.jumping reads false; wait on gate.jumping before approachDock, dock or setControl.',
   }),
   engageAutomine: cmd({}, ['miner']),
   cancelAutomine: cmd({}, ['miner']),

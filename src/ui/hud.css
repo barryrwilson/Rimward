@@ -717,6 +717,81 @@ body.rw-colorblind .rw-facing-end.is-dim {
 
 /* chart marks are non-critical instruments — fade like the manifest (§13.2) */
 #hud.in-combat .rw-chartmark { opacity: 0.14; }
+#hud.in-combat .rw-chartmark.is-recovery { opacity: 1; }
+
+/* Active recovery flight marker: high-visibility beacon diamond + directional off-screen arrow */
+.rw-chartmark.is-recovery {
+  z-index: 12;
+}
+
+.rw-chartmark.is-recovery .rw-chartmark-glyph {
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  border: 2px solid #ffd27a;
+  background: radial-gradient(circle, rgba(125, 216, 125, 0.75) 0%, rgba(255, 210, 122, 0.22) 55%, transparent 72%);
+  box-shadow: 0 0 12px rgba(255, 210, 122, 0.9), inset 0 0 6px rgba(125, 216, 125, 0.75);
+  animation: rw-recovery-pulse 1.4s ease-in-out infinite;
+}
+
+.rw-chartmark.is-recovery.is-offscreen .rw-chartmark-glyph {
+  display: none;
+}
+
+.rw-chartmark-arrow {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  flex: 0 0 auto;
+  will-change: transform;
+}
+
+.rw-chartmark-arrow::before {
+  content: '';
+  position: absolute;
+  left: 1px;
+  top: 1px;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-bottom: 16px solid #ffd27a;
+  filter: drop-shadow(0 0 6px rgba(255, 210, 122, 0.9));
+}
+
+.rw-chartmark.is-recovery .rw-chartmark-label {
+  position: relative;
+  font-size: calc(11px * var(--rw-text-scale, 1));
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #fff4d4;
+  background: rgba(6, 12, 22, 0.92);
+  border: 1px solid #ffd27a;
+  border-left: 3px solid #7dd87d;
+  padding: 3px 8px;
+  box-shadow: 0 0 10px rgba(255, 210, 122, 0.35);
+}
+
+.rw-chartmark.is-recovery.is-edge-right .rw-chartmark-label {
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+@keyframes rw-recovery-pulse {
+  0%, 100% { box-shadow: 0 0 12px rgba(255, 210, 122, 0.9), inset 0 0 6px rgba(125, 216, 125, 0.75); }
+  50% { box-shadow: 0 0 20px rgba(255, 210, 122, 1), inset 0 0 10px rgba(125, 216, 125, 0.95); }
+}
+
+#hud.is-reduced-motion .rw-chartmark.is-recovery .rw-chartmark-glyph {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rw-chartmark.is-recovery .rw-chartmark-glyph {
+    animation: none;
+  }
+}
 
 /* HUD-06 current-system station: square pip + off-screen chevron.
    Shape + distance text; no pulse; not TGT triangle, not chartmark diamond. */
@@ -2932,6 +3007,30 @@ body.rw-reduced-motion .rw-galaxy-chart * {
 
 .rw-system-player-label {
   fill: #ffd28a;
+  font-weight: bold;
+  paint-order: stroke;
+  stroke: rgba(4, 9, 18, 0.95);
+  stroke-width: 0.28em;
+  stroke-linejoin: round;
+}
+
+.rw-system-recovery-ring {
+  fill: rgba(255, 210, 122, 0.18);
+  stroke: #ffd27a;
+  stroke-width: 2.2px;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.rw-system-recovery-core {
+  fill: #7dd87d;
+  stroke: #02060d;
+  stroke-width: 1.2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.rw-system-recovery-label {
+  fill: #ffd27a;
   font-weight: bold;
   paint-order: stroke;
   stroke: rgba(4, 9, 18, 0.95);

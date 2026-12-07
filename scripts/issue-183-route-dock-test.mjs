@@ -149,34 +149,51 @@ const report = {};
   report.contract = 'ok';
 }
 
-// ---- 2. A route with NO queue behaves exactly as it did before #183 --------
-// The lease comes off at the jump (nav.js writeNav), the pilot is left at the
-// arrival gate, and nothing resumes on its own. This guard passes on pre-#183
-// source too: it is here so the queue work cannot quietly broaden navigation.
+// ---- 2. An unqueued multi-hop route stays engaged across intermediate warps ----
+// Issue #456: without a queued dock, autopilot still rides every intermediate
+// jump until final arrival at the destination, then disengages cleanly at the
+// arrival gate and never docks by itself.
 {
   assert.equal(act('plotRoute', { dest: 'redmarch' }).ok, true);
   assert.equal(act('engageAutopilot').ok, true);
   assert.equal(queuedDock(), '', 'no wish is queued for this leg');
 
   flyUntil(() => ctx.world.currentSystem === 'veridian', 90);
-  assert.equal(ctx.world.currentSystem, 'veridian', 'the first hop still flies');
+  assert.equal(ctx.world.currentSystem, 'veridian', 'the first hop flies');
   tick(10);
-  assert.equal(obs().nav.autopilot, false, 'an unqueued lease still ends at the jump');
+  assert.equal(obs().nav.autopilot, true, 'an unqueued lease stays engaged across intermediate warp');
+  assert.equal(ctx.autopilot.engaged, true, 'autopilot channel remains active in intermediate system');
   assert.equal(obs().nav.status, 'plotted');
   assert.equal(obs().nav.dest, 'redmarch');
 
-  // Left alone it stays put: no second hop, no berth, no helm.
-  flyUntil(() => ctx.flags.docked === true || ctx.world.currentSystem !== 'veridian', 30);
-  assert.equal(ctx.world.currentSystem, 'veridian', 'an unqueued route does not fly on');
+  flyUntil(
+    () => ctx.world.currentSystem === 'redmarch' && ctx.gate.jumping !== true && obs().nav.autopilot === false,
+    120,
+  );
+  assert.equal(ctx.world.currentSystem, 'redmarch', 'unqueued route flies automatically to final destination');
+  assert.equal(obs().nav.autopilot, false, 'autopilot disengages on arrival at final destination');
+  assert.equal(obs().nav.status, 'arrived');
+  assert.equal(ctx.autopilot.engaged, false);
+  assert.equal(ctx.autopilot.reason, 'arrive');
+
+  // Left alone it stays put at the destination gate: no berth by itself.
+  flyUntil(() => ctx.flags.docked === true || ctx.world.currentSystem !== 'redmarch', 30);
+  assert.equal(ctx.world.currentSystem, 'redmarch', 'an arrived route does not fly on');
   assert.equal(ctx.flags.docked, false, 'and never takes a berth by itself');
   assert.equal(ctx.autopilot.mode, 'route');
 
-  report.unqueuedUnchanged = 'ok';
+  report.unqueuedContinuous = 'ok';
 }
 
-// ---- 3. Queued, one hop: veridian → redmarch, no second command -----------
+// ---- 3. Queued, one hop: redmarch → next station, no second command --------
 {
-  assert.equal(act('plotRoute', { dest: 'redmarch' }).ok, true);
+  const from = ctx.world.currentSystem;
+  const oneHop = Object.keys(SYSTEMS).find((id) => {
+    const path = nav.routePath(from, id);
+    return id !== 'veridian' && path && path.length === 2 && SYSTEMS[id].station;
+  });
+  assert.ok(oneHop, 'redmarch offers a fresh one-hop station destination');
+  assert.equal(act('plotRoute', { dest: oneHop }).ok, true);
   assert.equal(act('engageAutopilot').ok, true);
   assert.equal(act('approachDock').status, 'queued');
 
@@ -200,8 +217,8 @@ const report = {};
   });
 
   assert.equal(ctx.flags.docked, true, `queued route reached the berth (${elapsed.toFixed(1)}s)`);
-  assert.equal(ctx.world.currentSystem, 'redmarch');
-  assert.equal(ctx.station.name, stationName('redmarch'), 'and it is the DESTINATION berth');
+  assert.equal(ctx.world.currentSystem, oneHop);
+  assert.equal(ctx.station.name, stationName(oneHop), 'and it is the DESTINATION berth');
   assert.equal(approachAccepted, 0, 'no approachDock was accepted after the route started');
   assert.equal(refusedWhileDocking, 1, 'a repeat while docking keeps the old refusal');
   assert.ok(phases.has('settle'), `the real dock controller flew it: ${[...phases].join(',')}`);
@@ -212,7 +229,7 @@ const report = {};
   assert.equal(whileDocked.ok, false);
   assert.equal(whileDocked.token, 'docked');
 
-  report.oneHop = { elapsed: Number(elapsed.toFixed(1)), phases: [...phases] };
+  report.oneHop = { from, dest: oneHop, elapsed: Number(elapsed.toFixed(1)), phases: [...phases] };
 }
 
 // ---- 4. Queued, two hops: the wish rides an intermediate system -----------

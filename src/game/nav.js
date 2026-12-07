@@ -1,6 +1,6 @@
 import { SYSTEMS } from './state.js';
 import { SAFE_ID, ID_MAX, stripControlChars } from './save.js';
-import { clearQueuedDock, queuedDockDest } from './dock-queue.js';
+import { clearQueuedDock } from './dock-queue.js';
 
 /**
  * Galaxy route persist + BFS. Owns world.nav. No chart UI. No state.js write.
@@ -50,11 +50,11 @@ function dropNav(world) {
  * Replace world.nav. `autopilot` defaults to false: a keep, a restore, a fresh
  * plot and a blocked route all drop the helm, unchanged.
  *
- * Issue #183: the automatic per-jump recalc is the one writer that may carry a
- * live lease through, and only for a route carrying a queued dock intent to
- * the same destination. It must pass the flag explicitly. Nothing here ever
- * turns the helm on — only `tryEngage` does that — so a cancelled, replotted
- * or restored route can never be resurrected by a later recalc.
+ * Issue #456: the automatic per-jump recalc carries a live route autopilot
+ * lease through every intermediate system warp until arrival at the final
+ * destination. Nothing here ever turns the helm on — only `tryEngage` does
+ * that — so a cancelled, replotted or restored route can never be resurrected
+ * by a later recalc.
  */
 function writeNav(world, dest, path, remaining, status, autopilot = false) {
   world.nav = {
@@ -324,17 +324,12 @@ export function recalcOnLoad(ctx, event) {
   if (bag == null || typeof bag !== 'object' || Array.isArray(bag)) return;
   const dest = sanitizeSystemId(own(bag, 'dest'));
   if (!dest) return;
-  // Issue #183: this recalc runs on the SAME frame the jump lands, ahead of
-  // the autopilot frame that reads the arrival out of lastEvents. Zeroing the
-  // helm here retired the lease one hop short of its destination, so a QUEUED
-  // route could never reach the final arrival that hands the berth over.
-  //
-  // The carry-through is deliberately that narrow: the lease rides the recalc
-  // only while it is live AND a queued dock intent is bound to this very
-  // destination. An ordinary route keeps the old contract exactly — the helm
-  // comes off at every jump — so no unqueued navigation behaviour changes.
+  // Issue #456: recalc runs on the SAME frame the jump lands, ahead of the
+  // autopilot frame that reads systemLoaded out of lastEvents. Keep a live
+  // route autopilot lease across every intermediate hop until arrival at dest,
+  // whether or not a dock approach is queued.
   const flying = own(bag, 'autopilot') === true;
-  const keepLease = flying && queuedDockDest() === dest;
+  const keepLease = flying;
   let here = null;
   if (event && typeof event === 'object' && !Array.isArray(event)) {
     here = sanitizeSystemId(own(event, 'to'));

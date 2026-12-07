@@ -847,6 +847,21 @@ export function initPods(ctx) {
           pod.mesh.scale.setScalar(1);
           pod.mesh.material.emissiveIntensity = POD_EMISSIVE_BASE + POD_EMISSIVE_PULSE * Math.sin(spin * 3 + i); // glitter
         }
+        if (pod.recoveryBeacon) {
+          const b = pod.recoveryBeacon;
+          if (reducedMotion) {
+            b.innerRing.scale.setScalar(1);
+            b.outerRing.scale.setScalar(1);
+            if (b.flare) b.flare.scale.set(18, 18, 1);
+          } else {
+            b.group.rotation.set(0, -spin * 0.6, 0);
+            b.outerRing.scale.setScalar(1 + 0.18 * Math.sin(spin * 4.2 + i));
+            if (b.flare) {
+              const s = 17 + 4.5 * Math.sin(spin * 5.0 + i);
+              b.flare.scale.set(s, s, 1);
+            }
+          }
+        }
 
         if (ctx.world.time - pod.bornAt > pod.ttl || ctx.world.time >= pod.recoveryDeadline) {
           ctx.scene.remove(pod.mesh);
