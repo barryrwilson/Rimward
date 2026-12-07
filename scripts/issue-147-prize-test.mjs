@@ -500,6 +500,7 @@ pin('0d rollTaste walks PRIZE.tasteWeights in order (cargo, crew, hull) and fail
   pin('7j a broken pirate spills its captives as a survivor pod with faction/source/name intact', n === 2 && !!survivorPod
     && survivorPod.contents[0].faction === 'freehold' && survivorPod.contents[0].source === 'other' && survivorPod.contents[0].name === 'Held Crew' && spiller.state.cargo.length === 0, ctx.pods.map((p) => p.contents));
   despawn(spiller);
+  rec3.state = 'dead';
   clearPods();
 }
 
@@ -519,6 +520,7 @@ pin('0d rollTaste walks PRIZE.tasteWeights in order (cargo, crew, hull) and fail
     let taken = false;
     for (let i = 0; i < 60 * 40 && !taken; i++) { tickHeld(1); taken = receiptsSince(m, 'npcPrizeTaken').length > 0; }
     despawn(pirate8);
+    pirate8.record.state = 'dead';
     return trader;
   }
   const claimAll = () => ctx.world.claimedHulls ?? [];

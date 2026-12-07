@@ -433,6 +433,34 @@ function jitter(v, amount) {
   return v;
 }
 
+/**
+ * Push any route waypoint outside the station law-zone envelope in XZ without
+ * consuming Math.random, recomputing legLens when adjusted.
+ */
+function ensureRouteOutsideLawZone(rec, station, minDist = 380) {
+  if (!rec || !Array.isArray(rec.route) || !station) return rec;
+  let moved = false;
+  for (let i = 0; i < rec.route.length; i++) {
+    const pt = rec.route[i];
+    if (!pt) continue;
+    const dx = pt.x - station.x;
+    const dz = pt.z - station.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= minDist * minDist) continue;
+    const d = Math.sqrt(d2);
+    if (d > 1e-4) {
+      const s = minDist / d;
+      pt.x = Math.round(station.x + dx * s);
+      pt.z = Math.round(station.z + dz * s);
+    } else {
+      pt.x = Math.round(station.x + minDist);
+    }
+    moved = true;
+  }
+  if (moved) rec.legLens = computeLegLens(rec.route);
+  return rec;
+}
+
 function plainRoute(waypoints) {
   // JSON-plain [{x,y,z}...]; waypoint 0 is the "home" stop (station for
   // traders, gate for patrols/pirates — only station stops count as docked).
@@ -532,7 +560,7 @@ function createRecords(ctx, sysId) {
     );
   }
   for (let i = 0; i < cast.pirates; i++) {
-    // Pirates haunt the gate and the lane back toward the station.
+    // Pirates haunt the gate and the lane back toward the station, outside the law zone.
     const laneMid = new THREE.Vector3().lerpVectors(station, gate, 0.5);
     jitter(laneMid, 90);
     const rec = makeRecord(ctx, {
@@ -545,6 +573,7 @@ function createRecords(ctx, sysId) {
       bounty: 300 + i * 75, // posted price — station.js bounty-pirate jobs read this
       system: sysId,
     });
+    ensureRouteOutsideLawZone(rec, station);
     // wave 31: odd-index pirates fly as disguised Q-ships — these fields are
     // read by npc.js (spawn alias / reveal on first hostile act) and hud.js
     // (target bracket tells under the Mk II scanner). Index 0 (the redledger
@@ -600,18 +629,18 @@ function createRecords(ctx, sysId) {
   }
   if (cast.ace) {
     // The named ace — Milestone-1 bounty target (§10.4). Freehold only.
-    records.push(
-      makeRecord(ctx, {
-        name: 'Carver Illyx',
-        classKey: 'ace',
-        faction: 'redledger',
-        role: 'ace',
-        route: [jitter(gate.clone(), 70), jitter(planet.clone(), 100), jitter(gate.clone(), 150)],
-        cargo: [{ commodity: 'restrictedComponents', units: 4 }],
-        bounty: 2500,
-        system: sysId,
-      }),
-    );
+    const aceRec = makeRecord(ctx, {
+      name: 'Carver Illyx',
+      classKey: 'ace',
+      faction: 'redledger',
+      role: 'ace',
+      route: [jitter(gate.clone(), 70), jitter(planet.clone(), 100), jitter(gate.clone(), 150)],
+      cargo: [{ commodity: 'restrictedComponents', units: 4 }],
+      bounty: 2500,
+      system: sysId,
+    });
+    ensureRouteOutsideLawZone(aceRec, station);
+    records.push(aceRec);
   }
 
   // Issue #339 (system scale/population Phase 2): append the deterministic
@@ -655,26 +684,26 @@ function createRecords(ctx, sysId) {
     for (let i = 0; i < pirateCrowd; i++) {
       const laneMid = new THREE.Vector3().lerpVectors(station, gate, 0.5);
       crowdJitter(laneMid, 90, sysId, 'CrowdReaver', i, 'lane');
-      records.push(
-        makeRecord(ctx, {
-          id: `crowd-${sysId}-pirate-${i}`,
-          name: crowdName(sysId, 'CrowdReaver', i, seen),
-          classKey: 'cutter',
-          faction: i % 2 === 0 ? 'redledger' : 'independent',
-          role: 'pirate',
-          route: [
-            crowdJitter(gate.clone(), 90, sysId, 'CrowdReaver', i, 'gateA'),
-            laneMid,
-            crowdJitter(gate.clone(), 120, sysId, 'CrowdReaver', i, 'gateB'),
-          ],
-          cargo: [],
-          bounty: 0,
-          system: sysId,
-          legT: crowdUnit(sysId, 'CrowdReaver', i, 'legT'),
-          personality: crowdUnit(sysId, 'CrowdReaver', i, 'personality') * 20 - 10,
-          resolveSeed: crowdUnit(sysId, 'CrowdReaver', i, 'resolve'),
-        }),
-      );
+      const rec = makeRecord(ctx, {
+        id: `crowd-${sysId}-pirate-${i}`,
+        name: crowdName(sysId, 'CrowdReaver', i, seen),
+        classKey: 'cutter',
+        faction: i % 2 === 0 ? 'redledger' : 'independent',
+        role: 'pirate',
+        route: [
+          crowdJitter(gate.clone(), 90, sysId, 'CrowdReaver', i, 'gateA'),
+          laneMid,
+          crowdJitter(gate.clone(), 120, sysId, 'CrowdReaver', i, 'gateB'),
+        ],
+        cargo: [],
+        bounty: 0,
+        system: sysId,
+        legT: crowdUnit(sysId, 'CrowdReaver', i, 'legT'),
+        personality: crowdUnit(sysId, 'CrowdReaver', i, 'personality') * 20 - 10,
+        resolveSeed: crowdUnit(sysId, 'CrowdReaver', i, 'resolve'),
+      });
+      ensureRouteOutsideLawZone(rec, station);
+      records.push(rec);
     }
     const patrolCrowd = crowd.patrols | 0;
     for (let i = 0; i < patrolCrowd; i++) {
@@ -822,19 +851,20 @@ function spawnHunterAce(ctx) {
   rivalry.hunterSpawned = true;
   const gate = gatePoint(def);
   const planet = planetPoint(def);
+  const station = stationPoint(def);
   const bank = ensureBank(ctx, ACES.hunter.system);
-  bank.push(
-    makeRecord(ctx, {
-      name: ACES.hunter.name,
-      classKey: ACES.hunter.classKey,
-      faction: ACES.hunter.faction,
-      role: 'ace',
-      route: [jitter(gate.clone(), 70), jitter(planet.clone(), 100), jitter(gate.clone(), 150)],
-      cargo: ACES.hunter.cargo.map((c) => ({ commodity: c.commodity, units: c.units })),
-      bounty: ACES.hunter.bounty,
-      system: ACES.hunter.system,
-    }),
-  );
+  const rec = makeRecord(ctx, {
+    name: ACES.hunter.name,
+    classKey: ACES.hunter.classKey,
+    faction: ACES.hunter.faction,
+    role: 'ace',
+    route: [jitter(gate.clone(), 70), jitter(planet.clone(), 100), jitter(gate.clone(), 150)],
+    cargo: ACES.hunter.cargo.map((c) => ({ commodity: c.commodity, units: c.units })),
+    bounty: ACES.hunter.bounty,
+    system: ACES.hunter.system,
+  });
+  ensureRouteOutsideLawZone(rec, station);
+  bank.push(rec);
   ctx.emit('commLine', {
     text: 'The Ledger has bought a Named Gun. Sister Vane flies the Redmarch now.',
     from: 'Whisper',
@@ -874,6 +904,7 @@ function spawnHunterSuccessor(ctx) {
   if (!def) return;
   const gate = gatePoint(def);
   const planet = planetPoint(def);
+  const station = stationPoint(def);
   const bank = ensureBank(ctx, ACES.hunter.system);
   const rec = makeRecord(ctx, {
     name: ACES.hunter.name,
@@ -885,6 +916,7 @@ function spawnHunterSuccessor(ctx) {
     bounty: Math.round(ACES.hunter.bounty * Math.pow(ACES.hunter.lineage.bountyGrowth, gen)),
     system: ACES.hunter.system,
   });
+  ensureRouteOutsideLawZone(rec, station);
   rec.resolve = 55 + ACES.hunter.lineage.resolvePerGeneration * gen;
   bank.push(rec);
   ctx.emit('lineagePassed', { name: ACES.hunter.name, generation: gen, line: LINEAGE_LINES[gen - 1] });
@@ -923,6 +955,7 @@ function spawnIllyxSuccessor(ctx) {
   if (!def) return;
   const gate = gatePoint(def);
   const planet = planetPoint(def);
+  const station = stationPoint(def);
   const bank = ensureBank(ctx, ACES.illyx.system);
   const rec = makeRecord(ctx, {
     name: ACES.illyx.name,
@@ -934,6 +967,7 @@ function spawnIllyxSuccessor(ctx) {
     bounty: Math.round(ACES.illyx.bounty * Math.pow(ACES.illyx.lineage.bountyGrowth, gen)),
     system: ACES.illyx.system,
   });
+  ensureRouteOutsideLawZone(rec, station);
   rec.resolve = 55 + ACES.illyx.lineage.resolvePerGeneration * gen;
   rec.rematchCount = 0;
   bank.push(rec);
@@ -965,6 +999,7 @@ function spawnAspirant(ctx) {
   if (!def) return;
   const gate = gatePoint(def);
   const planet = planetPoint(def);
+  const station = stationPoint(def);
   const bank = ensureBank(ctx, sysId);
   const rec = makeRecord(ctx, {
     name: NAMED_GUNS.aspirants.names[idx],
@@ -976,6 +1011,7 @@ function spawnAspirant(ctx) {
     bounty: NAMED_GUNS.aspirants.bounty,
     system: sysId,
   });
+  ensureRouteOutsideLawZone(rec, station);
   rec.resolve = NAMED_GUNS.aspirants.resolve;
   rec.aspirant = true;
   bank.push(rec);
@@ -2492,6 +2528,7 @@ export function initWorld(ctx) {
       bounty: Math.round(REAVER_REPLENISH.bountyBase * tier.bountyMult), // posted price — station.js hunt/bounty jobs read this
       system: sysId,
     });
+    ensureRouteOutsideLawZone(rec, station);
     if (tier.resolve != null) rec.resolve = tier.resolve;
     rec.reaverTier = tier.key;
     return rec;

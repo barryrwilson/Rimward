@@ -53,7 +53,7 @@ const livingPirates = (sysId) => (ctx.world.recordBanks?.[sysId] ?? []).filter((
 // Harness discipline (wave30/issue-68): instantiate a record near the ship by
 // hand so a lock can be taken without waiting on traffic culls. The hull is
 // removed from ctx.ships by traffic the same as any other instantiation.
-const spawnQuarry = (rec, offset = [260, 0, 0]) => {
+const spawnQuarry = (rec, offset = [340, 0, 0]) => {
   const p = ctx.ship.object.position;
   const live = binds.spawnLiveShip(ctx, rec, { x: p.x + offset[0], y: p.y + offset[1], z: p.z + offset[2] });
   if (live && !ctx.ships.includes(live)) ctx.ships.push(live);

@@ -1,3 +1,66 @@
+## System warp traffic preload & NPC role AI — #459
+
+Preloaded regular system traffic across live, mid, and far tiers during warp
+emergence (`p = 0 -> 0.5 -> 1.0`) and aligned all NPC roles to purposeful
+behaviors instead of aimless circling:
+
+- `src/game/traffic.js` (`collectSystemAssetSpecs`, `primeSystemAssets`,
+  `initTraffic`):
+  - Primes destination ship/cover GLB assets asynchronously in parallel via
+    `inFlightAssets` on jump lock (`p >= 0`) and on `systemLoaded`, without
+    blocking frame spawns or mutating unvisited banks / `Math.random()`.
+  - Multi-spawns live hulls during the occluded second half of warp
+    (`warpingIn`, `p >= 0.5`) up to `MAX_LIVE = NEAR_CAP` (preserving `<= 1`
+    spawn per frame outside warp), weighted across roles (`rc === 0` / `rc === 1`)
+    so traders, patrols, pirates, miners, and aces materialize across tiers before
+    warp exit.
+  - Excludes `< 240 u` arrival-gate clumping during `arrivalClearUntil`
+    (exempting active escapees and authored non-crowd sit-on pirates/aces),
+    enforces a zero-RNG player-overlap clearance guard before `spawnLiveShip`,
+    and blocks forward windshield pop-in when cruising (`> 80 u/s`).
+- `src/game/world.js` (`ensureRouteOutsideLawZone`):
+  - Pushes any pirate/reaver/ace/hunter/successor/aspirant route waypoint
+    within `380 u` of the station outside `LAW_ZONE_RADIUS = 300 u` without
+    consuming `Math.random()`, keeping authored `WAVE110 PHY-05` route shapes
+    intact.
+- `src/systems/npc.js` (`makeAi`, `outerPatrolWaypoints`, `initLiveMotion`,
+  `minerLaserForSystem`, `steerMinerHome`, `updateMine`, `updateRoute`,
+  `updateLoiter`, `engageTarget`, `applyAvoidBias`, `updateHunt`):
+  - Preserves authored `record.route` across roles in `makeAi`, resuming
+    `ai.wp` from `record.leg`/`record.dir`, with zero-RNG
+    `outerPatrolWaypoints` fallback for unrouted pirates/aces, and initializes
+    non-ace live hulls with matching heading/cruise velocity (`initLiveMotion`).
+  - Upgrades NPC miners with `minerLaserForSystem` and `nearestSoftRock`
+    (hardness <= band laser tier), alignment-gated braking/station-keeping,
+    `MINER_BEAM_MAX = 6`, and active-system station lookup (`_minerStation`) in
+    `steerMinerHome` to extract outer-band ore and haul home cleanly.
+  - Equips NPC combat (`engageTarget`) with NPC `targetVel` tracking, pursuit
+    catch-up against fleeing NPCs, and ballistic lead on NPC gun passes; adds
+    braking/turn slowdown to `updateRoute`/`updateLoiter`; adds local-horizon
+    non-hostile player right-of-way in `applyAvoidBias` (excluding bound
+    courier-shadow hulls via `isShadowRecordId`); and gates `updateHunt`
+    `beginScoop` strictly on broken targets (`destroyed`/`disabled`/`surrendered`).
+  - `scripts/issue-459-traffic-preload-role-ai-test.mjs` (`npm run
+  test:traffic-preload-role-ai`, wired into `test:boot`) and
+  `scripts/issue-459-traffic-preload-live-probe.mjs` (`npm run
+  test:traffic-preload-live`) verify warp asset priming, pre-exit live + mid +
+  far traffic across roles, law-zone exclusion, outer-band active NPC mining,
+  pirate/patrol combat, trader lane progression, and live Chromium WebGL/DOM
+  flows with zero console/page/network errors.
+- Follow-up station-traffic clearance & scale tuning (Option A):
+  - Scaled freighters to `0.6×` via `CLASS_RENDER_SCALE.freighter` in
+    `src/game/ship-scale.js` (and `loadTemplate` geometry/offset scaling in
+    `src/systems/ship-assets.js`), and enlarged stations from `3×` to `4×`
+    (`STATION_VISUAL_SCALE = 4` in `src/systems/station.js`,
+    `STATION_CYL_RADIUS = 128` / `STATION_CYL_Y0 = -104` / `STATION_CYL_Y1 = 132`
+    in `src/game/physics.js`, `U.DOCK_RANGE = 152` in `src/game/state.js`,
+    `STATION_ROCK_CLEARANCE = 352` in `src/systems/asteroids.js`, and
+    updated `DOCK_STAGE_RANGE` / `DOCK_CRUISE_RANGE` / `DOCK_SETTLE_RANGE` /
+    `DOCK_REQUEST_RANGE` in `src/game/dock-approach.js`).
+  - Added hull-scaled NPC ship-to-ship avoidance (`applyAvoidBias`,
+    `skipAvoidBody`) and congestion-aware waypoint arrival (`updateRoute`) in
+    `src/systems/npc.js` to eliminate station holding-lane freighter pile-ups.
+
 ## Continuous multi-hop autopilot & hostile-fire / Escape disengage — #456
 
 Fixed route autopilot dropping after every intermediate system jump and wired

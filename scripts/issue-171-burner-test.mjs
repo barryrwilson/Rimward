@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { seedBootRandom, installDomStubs, bootGameSystems } from './lib/boot-harness.mjs';
 // Fresh processes keep each real-system scenario independent of private timers.
 if (!process.argv.includes('--near-pad')) {
-  for (const range of [131, 119]) {
+  for (const range of [163, 151]) {
     const child = spawnSync(process.execPath,
       [...process.execArgv, import.meta.filename, '--near-pad', String(range)],
       { stdio: 'inherit', windowsHide: true, timeout: 60_000 });

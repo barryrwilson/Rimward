@@ -11,6 +11,7 @@ import {
 } from '../game/living-cadence.js';
 import { gaitFor } from '../game/living-gait.js';
 import { styleFor } from '../game/faction-style.js';
+import { CLASS_RENDER_SCALE } from '../game/ship-scale.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { attachThruster, updateThruster, releaseThruster } from './thruster-fx.js';
 
@@ -483,6 +484,19 @@ async function loadTemplate(faction, classKey, lod) {
       : loader.loadAsync(path);
     templatePromises.set(key, request.then((template) => {
       templates.set(key, template);
+      const renderScale = CLASS_RENDER_SCALE[resolvedClass] ?? 1;
+      if (renderScale !== 1) {
+        const scaledGeos = new Set();
+        template.scene.traverse((node) => {
+          if (node !== template.scene && node.position) {
+            node.position.multiplyScalar(renderScale);
+          }
+          if (node.isMesh && node.geometry && !scaledGeos.has(node.geometry)) {
+            scaledGeos.add(node.geometry);
+            node.geometry.scale(renderScale, renderScale, renderScale);
+          }
+        });
+      }
       // Beautiful Ones swim data: per-vertex aSwim attribute and dummy morph
       // for phase offset. Only needed once per cached template.
       if (resolvedFaction === 'beautiful') {

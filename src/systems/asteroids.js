@@ -99,10 +99,10 @@ const ASTEROID_ORBIT_MULT = 0;
 const KEEP_TRIES = 8;
 /**
  * Guaranteed rock-free clearance from every station centre to any rock surface.
- * Covers station hull (96 u), dock ring (120 u), approach funnel (~294 u),
- * and worst-case 5 s departure corridor (~314 u) with approach headroom.
+ * Covers station hull (128 u), dock ring (152 u), approach funnel (~326 u),
+ * and worst-case 5 s departure corridor (~346 u) with approach headroom.
  */
-export const STATION_ROCK_CLEARANCE = 320;
+export const STATION_ROCK_CLEARANCE = 352;
 const MAX_ROCK_RADIUS = 17; // >= max rock radius across ORE_TYPES and respawns (16.1 u)
 const WORK_HALF = 0.7;
 const TUMBLE_RANGE2 = 1200 * 1200; // 1.5 * ENCOUNTER_BUBBLE; skip far spin only

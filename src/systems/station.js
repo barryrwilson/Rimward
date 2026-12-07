@@ -299,8 +299,8 @@ import {
  * FACTION_STYLE record.
  */
 
-const RING_SPIN = 0.022; // rad/s — slow, massive inertia for 3x megastructure rings
-const STATION_VISUAL_SCALE = 3; // scales station silhouettes from 64 u -> 192 u diameter (matches PHY.STATION_CYL_RADIUS 96)
+const RING_SPIN = 0.022; // rad/s — slow, massive inertia for 4x megastructure rings
+const STATION_VISUAL_SCALE = 4; // scales station silhouettes from 64 u -> 256 u diameter (matches PHY.STATION_CYL_RADIUS 128)
 export const DOCK_KEY_SERVICES = Object.freeze(['market', 'jobs', 'bar', 'feed', 'repair', 'outfitting', 'people', 'launch', 'epics', 'shipyard']);
 
 const RESTRICTED_REP_GATE = -25; // a burned Compact name opens the locker
@@ -543,7 +543,7 @@ function buildApproachFunnel(ctx, def, scheme) {
     const cFar = new THREE.Color(scheme?.accent ?? 0x6ff2e0);
     const tmp = new THREE.Color();
     let idx = 0;
-    const startX = PHY.STATION_CYL_RADIUS + 26; // just outside 96 u hull
+    const startX = PHY.STATION_CYL_RADIUS + 26; // just outside 128 u hull
     const stepX = 34;
     for (const side of [1, -1]) {
       for (let i = 0; i < pairsPerSide; i++) {
