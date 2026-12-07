@@ -42,6 +42,15 @@ export const P = 6.6;
 export const UNITS_PER_METRE = P / 24;
 
 /**
+ * Runtime geometry scale applied to cached ship templates per class.
+ * Freighters render at 0.6x (~46.8 u target) so 4x stations (256 u diameter)
+ * read ~5:1 larger than bulk haulers while staying above frigates (~32 u).
+ */
+export const CLASS_RENDER_SCALE = Object.freeze({
+  freighter: 0.6,
+});
+
+/**
  * These are absolute world-unit reference dimensions for original asset
  * authoring. The GLB assets preserve these dimensions at export.
  */
@@ -165,20 +174,10 @@ export const SHIP_SCALE = {
   freighter: {
     role: 'bulk carrier, mobile industry, migration vessel',
     berth: 'NEVER fits inside a station; exterior berth only',
-    // Floor held at 66.0 on purpose — see the note above the table. Only the
-    // ceiling widens.
-    pBand: [10.0, 16.55], span: [66.00, 109.20], target: 78.0,
-    // 110,000 rather than 100,000 for the same reason as the cutter: the wave-1
-    // review added an instrument face to every class and the carrier had 2,700
-    // vertices of headroom left. At ~5.2 MB a bake this costs about 9 MB across
-    // twelve factions and two bakes if a reviewer opens every freighter, which is
-    // the memory ceiling this table respects.
+    pBand: [6.0, 9.93], span: [39.60, 65.52], target: 46.8,
     hull: [34000, 154000], lights: 2400, cell: 3.2,
     // FALLBACK proxy (Unknowables only — built ships derive their proxy in npc.js).
-    // History: pre-wave-3 r:12.0,halfLen:26.0 (retired wave-47; veridian freighter
-    // was exactly 80 %, the minimum permitted).  Wave 3 ellipse extend halfLen to
-    // clear all three rebuilt factions.
-    proxy: { rx: 12.88, ry: 7.37, halfLen: 31.27 },
+    proxy: { rx: 7.73, ry: 4.42, halfLen: 18.76 },
     // A freighter may be broad and irregular (bible §2/§3), so it gets relief
     // on the beam rule — but its travel direction still has to be instant.
     minLengthOverBeam: 1.05,

@@ -3,14 +3,14 @@
  * Pure: no THREE, DOM, ctx writes, input, or persistence.
  */
 
-// Issue #340 + 3x station scale overhaul: stage/cruise distances clear the
-// 96 u station cylinder with braking headroom from 240 u/s cruise; settle and
-// request ranges sit cleanly inside U.DOCK_RANGE (120 u) and outside the hull.
-export const DOCK_STAGE_RANGE = 340;
-export const DOCK_CRUISE_RANGE = 260;
+// Issue #340 + 4x station scale overhaul: stage/cruise distances clear the
+// 128 u station cylinder with braking headroom from 240 u/s cruise; settle and
+// request ranges sit cleanly inside U.DOCK_RANGE (152 u) and outside the hull.
+export const DOCK_STAGE_RANGE = 372;
+export const DOCK_CRUISE_RANGE = 292;
 export const DOCK_CRUISE_START_RANGE = 1000;
-export const DOCK_SETTLE_RANGE = 110;
-export const DOCK_REQUEST_RANGE = 116;
+export const DOCK_SETTLE_RANGE = 142;
+export const DOCK_REQUEST_RANGE = 148;
 export const DOCK_STAGE_ARRIVE = 12;
 export const DOCK_STAGE_SPEED = 20;
 export const DOCK_REQUEST_SPEED = 5;

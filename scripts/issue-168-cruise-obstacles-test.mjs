@@ -6,6 +6,7 @@ import { collectBodies } from '../src/game/collision.js';
 import { sphereChordHit } from '../src/game/ap-path.js';
 import { PHY } from '../src/game/physics.js';
 import { collectDockCruiseBodies, dockCruiseShouldBrake } from '../src/game/dock-cruise.js';
+import { DOCK_STAGE_RANGE } from '../src/game/dock-approach.js';
 
 // Controlled geometry complements the untouched-traffic boot acceptance.
 // Ship motion follows the normal hover turn / acceleration / drag equations;
@@ -14,7 +15,7 @@ import { collectDockCruiseBodies, dockCruiseShouldBrake } from '../src/game/dock
 function scenario(kind, crossing, yaw = 0) {
   const station = new THREE.Vector3(0, 0, -2000);
   const start = new THREE.Vector3(0, 0, 1000);
-  const forward = new THREE.Vector3(135, 0, -3000).normalize();
+  const forward = new THREE.Vector3(DOCK_STAGE_RANGE, 0, -3000).normalize();
   const velocity = crossing ? new THREE.Vector3(-60, 0, 0) : new THREE.Vector3();
   const obstacle = start.clone().addScaledVector(forward, 480).addScaledVector(velocity, -4);
   let radius = 20;

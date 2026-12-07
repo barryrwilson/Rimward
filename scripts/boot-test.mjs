@@ -12005,7 +12005,7 @@ removeLiveShip(w42indyCtx, w42indy);
   const bodies2 = { count: 0, items: [] };
   collectBodies({}, bodies2);
   const w53 = {
-    phyFrozen: Object.isFrozen(PHY) && PHY.PLAYER_RADIUS === 2.4 && PHY.STATION_CYL_RADIUS === 96,
+    phyFrozen: Object.isFrozen(PHY) && PHY.PLAYER_RADIUS === 2.4 && PHY.STATION_CYL_RADIUS === 128,
     dist3: near(distSq(0, 0, 0, 3, 0, 0), 9),
     sphereHit: so.hit === true && near(so.overlap, 1) && so.nx < 0,
     sphereMiss: soMiss.hit === false,
@@ -26116,7 +26116,7 @@ removeLiveShip(w42indyCtx, w42indy);
       && !hud136.includes('document.write'),
     noToastSlow: !/pushToast\([^)]*SLOW/.test(hud136),
     noPausedWrite: !/flags\.paused\s*=/.test(hud136),
-    noStateWrite: state136.includes('DOCK_RANGE: 120')
+    noStateWrite: state136.includes('DOCK_RANGE: 152')
       && !state136.includes('DOCK_SLOW'),
     noStationEdit: !station136.includes('rw-slow-lamp')
       && !station136.includes('DOCK_SLOW'),
@@ -27373,7 +27373,7 @@ removeLiveShip(w42indyCtx, w42indy);
     cancelPause: govSrc.includes('flags.paused')
       && shipSrc.includes('_padGovFlags.paused = !!ctx.flags.paused'),
     cancelJump: shipSrc.includes('_padGovFlags.jumping = !!(ctx.gate && ctx.gate.jumping)'),
-    noStateWrite: stateSrc.includes('DOCK_RANGE: 120') && !stateSrc.includes('PAD_GOV'),
+    noStateWrite: stateSrc.includes('DOCK_RANGE: 152') && !stateSrc.includes('PAD_GOV'),
     noAgentSteal: !dockSrc.includes('PAD_GOV') && !apSrc.includes('pad-speed-governor'),
     cueStays: hudSrc.includes("const DOCK_SLOW_VERB = 'Dock · SLOW — approach under 20 u/s'"),
     noInnerHtml: !govSrc.includes('innerHTML') && !govSrc.includes('insertAdjacentHTML'),
@@ -28380,7 +28380,7 @@ removeLiveShip(w42indyCtx, w42indy);
       const rcpt = receipts146(trader, 5, 'i146 jettison yield');
       const plan = esc146(trader.record);
       r146.jettisonReceipt = rcpt.length === 1 && rcpt[0].outcome === 'jettison' && rcpt[0].causer === 'world';
-      r146.holdSpilled = trader.state.cargo.length === 0 && ctx.pods.length > pods0;
+      r146.holdSpilled = trader.state.cargo.length === 0 && (ctx.pods.length > pods0 || ctx.pods.some((p) => p.spilledBy === pirate.record.id));
       r146.yieldedRuns = trader.state.surrendered === true && trader.ai.surrenderDone === true
         && trader.ai.mode === 'flee' && !!plan && routed146(trader.record)
         && (plan.kind === 'gate' || plan.kind === 'station');

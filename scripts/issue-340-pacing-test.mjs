@@ -77,13 +77,13 @@ pin('IMPACT_SCREEN_PER_U is halved', PHY.IMPACT_SCREEN_PER_U === 0.175);
 pin('IMPACT_MIN_SPEED scales with the speed pass', PHY.IMPACT_MIN_SPEED === 16);
 pin('avoidance lookahead keeps the same time horizon', PHY.AVOID_LOOKAHEAD === 80);
 
-// ---- 3. Dock approach: 3x station envelope + doubled travel geometry. ------
-pin('DOCK_STAGE_RANGE clears 3x station + braking', DOCK_STAGE_RANGE === 340);
-pin('DOCK_CRUISE_RANGE clears 3x station', DOCK_CRUISE_RANGE === 260);
+// ---- 3. Dock approach: 4x station envelope + doubled travel geometry. ------
+pin('DOCK_STAGE_RANGE clears 4x station + braking', DOCK_STAGE_RANGE === 372);
+pin('DOCK_CRUISE_RANGE clears 4x station', DOCK_CRUISE_RANGE === 292);
 pin('DOCK_CRUISE_START_RANGE is doubled', DOCK_CRUISE_START_RANGE === 1000);
 pin('DOCK_STAGE_BRAKE_BUFFER stays the stop-distance safety margin', DOCK_STAGE_BRAKE_BUFFER === 10);
-pin('DOCK_SETTLE_RANGE clears 3x station hull', DOCK_SETTLE_RANGE === 110);
-pin('DOCK_REQUEST_RANGE stays inside U.DOCK_RANGE', DOCK_REQUEST_RANGE === 116);
+pin('DOCK_SETTLE_RANGE clears 4x station hull', DOCK_SETTLE_RANGE === 142);
+pin('DOCK_REQUEST_RANGE stays inside U.DOCK_RANGE', DOCK_REQUEST_RANGE === 148);
 pin('DOCK_STAGE_ARRIVE stays the maneuvering tolerance', DOCK_STAGE_ARRIVE === 12);
 pin('DOCK_STAGE_SPEED stays the maneuvering speed', DOCK_STAGE_SPEED === 20);
 pin('DOCK_REQUEST_SPEED stays the final approach speed', DOCK_REQUEST_SPEED === 5);

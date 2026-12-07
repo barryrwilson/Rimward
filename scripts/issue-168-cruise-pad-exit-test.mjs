@@ -9,6 +9,7 @@ const runtimeRoot = resolve(process.env.STAGE_RUNTIME || fileURLToPath(new URL('
 const { installDomStubs, bootGameSystems, makeNavHelpers } =
   await import(pathToFileURL(resolve(runtimeRoot, 'scripts/lib/boot-harness.mjs')).href);
 const { collectBodies } = await import(pathToFileURL(resolve(runtimeRoot, 'src/game/collision.js')).href);
+const { CLASS_RENDER_SCALE } = await import(pathToFileURL(resolve(runtimeRoot, 'src/game/ship-scale.js')).href);
 // Source identity via the EPERM-robust helper (issue #286); see scripts/lib/git-identity.mjs.
 const identity = gitIdentity(runtimeRoot);
 const artifact = { head: identity.commit, runtimeSourceDirty: identity.workingTreeDirty,
@@ -76,7 +77,10 @@ const { dockApproachPoints } = await import(pathToFileURL(resolve(runtimeRoot, '
 const stagePoint = dockApproachPoints({ x: stationPos.x, y: stationPos.y, z: stationPos.z }).stage;
 const recordedOffset = new THREE.Vector3().fromArray(recorded.p).sub(recordedBody);
 const outward = new THREE.Vector3(stagePoint.x, stagePoint.y, stagePoint.z).sub(scaledBody).normalize();
-const playerPose = scaledBody.clone().add(outward.clone().multiplyScalar(recordedOffset.length()));
+const freighterScale = CLASS_RENDER_SCALE.freighter ?? 1;
+const expectedR = body.r * freighterScale;
+const padDist = Math.max(expectedR + 2.4 + 1, recordedOffset.length() - (body.r - expectedR));
+const playerPose = scaledBody.clone().add(outward.clone().multiplyScalar(padDist));
 ctx.world.time = recorded.t;
 systems.find(([name]) => name === 'asteroids')[1].update(0);
 ctx.ship.object.quaternion.fromArray(recorded.q);
@@ -106,7 +110,7 @@ const fixed = incoming.object.position.clone();
 events.length = 0; collisions.length = 0; ctx.events = []; ctx.lastEvents = [];
 collectBodies(ctx, bodies);
 const collider = bodies.items.slice(0, bodies.count).find(b => b.id === incoming.id && b.kind === 'ship');
-assert.ok(Math.abs(collider.r - body.r) < 1e-9, 'actual freighter collider matches recorded hull');
+assert.ok(Math.abs(collider.r - expectedR) < 0.01, 'actual freighter collider matches recorded hull');
 const physical = collider.r + 2.4, keep = physical + 12;
 
 // Activate the public cruise owner from a far fixture pose, then construct

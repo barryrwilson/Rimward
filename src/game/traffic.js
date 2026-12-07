@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { U, ESCAPE } from './state.js';
-import { recordPosition } from './world.js';
+import { U, ESCAPE, SYSTEMS } from './state.js';
+import { recordPosition, minerCountForCast } from './world.js';
 import { escapeActive, readEscape } from './npc-escape.js';
 import { spawnLiveShip, removeLiveShip, findHunterOf } from '../systems/npc.js';
 import { isShipAssetReady, primeShipAsset } from '../systems/ship-assets.js';
-import { spawnBlocked, pirateLiveCap, visualClassFor, closeSpawn } from './traffic-feel.js';
+import { spawnBlocked, pirateLiveCap, visualClassFor, closeSpawn, hullRadiusFor, SEPARATION_PAD } from './traffic-feel.js';
 import { NEAR_CAP } from './traffic-tiers.js';
 
 /**
@@ -56,6 +56,142 @@ const BLOCKADE_PIRATE_PRIORITY = 0.5; // score multiplier: pirates spawn sooner
 const _pos = new THREE.Vector3();
 const _skipped = [];
 const _remaining = [];
+const inFlightAssets = new Set();
+
+function canonicalAssetRole(role) {
+  return role === 'pirate' ? 'pirate' : 'trader';
+}
+
+function recordAssetSpecs(rec) {
+  const specs = [];
+  if (!rec) return specs;
+  specs.push({
+    faction: rec.faction,
+    classKey: rec.classKey,
+    role: rec.role ?? 'trader',
+  });
+  if (rec.qship === true && !rec.revealed) {
+    specs.push({
+      faction: rec.coverFaction ?? rec.faction,
+      classKey: rec.coverClass ?? 'freighter',
+      role: 'trader',
+    });
+  }
+  return specs;
+}
+
+function isRecordAssetReady(rec) {
+  if (!rec) return false;
+  const realReady = isShipAssetReady(rec.faction, rec.classKey, rec.role ?? 'trader');
+  if (!realReady) return false;
+  if (rec.qship === true && !rec.revealed) {
+    return isShipAssetReady(rec.coverFaction ?? rec.faction, rec.coverClass ?? 'freighter', 'trader');
+  }
+  return true;
+}
+
+function primeAssetSpec(faction, classKey, role = 'trader') {
+  if (!faction || !classKey) return;
+  const cRole = canonicalAssetRole(role);
+  if (isShipAssetReady(faction, classKey, cRole)) return;
+  const key = `${faction}:${classKey}:${cRole}`;
+  if (inFlightAssets.has(key)) return;
+  inFlightAssets.add(key);
+  Promise.resolve(primeShipAsset(faction, classKey, cRole))
+    .catch((error) => console.error(`NPC asset prime failed for ${key}`, error))
+    .finally(() => {
+      inFlightAssets.delete(key);
+    });
+}
+
+function primeRecordAssets(rec) {
+  const specs = recordAssetSpecs(rec);
+  for (let i = 0; i < specs.length; i++) {
+    const s = specs[i];
+    primeAssetSpec(s.faction, s.classKey, s.role);
+  }
+}
+
+/**
+ * Collect unique { faction, classKey, role } asset specs needed for a system's
+ * traffic cohort (without creating banks or consuming Math.random).
+ */
+export function collectSystemAssetSpecs(ctx, sysId) {
+  if (typeof sysId !== 'string' || !sysId) return [];
+  const specs = [];
+  const seen = new Set();
+  const addSpec = (faction, classKey, role) => {
+    if (!faction || !classKey) return;
+    const cRole = canonicalAssetRole(role);
+    const key = `${faction}:${classKey}:${cRole}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    specs.push({ faction, classKey, role: cRole });
+  };
+  const banks = ctx?.world?.recordBanks;
+  const existingBank = banks && Array.isArray(banks[sysId]) ? banks[sysId] : null;
+  if (existingBank) {
+    for (let i = 0; i < existingBank.length; i++) {
+      const rec = existingBank[i];
+      if (!rec || rec.state === 'dead' || rec.state === 'captured') continue;
+      const recSpecs = recordAssetSpecs(rec);
+      for (let j = 0; j < recSpecs.length; j++) {
+        addSpec(recSpecs[j].faction, recSpecs[j].classKey, recSpecs[j].role);
+      }
+    }
+  } else if (Object.hasOwn(SYSTEMS, sysId)) {
+    const def = SYSTEMS[sysId];
+    const otherFaction = SYSTEMS[def.gates?.[0]?.to]?.faction ?? 'independent';
+    const traderFactions = [def.faction, otherFaction, 'independent'];
+    const minerFactions = [def.faction, 'independent'];
+    const cast = def.cast ?? {};
+    const crowd = def.crowd ?? {};
+    if ((cast.traders | 0) > 0 || (crowd.traders | 0) > 0) {
+      for (const fac of traderFactions) addSpec(fac, 'freighter', 'trader');
+    }
+    if ((cast.pirates | 0) > 0 || (crowd.pirates | 0) > 0) {
+      addSpec('redledger', 'cutter', 'pirate');
+      addSpec('independent', 'cutter', 'pirate');
+      if ((cast.pirates | 0) > 1) addSpec(def.faction, 'freighter', 'trader');
+    }
+    if ((cast.patrols | 0) > 0 || (crowd.patrols | 0) > 0) {
+      addSpec(def.faction, 'heavy', 'patrol');
+    }
+    if (minerCountForCast(cast) > 0 || (crowd.miners | 0) > 0) {
+      for (const fac of minerFactions) {
+        addSpec(fac, 'light', 'miner');
+        addSpec(fac, 'cutter', 'miner');
+      }
+    }
+    if (cast.ace) {
+      addSpec('redledger', 'ace', 'ace');
+    }
+  }
+  if (banks && typeof banks === 'object') {
+    for (const bankId in banks) {
+      if (!Object.hasOwn(banks, bankId) || !Array.isArray(banks[bankId])) continue;
+      const bank = banks[bankId];
+      for (let i = 0; i < bank.length; i++) {
+        const rec = bank[i];
+        if (!rec || rec.state !== 'inTransit' || rec.transit?.to !== sysId) continue;
+        const recSpecs = recordAssetSpecs(rec);
+        for (let j = 0; j < recSpecs.length; j++) {
+          addSpec(recSpecs[j].faction, recSpecs[j].classKey, recSpecs[j].role);
+        }
+      }
+    }
+  }
+  return specs;
+}
+
+/** Kick off parallel ship asset priming for a destination or current system. */
+export function primeSystemAssets(ctx, sysId) {
+  const specs = collectSystemAssetSpecs(ctx, sysId);
+  for (let i = 0; i < specs.length; i++) {
+    primeAssetSpec(specs[i].faction, specs[i].classKey, specs[i].role);
+  }
+  return specs.length;
+}
 
 /**
  * Completed station yields get spare capacity after unfinished encounters.
@@ -78,6 +214,9 @@ function shelteredYield(ctx, rec, state = readEscape(rec)?.cond?.flags) {
 
 export function initTraffic(ctx) {
   ctx.ships = ctx.ships ?? [];
+  let primedJumpDest = null;
+  let primedSystemId = null;
+  let arrivalClearUntil = -1;
 
   return {
     update(dt) {
@@ -86,15 +225,42 @@ export function initTraffic(ctx) {
       const pp = playerObj.position;
       const blockade = ctx.world.activeEvent?.kind === 'pirateBlockade';
 
+      // Warp-window parallel asset priming: start loading destination GLBs as
+      // soon as a jump destination is locked (p = 0 -> 0.5 -> 1.0).
+      const jumpDest = ctx.gate?.jumping === true && typeof ctx.gate.destination === 'string' && ctx.gate.destination
+        ? ctx.gate.destination
+        : null;
+      if (jumpDest) {
+        if (primedJumpDest !== jumpDest) {
+          primedJumpDest = jumpDest;
+          primeSystemAssets(ctx, jumpDest);
+        }
+      } else {
+        primedJumpDest = null;
+      }
+
       // Jump handoff: ctx.ships was emptied by jump.js, so any record still
       // flagged live (in ANY bank) is stale — clear flags once, next frame.
       for (const ev of ctx.lastEvents) {
         if (ev.type !== 'systemLoaded') continue;
+        primedSystemId = null;
+        if (ctx.gate?.jumping === true) arrivalClearUntil = (ctx.world.time ?? 0) + 10;
         const banks = ctx.world.recordBanks;
         if (!banks) break;
         for (const sysId in banks) {
           const bank = banks[sysId];
           for (let i = 0; i < bank.length; i++) bank[i].live = false;
+        }
+      }
+
+      const curSys = ctx.world.currentSystem;
+      const records = ctx.world.records;
+      if (primedSystemId !== curSys && Array.isArray(records) && records.length > 0 && (!records[0].system || records[0].system === curSys)) {
+        primedSystemId = curSys;
+        for (let i = 0; i < records.length; i++) {
+          const rec = records[i];
+          if (!rec || rec.state === 'dead' || rec.state === 'captured') continue;
+          primeRecordAssets(rec);
         }
       }
 
@@ -124,107 +290,143 @@ export function initTraffic(ctx) {
         }
       }
 
-      // Spawn pass: at most one instantiation per frame, best candidate wins.
-      let retire = null;
-      if (ctx.ships.length >= MAX_LIVE) {
-        if (ctx.ships.length > MAX_LIVE) return;
-        for (let i = ctx.ships.length - 1; i >= 0; i--) {
-          const live = ctx.ships[i];
-          const recentHit = Number.isFinite(live.state?.lastHitAt)
-            && ctx.world.time - live.state.lastHitAt <= ESCAPE.pressureRecent;
-          if (ctx.targets?.current !== live && shelteredYield(ctx, live.record, live.state)
-            && !recentHit && !live.ai?.target && !live.ai?.intent && !findHunterOf(ctx, live)) {
-            retire = live;
-            break;
-          }
-        }
-        if (!retire) return;
-      }
-      // Clearance and mix are measured against the proposed post-fold bubble.
-      // Do not actually remove anything until a ready replacement is found.
-      _remaining.length = 0;
-      for (let i = 0; i < ctx.ships.length; i++) {
-        if (ctx.ships[i] !== retire) _remaining.push(ctx.ships[i]);
-      }
-      const curSys = ctx.world.currentSystem;
-      let pirateLive = 0;
-      for (let i = 0; i < _remaining.length; i++) {
-        if (_remaining[i].role === 'pirate') pirateLive++;
-      }
-      const pirateCap = pirateLiveCap(_remaining.length + 1, blockade);
+      // Spawn pass: during occluded second half of warp (p = 0.5 -> 1.0),
+      // pre-populate up to MAX_LIVE across roles; in normal flight, strictly
+      // at most one instantiation per frame.
+      const warpingIn = ctx.gate?.jumping === true && ctx.gate.destination === curSys && (ctx.gate.progress ?? 0) >= 0.5;
+      const arrivalHoldActive = warpingIn || (ctx.world.time ?? 0) < arrivalClearUntil;
+      const maxSpawns = warpingIn ? Math.max(1, MAX_LIVE - ctx.ships.length) : 1;
+      const roleCounts = { trader: 0, pirate: 0, patrol: 0, miner: 0, ace: 0 };
 
-      const records = ctx.world.records;
-      const recCount = records.length;
-      _skipped.length = 0;
-      let best = null;
-      for (let attempt = 0; attempt < recCount; attempt++) {
-        best = null;
-        let bestScore = Infinity;
-        let bestFinished = true;
-        for (let i = 0; i < recCount; i++) {
-          const rec = records[i];
-          // Issue #148: a derelict record instantiates too — as the dead hull.
-          if (rec.live || rec.assetPending || (rec.state !== 'enroute' && rec.state !== 'derelict')) continue;
-          const finished = shelteredYield(ctx, rec);
-          // Never exchange one finished encounter for another at the cap.
-          if (retire && finished) continue;
-          // Stale-bank guard: on the jump frame records still point at the old
-          // system's bank while currentSystem has already flipped. Untagged
-          // legacy records (wave-1 saves) pass through.
-          if (rec.system && rec.system !== curSys) continue;
-          if (_skipped.includes(rec)) continue;
-          recordPosition(rec, _pos);
-          const d = _pos.distanceTo(pp);
-          let range = U.INSTANTIATE_RANGE;
-          if (blockade && rec.role === 'pirate') range *= BLOCKADE_PIRATE_RANGE_MULT;
-          if (d > range) continue;
-          const score = blockade && rec.role === 'pirate' ? d * BLOCKADE_PIRATE_PRIORITY : d;
-          if (!best || (bestFinished && !finished) || (bestFinished === finished && score < bestScore)) {
-            bestScore = score;
-            bestFinished = finished;
-            best = rec;
+      for (let spawned = 0; spawned < maxSpawns; spawned++) {
+        let retire = null;
+        if (ctx.ships.length >= MAX_LIVE) {
+          if (ctx.ships.length > MAX_LIVE) break;
+          for (let i = ctx.ships.length - 1; i >= 0; i--) {
+            const live = ctx.ships[i];
+            const recentHit = Number.isFinite(live.state?.lastHitAt)
+              && ctx.world.time - live.state.lastHitAt <= ESCAPE.pressureRecent;
+            if (ctx.targets?.current !== live && shelteredYield(ctx, live.record, live.state)
+              && !recentHit && !live.ai?.target && !live.ai?.intent && !findHunterOf(ctx, live)) {
+              retire = live;
+              break;
+            }
           }
+          if (!retire) break;
+        }
+        // Clearance and mix are measured against the proposed post-fold bubble.
+        // Do not actually remove anything until a ready replacement is found.
+        _remaining.length = 0;
+        let pirateLive = 0;
+        roleCounts.trader = 0; roleCounts.pirate = 0; roleCounts.patrol = 0; roleCounts.miner = 0; roleCounts.ace = 0;
+        for (let i = 0; i < ctx.ships.length; i++) {
+          const s = ctx.ships[i];
+          if (s === retire) continue;
+          _remaining.push(s);
+          if (s.role === 'pirate') pirateLive++;
+          if (Object.hasOwn(roleCounts, s.role)) roleCounts[s.role]++;
+        }
+        const pirateCap = pirateLiveCap(_remaining.length + 1, blockade);
+
+        const recCount = records.length;
+        _skipped.length = 0;
+        let best = null;
+        for (let attempt = 0; attempt < recCount; attempt++) {
+          best = null;
+          let bestScore = Infinity;
+          let bestFinished = true;
+          for (let i = 0; i < recCount; i++) {
+            const rec = records[i];
+            // Issue #148: a derelict record instantiates too — as the dead hull.
+            if (rec.live || rec.assetPending || (rec.state !== 'enroute' && rec.state !== 'derelict')) continue;
+            const finished = shelteredYield(ctx, rec);
+            // Never exchange one finished encounter for another at the cap.
+            if (retire && finished) continue;
+            // Stale-bank guard: on the jump frame records still point at the old
+            // system's bank while currentSystem has already flipped. Untagged
+            // legacy records (wave-1 saves) pass through.
+            if (rec.system && rec.system !== curSys) continue;
+            if (_skipped.includes(rec)) continue;
+            recordPosition(rec, _pos);
+            const d = _pos.distanceTo(pp);
+            let range = U.INSTANTIATE_RANGE;
+            if (blockade && rec.role === 'pirate') range *= BLOCKADE_PIRATE_RANGE_MULT;
+            if (d > range) continue;
+            // Avoid arrival-gate clumping during warp emergence and arrival
+            // staging (exempt only active escapees and authored sit-on pirates/aces).
+            const close = closeSpawn(d);
+            const sitOnSpecial = close
+              && (rec.role === 'pirate' || rec.role === 'ace')
+              && !(typeof rec.id === 'string' && rec.id.startsWith('crowd-'));
+            if (arrivalHoldActive && !escapeActive(rec) && !sitOnSpecial && d < 240) continue;
+            // Never pop an ambient hull directly into a moving player's forward flight corridor.
+            const pv = ctx.ship?.velocity;
+            if (pv && !escapeActive(rec)) {
+              const pSpdSq = pv.x * pv.x + pv.y * pv.y + pv.z * pv.z;
+              if (pSpdSq > 6400) {
+                const pSpd = Math.sqrt(pSpdSq);
+                const rx = _pos.x - pp.x;
+                const ry = _pos.y - pp.y;
+                const rz = _pos.z - pp.z;
+                const ahead = (rx * pv.x + ry * pv.y + rz * pv.z) / pSpd;
+                const ownR = hullRadiusFor(visualClassFor(rec));
+                const stopBand = Math.max(120, pSpd * 0.6 + ownR);
+                if (ahead > -20 && ahead < stopBand) {
+                  const latSq = Math.max(0, d * d - ahead * ahead);
+                  const corridorR = ownR + 2.4 + 28;
+                  if (latSq < corridorR * corridorR) continue;
+                }
+              }
+            }
+            // Non-blocking asset check: prime any unready record in parallel
+            // and keep scanning so ready candidates materialize immediately.
+            if (!isRecordAssetReady(rec)) {
+              primeRecordAssets(rec);
+              continue;
+            }
+            let score = blockade && rec.role === 'pirate' ? d * BLOCKADE_PIRATE_PRIORITY : d;
+            if (!close && !(blockade && rec.role === 'pirate')) {
+              const rc = roleCounts[rec.role] ?? 0;
+              if (rc === 0) score *= 0.55;
+              else if (rc === 1) score *= 0.80;
+            }
+            if (!best || (bestFinished && !finished) || (bestFinished === finished && score < bestScore)) {
+              bestScore = score;
+              bestFinished = finished;
+              best = rec;
+            }
+          }
+          if (!best) break;
+          recordPosition(best, _pos);
+          const close = closeSpawn(_pos.distanceTo(pp));
+          // Sit-on authored pirates (Callow, Named Guns) must instantiate.
+          if (!close && !blockade && best.role === 'pirate' && pirateLive + 1 > pirateCap) {
+            _skipped.push(best);
+            best = null;
+            continue;
+          }
+          if (!close && spawnBlocked(_pos, visualClassFor(best), _remaining)) {
+            _skipped.push(best);
+            best = null;
+            continue;
+          }
+          break;
         }
         if (!best) break;
         recordPosition(best, _pos);
-        const close = closeSpawn(_pos.distanceTo(pp));
-        // Sit-on authored pirates (Callow, Named Guns) must instantiate.
-        if (!close && !blockade && best.role === 'pirate' && pirateLive + 1 > pirateCap) {
-          _skipped.push(best);
-          best = null;
-          continue;
-        }
-        if (!close && spawnBlocked(_pos, visualClassFor(best), _remaining)) {
-          _skipped.push(best);
-          best = null;
-          continue;
-        }
-        break;
-      }
-      if (best) {
-        const cover = best.qship === true && !best.revealed
-          ? { classKey: best.coverClass ?? 'freighter', faction: best.coverFaction ?? best.faction, role: 'trader' }
-          : null;
-        const real = { classKey: best.classKey, faction: best.faction, role: best.role };
-        const primed = isShipAssetReady(real.faction, real.classKey, real.role)
-          && (!cover || isShipAssetReady(cover.faction, cover.classKey, cover.role));
-        // Never trust a persisted assetReady flag from a save. Templates live
-        // only in this page's memory; a stale true here used to call
-        // spawnLiveShip and throw "NPC asset not primed".
-        best.assetReady = primed;
-        if (!best.assetReady) {
-          if (!best.assetPending) {
-            best.assetPending = true;
-            const required = cover ? [primeShipAsset(cover.faction, cover.classKey, cover.role), primeShipAsset(real.faction, real.classKey, real.role)] : [primeShipAsset(real.faction, real.classKey, real.role)];
-            Promise.all(required).then(() => {
-              if (ctx.world.currentSystem === curSys && ctx.world.records.includes(best) && (best.state === 'enroute' || best.state === 'derelict') && !best.live) best.assetReady = true;
-            }).catch((error) => console.error(`NPC asset prime failed for ${best.id ?? best.name ?? 'record'}`, error)).finally(() => {
-              best.assetPending = false;
-            });
+        // Never materialize a live hull overlapping the player's collision sphere.
+        const minPlayerClear = hullRadiusFor(visualClassFor(best)) + 2.4 + SEPARATION_PAD + 4;
+        const playerDist = _pos.distanceTo(pp);
+        if (playerDist < minPlayerClear) {
+          if (playerDist > 1e-4) {
+            const push = (minPlayerClear - playerDist) / playerDist;
+            _pos.x += (_pos.x - pp.x) * push;
+            _pos.y += (_pos.y - pp.y) * push;
+            _pos.z += (_pos.z - pp.z) * push;
+          } else {
+            _pos.x += minPlayerClear;
           }
-          return;
         }
-        recordPosition(best, _pos);
         const live = spawnLiveShip(ctx, best, _pos);
         if (live) {
           if (retire) {
@@ -234,6 +436,8 @@ export function initTraffic(ctx) {
           }
           if (!ctx.ships.includes(live)) ctx.ships.push(live);
           best.live = true;
+        } else {
+          break;
         }
       }
     },

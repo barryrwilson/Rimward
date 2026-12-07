@@ -46,6 +46,7 @@ import {
 import {
   beginEscapeTransit, systemDisplayName, resumeEscapeRoute, emitSheltered, shadowOwnedRecord,
 } from '../game/world.js';
+import { isShadowRecordId } from '../game/courier-shadow.js';
 import { buildShipAsset, isShipAssetReady, releaseShipAsset, updateShipAsset } from './ship-assets.js';
 import { epicEffects } from '../game/epics.js';
 import { spawnPod, spawnSurvivorPod, mergePodContents, podUnits, podCommodityKey } from '../game/pods.js';
@@ -54,7 +55,7 @@ import { rollPrizeChoice, prizeEligible, captivesRowFor, takePrizeHull, owesPriz
 import { cargoValueSafe, isDataCommodity, maybeSpawnDataFromWreck } from '../game/data-trade.js';
 import { applyPlayerKillStanding } from '../game/kill-standing.js';
 import { maybeGrantPirateSeed } from '../game/bio-seed.js';
-import { turnRateFor, hoverTurnRateFor } from '../game/flight-feel.js';
+import { turnRateFor, hoverTurnRateFor, TURN_MIN_RADIUS } from '../game/flight-feel.js';
 import { scaleFor } from '../game/ship-scale.js';
 import { PHY } from '../game/physics.js';
 import { collectBodies, resolveMover } from '../game/collision.js';
@@ -131,6 +132,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
+const _minerStation = new THREE.Vector3();
 const _aim = new THREE.Vector3();
 const _aimAvoid = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
@@ -209,7 +211,7 @@ const MINER_HIT_INTERVAL = 0.22;
 const MINER_EXTRACT_PER_SEC = Math.min(0.6, MINING_LASERS[0].extractPerSec);
 const MINER_FACE_DOT = 0.88;
 const MINER_WORK_TIME = 12;
-const MINER_BEAM_MAX = 2;
+const MINER_BEAM_MAX = 6;
 const MINER_HOLD_PAD = 12; // extra stand-off beyond cylinder + hull
 const MINER_HOLD_ARRIVE = 28; // dock when this close to the hold, not the pad
 const GATE_TUBE_FALLBACK = 8.8; // RING_TUBE if body.y0 is missing
@@ -331,6 +333,38 @@ function ring(center, radius, n) {
 }
 
 /**
+ * Fallback patrol ring for pirates/aces lacking an authored route: stays
+ * strictly outside LAW_ZONE_RADIUS without consuming Math.random.
+ */
+export function outerPatrolWaypoints(center, station, radius = 140) {
+  let cx = Number.isFinite(center?.x) ? center.x : 0;
+  const cy = Number.isFinite(center?.y) ? center.y : 0;
+  let cz = Number.isFinite(center?.z) ? center.z : 0;
+  if (station && Number.isFinite(station.x) && Number.isFinite(station.z)) {
+    const minAnchor = LAW_ZONE_RADIUS + radius + 60;
+    const dx = cx - station.x;
+    const dz = cz - station.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < minAnchor * minAnchor) {
+      const d = Math.sqrt(d2);
+      if (d > 1e-4) {
+        const s = minAnchor / d;
+        cx = station.x + dx * s;
+        cz = station.z + dz * s;
+      } else {
+        cx = station.x + minAnchor;
+      }
+    }
+  }
+  const pts = [];
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    pts.push(new THREE.Vector3(cx + Math.cos(a) * radius, cy, cz + Math.sin(a) * radius));
+  }
+  return pts;
+}
+
+/**
  * Issue #68: a hull whose retained escape snapshot says it already yielded
  * (capitulation, ransom, tribute, a landed bluff) does not resume a hunt on
  * re-instantiation or on arrival across a gate. It keeps the ambient loiter
@@ -402,12 +436,22 @@ function makeAi(ctx, record, startPos) {
     // the elapsed debt toward the next 8 Hz far-band step.
     lodAccum: -1,
   };
-  if ((mode === 'route' || mode === 'mine') && Array.isArray(record.route) && record.route.length > 0) {
+  const hasAuthoredRoute = Array.isArray(record.route) && record.route.length > 0;
+  if (hasAuthoredRoute && record.route.length >= 2 && Number.isInteger(record.leg)) {
+    const dir = (record.dir ?? 1) >= 0 ? 1 : -1;
+    ai.wp = dir > 0
+      ? Math.min(record.route.length - 1, Math.max(0, record.leg + 1))
+      : Math.min(record.route.length - 1, Math.max(0, record.leg));
+  }
+  const stationPos = record.anchor ?? ctx.config.world.stationPosition;
+  if (hasAuthoredRoute) {
     ai.waypoints = record.route;
   } else if (mode === 'route' || mode === 'mine') {
     ai.waypoints = ring(startPos, 90, 3);
+  } else if (role === 'pirate' || role === 'ace') {
+    ai.waypoints = outerPatrolWaypoints(startPos, stationPos, 140);
   } else {
-    ai.waypoints = stationLoiterWaypoints(record.anchor ?? ctx.config.world.stationPosition, 80 + Math.random() * 70);
+    ai.waypoints = stationLoiterWaypoints(stationPos, 80 + Math.random() * 70);
   }
   // Issue #151: a pirate folded back in with a heavy hold still owes a fence
   // run. Derived from the record's own manifest, so it needs no saved phase.
@@ -521,10 +565,53 @@ export function spawnLiveShip(ctx, record, position) {
   // above, before the ladder and the AI — this is only the peace.
   if (escapePlan) applyPeace(escapePlan, live.ai);
   if (midEncounter) applyEscapeMotion(escapePlan, live);
+  else if (record.state !== 'derelict' && !live.state.disabled) initLiveMotion(ctx, live);
   // Issue #148: a derelict record comes back as the dead-stick hull it is —
   // yielded, hold empty, crew gone, engines dark — never a healed trader.
   if (record.state === 'derelict') applyDerelictLive(record, live);
   return live;
+}
+
+/**
+ * Orient a freshly materialized ship along its active operation (route leg or
+ * asteroid belt target) with matching initial velocity so systems come alive
+ * mid-operation rather than sitting static at spawn.
+ */
+function initLiveMotion(ctx, live) {
+  const ai = live?.ai;
+  const obj = live?.object;
+  if (!ai || !obj || !obj.position) return;
+  if (live.role === 'ace') return;
+  let target = null;
+  let initSpeed = 0;
+  if (ai.mode === 'mine') {
+    const laser = minerLaserForSystem(ctx);
+    const rock = nearestSoftRock(ctx, obj.position, laser.tier);
+    if (rock && rock.position && obj.position.distanceTo(rock.position) <= laser.range * 1.5) {
+      target = rock.position;
+      initSpeed = 0;
+    }
+  }
+  if (!target && Array.isArray(ai.waypoints) && ai.waypoints.length > 0) {
+    target = ai.waypoints[ai.wp] ?? ai.waypoints[0];
+    const cap = speedCap(live);
+    const shadowBound = shadowOwnedRecord(ctx, live.record);
+    const effCap = shadowBound && cap > COURIER_SHADOW.cruiseCap ? COURIER_SHADOW.cruiseCap : cap;
+    initSpeed = effCap * (ai.mode === 'route' ? 0.75 : 0.65);
+  }
+  if (!target) return;
+  _v1.set(target.x - obj.position.x, target.y - obj.position.y, target.z - obj.position.z);
+  if (_v1.lengthSq() <= 1e-6) return;
+  _v1.normalize();
+  if (_v1.z > 0.999999 && Math.abs(_v1.x) < 1e-6 && Math.abs(_v1.y) < 1e-6) {
+    _q.setFromAxisAngle(UP, Math.PI);
+  } else {
+    _q.setFromUnitVectors(NEG_Z, _v1);
+  }
+  if (Number.isFinite(_q.x)) obj.quaternion.copy(_q);
+  if (ai.velocity && typeof ai.velocity.copy === 'function') {
+    ai.velocity.copy(_v1).multiplyScalar(initSpeed);
+  }
 }
 
 /**
@@ -957,6 +1044,8 @@ function skipAvoidBody(live, body) {
   const target = live.ai.target;
   if (target === 'player' && body.kind === 'player') return true;
   if (target && target !== 'player' && body.kind === 'ship' && body.id === target.id) return true;
+  const boardPrize = live.ai?.board?.prize;
+  if (boardPrize && body.kind === 'ship' && body.id === boardPrize.id) return true;
   return false;
 }
 
@@ -1169,12 +1258,74 @@ export function applyAvoidBias(live, targetPos, outAim, bodies) {
   _v2.set(0, 0, 0);
   let hits = 0;
   let insideStation = false;
+  let playerAvoid = false;
+  let shipAvoid = false;
+  const isNonHostileNpc = live.role !== 'player'
+    && live.ai?.target !== 'player'
+    && live.ai?.mode !== 'duel'
+    && !isShadowRecordId(live.record?.id);
   const n = bag.count;
   const items = bag.items;
   if (!items) return outAim;
   for (let i = 0; i < n; i++) {
     const body = items[i];
     if (!body || skipAvoidBody(live, body)) continue;
+    if (body.kind === 'player' && isNonHostileNpc) {
+      const playerLook = Math.max(look, rad * 4.5 + 80);
+      const bx = body.x - pos.x;
+      const by = body.y - pos.y;
+      const bz = body.z - pos.z;
+      const proj = bx * _fwd.x + by * _fwd.y + bz * _fwd.z;
+      const clearR = rad + body.r + 42;
+      if (proj > -clearR) {
+        const t = Math.max(0, Math.min(playerLook, proj));
+        const cx = pos.x + _fwd.x * t;
+        const cy = pos.y + _fwd.y * t;
+        const cz = pos.z + _fwd.z * t;
+        const dx = cx - body.x;
+        const dy = cy - body.y;
+        const dz = cz - body.z;
+        if (dx * dx + dy * dy + dz * dz < clearR * clearR) {
+          addLateralAway(body.x, body.y, body.z, cx, cy, cz);
+          playerAvoid = true;
+          hits += 1;
+        }
+      }
+      continue;
+    }
+    const drillingInPlace = live.ai?.mode === 'mine'
+      && !live.ai?.haul
+      && (live.ai.velocity?.lengthSq?.() ?? 0) < 16;
+    if (body.kind === 'ship' && !drillingInPlace && live.role !== 'player' && live.ai?.mode !== 'duel' && !isShadowRecordId(live.record?.id)) {
+      const targetShip = live.ai?.target;
+      const isCombatTarget = targetShip && targetShip !== 'player' && targetShip.object?.position
+        && Math.abs(targetShip.object.position.x - body.x) < 1e-3
+        && Math.abs(targetShip.object.position.z - body.z) < 1e-3;
+      if (!isCombatTarget) {
+        const pairR = rad + body.r;
+        const shipLook = Math.max(look, pairR * 2.8 + 45);
+        const bx = body.x - pos.x;
+        const by = body.y - pos.y;
+        const bz = body.z - pos.z;
+        const proj = bx * _fwd.x + by * _fwd.y + bz * _fwd.z;
+        const clearR = pairR + 24;
+        if (proj > -clearR * 0.6 && proj < shipLook) {
+          const t = Math.max(0, Math.min(shipLook, proj));
+          const cx = pos.x + _fwd.x * t;
+          const cy = pos.y + _fwd.y * t;
+          const cz = pos.z + _fwd.z * t;
+          const dx = cx - body.x;
+          const dy = cy - body.y;
+          const dz = cz - body.z;
+          if (dx * dx + dy * dy + dz * dz < clearR * clearR) {
+            addLateralAway(body.x, body.y, body.z, cx, cy, cz);
+            shipAvoid = true;
+            hits += 1;
+          }
+        }
+        continue;
+      }
+    }
     if (body.kind === 'station') {
       const how = stationKeepOutHits(px, py, pz, pos.x, pos.y, pos.z, rad, body);
       if (!how) continue;
@@ -1202,8 +1353,17 @@ export function applyAvoidBias(live, targetPos, outAim, bodies) {
   }
   if (hits > 0 && _v2.lengthSq() > 1e-8) {
     _v2.normalize();
-    const gain = insideStation ? look * PHY.AVOID_GAIN * 2 : look * PHY.AVOID_GAIN;
-    outAim.addScaledVector(_v2, gain);
+    if (playerAvoid || shipAvoid) {
+      // Deflect around a local forward horizon so a distant waypoint (e.g.
+      // 3000 u down-lane) never dilutes ship/player avoidance to a few degrees.
+      const localDist = Math.min(outAim.distanceTo(pos), Math.max(look, rad * 4 + 80));
+      outAim.copy(pos)
+        .addScaledVector(_fwd, localDist * 0.8)
+        .addScaledVector(_v2, Math.max(localDist * 0.55, rad + 45));
+    } else {
+      const gain = insideStation ? look * PHY.AVOID_GAIN * 2 : look * PHY.AVOID_GAIN;
+      outAim.addScaledVector(_v2, gain);
+    }
   }
   live.avoidHits = hits;
   return outAim;
@@ -1686,14 +1846,22 @@ function showMinerBeam(ctx, from, to, reducedMotion) {
   _minerBeamCursor++;
 }
 
-function nearestSoftRock(ctx, fromPos) {
+export function minerLaserForSystem(ctx) {
+  const sysId = ctx?.world?.currentSystem;
+  const def = typeof sysId === 'string' && Object.hasOwn(SYSTEMS, sysId) ? SYSTEMS[sysId] : null;
+  const band = def && Number.isFinite(def.band) ? (def.band | 0) : 0;
+  const idx = Math.min(MINING_LASERS.length - 1, Math.max(0, band));
+  return MINING_LASERS[idx] ?? MINING_LASERS[0];
+}
+
+function nearestSoftRock(ctx, fromPos, maxHardness = 1) {
   const list = ctx.asteroids && ctx.asteroids.list;
   if (!list) return null;
   let best = null;
   let bestD = Infinity;
   for (let i = 0; i < list.length; i++) {
     const a = list[i];
-    if (!a || (a.hardness ?? 1) > 1) continue;
+    if (!a || !(a.radius > 0) || (a.hardness ?? 1) > maxHardness) continue;
     if ((a.ore ?? 1) <= 0) continue;
     const p = a.position;
     if (!p) continue;
@@ -1709,9 +1877,9 @@ function nearestSoftRock(ctx, fromPos) {
   return best;
 }
 
-function minerHoldPoint(livePos, rockPos, rockRadius, out) {
+function minerHoldPoint(livePos, rockPos, rockRadius, out, range = MINER_RANGE) {
   _v2.subVectors(livePos, rockPos);
-  const stand = Math.max(MINER_RANGE * 0.62, (rockRadius || 8) + 18);
+  const stand = Math.min(range * 0.88, Math.max(range * 0.62, (rockRadius || 8) + 18));
   const lenSq = _v2.lengthSq();
   if (lenSq < 1e-6) {
     out.copy(rockPos);
@@ -1791,7 +1959,10 @@ function holdApproachPos(live, station, out) {
 }
 
 function steerMinerHome(ctx, live, dt, now, reducedMotion) {
-  const station = ctx.config && ctx.config.world && ctx.config.world.stationPosition;
+  const sysPos = SYSTEMS[ctx.world?.currentSystem]?.station?.position;
+  const station = Array.isArray(sysPos)
+    ? _minerStation.set(sysPos[0], sysPos[1], sysPos[2])
+    : (ctx.station?.position ?? ctx.config?.world?.stationPosition);
   if (!station) {
     updateRoute(ctx, live, dt, now, reducedMotion);
     return;
@@ -1800,7 +1971,13 @@ function steerMinerHome(ctx, live, dt, now, reducedMotion) {
   minerHoldFromStation(station, _v3, npcRadius(live), _aim);
   const pos = live.object.position;
   const holdDist = Math.hypot(pos.x - _aim.x, pos.y - _aim.y, pos.z - _aim.z);
-  steerLive(live, _aim, speedCap(live) * 0.85, dt);
+  const cap = speedCap(live);
+  const cls = live.state.classKey;
+  const creep = SHIP_CLASSES[cls]?.creep ?? 20;
+  const dot = facingDot(live.object, _aim);
+  let speed = Math.max(creep, Math.min(cap * 0.85, holdDist * 0.7));
+  if (dot < 0.65) speed = Math.min(speed, creep);
+  steerLive(live, _aim, speed, dt, dot < 0.35 ? hoverTurnRateFor(cls, speed) : undefined);
   if (holdDist < MINER_HOLD_ARRIVE) {
     dockMiner(live, now);
     live.ai.haul = false;
@@ -1820,8 +1997,15 @@ function updateMine(ctx, live, dt, now, reducedMotion) {
     steerMinerHome(ctx, live, dt, now, reducedMotion);
     return;
   }
+  if (ai.workUntil > 0 && now >= ai.workUntil && cargoUnitsOf(cargo) >= MINER_CARGO_CAP) {
+    ai.haul = true;
+    steerMinerHome(ctx, live, dt, now, reducedMotion);
+    return;
+  }
 
-  const rock = nearestSoftRock(ctx, pos);
+  const laser = minerLaserForSystem(ctx);
+  const range = laser.range;
+  const rock = nearestSoftRock(ctx, pos, laser.tier);
   if (!rock) {
     if (cargoUnitsOf(cargo) > 0) {
       ai.haul = true;
@@ -1832,13 +2016,33 @@ function updateMine(ctx, live, dt, now, reducedMotion) {
     return;
   }
 
-  minerHoldPoint(pos, rock.position, rock.radius, _aim);
+  const stand = Math.min(range * 0.88, Math.max(range * 0.62, (rock.radius || 8) + 18));
   const dist = pos.distanceTo(rock.position);
-  steerLive(live, _aim, speedCap(live) * 0.7, dt);
+  const facing = facingDot(live.object, rock.position);
+  const gap = dist - stand;
+  const cap = speedCap(live);
+  const cls = live.state.classKey;
 
-  const inRange = dist <= MINER_RANGE;
-  const facing = facingDot(live.object, rock.position) > MINER_FACE_DOT;
-  if (!inRange || !facing) return;
+  if (dist <= range * 1.45) {
+    _aim.copy(rock.position);
+    let speed = 0;
+    if (gap > 2 && facing > 0.55) {
+      const align = Math.min(1, (facing - 0.55) / 0.35);
+      const brake = Math.min(1, gap / 180);
+      speed = cap * 0.7 * brake * align;
+      if (gap > 4 && align > 0.5 && speed < 8) speed = 8;
+    }
+    steerLive(live, _aim, speed, dt, hoverTurnRateFor(cls, speed));
+  } else {
+    minerHoldPoint(pos, rock.position, rock.radius, _aim, range);
+    const creep = SHIP_CLASSES[cls]?.creep ?? 20;
+    let speed = Math.min(cap * 0.75, Math.max(creep, gap * 0.6));
+    if (facing < 0.65) speed = Math.min(speed, creep);
+    steerLive(live, _aim, speed, dt);
+  }
+
+  const inRange = dist <= range;
+  if (!inRange || facing <= MINER_FACE_DOT) return;
 
   _fwd.copy(NEG_Z).applyQuaternion(live.object.quaternion);
   _v1.copy(pos).addScaledVector(_fwd, 6);
@@ -1860,8 +2064,8 @@ function updateMine(ctx, live, dt, now, reducedMotion) {
       asteroidId: rock.id,
       actor: 'npc',
       point: pt,
-      laserTier: 0,
-      extractPerSec: MINER_EXTRACT_PER_SEC,
+      laserTier: laser.tier,
+      extractPerSec: Math.min(0.8, laser.extractPerSec * 0.5),
     });
     if (Array.isArray(cargo) && cargoUnitsOf(cargo) < MINER_CARGO_CAP) {
       if (now - (ai.mineAt || 0) >= 2) {
@@ -2938,7 +3142,8 @@ function updateRoute(ctx, live, dt, now, reducedMotion) {
   const shadowBound = shadowOwnedRecord(ctx, live.record);
   if (shadowBound && cap > COURIER_SHADOW.cruiseCap) cap = COURIER_SHADOW.cruiseCap;
   const glow = live.object.userData.glow;
-  const wp = ai.waypoints[ai.wp];
+  const wp = ai.waypoints?.[ai.wp] ?? ai.waypoints?.[0];
+  if (!wp) return;
   let speed = cap * 0.85;
   _aim.copy(wp);
   if (ai.band === 'bargaining') {
@@ -2979,16 +3184,46 @@ function updateRoute(ctx, live, dt, now, reducedMotion) {
         turnOverride = hoverTurnRateFor(live.state.classKey, 0);
       }
     }
+  } else if (ai.band !== 'bargaining' && ai.band !== 'shaken') {
+    const cls = live.state.classKey;
+    const distToWp = live.object.position.distanceTo(_aim);
+    const dot = facingDot(live.object, _aim);
+    const creep = SHIP_CLASSES[cls]?.creep ?? 18;
+    const turnR = TURN_MIN_RADIUS[cls] ?? 120;
+    const brakeDist = Math.max(90, turnR * 0.9);
+    if (distToWp < brakeDist) {
+      speed = Math.max(creep, speed * (distToWp / brakeDist));
+    }
+    if (dot < 0.7) {
+      const turnFrac = Math.max(0, (dot + 0.2) / 0.9);
+      speed = Math.min(speed, Math.max(creep * 0.5, speed * turnFrac));
+    }
+    if (dot < 0.35) turnOverride = hoverTurnRateFor(cls, speed);
   }
   const dist = steerLive(live, _aim, speed, dt, turnOverride);
-  if (dist < 25) ai.wp = (ai.wp + 1) % ai.waypoints.length;
+  const baseArrive = shadowBound ? 25 : Math.max(42, npcRadius(live) * 1.8);
+  const arriveDist = !shadowBound && live.avoidHits > 0 ? baseArrive * 1.8 : baseArrive;
+  if (dist < arriveDist) ai.wp = (ai.wp + 1) % ai.waypoints.length;
 }
 
 function updateLoiter(live, dt) {
   const ai = live.ai;
-  const speed = speedCap(live) * 0.5;
-  const dist = steerLive(live, ai.waypoints[ai.wp], speed, dt);
-  if (dist < 25) ai.wp = (ai.wp + 1) % ai.waypoints.length;
+  const wp = ai.waypoints?.[ai.wp] ?? ai.waypoints?.[0];
+  if (!wp) return;
+  const cap = speedCap(live);
+  const distToWp = live.object.position.distanceTo(wp);
+  const dot = facingDot(live.object, wp);
+  const cls = live.state.classKey;
+  const creep = SHIP_CLASSES[cls]?.creep ?? 20;
+  let speed = cap * 0.60;
+  if (distToWp < 140) speed = Math.max(creep, speed * (distToWp / 140));
+  if (dot < 0.75) {
+    const turnFrac = Math.max(0.15, (dot + 0.1) / 0.85);
+    speed = Math.min(speed, Math.max(creep * 0.6, speed * turnFrac));
+  }
+  const turnOverride = dot < 0.35 ? hoverTurnRateFor(cls, speed) : undefined;
+  const dist = steerLive(live, wp, speed, dt, turnOverride);
+  if (dist < 45) ai.wp = (ai.wp + 1) % ai.waypoints.length;
 }
 
 function breakOff(ai) {
@@ -3042,13 +3277,29 @@ function engageTarget(ctx, live, dt, now, targetPos, reducedMotion) {
     speed = dist > TELEGRAPH_HOLD ? cap * 0.35 : cap * 0.12;
   } else {
     // defiant: offset approach, abeam press, extend on close/high closure.
-    const targetVel = ai.target === 'player' ? ctx.ship?.velocity : null;
+    const targetVel = ai.target === 'player' ? ctx.ship?.velocity : (ai.target?.ai?.velocity ?? null);
     const mode = applyCombatEnvelope(live.object, targetPos, cap, targetVel, abeamSign(ai), _aim);
     speed = mode === ENV_EXTEND ? cap * 0.70 : cap;
+    if (
+      ai.target !== 'player' &&
+      ai.phase === 'attack' &&
+      dist > 450 &&
+      ai.target?.ai?.mode === 'flee' &&
+      subsystemStatus(live.state, 'engine') !== 'out'
+    ) {
+      speed = Math.min(classBurn(shipClassOf(live)), cap * 1.15);
+    }
     glow.scale.setScalar(1.3);
   }
   if (canGunPass(ai, now, dist)) {
     _aim.copy(targetPos);
+    if (ai.target !== 'player') {
+      const tVel = ai.target?.ai?.velocity;
+      if (tVel) {
+        const leadT = Math.min(0.55, dist / WEAPONS.cannon.speed);
+        _aim.addScaledVector(tVel, leadT);
+      }
+    }
     if (speed > cap * 0.45) speed = cap * 0.45;
   }
   steerLive(live, _aim, speed, dt);
@@ -3079,7 +3330,9 @@ function engageTarget(ctx, live, dt, now, targetPos, reducedMotion) {
   if (wpnStatus === 'out') return; // Phase 4 (#444): weapons offline halts NPC fire & turrets
   const baseInterval = ai.acePhase === 3 && ai.mode === 'duel' ? ACE_FURY_INTERVAL : shaken ? NPC_FIRE_INTERVAL * 1.5 : NPC_FIRE_INTERVAL;
   const interval = wpnStatus === 'dmg' ? baseInterval * 1.35 : baseInterval;
-  if (now >= ai.fireAt && dist < WEAPONS.cannon.range && facingDot(live.object, targetPos) > FIRE_FACE_DOT) {
+  const fireAligned = facingDot(live.object, targetPos) > FIRE_FACE_DOT
+    || (ai.target !== 'player' && facingDot(live.object, _aim) > FIRE_FACE_DOT);
+  if (now >= ai.fireAt && dist < WEAPONS.cannon.range && fireAligned) {
     ai.fireAt = now + interval;
     if (ai.target === 'player' && canNpcDart(live)) {
       ai.dartSpent = true;
@@ -3536,8 +3789,9 @@ function updateHunt(ctx, live, dt, now, reducedMotion) {
   } else if (ai.target) {
     const t = ai.target;
     if (t.state.destroyed || t.state.disabled || t.state.surrendered || !ctx.ships.includes(t)) {
+      const broke = !!(t.state.destroyed || t.state.disabled || t.state.surrendered);
       breakOff(ai);
-      beginScoop(ctx, live, now); // issue #151: the prize broke — collect what it spilled
+      if (broke) beginScoop(ctx, live, now); // issue #151: the prize broke — collect what it spilled
     } else if (playerContests(ctx, t)) {
       // Issue #123: the player is on this hull — it is their prize. Back off
       // once, say so once per hull, and let the acquire loop find another.
@@ -4609,7 +4863,8 @@ export function initNpc(ctx) {
             const vel = st.disabled || ai.mode === 'drift' ? ai.driftVel : ai.velocity;
             const debt = ai.lodAccum;
             ai.lodAccum = debt + dt;
-            if (ai.lodAccum < LOD_FAR_TICK_INTERVAL) {
+            const scoopHit = !!(ai.scoop && st.lastHitAt > ai.scoop.since);
+            if (ai.lodAccum < LOD_FAR_TICK_INTERVAL && !scoopHit) {
               if (vel) live.object.position.addScaledVector(vel, dt);
               continue;
             }
