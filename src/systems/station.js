@@ -48,6 +48,7 @@ import {
   resetDrydockState,
   discardDrydockDraft,
   isDrydockHoldActive,
+  releaseDrydockHold,
   handleLockerDigit,
   drydockFitSlot,
   drydockClearSlot,
@@ -9545,6 +9546,61 @@ export function initStation(ctx) {
   }
 
   let renderedView = null; // 'level:service' of the last render
+  let renderedDrydockKey = '';
+
+  function collectScrollPreservers(root) {
+    const out = [];
+    if (!root) return out;
+    const stack = [];
+    const rootKids = root.children;
+    if (rootKids && rootKids.length > 0) {
+      for (let i = 0; i < rootKids.length; i++) stack.push(rootKids[i]);
+    }
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node) continue;
+      if (typeof node.getAttribute === 'function' && node.getAttribute('data-scroll-preserve')) {
+        out.push(node);
+      }
+      const kids = node.children;
+      if (kids && kids.length > 0) {
+        for (let i = 0; i < kids.length; i++) stack.push(kids[i]);
+      }
+    }
+    return out;
+  }
+
+  function drydockRefreshKey() {
+    const locker = Array.isArray(ctx.world?.locker) ? ctx.world.locker : [];
+    let lockerQty = 0;
+    for (let i = 0; i < locker.length; i++) {
+      const q = locker[i]?.qty;
+      if (Number.isInteger(q)) lockerQty += q;
+    }
+    return [
+      currentId,
+      ui.level,
+      ui.service || '',
+      currentDrydockTabId() || '',
+      ctx.world?.credits ?? 0,
+      cargoUsed(ctx),
+      ctx.cargoCapacity ?? 0,
+      consignedHoldUnits(ctx),
+      ctx.world?.shipName || '',
+      ctx.world?.hangar?.mountedId || '',
+      ctx.world?.hangar?.hulls?.length ?? 0,
+      locker.length,
+      lockerQty,
+      Math.round(standingRead(ctx.world?.reputation, currentDef?.faction || '')),
+      Math.round(ctx.player?.hull ?? 0),
+      Math.round((ctx.player?.engine ?? 0) * 100),
+      ctx.player?.chaffCharges ?? 0,
+      ctx.world?.scanner ?? 0,
+      ctx.world?.miningLaser ?? 0,
+      ctx.world?.concealedMounts ? 1 : 0,
+      ui.notice || '',
+    ].join('|');
+  }
 
   // Everything the docked player sees, built through the current h/btn
   // bindings. render() calls this with the DOM pair; stationDesk.peekView()
@@ -9731,19 +9787,32 @@ export function initStation(ctx) {
     // The panel is the scroller (screens.css .screen-panel overflow-y:auto)
     // and the 1 s docked refresh rebuilds it from scratch — carry scrollTop
     // across the rebuild or the board snaps to the top mid-scroll. Only
-    // same-view rebuilds restore: navigation (Back / service select) resets
-    // to the top as expected.
-    const view = `${ui.level}:${ui.service}:${ui.holdOpen ? 'hold' : ''}`;
+    // same-view rebuilds restore: navigation (Back / service select / Drydock
+    // sub-tab switch) resets to the top as expected.
+    const subView = ui.level === 2 ? (currentDrydockTabId() || '') : '';
+    const view = `${ui.level}:${ui.service}:${ui.holdOpen ? 'hold' : ''}:${subView}`;
     // This rebuild replaces any pressed node, so a held activation is already
     // over: drop the hold instead of letting it wedge the periodic refresh.
     releaseBulkHold();
+    releaseDrydockHold();
     if (ui.service !== 'market' || !ctx.flags.docked) ui.bulk = null;
     const focused = document.activeElement;
     const focusId = focused?.id?.startsWith('market-bulk-') || focused?.id === 'market-memory-toggle' ? focused.id : null;
     const range = focused?.id === 'market-bulk-quantity'
       ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
     const oldPanel = renderedPanel;
-    const scrollY = oldPanel && renderedView === view ? oldPanel.scrollTop : 0;
+    const sameView = !!oldPanel && renderedView === view;
+    const scrollY = sameView && Number.isFinite(oldPanel.scrollTop) ? oldPanel.scrollTop : 0;
+    const nestedScrolls = new Map();
+    if (sameView) {
+      for (const el of collectScrollPreservers(oldPanel)) {
+        const key = el.getAttribute('data-scroll-preserve');
+        nestedScrolls.set(key, {
+          scrollTop: Number.isFinite(el.scrollTop) ? el.scrollTop : 0,
+          context: el.getAttribute?.('data-scroll-context') || '',
+        });
+      }
+    }
     oldPanel?.remove();
     const wideDrydock = ui.level === 2 && ui.service === 'outfitting';
     const panel = h('div', wideDrydock ? 'screen-panel station-panel drydock-panel-wide' : 'screen-panel station-panel', overlay);
@@ -9758,7 +9827,19 @@ export function initStation(ctx) {
       if (range && typeof target?.setSelectionRange === 'function') target.setSelectionRange(...range);
     }
     panel.scrollTop = scrollY; // after content: clamped against the new scrollHeight
+    if (nestedScrolls.size > 0) {
+      for (const el of collectScrollPreservers(panel)) {
+        const key = el.getAttribute('data-scroll-preserve');
+        const saved = nestedScrolls.get(key);
+        if (!saved) continue;
+        const nextCtx = el.getAttribute?.('data-scroll-context') || '';
+        if (saved.context === nextCtx) el.scrollTop = saved.scrollTop;
+      }
+    }
     renderedView = view;
+    renderedDrydockKey = (ui.level === 2 && (ui.service === 'outfitting' || ui.service === 'shipyard'))
+      ? drydockRefreshKey()
+      : '';
   }
 
   // ---- Agent API v2: structured view capture + player-closure dispatch ----
@@ -10052,6 +10133,8 @@ export function initStation(ctx) {
     jobTick = 0;
     setShipyardPane(ui, SHIPYARD_PANE_HANGAR);
     resetShipyardSale(ui);
+    renderedDrydockKey = '';
+    releaseDrydockHold();
     resetDrydockState(ui);
     ui.renamePendingId = null;
     overlay.style.display = 'flex';
@@ -10190,6 +10273,8 @@ export function initStation(ctx) {
     ui.seedPending = false;
     ui.seedBusy = false;
     ui.renamePendingId = null;
+    renderedDrydockKey = '';
+    releaseDrydockHold();
     resetDrydockState(ui);
     overlay.style.display = 'none';
     overlay.textContent = '';
@@ -11155,11 +11240,19 @@ export function initStation(ctx) {
       }
       if (ctx.flags.docked) {
         // Periodic refresh so prices/jobs/credits stay live behind the panel.
-        // A held bulk control keeps the rebuild waiting (see bulkHoldActive):
-        // refreshTick keeps accumulating, so the deferred refresh lands on the
-        // first frame after the release or cancel. Nothing else is deferred.
+        // A held bulk control or active Drydock interaction keeps the rebuild
+        // waiting; Drydock/Shipyard also skips redundant 1s teardowns when its
+        // visible state key is unchanged so scrolling & 3D previews stay smooth.
         refreshTick += dt;
-        if (refreshTick >= 1 && !bulkHoldActive() && !isDrydockHoldActive()) { refreshTick = 0; render(); }
+        if (refreshTick >= 1 && !bulkHoldActive() && !isDrydockHoldActive()) {
+          const inDrydock = ui.level === 2 && (ui.service === 'outfitting' || ui.service === 'shipyard');
+          if (inDrydock && drydockRefreshKey() === renderedDrydockKey) {
+            refreshTick = 0;
+          } else {
+            refreshTick = 0;
+            render();
+          }
+        }
       }
 
       const reducedMotion = ctx.settings?.reducedMotion === true;
