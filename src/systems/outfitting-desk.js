@@ -412,6 +412,7 @@ export function computeRefitQuote(ctx, row, draftFit) {
 
 /** Ensure per-session Drydock UI state exists on `ui.drydock` and matches live hangar. */
 export function ensureDrydockState(ctx, ui) {
+  bindDrydockHoldListeners();
   withoutGlobalRandom(() => {
     sanitizeLocker(ctx);
     sanitizeHangar(ctx);
@@ -478,8 +479,62 @@ export function ensureDrydockState(ctx, ui) {
   return d;
 }
 
+const drydockPress = new Set();
+let drydockScrollUntil = 0;
+let drydockHoldListenersBound = false;
+
+function nowMs() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
+function inDrydockSurface(target) {
+  return !!(target && typeof target.closest === 'function'
+    && target.closest('.drydock-panel-wide, .drydock-root, .shipyard-hull'));
+}
+
+function bindDrydockHoldListeners() {
+  if (drydockHoldListenersBound) return;
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  drydockHoldListenersBound = true;
+  window.addEventListener('pointerdown', (e) => {
+    if (inDrydockSurface(e?.target)) drydockPress.add(e?.pointerId ?? 0);
+  }, true);
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    window.addEventListener(type, (e) => {
+      drydockPress.delete(e?.pointerId ?? 0);
+    }, true);
+  }
+  window.addEventListener('blur', () => {
+    drydockPress.clear();
+    drydockScrollUntil = 0;
+  });
+  window.addEventListener('wheel', (e) => {
+    if (inDrydockSurface(e?.target)) drydockScrollUntil = nowMs() + 500;
+  }, { capture: true, passive: true });
+  window.addEventListener('scroll', (e) => {
+    if (inDrydockSurface(e?.target)) drydockScrollUntil = nowMs() + 500;
+  }, { capture: true, passive: true });
+}
+
+bindDrydockHoldListeners();
+
+/** Release any held Drydock pointer token (called on explicit render / undock). */
+export function releaseDrydockHold() {
+  drydockPress.clear();
+}
+
+/** Record recent scroll activity inside Drydock so 1s periodic refresh defers. */
+export function markDrydockScrollActivity(ms = 500) {
+  const dur = Number.isFinite(ms) ? Math.max(0, ms) : 500;
+  drydockScrollUntil = Math.max(drydockScrollUntil, nowMs() + dur);
+}
+
 /** Reset Drydock session state on dock entry / undock. */
 export function resetDrydockState(ui) {
+  drydockPress.clear();
+  drydockScrollUntil = 0;
   if (!ui) return;
   ui.drydock = null;
 }
@@ -497,9 +552,12 @@ export function discardDrydockDraft(ctx, ui) {
   return true;
 }
 
-/** True when user is actively typing in Drydock inputs or orbiting the 3D bay (defers 1s refresh). */
+/** True when user is actively typing, scrolling, pressing, or orbiting in Drydock (defers 1s refresh). */
 export function isDrydockHoldActive() {
+  bindDrydockHoldListeners();
   if (isDrydockBayInteracting()) return true;
+  if (drydockPress.size > 0) return true;
+  if (drydockScrollUntil > nowMs()) return true;
   if (typeof document === 'undefined') return false;
   const active = document.activeElement;
   if (!active) return false;
@@ -1420,6 +1478,11 @@ function renderOutfitWorkspace(h, btn, panel, ctx, ui, redraw, switchTab) {
 
   // Build candidate list
   const listWrap = h('div', 'drydock-mod-list', pickerBox);
+  listWrap.setAttribute?.('data-scroll-preserve', 'drydock-mod-list');
+  listWrap.setAttribute?.(
+    'data-scroll-context',
+    `${row.id}:${d.selectedSlotId || ''}:${d.pickerSource}:${d.roleFilter}:${d.tierFilter}`,
+  );
   const baseCandidates = d.pickerSource === 'locker'
     ? compatLocker.map((x) => ({
       mod: x.mod,

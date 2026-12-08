@@ -29,6 +29,7 @@
   max-width: 780px;
   max-height: 82vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 18px 22px 16px;
   background: linear-gradient(180deg, #101826 0%, #0a101b 100%);
   border: 1px solid #2c3d52;
@@ -1707,12 +1708,35 @@ body.rw-contrast .rw-origin-preview {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  max-height: 240px;
+  max-height: clamp(260px, 34vh, 380px);
   overflow-y: auto;
-  padding-right: 2px;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding-right: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: #31445c #0a101b;
+}
+
+.drydock-mod-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.drydock-mod-list::-webkit-scrollbar-track {
+  background: #0a101b;
+}
+
+.drydock-mod-list::-webkit-scrollbar-thumb {
+  background: #2c3d52;
+  border-radius: 2px;
+  border: 1px solid #0a101b;
+}
+
+.drydock-mod-list::-webkit-scrollbar-thumb:hover {
+  background: #466180;
 }
 
 .drydock-mod-row {
+  flex: 0 0 auto;
   display: block;
   width: 100%;
   text-align: left;
