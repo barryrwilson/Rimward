@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { DEFAULT_BINDINGS } from '../systems/bindings.js';
+import {
+  DEFAULT_MOUSE_CURVE,
+  DEFAULT_MOUSE_DEADZONE,
+  DEFAULT_SCROLL_THROTTLE,
+  DEFAULT_STEERING_MODE,
+} from '../systems/flight-input.js';
 import { copyDefaultJoystick } from '../systems/gamepad.js';
 import { COMM_REPEAT_SECONDS } from '../game/state.js';
 
@@ -311,6 +317,10 @@ export function createCtx({ scene, camera, renderer }) {
       hudAlerts: false, // optional HUD ticks + reticleLock; mute still zeros master
       hints: true, // onboarding.js one-time hint overlays on/off
       mouseSensitivity: 1, // helm gain after reticle clamp; 1 = live feel
+      mouseDeadzone: DEFAULT_MOUSE_DEADZONE, // 0..0.20 radial center deadzone
+      mouseCurve: DEFAULT_MOUSE_CURVE, // 1.0..2.5 power curve past deadzone
+      steeringMode: DEFAULT_STEERING_MODE, // 'virtualStick' | 'relative' | 'holdToSteer'
+      scrollThrottle: DEFAULT_SCROLL_THROTTLE, // open-flight wheel / two-finger throttle
       invertX: false, // invert helm yaw only; reticle stays under the cursor
       invertY: false, // invert helm pitch only; reticle stays under the cursor
       musicVolume: 1, // 0..1 music bus (pad/bed/hum/clank) before dry/wet

@@ -1,3 +1,20 @@
+## Laptop trackpad & keyboard flight comfort, steering modes & HUD click-fire fix — #467
+
+Implemented on `feat/issue-467-laptop-trackpad-flight`. Eliminated zero-deadzone raw cursor twitchiness, added full keyboard pitch/yaw and secondary fire, added trackpad-friendly steering modes and scroll-wheel throttle, fixed interactive HUD clicks firing weapons and yanking the ship's nose, and collapsed the `JOYSTICK` section in Settings when no flight stick is detected:
+
+- `src/systems/flight-input.js` (new, pure, DOM-free, JSON-safe):
+  - Exports `STEERING_MODES` (`virtualStick`, `relative`, `holdToSteer`), `STEERING_MODE_META`, `CONTROL_PRESETS` (`standard`, `laptop`), clamping/sanitizers (`clampMouseSensitivity`, `clampMouseDeadzone`, `clampMouseCurve`, `sanitizeSteeringMode`, `matchingControlPreset`), smooth radial deadzone + exponential power-curve shaping (`shapeVirtualStick`, `shapeRelativeSteer`), and bounded wheel throttle normalization (`computeWheelThrottleStep`).
+- `src/core/ctx.js`, `src/systems/bindings.js`, `src/systems/key-code.js`:
+  - Added client-only settings defaults (`mouseDeadzone: 0.07`, `mouseCurve: 1.5`, `steeringMode: 'virtualStick'`, `scrollThrottle: true`; persisted in `rimward-settings-v1` only, never in `save.js WORLD_FIELDS`).
+  - Added 6 collision-free rebindable flight commands in `COMMANDS` (`pitchUp: ArrowUp`, `pitchDown: ArrowDown`, `yawLeft: ArrowLeft`, `yawRight: ArrowRight`, `centerReticle: Backquote`, `fireAlt: Slash`), keeping `KeyZ` free and existing default `W/A/S/D/Q/E/R/F/Space/Mouse0` bindings intact, and updated `helpLines(ctx)` to reflect active steering mode and scroll-throttle.
+- `src/systems/controls.js` & `src/systems/hud.js`:
+  - Applied radial center deadzone + response curve in `'virtualStick'`, added delta-based `'relative'` (**Trackpad Glide**) with exponential lift-to-stop decay and anchor-based `'holdToSteer'` (**Hold RMB**) drag steering, plus `Backquote` reticle recenter with `JOY_MOUSE_HANDOFF_PX` jitter guard.
+  - Wired Arrow-key pitch/yaw with smooth ramp and `helmSource = 'keyboard'` handoff (centering reticle until deliberate `>= 4 px` mouse movement and yielding cleanly to docked menus, overlays, slipstream picker, and focused inputs/selects/buttons), ORed `fireAlt` (`Slash`) through the exact `#11` ownership-crossing fire gates, and wired open-flight `wheel` throttle (respecting `scrollThrottle`, `ctrlKey` pinch-zoom, overlays, and `#163` agent ownership).
+  - Blocked interactive HUD widgets (`CONTROLS ▸`, `Autopilot Cancel`, `Automine Engage/Cancel`, Automine ore `<select>`, rock `Automine` button) in `controls.js` `mousedown`/`mousemove` and added `mousedown` `stopPropagation()` + `neutralizeReticle(ctx)` in `hud.js` so clicking HUD controls never fires weapons or pulls the nose.
+- `src/systems/settings.js`:
+  - Added `CONTROL PRESET` (`Standard (Mouse + Strafe)` vs `Laptop / Trackpad`), `MOUSE / TRACKPAD STEERING MODE` selector, `Scroll-wheel / two-finger throttle` toggle, `CENTER DEADZONE` (`0–20%`) and `RESPONSE CURVE` (`1.0–2.5×`) sliders, and converted `JOYSTICK` into a disclosure (`JOYSTICK — none detected ▸`) that starts collapsed when `pickGamepad() === null` and auto-expands when a stick connects.
+- `scripts/issue-467-laptop-trackpad-flight-test.mjs` (`npm run test:laptop-flight`, wired into `test:boot`) and `scripts/issue-467-laptop-trackpad-flight-live-probe.mjs` (`npm run test:laptop-flight-live`) verify all pure shaping, bindings, steering modes, keyboard flight, alt fire, wheel throttle, HUD click-fire fix, Settings presets/persistence, and live Chromium WebGL/DOM flows with zero console/page/network errors.
+
 ## WebGL context-loss recovery & idle title-screen GPU throttle
 
 Fixed the overnight solid-white canvas behind the live HUD (Chrome's `webglcontextlost` broken-canvas surface + corner icon after Windows sleep, GPU reset, or Chrome Memory Saver eviction while sitting paused on the Title screen):

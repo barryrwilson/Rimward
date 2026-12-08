@@ -38,6 +38,10 @@ function fromKey(key) {
   if (k === 'escape') return 'Escape';
   if (k === 'arrowup') return 'ArrowUp';
   if (k === 'arrowdown') return 'ArrowDown';
+  if (k === 'arrowleft') return 'ArrowLeft';
+  if (k === 'arrowright') return 'ArrowRight';
+  if (key === '/') return 'Slash';
+  if (key === '`') return 'Backquote';
   return '';
 }
 
