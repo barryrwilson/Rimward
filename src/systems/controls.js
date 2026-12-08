@@ -235,7 +235,7 @@ export function neutralizeReticle(ctx) {
 }
 
 const HUD_INTERACTIVE_SELECTOR =
-  'button, select, input, textarea, a, [role="button"], .rw-controls, .rw-chip-stack, .rw-target, .rw-onboard-hint, .rw-guide-overlay';
+  'button, select, input, textarea, a, [role="button"], .rw-controls, .rw-chip-stack, .rw-target, .rw-onboard-hint, .rw-guide-overlay, .rw-contract-tracker';
 
 function isInteractiveHudTarget(target) {
   try {
@@ -248,7 +248,7 @@ function isInteractiveHudTarget(target) {
       return true;
     }
     const cls = typeof node.className === 'string' ? node.className : '';
-    if (/\brw-(?:controls|chip-stack|target|automine|autopilot|onboard-hint|guide-)\b/.test(cls)) return true;
+    if (/\brw-(?:controls|chip-stack|target|automine|autopilot|onboard-hint|guide-|contract-tracker)\b/.test(cls)) return true;
   } catch {
     /* fail open to non-HUD */
   }

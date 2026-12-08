@@ -28,6 +28,8 @@ import { agentOwnsShip, neutralizeReticle } from './controls.js';
 import { hasSurveyMarker } from '../game/survey-nav.js';
 import { isHuntQuarry } from '../game/prize.js'; // issue #271: a bound quarry reads CONTRACT on the bracket
 import { recoveryPod } from '../game/recovery.js';
+import { plotRoute } from '../game/nav.js';
+import { resolveActiveContracts } from '../game/job-tracker.js';
 import { getModule } from '../game/modules.js';
 import {
   resolveMountedFit,
@@ -1951,6 +1953,150 @@ export function initHud(ctx) {
   el('div', 'rw-label', cargoRow, 'CARGO');
   const cargoValueEl = el('div', 'rw-value', cargoRow, '0/0');
 
+  // ---------- top-right active contract tracker (Issue #466) ----------
+  // Outside the 80 px reticle hub; fades politely in combat unless the
+  // tracked contract is combat/shadow/recovery. Text-safe; session-only selection.
+  const contractPanel = el('section', 'rw-panel rw-contract-tracker is-hidden', root);
+  contractPanel.setAttribute('aria-label', 'Active contract');
+  const contractHead = el('div', 'rw-contract-head', contractPanel);
+  el('span', 'rw-contract-kicker', contractHead, 'CONTRACT');
+  const contractPager = el('div', 'rw-contract-pager is-hidden', contractHead);
+  const contractPrev = el('button', 'rw-contract-cycle', contractPager, '◀');
+  contractPrev.type = 'button';
+  contractPrev.setAttribute('aria-label', 'Previous active contract');
+  const contractCount = el('span', 'rw-contract-count', contractPager, '1/1');
+  const contractNext = el('button', 'rw-contract-cycle', contractPager, '▶');
+  contractNext.type = 'button';
+  contractNext.setAttribute('aria-label', 'Next active contract');
+  const contractTimer = el('span', 'rw-contract-timer is-hidden', contractHead, '');
+
+  const contractTitleRow = el('div', 'rw-contract-title-row', contractPanel);
+  const contractTitle = el('div', 'rw-contract-title', contractTitleRow, '');
+  const contractPay = el('div', 'rw-contract-pay', contractTitleRow, '');
+  const contractDest = el('div', 'rw-contract-dest is-hidden', contractPanel, '');
+  const contractStep = el('div', 'rw-contract-step', contractPanel, '');
+  const contractActions = el('div', 'rw-contract-actions is-hidden', contractPanel);
+  const contractPlotBtn = el('button', 'rw-contract-plot', contractActions, 'Plot');
+  contractPlotBtn.type = 'button';
+  contractPlotBtn.setAttribute('aria-label', 'Plot route to contract destination');
+
+  let trackedContractId = '';
+  let trackedPlotDest = '';
+  const guardContractSpace = (e) => {
+    if (e && e.code === 'Space') {
+      try { e.stopPropagation(); } catch { /* ignore */ }
+    }
+  };
+  function refreshContractTracker() {
+    if (ctx.flags.docked === true) {
+      if (last.contractKey !== 'hidden') {
+        last.contractKey = 'hidden';
+        contractPanel.classList.add('is-hidden');
+        trackedPlotDest = '';
+      }
+      return;
+    }
+    let active;
+    try {
+      active = resolveActiveContracts(ctx, {
+        dockKey: promptKeyFor('dock', 'J'),
+        chartKey: promptKeyFor('chart', 'M'),
+      });
+    } catch {
+      active = [];
+    }
+    if (!active.length) {
+      trackedContractId = '';
+      trackedPlotDest = '';
+      if (last.contractKey !== 'hidden') {
+        last.contractKey = 'hidden';
+        contractPanel.classList.add('is-hidden');
+      }
+      return;
+    }
+    let idx = active.findIndex((o) => o.id === trackedContractId);
+    if (idx < 0) {
+      const plottedIdx = active.findIndex((o) => o.isPlotted);
+      idx = plottedIdx >= 0 ? plottedIdx : 0;
+      trackedContractId = active[idx].id;
+    }
+    const obj = active[idx];
+    const payText = obj.payQuoted > 0 ? obj.payQuoted + ' UU' : '';
+    const destLine = obj.destinationLabel
+      ? (obj.hopLabel ? obj.destinationLabel + ' · ' + obj.hopLabel : obj.destinationLabel)
+      : '';
+    const showPlot = !!(obj.canPlot && !obj.isPlotted);
+    trackedPlotDest = showPlot ? obj.targetSystemId : '';
+    const key = obj.id + '|' + idx + '|' + active.length + '|' + obj.title + '|' + payText
+      + '|' + destLine + '|' + obj.nextStep + '|' + obj.remainingLabel
+      + '|' + (obj.urgent ? '1' : '0') + '|' + (showPlot ? '1' : '0')
+      + '|' + (obj.combatRelevant ? '1' : '0');
+    if (key === last.contractKey) return;
+    last.contractKey = key;
+    contractPanel.classList.remove('is-hidden');
+    contractPanel.classList.toggle('rw-fade', !obj.combatRelevant);
+    contractPanel.dataset.kind = obj.kind;
+    contractPanel.dataset.contractId = obj.id;
+    contractPager.classList.toggle('is-hidden', active.length <= 1);
+    contractCount.textContent = (idx + 1) + '/' + active.length;
+    contractTimer.textContent = obj.remainingLabel;
+    contractTimer.classList.toggle('is-hidden', !obj.remainingLabel);
+    contractTimer.classList.toggle('is-urgent', obj.urgent);
+    contractTitle.textContent = stripHudText(obj.title);
+    contractPay.textContent = payText;
+    contractPay.classList.toggle('is-hidden', !payText);
+    contractDest.textContent = stripHudText(destLine);
+    contractDest.classList.toggle('is-hidden', !destLine);
+    contractStep.textContent = stripHudText(obj.nextStep);
+    contractActions.classList.toggle('is-hidden', !showPlot);
+    if (showPlot) {
+      contractPlotBtn.setAttribute('aria-label', 'Plot route to ' + stripHudText(obj.destinationLabel));
+    }
+  }
+  function cycleTrackedContract(delta) {
+    let active;
+    try {
+      active = resolveActiveContracts(ctx, {
+        dockKey: promptKeyFor('dock', 'J'),
+        chartKey: promptKeyFor('chart', 'M'),
+      });
+    } catch {
+      active = [];
+    }
+    if (active.length <= 1) return;
+    const cur = active.findIndex((o) => o.id === trackedContractId);
+    const base = cur >= 0 ? cur : 0;
+    const next = (base + delta + active.length) % active.length;
+    trackedContractId = active[next].id;
+    last.contractKey = '';
+    refreshContractTracker();
+  }
+  contractPrev.addEventListener('mousedown', guardHudMouseDown);
+  contractPrev.addEventListener('keydown', guardContractSpace);
+  contractPrev.addEventListener('click', () => {
+    if (!agentOwnsShip(ctx)) neutralizeReticle(ctx);
+    contractPrev.blur?.();
+    cycleTrackedContract(-1);
+  });
+  contractNext.addEventListener('mousedown', guardHudMouseDown);
+  contractNext.addEventListener('keydown', guardContractSpace);
+  contractNext.addEventListener('click', () => {
+    if (!agentOwnsShip(ctx)) neutralizeReticle(ctx);
+    contractNext.blur?.();
+    cycleTrackedContract(1);
+  });
+  contractPlotBtn.addEventListener('mousedown', guardHudMouseDown);
+  contractPlotBtn.addEventListener('keydown', guardContractSpace);
+  contractPlotBtn.addEventListener('click', () => {
+    if (!agentOwnsShip(ctx)) neutralizeReticle(ctx);
+    contractPlotBtn.blur?.();
+    if (trackedPlotDest) {
+      plotRoute(ctx, trackedPlotDest);
+      last.contractKey = '';
+      refreshContractTracker();
+    }
+  });
+
   // ---------- top-left controls help (collapsible, fades in combat) ----------
   // The header buttons are interactive HUD controls; mousedown stops propagation
   // and recenters the reticle so clicking them never fires weapons or pulls helm.
@@ -2179,6 +2325,7 @@ export function initHud(ctx) {
     promptSalvage: false,
     missionStatus: '',
     missionRecovery: false,
+    contractKey: '',
     reducedMotion: null,
     posX: NaN, posY: NaN, posZ: NaN,
     homeRowShown: null, homeVal: '', homePipDist: '',
@@ -3861,6 +4008,9 @@ export function initHud(ctx) {
           }
         }
       }
+      // --- Issue #466: compact active-contract tracker ---
+      refreshContractTracker();
+
       // --- Issue #236/#237 & Recovery: persistent mission status line ---
       {
         let line = '';

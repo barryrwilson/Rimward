@@ -93,6 +93,17 @@ function stationDisplayName(sysId, fallback) {
   return raw;
 }
 
+function stationSystemDisplayName(sysId, fallback) {
+  const label = fallback ?? 'the far dock';
+  if (!Object.hasOwn(SYSTEMS, sysId)) return label;
+  const st = SYSTEMS[sysId].station?.name;
+  const sys = SYSTEMS[sysId].name;
+  if (typeof st === 'string' && st && typeof sys === 'string' && sys && st !== sys) {
+    return `${st} (${sys})`;
+  }
+  return stationDisplayName(sysId, label);
+}
+
 function factionDisplayName(key) {
   if (typeof key !== 'string' || !Object.hasOwn(FACTIONS, key)) return '';
   const name = FACTIONS[key].name;
@@ -103,7 +114,7 @@ export function chainCardCopy(employerKey, step) {
   const origin = chainOriginSystem(employerKey);
   const dest = chainDestSystem(employerKey, 2);
   const homeName = stationDisplayName(origin, 'the home dock');
-  const destName = stationDisplayName(dest, 'the far dock');
+  const destName = stationSystemDisplayName(dest, 'the far dock');
   const facName = factionDisplayName(employerKey) || 'the dock flag';
   if (step === 1) {
     return {
