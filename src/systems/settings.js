@@ -24,6 +24,21 @@
 
 import { COMMANDS, sanitizeBindings, codeOf, shortLabel, commandLabel, conflictFor } from './bindings.js';
 import {
+  STEERING_MODES,
+  STEERING_MODE_META,
+  CONTROL_PRESETS,
+  DEFAULT_MOUSE_SENSITIVITY,
+  DEFAULT_MOUSE_DEADZONE,
+  DEFAULT_MOUSE_CURVE,
+  DEFAULT_STEERING_MODE,
+  DEFAULT_SCROLL_THROTTLE,
+  clampMouseSensitivity,
+  clampMouseDeadzone,
+  clampMouseCurve,
+  sanitizeSteeringMode,
+  matchingControlPreset,
+} from './flight-input.js';
+import {
   JOYSTICK_AXIS_SLOTS,
   JOYSTICK_BUTTON_ACTIONS,
   JOYSTICK_AXIS_PRESETS,
@@ -61,6 +76,10 @@ const FIELDS = {
   textScale: (v) => TEXT_SCALES.includes(v),
   masterVolume: (v) => typeof v === 'number' && v >= 0 && v <= 1,
   mouseSensitivity: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0.25 && v <= 3,
+  mouseDeadzone: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 0.2,
+  mouseCurve: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= 2.5,
+  steeringMode: (v) => typeof v === 'string' && STEERING_MODES.includes(v),
+  scrollThrottle: (v) => typeof v === 'boolean',
   invertX: (v) => typeof v === 'boolean',
   invertY: (v) => typeof v === 'boolean',
   musicVolume: (v) => typeof v === 'number' && v >= 0 && v <= 1,
@@ -80,7 +99,11 @@ const FIELD_DEFAULTS = {
   hints: true,
   textScale: 1,
   masterVolume: 1,
-  mouseSensitivity: 1,
+  mouseSensitivity: DEFAULT_MOUSE_SENSITIVITY,
+  mouseDeadzone: DEFAULT_MOUSE_DEADZONE,
+  mouseCurve: DEFAULT_MOUSE_CURVE,
+  steeringMode: DEFAULT_STEERING_MODE,
+  scrollThrottle: DEFAULT_SCROLL_THROTTLE,
   invertX: false,
   invertY: false,
   musicVolume: 1,
@@ -130,8 +153,13 @@ export function initSettings(ctx) {
   const s = ctx.settings; // defaults live in ctx.js; we merge storage into it
   let pendingRepairNote = '';
 
-  // Ensure joystick config always exists in sanitized shape even on minimal test ctx.
+  // Ensure joystick and new flight comfort fields always exist in sanitized shape even on minimal test ctx.
   s.joystick = sanitizeJoystick(s.joystick);
+  if (!FIELDS.mouseSensitivity(s.mouseSensitivity)) s.mouseSensitivity = FIELD_DEFAULTS.mouseSensitivity;
+  if (!FIELDS.mouseDeadzone(s.mouseDeadzone)) s.mouseDeadzone = FIELD_DEFAULTS.mouseDeadzone;
+  if (!FIELDS.mouseCurve(s.mouseCurve)) s.mouseCurve = FIELD_DEFAULTS.mouseCurve;
+  if (!FIELDS.steeringMode(s.steeringMode)) s.steeringMode = FIELD_DEFAULTS.steeringMode;
+  if (!FIELDS.scrollThrottle(s.scrollThrottle)) s.scrollThrottle = FIELD_DEFAULTS.scrollThrottle;
 
   // ---------- load (guard parse errors: corrupt/absent = defaults) ----------
   try {
@@ -351,13 +379,85 @@ export function initSettings(ctx) {
   }
   refreshScaleButtons();
 
-  // --- flight comfort (RW-002 PR1) ---
+  // --- flight comfort (RW-002 PR1 + Issue #467 laptop/trackpad flight) ---
   addSectionHead('FLIGHT');
+
+  const presetHead = document.createElement('div');
+  presetHead.textContent = 'CONTROL PRESET';
+  presetHead.style.cssText = SLIDER_CAPTION_CSS;
+  panel.appendChild(presetHead);
+
+  const flightPresetRow = document.createElement('div');
+  flightPresetRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
+  panel.appendChild(flightPresetRow);
+
+  const flightPresetNote = document.createElement('div');
+  flightPresetNote.setAttribute('data-rw-flight-preset-note', '1');
+  flightPresetNote.style.cssText = 'color:#7d93ab;font-size:11px;letter-spacing:0.04em;margin:5px 0 8px;line-height:1.4;';
+  panel.appendChild(flightPresetNote);
+
+  const flightPresetBtns = [];
+  for (const key of ['standard', 'laptop']) {
+    const preset = CONTROL_PRESETS[key];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'screen-btn';
+    b.setAttribute('data-rw-flight-preset', key);
+    b.textContent = preset.label;
+    b.style.cssText = 'width:auto;flex:1;min-width:140px;padding:7px 8px;text-align:center;font-size:11px;min-height:44px;';
+    b.setAttribute('aria-label', 'Control preset ' + preset.label);
+    b.addEventListener('click', () => {
+      const vals = preset.values;
+      s.steeringMode = vals.steeringMode;
+      s.mouseDeadzone = vals.mouseDeadzone;
+      s.mouseCurve = vals.mouseCurve;
+      s.mouseSensitivity = vals.mouseSensitivity;
+      s.scrollThrottle = vals.scrollThrottle;
+      refreshFlightControls();
+      change();
+    });
+    flightPresetBtns.push({ key, b });
+    flightPresetRow.appendChild(b);
+  }
+
+  const steerModeHead = document.createElement('div');
+  steerModeHead.textContent = 'MOUSE / TRACKPAD STEERING MODE';
+  steerModeHead.style.cssText = SLIDER_CAPTION_CSS;
+  panel.appendChild(steerModeHead);
+
+  const steerModeRow = document.createElement('div');
+  steerModeRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
+  panel.appendChild(steerModeRow);
+
+  const steerModeHelp = document.createElement('div');
+  steerModeHelp.setAttribute('data-rw-steer-mode-help', '1');
+  steerModeHelp.style.cssText = 'color:#5f7185;font-size:11px;letter-spacing:0.04em;margin:4px 0 8px;line-height:1.4;';
+  panel.appendChild(steerModeHelp);
+
+  const steerModeBtns = [];
+  for (const modeId of STEERING_MODES) {
+    const meta = STEERING_MODE_META[modeId];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'screen-btn';
+    b.setAttribute('data-rw-steer-mode', modeId);
+    b.textContent = meta.label;
+    b.style.cssText = 'width:auto;flex:1;min-width:104px;padding:6px 6px;text-align:center;font-size:11px;min-height:44px;';
+    b.setAttribute('aria-label', 'Steering mode ' + meta.label);
+    b.addEventListener('click', () => {
+      s.steeringMode = modeId;
+      refreshFlightControls();
+      change();
+    });
+    steerModeBtns.push({ modeId, b });
+    steerModeRow.appendChild(b);
+  }
 
   const flightChecks = {};
   const FLIGHT_CHECKS = [
     ['invertX', 'Invert yaw (X)'],
     ['invertY', 'Invert pitch (Y)'],
+    ['scrollThrottle', 'Scroll-wheel / two-finger throttle'],
   ];
   for (const [key, label] of FLIGHT_CHECKS) {
     const row = document.createElement('label');
@@ -372,6 +472,7 @@ export function initSettings(ctx) {
     input.setAttribute('aria-label', label);
     input.addEventListener('change', () => {
       s[key] = input.checked;
+      refreshFlightPresets();
       change();
     });
     flightChecks[key] = input;
@@ -396,10 +497,9 @@ export function initSettings(ctx) {
   sens.style.cssText = 'flex:1;accent-color:#6fd2e0;cursor:pointer;min-height:44px;';
   sens.setAttribute('aria-label', 'Mouse sensitivity');
   const sensValue = document.createElement('span');
-  sensValue.style.cssText = 'min-width:38px;text-align:right;color:#dce8f4;';
+  sensValue.style.cssText = 'min-width:44px;text-align:right;color:#dce8f4;';
   function clampSensitivity(v) {
-    if (typeof v !== 'number' || !Number.isFinite(v)) return 1;
-    return Math.max(0.25, Math.min(3, v));
+    return clampMouseSensitivity(v);
   }
   function refreshSensitivity() {
     const g = clampSensitivity(s.mouseSensitivity);
@@ -411,18 +511,126 @@ export function initSettings(ctx) {
   sens.addEventListener('input', () => {
     s.mouseSensitivity = clampSensitivity(Number(sens.value));
     refreshSensitivity();
+    refreshFlightPresets();
     change();
   });
-  refreshSensitivity();
   sensRow.appendChild(sens);
   sensRow.appendChild(sensValue);
 
-  addResetButton(panel, 'Reset flight', () => {
-    s.mouseSensitivity = FIELD_DEFAULTS.mouseSensitivity;
-    s.invertX = FIELD_DEFAULTS.invertX;
-    s.invertY = FIELD_DEFAULTS.invertY;
+  const dzLabel = document.createElement('div');
+  dzLabel.textContent = 'CENTER DEADZONE';
+  dzLabel.style.cssText = SLIDER_CAPTION_CSS;
+  panel.appendChild(dzLabel);
+
+  const dzRow = document.createElement('div');
+  dzRow.style.cssText = 'display:flex;align-items:center;gap:10px;min-height:44px;';
+  panel.appendChild(dzRow);
+
+  const dzSlider = document.createElement('input');
+  dzSlider.type = 'range';
+  dzSlider.min = '0';
+  dzSlider.max = '0.2';
+  dzSlider.step = '0.01';
+  dzSlider.style.cssText = 'flex:1;accent-color:#6fd2e0;cursor:pointer;min-height:44px;';
+  dzSlider.setAttribute('aria-label', 'Mouse center deadzone');
+  const dzValue = document.createElement('span');
+  dzValue.style.cssText = 'min-width:44px;text-align:right;color:#dce8f4;';
+  function refreshDeadzone() {
+    const v = clampMouseDeadzone(s.mouseDeadzone);
+    s.mouseDeadzone = v;
+    dzSlider.value = String(v);
+    dzValue.textContent = Math.round(v * 100) + '%';
+  }
+  dzSlider.addEventListener('input', () => {
+    s.mouseDeadzone = clampMouseDeadzone(Number(dzSlider.value));
+    refreshDeadzone();
+    refreshFlightPresets();
+    change();
+  });
+  dzRow.appendChild(dzSlider);
+  dzRow.appendChild(dzValue);
+
+  const curveLabel = document.createElement('div');
+  curveLabel.textContent = 'RESPONSE CURVE';
+  curveLabel.style.cssText = SLIDER_CAPTION_CSS;
+  panel.appendChild(curveLabel);
+
+  const curveRow = document.createElement('div');
+  curveRow.style.cssText = 'display:flex;align-items:center;gap:10px;min-height:44px;';
+  panel.appendChild(curveRow);
+
+  const curveSlider = document.createElement('input');
+  curveSlider.type = 'range';
+  curveSlider.min = '1';
+  curveSlider.max = '2.5';
+  curveSlider.step = '0.1';
+  curveSlider.style.cssText = 'flex:1;accent-color:#6fd2e0;cursor:pointer;min-height:44px;';
+  curveSlider.setAttribute('aria-label', 'Mouse response curve');
+  const curveValue = document.createElement('span');
+  curveValue.style.cssText = 'min-width:44px;text-align:right;color:#dce8f4;';
+  function refreshCurve() {
+    const v = clampMouseCurve(s.mouseCurve);
+    s.mouseCurve = v;
+    curveSlider.value = String(v);
+    curveValue.textContent = v.toFixed(1) + '×';
+  }
+  curveSlider.addEventListener('input', () => {
+    s.mouseCurve = clampMouseCurve(Number(curveSlider.value));
+    refreshCurve();
+    refreshFlightPresets();
+    change();
+  });
+  curveRow.appendChild(curveSlider);
+  curveRow.appendChild(curveValue);
+
+  function refreshFlightPresets() {
+    const matched = matchingControlPreset(s);
+    for (let i = 0; i < flightPresetBtns.length; i++) {
+      const { key, b } = flightPresetBtns[i];
+      const active = matched === key;
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      b.style.borderColor = active ? '#6fd2e0' : '#31445c';
+      b.style.color = active ? '#6fd2e0' : '#9fb2c6';
+      b.style.background = active ? '#162437' : '#131e2e';
+    }
+    flightPresetNote.textContent = matched
+      ? CONTROL_PRESETS[matched].note
+      : 'Custom flight profile. Arrows steer pitch/yaw · / fires · ` centers reticle.';
+  }
+
+  function refreshSteerMode() {
+    const cur = sanitizeSteeringMode(s.steeringMode);
+    s.steeringMode = cur;
+    for (let i = 0; i < steerModeBtns.length; i++) {
+      const { modeId, b } = steerModeBtns[i];
+      const active = modeId === cur;
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      b.style.borderColor = active ? '#6fd2e0' : '#31445c';
+      b.style.color = active ? '#6fd2e0' : '#9fb2c6';
+      b.style.background = active ? '#162437' : '#131e2e';
+    }
+    steerModeHelp.textContent = STEERING_MODE_META[cur].help;
+  }
+
+  function refreshFlightControls() {
     for (const key of Object.keys(flightChecks)) flightChecks[key].checked = !!s[key];
     refreshSensitivity();
+    refreshDeadzone();
+    refreshCurve();
+    refreshSteerMode();
+    refreshFlightPresets();
+  }
+  refreshFlightControls();
+
+  addResetButton(panel, 'Reset flight', () => {
+    s.mouseSensitivity = FIELD_DEFAULTS.mouseSensitivity;
+    s.mouseDeadzone = FIELD_DEFAULTS.mouseDeadzone;
+    s.mouseCurve = FIELD_DEFAULTS.mouseCurve;
+    s.steeringMode = FIELD_DEFAULTS.steeringMode;
+    s.scrollThrottle = FIELD_DEFAULTS.scrollThrottle;
+    s.invertX = FIELD_DEFAULTS.invertX;
+    s.invertY = FIELD_DEFAULTS.invertY;
+    refreshFlightControls();
     change();
   });
 
@@ -438,7 +646,55 @@ export function initSettings(ctx) {
   let setJoyStatusOuter = () => {};
 
   try {
-    addSectionHead('JOYSTICK');
+    // Issue #467: collapse JOYSTICK by default when no flight stick is detected;
+    // auto-expand whenever a gamepad connects so laptop players aren't greeted by
+    // joystick telemetry while stick owners see full controls immediately.
+    let joyWasConnected = !!pickGamepad();
+    let joyExpanded = joyWasConnected;
+
+    const joyToggleBtn = document.createElement('button');
+    joyToggleBtn.type = 'button';
+    joyToggleBtn.setAttribute('data-rw-joy-toggle', '1');
+    joyToggleBtn.style.cssText =
+      'display:flex;align-items:center;justify-content:space-between;width:100%;min-height:44px;' +
+      'margin:14px 0 6px;padding:8px 10px;cursor:pointer;text-align:left;' +
+      "font-family:'Consolas','Cascadia Mono','Courier New',monospace;font-size:11px;" +
+      'letter-spacing:0.16em;color:#8fa6bd;background:#0d1624;border:1px solid #22303f;';
+    joyToggleBtn.addEventListener('focus', () => {
+      joyToggleBtn.style.outline = '2px solid #6fd2e0';
+      joyToggleBtn.style.outlineOffset = '2px';
+    });
+    joyToggleBtn.addEventListener('blur', () => { joyToggleBtn.style.outline = 'none'; });
+    panel.appendChild(joyToggleBtn);
+
+    const joyBody = document.createElement('div');
+    joyBody.setAttribute('data-rw-joy-body', '1');
+    panel.appendChild(joyBody);
+
+    function syncJoyDisclosure(gp) {
+      const connected = !!gp;
+      if (connected && !joyWasConnected) joyExpanded = true;
+      joyWasConnected = connected;
+      joyBody.style.display = joyExpanded ? '' : 'none';
+      joyToggleBtn.setAttribute('aria-expanded', joyExpanded ? 'true' : 'false');
+      const arrow = joyExpanded ? '▾' : '▸';
+      if (connected) {
+        const rawName = String(gp.id || 'Connected').split('(')[0].trim();
+        const shortName = rawName.length > 26 ? rawName.slice(0, 25) + '…' : (rawName || 'Connected');
+        joyToggleBtn.textContent = 'JOYSTICK — ' + shortName + ' ' + arrow;
+        joyToggleBtn.style.color = '#6fd2e0';
+        joyToggleBtn.style.borderColor = '#31576b';
+      } else {
+        joyToggleBtn.textContent = 'JOYSTICK — none detected ' + arrow;
+        joyToggleBtn.style.color = '#8fa6bd';
+        joyToggleBtn.style.borderColor = '#22303f';
+      }
+    }
+    joyToggleBtn.addEventListener('click', () => {
+      joyExpanded = !joyExpanded;
+      syncJoyDisclosure(pickGamepad());
+    });
+    syncJoyDisclosure(pickGamepad());
 
     const joyDeviceRow = document.createElement('div');
     joyDeviceRow.setAttribute('data-rw-joy-device', '1');
@@ -446,7 +702,7 @@ export function initSettings(ctx) {
       'padding:7px 10px;margin:0 0 8px;background:#0d1624;border:1px solid #22303f;' +
       'font-size:12px;letter-spacing:0.04em;color:#7d93ab;';
     joyDeviceRow.textContent = 'No joystick detected — plug in and press a button on your stick';
-    panel.appendChild(joyDeviceRow);
+    joyBody.appendChild(joyDeviceRow);
 
     // Compact live raw monitor (axes bars + HAT + pressed buttons).
     const joyMonitor = document.createElement('div');
@@ -454,7 +710,7 @@ export function initSettings(ctx) {
     joyMonitor.style.cssText =
       'padding:8px 10px;margin:0 0 10px;background:#09101a;border:1px solid #1d2b3c;' +
       'font-size:11px;letter-spacing:0.04em;color:#8fa6bd;';
-    panel.appendChild(joyMonitor);
+    joyBody.appendChild(joyMonitor);
 
     const joyAxesGrid = document.createElement('div');
     joyAxesGrid.style.cssText =
@@ -529,17 +785,17 @@ export function initSettings(ctx) {
     });
     joyEnabledRow.appendChild(joyEnabledInput);
     joyEnabledRow.appendChild(document.createTextNode('Enable joystick'));
-    panel.appendChild(joyEnabledRow);
+    joyBody.appendChild(joyEnabledRow);
 
     // Axis layout segmented toggle (Flight vs Space)
     const schemeLabel = document.createElement('div');
     schemeLabel.textContent = 'AXIS LAYOUT';
     schemeLabel.style.cssText = SLIDER_CAPTION_CSS;
-    panel.appendChild(schemeLabel);
+    joyBody.appendChild(schemeLabel);
 
     const schemeRow = document.createElement('div');
     schemeRow.style.cssText = 'display:flex;gap:6px;';
-    panel.appendChild(schemeRow);
+    joyBody.appendChild(schemeRow);
 
     const SCHEME_OPTS = [
       ['flight', 'Flight (X=Roll · Twist=Yaw)'],
@@ -566,11 +822,11 @@ export function initSettings(ctx) {
     const thrModeLabel = document.createElement('div');
     thrModeLabel.textContent = 'THROTTLE SLIDER MODE';
     thrModeLabel.style.cssText = SLIDER_CAPTION_CSS;
-    panel.appendChild(thrModeLabel);
+    joyBody.appendChild(thrModeLabel);
 
     const thrModeRow = document.createElement('div');
     thrModeRow.style.cssText = 'display:flex;gap:6px;';
-    panel.appendChild(thrModeRow);
+    joyBody.appendChild(thrModeRow);
 
     const THR_OPTS = [
       ['latch', 'Delta-latched'],
@@ -597,12 +853,12 @@ export function initSettings(ctx) {
     thrNote.textContent =
       'Delta-latched updates speed when the lever moves so R/F, match speed, and respawn stay clean.';
     thrNote.style.cssText = 'color:#5f7185;font-size:11px;letter-spacing:0.04em;margin:4px 0 6px;';
-    panel.appendChild(thrNote);
+    joyBody.appendChild(thrNote);
 
     // Per-axis invert checkboxes (2-column compact grid)
     const invGrid = document.createElement('div');
     invGrid.style.cssText = 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 10px;margin:4px 0;';
-    panel.appendChild(invGrid);
+    joyBody.appendChild(invGrid);
 
     const joyInvChecks = {};
     const JOY_INV_DEFS = [
@@ -636,10 +892,10 @@ export function initSettings(ctx) {
       const lbl = document.createElement('div');
       lbl.textContent = heading;
       lbl.style.cssText = SLIDER_CAPTION_CSS;
-      panel.appendChild(lbl);
+      joyBody.appendChild(lbl);
       const row = document.createElement('div');
       row.style.cssText = 'display:flex;align-items:center;gap:10px;min-height:44px;';
-      panel.appendChild(row);
+      joyBody.appendChild(row);
       const sl = document.createElement('input');
       sl.type = 'range';
       sl.min = String(min);
@@ -684,7 +940,7 @@ export function initSettings(ctx) {
     const vibHead = document.createElement('div');
     vibHead.textContent = 'VIBRATION (ENEMY FIRE)';
     vibHead.style.cssText = SLIDER_CAPTION_CSS;
-    panel.appendChild(vibHead);
+    joyBody.appendChild(vibHead);
 
     const joyHapticsRow = document.createElement('div');
     joyHapticsRow.setAttribute('data-rw-joy-haptics', '1');
@@ -692,7 +948,7 @@ export function initSettings(ctx) {
       'padding:6px 10px;margin:0 0 6px;background:#0d1624;border:1px solid #22303f;' +
       'font-size:11px;letter-spacing:0.04em;color:#7d93ab;';
     joyHapticsRow.textContent = '○ Checking joystick vibration…';
-    panel.appendChild(joyHapticsRow);
+    joyBody.appendChild(joyHapticsRow);
 
     const joyVibRow = document.createElement('label');
     joyVibRow.style.cssText =
@@ -709,7 +965,7 @@ export function initSettings(ctx) {
     });
     joyVibRow.appendChild(joyVibInput);
     joyVibRow.appendChild(document.createTextNode('Enable enemy-fire vibration (shield / hull / <50% hull)'));
-    panel.appendChild(joyVibRow);
+    joyBody.appendChild(joyVibRow);
 
     addJoySlider(
       'vibrationIntensity', 'VIBRATION INTENSITY', 'Joystick vibration intensity', 0.25, 1, 0.05,
@@ -744,7 +1000,7 @@ export function initSettings(ctx) {
 
     const vibActionsRow = document.createElement('div');
     vibActionsRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px;';
-    panel.appendChild(vibActionsRow);
+    joyBody.appendChild(vibActionsRow);
 
     connectUsbBtn = document.createElement('button');
     connectUsbBtn.type = 'button';
@@ -823,11 +1079,11 @@ export function initSettings(ctx) {
     const presetLabel = document.createElement('div');
     presetLabel.textContent = 'AXIS PRESETS';
     presetLabel.style.cssText = SLIDER_CAPTION_CSS;
-    panel.appendChild(presetLabel);
+    joyBody.appendChild(presetLabel);
 
     const presetRow = document.createElement('div');
     presetRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;';
-    panel.appendChild(presetRow);
+    joyBody.appendChild(presetRow);
 
     const joyStatusEl = document.createElement('div');
     joyStatusEl.setAttribute('role', 'status');
@@ -866,7 +1122,7 @@ export function initSettings(ctx) {
       presetRow.appendChild(b);
     }
 
-    panel.appendChild(joyStatusEl);
+    joyBody.appendChild(joyStatusEl);
 
     // Axis & Button capture rows
     const joyAxisBtns = {};
@@ -875,7 +1131,7 @@ export function initSettings(ctx) {
     const axisHead = document.createElement('div');
     axisHead.textContent = 'AXIS ASSIGNMENTS (click, then move axis · Backspace clears)';
     axisHead.style.cssText = SLIDER_CAPTION_CSS;
-    panel.appendChild(axisHead);
+    joyBody.appendChild(axisHead);
 
     function joySlotCaption(kind, id) {
       if (joyListen && joyListen.kind === kind && joyListen.id === id) {
@@ -994,13 +1250,13 @@ export function initSettings(ctx) {
       });
       row.appendChild(name);
       row.appendChild(b);
-      panel.appendChild(row);
+      joyBody.appendChild(row);
     }
 
     const btnHead = document.createElement('div');
     btnHead.textContent = 'BUTTON ASSIGNMENTS (click, then press stick button · Backspace clears)';
     btnHead.style.cssText = SLIDER_CAPTION_CSS;
-    panel.appendChild(btnHead);
+    joyBody.appendChild(btnHead);
 
     for (let i = 0; i < JOYSTICK_BUTTON_ACTIONS.length; i++) {
       const act = JOYSTICK_BUTTON_ACTIONS[i];
@@ -1025,10 +1281,10 @@ export function initSettings(ctx) {
       });
       row.appendChild(name);
       row.appendChild(b);
-      panel.appendChild(row);
+      joyBody.appendChild(row);
     }
 
-    addResetButton(panel, 'Reset joystick', () => {
+    addResetButton(joyBody, 'Reset joystick', () => {
       endJoyListen();
       const preset = presetKeyForGamepad(pickGamepad());
       s.joystick = copyDefaultJoystick(preset);
@@ -1041,6 +1297,7 @@ export function initSettings(ctx) {
       try {
         refreshHapticsStatus();
         const gp = pickGamepad();
+        syncJoyDisclosure(gp);
         if (!gp) {
           joyDeviceRow.textContent = '○ No joystick detected — plug in and press a button on your stick';
           joyDeviceRow.style.color = '#7d93ab';
@@ -1551,13 +1808,12 @@ export function initSettings(ctx) {
   function refreshWidgets() {
     try {
       for (const key of Object.keys(checkboxInputs)) checkboxInputs[key].checked = !!s[key];
-      for (const key of Object.keys(flightChecks)) flightChecks[key].checked = !!s[key];
+      refreshFlightControls();
       refreshScaleButtons();
       if (vol) {
         vol.value = String(Math.round(s.masterVolume * 100));
         refreshVolume();
       }
-      refreshSensitivity();
       refreshJoystickWidgets();
       for (let i = 0; i < busRefreshers.length; i++) busRefreshers[i]();
       refreshBindButtons();
@@ -1597,6 +1853,13 @@ export function initSettings(ctx) {
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
         if (n.disabled) continue;
+        let hidden = false;
+        let cur = n;
+        while (cur && cur !== panel) {
+          if (cur.style && cur.style.display === 'none') { hidden = true; break; }
+          cur = cur.parentElement;
+        }
+        if (hidden) continue;
         list.push(n);
       }
     } catch {

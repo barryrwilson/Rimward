@@ -53,6 +53,11 @@ const SHORT_SPECIAL = Object.freeze({
 });
 
 export const COMMANDS = Object.freeze([
+  Object.freeze({ id: 'pitchUp', defaultCode: 'ArrowUp', label: 'Pitch up', helpLine: '{key} — pitch up' }),
+  Object.freeze({ id: 'pitchDown', defaultCode: 'ArrowDown', label: 'Pitch down', helpLine: '{key} — pitch down' }),
+  Object.freeze({ id: 'yawLeft', defaultCode: 'ArrowLeft', label: 'Yaw left', helpLine: '{key} — yaw left' }),
+  Object.freeze({ id: 'yawRight', defaultCode: 'ArrowRight', label: 'Yaw right', helpLine: '{key} — yaw right' }),
+  Object.freeze({ id: 'centerReticle', defaultCode: 'Backquote', label: 'Center reticle / level helm', helpLine: '{key} — center reticle / level helm' }),
   Object.freeze({ id: 'strafeUp', defaultCode: 'KeyW', label: 'Vertical strafe up', helpLine: '{key} — vertical strafe up' }),
   Object.freeze({ id: 'strafeDown', defaultCode: 'KeyS', label: 'Vertical strafe down', helpLine: '{key} — vertical strafe down' }),
   Object.freeze({ id: 'strafeLeft', defaultCode: 'KeyA', label: 'Strafe left', helpLine: '{key} — strafe left' }),
@@ -69,6 +74,7 @@ export const COMMANDS = Object.freeze([
   Object.freeze({ id: 'afterburner', defaultCode: 'Space', label: 'Afterburner', helpLine: '{key} — afterburner' }),
   Object.freeze({ id: 'drift', defaultCode: 'ShiftLeft', label: 'Vector-hold drift', helpLine: '{key} (hold) — vector-hold drift' }),
   Object.freeze({ id: 'fire', defaultCode: 'Mouse0', label: 'Fire', helpLine: '{key} (hold) — fire' }),
+  Object.freeze({ id: 'fireAlt', defaultCode: 'Slash', label: 'Fire (keyboard alt)', helpLine: '{key} (hold) — fire (keyboard alt)' }),
   Object.freeze({ id: 'wpn1', defaultCode: 'Digit1', label: 'Weapon group 1', helpLine: '{key} — weapon group 1 (cannon)' }),
   Object.freeze({ id: 'wpn2', defaultCode: 'Digit2', label: 'Weapon group 2', helpLine: '{key} — weapon group 2 (disruptor)' }),
   Object.freeze({ id: 'wpn3', defaultCode: 'Digit3', label: 'Weapon group 3', helpLine: '{key} — weapon group 3 (mining)' }),
@@ -230,7 +236,18 @@ export function commandLabel(id) {
 }
 
 export function helpLines(ctx) {
-  const lines = ['Mouse — steer toward reticle'];
+  let steerLine = 'Mouse — steer toward reticle';
+  let scrollOn = true;
+  try {
+    const mode = ctx && ctx.settings && ctx.settings.steeringMode;
+    if (mode === 'relative') steerLine = 'Trackpad / Mouse — glide to steer (lift to fly straight)';
+    else if (mode === 'holdToSteer') steerLine = 'RMB (hold + drag) — steer · release to fly straight';
+    if (ctx && ctx.settings && ctx.settings.scrollThrottle === false) scrollOn = false;
+  } catch {
+    /* keep defaults */
+  }
+  const lines = [steerLine];
+  if (scrollOn) lines.push('Scroll / two-finger — throttle');
   try {
     for (let i = 0; i < COMMANDS.length; i++) {
       const cmd = COMMANDS[i];

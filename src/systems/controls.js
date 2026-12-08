@@ -12,6 +12,15 @@ import {
 } from './overlay-policy.js';
 import { decodeKeyCode } from './key-code.js';
 import { COMMANDS, codeOf, conflictFor } from './bindings.js';
+import {
+  clampMouseCurve,
+  clampMouseDeadzone,
+  clampMouseSensitivity,
+  computeWheelThrottleStep,
+  sanitizeSteeringMode,
+  shapeRelativeSteer,
+  shapeVirtualStick,
+} from './flight-input.js';
 import { pickGamepad, sampleGamepad } from './gamepad.js';
 import {
   syncPairedPxnHid,
@@ -76,6 +85,8 @@ const TRACKED = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyF',
   'KeyQ', 'KeyE',
   'KeyT', 'KeyH', 'KeyC', 'KeyX', 'KeyV', 'KeyN', 'KeyK', 'KeyJ',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'Backquote', 'Slash',
   'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5',
   'ShiftLeft', 'ShiftRight',
   'Space',
@@ -85,9 +96,10 @@ const TRACKED = new Set([
 const PREVENT_DEFAULT = new Set(['Space']);
 
 const CONTROLS_OWNED = Object.freeze([
+  'pitchUp', 'pitchDown', 'yawLeft', 'yawRight', 'centerReticle',
   'strafeUp', 'strafeDown', 'strafeLeft', 'strafeRight',
   'rollLeft', 'rollRight', 'throttleUp', 'throttleDown',
-  'afterburner', 'drift', 'fire',
+  'afterburner', 'drift', 'fire', 'fireAlt',
   'wpn1', 'wpn2', 'wpn3', 'wpn4', 'wpn5',
   'targetCycle', 'reticleLock', 'automine', 'enginePart',
   'hail', 'dock', 'camera', 'matchSpeed',
@@ -96,6 +108,11 @@ const CONTROLS_OWNED = Object.freeze([
 const YARD_CHROME_CODE = 'Key' + 'Y';
 
 const snap = {
+  pitchUp: 'ArrowUp',
+  pitchDown: 'ArrowDown',
+  yawLeft: 'ArrowLeft',
+  yawRight: 'ArrowRight',
+  centerReticle: 'Backquote',
   strafeUp: 'KeyW',
   strafeDown: 'KeyS',
   strafeLeft: 'KeyA',
@@ -107,10 +124,12 @@ const snap = {
   afterburner: 'Space',
   drift: 'ShiftLeft',
   fire: 'Mouse0',
+  fireAlt: 'Slash',
 };
 const codeToOwned = new Map();
 let fireMouseButton = 0;
 let fireKeyCode = '';
+let fireAltKeyCode = 'Slash';
 
 function seedIdentityTracked() {
   TRACKED.clear();
@@ -118,6 +137,7 @@ function seedIdentityTracked() {
   PREVENT_DEFAULT.add('Space');
   fireMouseButton = 0;
   fireKeyCode = '';
+  fireAltKeyCode = 'Slash';
   codeToOwned.clear();
   // bindings supplies the identity defaults; retain this owner's subset.
   for (const { id, defaultCode } of COMMANDS) {
@@ -143,6 +163,7 @@ export function rebuildTrackedFromBindings(ctx) {
     codeToOwned.clear();
     fireMouseButton = -1;
     fireKeyCode = '';
+    fireAltKeyCode = '';
     for (let i = 0; i < CONTROLS_OWNED.length; i++) {
       const id = CONTROLS_OWNED[i];
       const code = codeOf(ctx, id);
@@ -154,9 +175,13 @@ export function rebuildTrackedFromBindings(ctx) {
         fireMouseButton = code === 'Mouse1' ? 1 : code === 'Mouse2' ? 2 : 0;
         continue;
       }
+      if (id === 'fireAlt' && fireKeyCode && code === fireKeyCode) {
+        continue;
+      }
       TRACKED.add(code);
       codeToOwned.set(code, id);
       if (id === 'fire') fireKeyCode = code;
+      if (id === 'fireAlt') fireAltKeyCode = code;
       if (id === 'drift' && code === 'ShiftLeft') {
         TRACKED.add('ShiftRight');
         codeToOwned.set('ShiftRight', 'drift');
@@ -196,10 +221,45 @@ function physicalFireBlocked(ctx) {
 }
 
 const physicalFireReleases = new WeakMap();
+const reticleNeutralizers = new WeakMap();
 
 /** Pause freezes update(); its owner must also discard the private fire latch. */
 export function clearPhysicalFire(ctx) {
   physicalFireReleases.get(ctx)?.();
+}
+
+/** Interactive HUD widgets (CONTROLS toggle, chip buttons) center the reticle on click. */
+export function neutralizeReticle(ctx) {
+  reticleNeutralizers.get(ctx)?.();
+}
+
+const HUD_INTERACTIVE_SELECTOR =
+  'button, select, input, textarea, a, [role="button"], .rw-controls, .rw-chip-stack, .rw-target';
+
+function isInteractiveHudTarget(target) {
+  try {
+    let node = target;
+    if (node && node.nodeType === 3) node = node.parentElement;
+    if (!node || typeof node !== 'object') return false;
+    if (typeof node.closest === 'function' && node.closest(HUD_INTERACTIVE_SELECTOR)) return true;
+    const tag = typeof node.tagName === 'string' ? node.tagName.toUpperCase() : '';
+    if (tag === 'BUTTON' || tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'A') {
+      return true;
+    }
+    const cls = typeof node.className === 'string' ? node.className : '';
+    if (/\brw-(?:controls|chip-stack|target|automine|autopilot)\b/.test(cls)) return true;
+  } catch {
+    /* fail open to non-HUD */
+  }
+  return false;
+}
+
+function nodeOwnsKeys(node) {
+  return !!node && (
+    /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(node.tagName || '')
+    || node.isContentEditable === true
+    || !!node.closest?.('input, textarea, select, button, [contenteditable="true"]')
+  );
 }
 
 function isMenuDigitCode(code) {
@@ -1270,13 +1330,44 @@ export function initControls(ctx) {
   escapeHandoff = false;
   noteLease(ctx, 'idle', 0, '');
 
-  // Mouse reticle state (null = not moved yet → treated as screen center).
+  // Mouse / trackpad / keyboard steering state (null = centered).
   let mouseX = null;
   let mouseY = null;
   let lastMouseMoveX = null;
   let lastMouseMoveY = null;
-  let helmSource = 'mouse'; // 'mouse' | 'stick'
+  let helmSource = 'mouse'; // 'mouse' | 'stick' | 'keyboard'
   let fireDown = false;
+  let holdSteerDown = false;
+  let holdSteerAnchorX = null;
+  let holdSteerAnchorY = null;
+  let relSteerX = 0;
+  let relSteerY = 0;
+  let relLastX = null;
+  let relLastY = null;
+  let kbSteerX = 0;
+  let kbSteerY = 0;
+  let pendingScrollThrottle = false;
+  const RELATIVE_STEER_GAIN = 2.8;
+  const RELATIVE_DECAY_RATE = 8.5;
+  const KB_STEER_INIT = 0.35;
+  const KB_STEER_RAMP = 6.5;
+  const holdSteerButton = () => (fireMouseButton === 2 ? 1 : 2);
+  const centerReticle = () => {
+    mouseX = null;
+    mouseY = null;
+    holdSteerDown = false;
+    holdSteerAnchorX = null;
+    holdSteerAnchorY = null;
+    relSteerX = 0;
+    relSteerY = 0;
+    relLastX = null;
+    relLastY = null;
+    if (ctx.targets && ctx.targets.reticleScreen) {
+      ctx.targets.reticleScreen.x = 0;
+      ctx.targets.reticleScreen.y = 0;
+    }
+  };
+  reticleNeutralizers.set(ctx, centerReticle);
   // Joystick state (Web Gamepad API — PXN-2113 Pro & generic flight sticks).
   const joyPrevButtons = Object.create(null);
   let joyFireDown = false;
@@ -1310,6 +1401,7 @@ export function initControls(ctx) {
     fireDown = false;
     joyFireDown = false;
     if (fireKeyCode) pressed.delete(fireKeyCode);
+    if (fireAltKeyCode) pressed.delete(fireAltKeyCode);
     input.fireHeld = false;
     if (ctx.flags?.paused === true || ctx.flags?.docked === true) {
       stopRumble(pickGamepad(), { gameplayOnly: true });
@@ -1330,8 +1422,26 @@ export function initControls(ctx) {
   physicalHeld = () => pressed.size > 0 || fireDown || joyFireDown || joyDriftDown;
   // An Escape handoff keeps the live cursor so the first steer sample is the
   // reticle the player sees; every other combat release re-centres it.
-  combatRelease = () => { if (!escapeHandoff) mouseX = mouseY = null; pendingAfterburner = pendingAgentAfterburner = false; };
-  discardPhysical = () => { pressed.clear(); fireDown = false; joyFireDown = false; joyDriftDown = false; };
+  combatRelease = () => {
+    if (!escapeHandoff) centerReticle();
+    kbSteerX = 0;
+    kbSteerY = 0;
+    pendingAfterburner = pendingAgentAfterburner = false;
+  };
+  discardPhysical = () => {
+    pressed.clear();
+    fireDown = false;
+    holdSteerDown = false;
+    holdSteerAnchorX = null;
+    holdSteerAnchorY = null;
+    relSteerX = 0;
+    relSteerY = 0;
+    kbSteerX = 0;
+    kbSteerY = 0;
+    pendingScrollThrottle = false;
+    joyFireDown = false;
+    joyDriftDown = false;
+  };
 
   /**
    * Issue #163: true when an overlay owns Escape (or the ship is not in open
@@ -1386,6 +1496,16 @@ export function initControls(ctx) {
   const zeroAxesFireDrift = () => {
     pressed.clear();
     fireDown = false;
+    holdSteerDown = false;
+    holdSteerAnchorX = null;
+    holdSteerAnchorY = null;
+    relSteerX = 0;
+    relSteerY = 0;
+    relLastX = null;
+    relLastY = null;
+    kbSteerX = 0;
+    kbSteerY = 0;
+    pendingScrollThrottle = false;
     resetJoystickHolds(false);
     stopRumble(pickGamepad());
     // Explicit bounded combat authority survives focus loss (owner decision,
@@ -1432,6 +1552,16 @@ export function initControls(ctx) {
   const neutralizeForBerth = (mode) => {
     pressed.clear();
     fireDown = false;
+    holdSteerDown = false;
+    holdSteerAnchorX = null;
+    holdSteerAnchorY = null;
+    relSteerX = 0;
+    relSteerY = 0;
+    relLastX = null;
+    relLastY = null;
+    kbSteerX = 0;
+    kbSteerY = 0;
+    pendingScrollThrottle = false;
     resetJoystickHolds(false);
     stopRumble(pickGamepad());
     joyThrottleAnchor = null;
@@ -1471,17 +1601,23 @@ export function initControls(ctx) {
     // In particular, Space must activate a focused button and arrows must
     // remain available to a select/input. Keyup below still clears old holds.
     if (ctx.flags?.docked === true) {
-      const ownsKey = (node) => !!node && (
-        /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(node.tagName || '')
-        || node.isContentEditable === true
-        || !!node.closest?.('input, textarea, select, button, [contenteditable="true"]')
-      );
-      if (ownsKey(e.target) || ownsKey(document.activeElement)) return;
+      if (nodeOwnsKeys(e.target) || nodeOwnsKeys(document.activeElement)) return;
     }
     const code = decodeKeyCode(e);
+    const ownedId = codeToOwned.get(code);
+    const isKbSteer = ownedId === 'pitchUp' || ownedId === 'pitchDown'
+      || ownedId === 'yawLeft' || ownedId === 'yawRight';
+    const isCenterReticle = ownedId === 'centerReticle';
+    const isFireKey = (!!fireKeyCode && code === fireKeyCode) || (!!fireAltKeyCode && code === fireAltKeyCode);
+    const focusOwns = nodeOwnsKeys(e.target) || nodeOwnsKeys(document.activeElement);
     // Space (or any rebound owner) is swallowed iff it is a stored command code.
-    if (PREVENT_DEFAULT.has(code)) e.preventDefault();
-    if (code === fireKeyCode) {
+    // Arrow steering only prevents page scroll in open flight when no UI control holds focus.
+    if (PREVENT_DEFAULT.has(code)) {
+      e.preventDefault();
+    } else if (isKbSteer && !focusOwns && !physicalFireBlocked(ctx) && ctx.flags?.hailOpen !== true) {
+      e.preventDefault();
+    }
+    if (isFireKey) {
       syncFireOwnership();
       if (physicalFireBlocked(ctx)) return;
     }
@@ -1519,13 +1655,21 @@ export function initControls(ctx) {
     // pre-pause hold released during pause is not stuck on resume.
     if (ctx.flags && ctx.flags.paused === true) return;
     if (stationOrHailOwns(ctx) && skipStationHailCode(code)) return;
-    const id = codeToOwned.get(code);
+    const id = ownedId;
+    // Keyboard pitch/yaw and reticle recenter yield to overlays, docked menus,
+    // and focused form/button controls (Market arrows, slipstream picker, selects).
+    if ((isKbSteer || isCenterReticle) && (physicalFireBlocked(ctx) || focusOwns)) return;
     // Issue #163: while the agent owns the ship a flight key is discarded,
     // not buffered and not a takeover. Camera stays a view control.
     if (id !== 'camera' && agentOwnsShip(ctx)) return;
     pressed.add(code);
 
-    if (id === 'afterburner') pendingAfterburner = true;
+    if (isKbSteer) {
+      helmSource = 'keyboard';
+      centerReticle();
+    } else if (isCenterReticle) {
+      centerReticle();
+    } else if (id === 'afterburner') pendingAfterburner = true;
     else if (id === 'targetCycle') pendingTarget = true;
     else if (id === 'hail') pendingHail = true;
     else if (id === 'dock') {
@@ -1560,29 +1704,94 @@ export function initControls(ctx) {
   window.addEventListener('mousemove', (e) => {
     const cx = e.clientX;
     const cy = e.clientY;
-    if (Number.isFinite(cx) && Number.isFinite(cy)) {
-      if (lastMouseMoveX === null || Math.hypot(cx - lastMouseMoveX, cy - lastMouseMoveY) >= JOY_MOUSE_HANDOFF_PX) {
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
+    const overHud = isInteractiveHudTarget(e.target);
+    const mode = sanitizeSteeringMode(ctx.settings && ctx.settings.steeringMode);
+    if (overHud && !holdSteerDown && !agentOwnsShip(ctx)) {
+      relLastX = cx;
+      relLastY = cy;
+      return;
+    }
+
+    const movedEnough = lastMouseMoveX === null
+      || Math.hypot(cx - lastMouseMoveX, cy - lastMouseMoveY) >= JOY_MOUSE_HANDOFF_PX;
+
+    if (helmSource !== 'mouse') {
+      if (movedEnough) {
         helmSource = 'mouse';
         lastMouseMoveX = cx;
         lastMouseMoveY = cy;
+        mouseX = cx;
+        mouseY = cy;
+        relLastX = cx;
+        relLastY = cy;
       }
+      return;
     }
+
+    // After explicit reticle recenter (mouseX === null), require intentional
+    // pointer motion (>= JOY_MOUSE_HANDOFF_PX) before waking mouse steering.
+    if (mouseX === null && !movedEnough) return;
+
+    if (mode === 'relative' && !physicalFireBlocked(ctx) && !agentOwnsShip(ctx)) {
+      if (relLastX !== null && relLastY !== null) {
+        const dx = cx - relLastX;
+        const dy = cy - relLastY;
+        const vwNow = window.innerWidth || 1280;
+        const vhNow = window.innerHeight || 720;
+        const radiusNow = RETICLE_RADIUS_FRACTION * Math.min(vwNow, vhNow);
+        const gainNow = clampMouseSensitivity(ctx.settings && ctx.settings.mouseSensitivity);
+        if (radiusNow > 0 && (dx !== 0 || dy !== 0)) {
+          const scale = (RELATIVE_STEER_GAIN * gainNow) / radiusNow;
+          relSteerX = Math.max(-1, Math.min(1, relSteerX + dx * scale));
+          relSteerY = Math.max(-1, Math.min(1, relSteerY - dy * scale));
+        }
+      }
+      relLastX = cx;
+      relLastY = cy;
+    } else {
+      relLastX = cx;
+      relLastY = cy;
+    }
+
+    lastMouseMoveX = cx;
+    lastMouseMoveY = cy;
     mouseX = cx;
     mouseY = cy;
   });
 
   window.addEventListener('mousedown', (e) => {
+    // Interactive HUD widgets never fire weapons or yank the ship's nose.
+    if (isInteractiveHudTarget(e.target)) {
+      if (!agentOwnsShip(ctx)) centerReticle();
+      return;
+    }
     // While the agent owns the ship a click still records the cursor, so a
     // later Escape steers from the point the player is actually at.
     if (agentOwnsShip(ctx) && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
       mouseX = e.clientX; mouseY = e.clientY;
+    }
+    const mode = sanitizeSteeringMode(ctx.settings && ctx.settings.steeringMode);
+    const steerBtn = holdSteerButton();
+    if (mode === 'holdToSteer' && e.button === steerBtn) {
+      if (!physicalFireBlocked(ctx) && !agentOwnsShip(ctx)) {
+        holdSteerDown = true;
+        holdSteerAnchorX = Number.isFinite(e.clientX) ? e.clientX : (window.innerWidth || 1280) / 2;
+        holdSteerAnchorY = Number.isFinite(e.clientY) ? e.clientY : (window.innerHeight || 720) / 2;
+        mouseX = holdSteerAnchorX;
+        mouseY = holdSteerAnchorY;
+        lastMouseMoveX = holdSteerAnchorX;
+        lastMouseMoveY = holdSteerAnchorY;
+        helmSource = 'mouse';
+        e.preventDefault?.();
+      }
     }
     if (fireMouseButton >= 0 && e.button === fireMouseButton) {
       syncFireOwnership();
       // A fire edge while the agent owns the ship is discarded, not buffered.
       if (!physicalFireBlocked(ctx) && !agentOwnsShip(ctx)) {
         fireDown = true;
-        helmSource = 'mouse';
+        if (helmSource !== 'keyboard') helmSource = 'mouse';
       }
     }
     if (fireMouseButton === 1 && e.button === 1) e.preventDefault();
@@ -1591,6 +1800,11 @@ export function initControls(ctx) {
 
   window.addEventListener('mouseup', (e) => {
     if (fireMouseButton >= 0 && e.button === fireMouseButton) fireDown = false;
+    if (e.button === holdSteerButton()) {
+      holdSteerDown = false;
+      holdSteerAnchorX = null;
+      holdSteerAnchorY = null;
+    }
   });
 
   window.addEventListener('auxclick', (e) => {
@@ -1598,8 +1812,42 @@ export function initControls(ctx) {
   });
 
   window.addEventListener('contextmenu', (e) => {
-    if (fireMouseButton === 2) e.preventDefault();
+    const mode = sanitizeSteeringMode(ctx.settings && ctx.settings.steeringMode);
+    const rmbSteer = mode === 'holdToSteer' && holdSteerButton() === 2
+      && !physicalFireBlocked(ctx) && !isInteractiveHudTarget(e.target);
+    if (fireMouseButton === 2 || rmbSteer) e.preventDefault();
   });
+
+  window.addEventListener('wheel', (e) => {
+    if (ctx.settings && ctx.settings.scrollThrottle === false) return;
+    if (e.ctrlKey === true) return; // preserve browser pinch-to-zoom
+    if (physicalFireBlocked(ctx) || agentOwnsShip(ctx)) return;
+    if (ctx.flags && ctx.flags.hailOpen === true) return;
+    if (isInteractiveHudTarget(e.target)) return;
+    const step = computeWheelThrottleStep(e.deltaY, e.deltaMode);
+    if (step === 0) return;
+    if (step > 0) {
+      input.fullStop = false;
+      input.throttle = Math.min(1, Math.max(0, input.throttle + step));
+    } else {
+      const next = Math.max(0, input.throttle + step);
+      input.throttle = next;
+      if (next <= 0.001) {
+        input.throttle = 0;
+        input.fullStop = true;
+      }
+    }
+    pendingScrollThrottle = true;
+    const gpNow = pickGamepad();
+    if (gpNow) {
+      const sampleNow = sampleGamepad(gpNow, ctx.settings && ctx.settings.joystick);
+      if (sampleNow && sampleNow.throttle !== null) {
+        joyThrottleAnchor = sampleNow.throttle;
+        joyThrottleMovingUntil = 0;
+      }
+    }
+    e.preventDefault?.();
+  }, { passive: false });
 
   window.addEventListener('blur', zeroAxesFireDrift);
   window.addEventListener('gamepadconnected', () => {
@@ -1608,7 +1856,8 @@ export function initControls(ctx) {
   window.addEventListener('gamepaddisconnected', () => {
     resetJoystickHolds(true);
     stopRumble();
-    const kbOrMouseFire = fireMouseButton >= 0 ? fireDown : (!!fireKeyCode && pressed.has(fireKeyCode));
+    const kbOrMouseFire = (fireMouseButton >= 0 ? fireDown : (!!fireKeyCode && pressed.has(fireKeyCode)))
+      || (!!fireAltKeyCode && pressed.has(fireAltKeyCode));
     if (!kbOrMouseFire) input.fireHeld = false;
   });
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
@@ -1620,14 +1869,15 @@ export function initControls(ctx) {
 
   // Human-readable lines for the HUD (filled once here, per contract).
   config.controls.push(
-    'Mouse — steer toward reticle',
+    'Mouse — steer toward reticle · Arrows — pitch / yaw · ` — center reticle',
+    'Scroll / two-finger — throttle',
     'W/S — vertical strafe (W = up)',
     'A/D — lateral strafe (D = right)',
     'Q/E — roll left / right (set your up)',
     'R/F (hold) — throttle up / down · double-tap F — full stop',
     'Space — afterburner',
     'Shift (hold) — vector-hold drift',
-    'LMB (hold) — fire',
+    'LMB or / (hold) — fire',
     '1/2/3/4/5 — weapon group: cannon / disruptor / mining / missiles / psionic',
     'T — cycle target (hostiles first in combat)',
     'V — lock under reticle',
@@ -1747,7 +1997,8 @@ export function initControls(ctx) {
       input.reticleLockPressed = pendingReticleLock;
       const automineTap = pendingAutomine;
       const enginePartTap = pendingEnginePart;
-      input.throttleHeld = has(snap.throttleUp) || has(snap.throttleDown);
+      input.throttleHeld = has(snap.throttleUp) || has(snap.throttleDown) || pendingScrollThrottle;
+      pendingScrollThrottle = false;
       pendingAfterburner = pendingAgentAfterburner = pendingTarget = pendingHail = pendingDock = pendingCamera = pendingMatchSpeed = pendingReticleLock = pendingAutomine = pendingEnginePart = false;
 
       if (input.cameraPressed) {
@@ -1795,35 +2046,102 @@ export function initControls(ctx) {
       dropPartIfNotShip(ctx);
       if (enginePartTap) toggleEnginePart(ctx);
 
-      // --- Reticle / Stick steering: mouse offset from screen center, or
-      // centered boresight when actively flying with the joystick.
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
+      // --- Reticle / Trackpad / Keyboard / Stick steering ---
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
       const cx = vw / 2;
       const cy = vh / 2;
       const radius = RETICLE_RADIUS_FRACTION * Math.min(vw, vh);
-      let ox = (mouseX ?? cx) - cx;
-      let oy = (mouseY ?? cy) - cy;
-      const len = Math.hypot(ox, oy);
-      if (len > radius) {
-        ox *= radius / len;
-        oy *= radius / len;
+      const gain = clampMouseSensitivity(ctx.settings && ctx.settings.mouseSensitivity);
+      const deadzone = clampMouseDeadzone(ctx.settings && ctx.settings.mouseDeadzone);
+      const curve = clampMouseCurve(ctx.settings && ctx.settings.mouseCurve);
+      const steerMode = sanitizeSteeringMode(ctx.settings && ctx.settings.steeringMode);
+      const invX = !!(ctx.settings && ctx.settings.invertX === true);
+      const invY = !!(ctx.settings && ctx.settings.invertY === true);
+
+      const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0.016;
+      const kbSteerBlocked = joyBlocked || joyAgentOwn;
+      const kbYawCmd = kbSteerBlocked ? 0 : ((has(snap.yawRight) ? 1 : 0) - (has(snap.yawLeft) ? 1 : 0));
+      const kbPitchCmd = kbSteerBlocked ? 0 : ((has(snap.pitchUp) ? 1 : 0) - (has(snap.pitchDown) ? 1 : 0));
+      const kbSteerActive = kbYawCmd !== 0 || kbPitchCmd !== 0;
+
+      if (kbYawCmd !== 0) {
+        if (Math.sign(kbSteerX) !== kbYawCmd) kbSteerX = kbYawCmd * KB_STEER_INIT;
+        else kbSteerX = Math.max(-1, Math.min(1, kbSteerX + kbYawCmd * KB_STEER_RAMP * safeDt));
+      } else {
+        kbSteerX = 0;
       }
-      let sx = ox / radius; // >0 = reticle right
-      let sy = -oy / radius; // >0 = reticle up (screen y is down-positive)
-      let gain = ctx.settings && ctx.settings.mouseSensitivity;
-      if (typeof gain !== 'number' || !Number.isFinite(gain)) gain = 1;
-      if (gain < 0.25) gain = 0.25;
-      if (gain > 3) gain = 3;
-      sx = Math.max(-1, Math.min(1, sx * gain));
-      sy = Math.max(-1, Math.min(1, sy * gain));
-      if (ctx.settings && ctx.settings.invertX === true) sx = -sx;
-      if (ctx.settings && ctx.settings.invertY === true) sy = -sy;
+      if (kbPitchCmd !== 0) {
+        if (Math.sign(kbSteerY) !== kbPitchCmd) kbSteerY = kbPitchCmd * KB_STEER_INIT;
+        else kbSteerY = Math.max(-1, Math.min(1, kbSteerY + kbPitchCmd * KB_STEER_RAMP * safeDt));
+      } else {
+        kbSteerY = 0;
+      }
+      if (kbSteerActive) {
+        helmSource = 'keyboard';
+        mouseX = null;
+        mouseY = null;
+        relSteerX = 0;
+        relSteerY = 0;
+        holdSteerDown = false;
+      }
+
+      if (steerMode === 'relative' && !joyBlocked) {
+        const decay = Math.exp(-RELATIVE_DECAY_RATE * safeDt);
+        relSteerX *= decay;
+        relSteerY *= decay;
+        if (Math.abs(relSteerX) < 0.004) relSteerX = 0;
+        if (Math.abs(relSteerY) < 0.004) relSteerY = 0;
+      } else {
+        relSteerX = 0;
+        relSteerY = 0;
+      }
+
+      if (joyBlocked && holdSteerDown) {
+        holdSteerDown = false;
+        holdSteerAnchorX = null;
+        holdSteerAnchorY = null;
+      }
+
+      let ox = 0;
+      let oy = 0;
+      let sx = 0;
+      let sy = 0;
+
       if (helmSource === 'stick' && gpSample) {
         sx = joyBlocked ? 0 : gpSample.steerX;
         sy = joyBlocked ? 0 : gpSample.steerY;
         ox = 0;
         oy = 0;
+      } else if (helmSource === 'keyboard') {
+        sx = invX ? -kbSteerX : kbSteerX;
+        sy = invY ? -kbSteerY : kbSteerY;
+        ox = 0;
+        oy = 0;
+      } else if (steerMode === 'relative') {
+        const shaped = shapeRelativeSteer(relSteerX, relSteerY, deadzone, curve, invX, invY);
+        sx = joyBlocked ? 0 : shaped.sx;
+        sy = joyBlocked ? 0 : shaped.sy;
+        ox = joyBlocked ? 0 : relSteerX * radius * 0.45;
+        oy = joyBlocked ? 0 : -relSteerY * radius * 0.45;
+      } else if (steerMode === 'holdToSteer') {
+        if (holdSteerDown && !joyBlocked && holdSteerAnchorX !== null && holdSteerAnchorY !== null) {
+          const rawOx = (mouseX ?? holdSteerAnchorX) - holdSteerAnchorX;
+          const rawOy = (mouseY ?? holdSteerAnchorY) - holdSteerAnchorY;
+          const shaped = shapeVirtualStick(rawOx, rawOy, radius, deadzone, curve, gain, invX, invY);
+          sx = shaped.sx;
+          sy = shaped.sy;
+          ox = shaped.rx;
+          oy = shaped.ry;
+        }
+      } else {
+        const rawOx = (mouseX ?? cx) - cx;
+        const rawOy = (mouseY ?? cy) - cy;
+        const shaped = shapeVirtualStick(rawOx, rawOy, radius, deadzone, curve, gain, invX, invY);
+        sx = shaped.sx;
+        sy = shaped.sy;
+        ox = shaped.rx;
+        oy = shaped.ry;
       }
       // Issue #163: an agent-engaged helm flies the hull; the reticle still
       // follows the cursor, but the human steer sample is not published.
@@ -1866,7 +2184,9 @@ export function initControls(ctx) {
       // Discard ownership-crossing holds, rather than merely masking their
       // output: closing the surface requires a fresh press to fire again.
       syncFireOwnership();
-      const fireHeldNow = (fireMouseButton >= 0 ? fireDown : has(fireKeyCode)) || joyFireDown;
+      const fireHeldNow = (fireMouseButton >= 0 ? fireDown : (!!fireKeyCode && has(fireKeyCode)))
+        || (!!fireAltKeyCode && has(fireAltKeyCode))
+        || joyFireDown;
       input.fireHeld = fireHeldNow && ctx.flags.chartOpen !== true && ctx.flags.holdOpen !== true;
 
       // --- Persistent throttle setpoint: hold-to-ramp (§5.1) + joystick slider.

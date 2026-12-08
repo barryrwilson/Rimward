@@ -24,7 +24,7 @@ import {
   acceptedMiningOreKeys, authoredOreName, fieldHasMatchingOre, rockMatchesOreKeys,
 } from '../game/mining-ore-keys.js';
 import { codeOf, shortLabel, helpLines } from './bindings.js';
-import { agentOwnsShip } from './controls.js';
+import { agentOwnsShip, neutralizeReticle } from './controls.js';
 import { hasSurveyMarker } from '../game/survey-nav.js';
 import { isHuntQuarry } from '../game/prize.js'; // issue #271: a bound quarry reads CONTRACT on the bracket
 import { recoveryPod } from '../game/recovery.js';
@@ -1601,11 +1601,18 @@ export function initHud(ctx) {
   const tName = el('div', 'rw-target-name', bracketInfo);
   const tMeta = el('div', 'rw-target-meta', bracketInfo);
   const tResolve = el('div', 'rw-target-resolve', bracketInfo);
+  const guardHudMouseDown = (e) => {
+    try { e.stopPropagation(); } catch { /* ignore */ }
+    if (!agentOwnsShip(ctx)) neutralizeReticle(ctx);
+  };
   const amRockBtn = el('button', 'rw-automine-rock is-hidden', bracketInfo, 'Automine');
   amRockBtn.type = 'button';
   amRockBtn.setAttribute('aria-label', 'Automine');
+  amRockBtn.addEventListener('mousedown', guardHudMouseDown);
   amRockBtn.addEventListener('keydown', guardAutomineSpace);
   amRockBtn.addEventListener('click', () => {
+    if (!agentOwnsShip(ctx)) neutralizeReticle(ctx);
+    amRockBtn.blur?.();
     if (ctx.automine && ctx.automine.engaged) {
       disengageAutomine(ctx, 'cancel');
       return;
@@ -1953,7 +1960,7 @@ export function initHud(ctx) {
   const controlsBody = el('div', 'rw-controls-body', controls);
   const controlsList = el('ul', '', controlsBody);
   let controlsCollapsed = true;
-  let lastHelpMap = null;
+  let lastHelpKey = '';
 
   function fillControlsHelp() {
     try {
@@ -1979,9 +1986,18 @@ export function initHud(ctx) {
   function maybeFillControlsHelp(force) {
     if (controlsCollapsed && !force) return;
     let map = null;
-    try { map = ctx.settings && ctx.settings.bindings; } catch { map = null; }
-    if (!force && map === lastHelpMap && controlsList.firstChild) return;
-    lastHelpMap = map;
+    let mode = '';
+    let scroll = true;
+    try {
+      map = ctx.settings && ctx.settings.bindings;
+      mode = (ctx.settings && ctx.settings.steeringMode) || 'virtualStick';
+      scroll = !(ctx.settings && ctx.settings.scrollThrottle === false);
+    } catch {
+      map = null;
+    }
+    const key = mode + '|' + (scroll ? '1' : '0') + '|' + (map ? JSON.stringify(map) : '');
+    if (!force && key === lastHelpKey && controlsList.firstChild) return;
+    lastHelpKey = key;
     fillControlsHelp();
   }
 
@@ -2004,7 +2020,10 @@ export function initHud(ctx) {
   }
   maybeFillControlsHelp(true);
   applyControlsCollapse();
+  controlsToggle.addEventListener('mousedown', guardHudMouseDown);
   controlsToggle.addEventListener('click', () => {
+    if (!agentOwnsShip(ctx)) neutralizeReticle(ctx);
+    controlsToggle.blur?.();
     controlsCollapsed = !controlsCollapsed;
     if (!controlsCollapsed) maybeFillControlsHelp(true);
     applyControlsCollapse();
@@ -2036,8 +2055,13 @@ export function initHud(ctx) {
   const apChipCancel = el('button', 'rw-autopilot-cancel', apChip, 'Cancel');
   apChipCancel.type = 'button';
   apChipCancel.setAttribute('aria-label', 'Cancel autopilot');
+  apChipCancel.addEventListener('mousedown', guardHudMouseDown);
   apChipCancel.addEventListener('keydown', guardAutopilotSpace);
-  apChipCancel.addEventListener('click', () => disengage(ctx, 'cancel'));
+  apChipCancel.addEventListener('click', () => {
+    if (!agentOwnsShip(ctx)) neutralizeReticle(ctx);
+    apChipCancel.blur?.();
+    disengage(ctx, 'cancel');
+  });
 
   const amChip = el('div', 'rw-automine is-hidden', chipStack);
   el('span', 'rw-automine-label', amChip, 'AUTOMINE');
@@ -2057,8 +2081,10 @@ export function initHud(ctx) {
     amOreSelect.appendChild(opt);
     amOreOpts.push(opt);
   }
+  amOreSelect.addEventListener('mousedown', guardHudMouseDown);
   amOreSelect.addEventListener('keydown', guardAutomineSpace);
   amOreSelect.addEventListener('change', () => {
+    if (!agentOwnsShip(ctx)) neutralizeReticle(ctx);
     setAutomineOre(ctx, amOreSelect.value);
     amOreSelect.blur?.();
   });
@@ -2067,8 +2093,11 @@ export function initHud(ctx) {
   const amChipCancel = el('button', 'rw-automine-cancel', amChip, 'Engage');
   amChipCancel.type = 'button';
   amChipCancel.setAttribute('aria-label', 'Engage automine');
+  amChipCancel.addEventListener('mousedown', guardHudMouseDown);
   amChipCancel.addEventListener('keydown', guardAutomineSpace);
   amChipCancel.addEventListener('click', () => {
+    if (!agentOwnsShip(ctx)) neutralizeReticle(ctx);
+    amChipCancel.blur?.();
     if (ctx.automine && ctx.automine.engaged) {
       disengageAutomine(ctx, 'cancel');
       return;
