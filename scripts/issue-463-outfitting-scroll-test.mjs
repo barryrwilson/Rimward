@@ -166,7 +166,7 @@ await checkAsync('active scroll hold defers external-change rebuild until idle, 
   assert.equal(modListAfter.scrollTop, 215, 'inner mod list scrollTop preserved across deferred rebuild');
 });
 
-check('selecting an advanced lower-list module stages it without resetting mod list scrollTop, and Confirm Refit succeeds', () => {
+check('selecting an advanced lower-list module stages it in place without panel teardown or scrollTop reset, and Confirm Refit succeeds', () => {
   const panel = findByClass('drydock-panel-wide');
   const modList = findByClass('drydock-mod-list');
   panel.scrollTop = 120;
@@ -181,12 +181,25 @@ check('selecting an advanced lower-list module stages it without resetting mod l
 
   const panelAfter = findByClass('drydock-panel-wide');
   const modListAfter = findByClass('drydock-mod-list');
+  assert.equal(panelAfter, panel, 'outer panel DOM node preserved on module click (zero teardown)');
+  assert.equal(modListAfter, modList, 'mod list DOM node preserved on module click');
   assert.equal(panelAfter.scrollTop, 120, 'outer scrollTop preserved after clicking advanced option');
   assert.equal(modListAfter.scrollTop, 260, 'mod list scrollTop preserved after clicking advanced option');
+
+  // Ensure idle ticks after in-place staging do not trigger a delayed 1s teardown.
+  for (let i = 0; i < 8; i++) stationSys.update(0.2);
+  assert.equal(findByClass('drydock-panel-wide'), panel, 'outer panel stays intact across 1s idle after in-place stage');
 
   const obs = rw.observe();
   const staged = obs.station?.drydock?.draftFit?.[obs.station?.drydock?.selectedSlotId]?.mod;
   assert.equal(staged, targetId, 'advanced module staged in draftFit');
+
+  // Fire group pill click also updates in place without panel teardown
+  const fgBtn = findAllByAttr('data-fg-num', '2')[0];
+  if (fgBtn) {
+    fgBtn.click();
+    assert.equal(findByClass('drydock-panel-wide'), panel, 'fire group pill updates in place without teardown');
+  }
 
   const confirmBtn = findAllByAttr('data-drydock-confirm')[0];
   assert.ok(confirmBtn && confirmBtn.disabled !== true, 'Confirm Refit enabled');
@@ -194,20 +207,30 @@ check('selecting an advanced lower-list module stages it without resetting mod l
   assert.equal(rw.observe().station?.drydock?.dirty, false, 'refit committed cleanly');
 });
 
-check('changing filter or slot resets mod list scrollTop; switching Drydock tab resets outer panel scrollTop', () => {
+check('changing filter or slot updates in place and resets mod list scrollTop; switching Drydock tab resets outer panel scrollTop', () => {
   const panel = findByClass('drydock-panel-wide');
   const modList = findByClass('drydock-mod-list');
   panel.scrollTop = 190;
   modList.scrollTop = 240;
 
-  // Click T3 tier filter (changes data-scroll-context)
+  // Click T3 tier filter (updates in place, changes data-scroll-context)
   const tier3Btn = findAllByAttr('data-drydock-tier', '3')[0];
   assert.ok(tier3Btn, 'T3 filter chip present');
   tier3Btn.click();
 
   const modListFiltered = findByClass('drydock-mod-list');
+  assert.equal(findByClass('drydock-panel-wide'), panel, 'outer panel DOM node preserved on tier filter click');
   assert.equal(modListFiltered.scrollTop || 0, 0, 'mod list scrollTop reset when filter context changes');
   assert.equal(findByClass('drydock-panel-wide').scrollTop, 190, 'outer panel scrollTop still preserved on filter click');
+
+  // Click a different slot (updates in place, resets mod list scrollTop)
+  const slotBtns = findAllByAttr('data-drydock-slot');
+  if (slotBtns.length > 1) {
+    modListFiltered.scrollTop = 150;
+    slotBtns[1].click();
+    assert.equal(findByClass('drydock-panel-wide'), panel, 'outer panel DOM node preserved on slot click');
+    assert.equal(findByClass('drydock-mod-list').scrollTop || 0, 0, 'mod list scrollTop reset when selected slot changes');
+  }
 
   // Switch to Locker tab (changes subView in view key)
   const lockerTab = findAllByAttr('data-drydock-tab', 'locker')[0];

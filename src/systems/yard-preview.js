@@ -409,7 +409,7 @@ function loop() {
   const elapsed = clock.getElapsedTime();
   for (const view of views) {
     if (view.custom) {
-      if (reducedMotion && view.painted && !view.needsPaint && !view.animating) continue;
+      if (view.painted && !view.needsPaint && !view.animating && (reducedMotion || !view.continuousAnim)) continue;
       try {
         view.onPaint?.(renderer, glCanvas, elapsed, reducedMotion ? 0 : dt, reducedMotion);
       } catch {

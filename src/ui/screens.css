@@ -1002,9 +1002,44 @@ body.rw-contrast .rw-origin-preview {
 
 .screen-panel.drydock-panel-wide {
   min-width: min(960px, 94vw);
-  max-width: min(1280px, 96vw);
-  width: min(1240px, 95vw);
-  max-height: 90vh;
+  max-width: min(1360px, 96vw);
+  width: min(1320px, 96vw);
+  height: min(860px, 92vh);
+  max-height: 92vh;
+  padding: 12px 16px;
+  scrollbar-gutter: stable;
+}
+
+.drydock-panel-wide .station-head {
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  gap: 1px 14px;
+}
+
+.drydock-panel-wide .station-title {
+  font-size: 16px;
+}
+
+.drydock-panel-wide .station-back {
+  margin-bottom: 6px;
+}
+
+.drydock-panel-wide .station-back .screen-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.drydock-panel-wide .drydock-tabs {
+  margin: 4px 0 6px;
+}
+
+.drydock-panel-wide .drydock-tabs .drydock-tab {
+  padding: 5px 8px;
+}
+
+.drydock-panel-wide > .screen-sub {
+  margin: 0 0 6px;
+  padding-bottom: 4px;
 }
 
 .drydock-tabs {
@@ -1058,25 +1093,104 @@ body.rw-contrast .rw-origin-preview {
 
 /* Three-pane workspace grid */
 .drydock-workspace {
+  --drydock-ws-h: clamp(420px, calc(min(860px, 92vh) - 230px), 640px);
   display: grid;
-  grid-template-columns: 272px minmax(340px, 1fr) 338px;
-  gap: 12px;
-  align-items: start;
-  margin: 8px 0 12px;
+  grid-template-columns: 272px minmax(330px, 1fr) 392px;
+  gap: 8px 10px;
+  align-items: stretch;
+  margin: 4px 0 10px;
+}
+
+/* Compact top hull strip spanning all 3 columns */
+.drydock-hull-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  background: #0d1522;
+  border: 1px solid #22303f;
+  border-radius: 2px;
+  padding: 5px 10px;
+}
+
+.drydock-hull-bar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.drydock-hull-bar-title {
+  color: var(--rw-accent);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.drydock-hull-bar .drydock-hull-switcher {
+  margin-bottom: 0;
+}
+
+.drydock-hull-bar .drydock-mount-inline {
+  margin-top: 0;
+}
+
+.drydock-hull-bar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.drydock-hull-bar-meta .drydock-role-badge,
+.drydock-hull-bar-meta .drydock-affinity-line {
+  margin-top: 0;
 }
 
 .drydock-pane {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
+}
+
+.drydock-pane-left {
+  max-height: var(--drydock-ws-h);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: #31445c #0a101b;
+}
+
+.drydock-pane-left::-webkit-scrollbar {
+  width: 6px;
+}
+
+.drydock-pane-left::-webkit-scrollbar-track {
+  background: #0a101b;
+}
+
+.drydock-pane-left::-webkit-scrollbar-thumb {
+  background: #2c3d52;
+  border-radius: 2px;
+}
+
+.drydock-pane-right {
+  height: var(--drydock-ws-h);
 }
 
 .drydock-card {
   background: #0d1522;
   border: 1px solid #22303f;
   border-radius: 2px;
-  padding: 10px;
+  padding: 8px 10px;
 }
 
 .drydock-card-title {
@@ -1084,9 +1198,9 @@ body.rw-contrast .rw-origin-preview {
   font-size: 11px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   border-bottom: 1px solid #1b2838;
-  padding-bottom: 4px;
+  padding-bottom: 3px;
 }
 
 .drydock-hull-switcher {
@@ -1170,6 +1284,10 @@ body.rw-contrast .rw-origin-preview {
   font: inherit;
   font-size: 12px;
   padding: 4px 7px;
+}
+
+.drydock-preset-body {
+  margin-top: 6px;
 }
 
 .drydock-preset-name-row {
@@ -1363,7 +1481,7 @@ body.rw-contrast .rw-origin-preview {
   background: #070c14;
   border: 1px solid #25364a;
   border-radius: 2px;
-  padding: 8px;
+  padding: 6px 8px;
 }
 
 .drydock-bay-toolbar {
@@ -1372,7 +1490,7 @@ body.rw-contrast .rw-origin-preview {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 .drydock-snap-group {
@@ -1384,8 +1502,8 @@ body.rw-contrast .rw-origin-preview {
 .drydock-bay-stage {
   position: relative;
   width: 100%;
-  min-height: 290px;
-  height: 310px;
+  min-height: 224px;
+  height: clamp(224px, 27vh, 270px);
   background: #070c14;
   border: 1px solid #1b2a3c;
   overflow: hidden;
@@ -1455,8 +1573,8 @@ body.rw-contrast .rw-origin-preview {
 
 .drydock-bay-legend {
   color: #7990a8;
-  font-size: 11px;
-  margin-top: 6px;
+  font-size: 10px;
+  margin-top: 4px;
   text-align: center;
 }
 
@@ -1464,12 +1582,16 @@ body.rw-contrast .rw-origin-preview {
   background: #0d1522;
   border: 1px solid #22303f;
   border-left: 3px solid var(--rw-accent);
-  padding: 8px 10px;
+  padding: 6px 9px;
+  min-height: 58px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
 .drydock-selected-title {
   color: #e6eef7;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: bold;
 }
 
@@ -1482,7 +1604,11 @@ body.rw-contrast .rw-origin-preview {
 .drydock-selected-spec {
   color: var(--rw-good);
   font-size: 11px;
-  margin-top: 3px;
+  margin-top: 2px;
+}
+
+.drydock-selected-spec.is-empty {
+  color: #7d93aa;
 }
 
 /* 2D SVG Blueprint */
@@ -1598,9 +1724,9 @@ body.rw-contrast .rw-origin-preview {
   fill: #07101c;
 }
 
-/* Right Pane: Budgets, Diff, Picker & Cart */
+/* Budgets (Center Pane) & Right Pane: Picker & Cart */
 .drydock-meter {
-  margin-bottom: 7px;
+  margin-bottom: 5px;
 }
 
 .drydock-meter-head {
@@ -1608,7 +1734,7 @@ body.rw-contrast .rw-origin-preview {
   justify-content: space-between;
   font-size: 11px;
   color: #9cb2c8;
-  margin-bottom: 3px;
+  margin-bottom: 2px;
 }
 
 .drydock-meter-val {
@@ -1616,7 +1742,7 @@ body.rw-contrast .rw-origin-preview {
 }
 
 .drydock-meter-track {
-  height: 7px;
+  height: 6px;
   background: #080e18;
   border: 1px solid #223347;
   border-radius: 1px;
@@ -1645,58 +1771,111 @@ body.rw-contrast .rw-origin-preview {
   color: #ff8c7d;
   background: rgba(110, 32, 28, 0.35);
   border: 1px solid #8a3630;
-  padding: 4px 7px;
+  padding: 3px 6px;
   font-size: 11px;
-  margin: 4px 0 6px;
+  margin: 3px 0 5px;
 }
 
 .drydock-sub-stat {
   color: #8ba2ba;
   font-size: 11px;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 .drydock-spec-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px;
-  margin-top: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 5px;
 }
 
 .drydock-spec-cell {
   background: #0a111d;
   border: 1px solid #1d2c3d;
-  padding: 4px 6px;
+  padding: 3px 6px;
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .drydock-spec-k {
-  font-size: 10px;
+  font-size: 9.5px;
   color: #778fa7;
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
 
 .drydock-spec-v {
-  font-size: 12px;
+  font-size: 11.5px;
   color: #e6eef7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drydock-picker {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.drydock-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid #1b2838;
+  padding-bottom: 4px;
+  flex: 0 0 auto;
+}
+
+.drydock-picker-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.drydock-picker-title {
+  color: var(--rw-accent);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drydock-picker-controls {
+  flex: 0 0 auto;
 }
 
 .drydock-diff-strip {
+  flex: 0 0 42px;
+  height: 42px;
+  min-height: 42px;
+  max-height: 42px;
+  overflow: hidden;
+  line-height: 1.35;
+  display: flex;
+  align-items: center;
   background: #0c1828;
   border: 1px solid #27445d;
   border-left: 3px solid var(--rw-warm);
   color: #dce9f7;
   font-size: 11px;
-  padding: 6px 8px;
+  padding: 4px 8px;
+  margin-bottom: 6px;
 }
 
 .drydock-filter-row {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 .drydock-filter-row.is-compact .drydock-chip {
@@ -1705,10 +1884,11 @@ body.rw-contrast .rw-origin-preview {
 }
 
 .drydock-mod-list {
+  flex: 1 1 auto;
+  min-height: 150px;
   display: flex;
   flex-direction: column;
   gap: 5px;
-  max-height: clamp(260px, 34vh, 380px);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -1771,29 +1951,46 @@ body.rw-contrast .rw-origin-preview {
 .drydock-mod-top {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 12px;
 }
 
 .drydock-mod-name {
   font-weight: bold;
   flex: 1 1 auto;
-}
-
-.drydock-mod-tag {
-  font-size: 10px;
-  color: var(--rw-accent);
+  min-width: 0;
 }
 
 .drydock-mod-price {
   font-size: 11px;
   color: var(--rw-warm);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.drydock-mod-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-top: 2px;
+}
+
+.drydock-mod-tag {
+  font-size: 10px;
+  color: var(--rw-accent);
+  white-space: nowrap;
 }
 
 .drydock-mod-meta {
   font-size: 11px;
   color: #8fa5bc;
-  margin-top: 2px;
+  margin-top: 0;
+}
+
+.drydock-cart {
+  flex: 0 0 auto;
 }
 
 .drydock-lock-note {
@@ -1919,12 +2116,25 @@ body.rw-contrast .rw-origin-preview {
 }
 
 /* Responsive layout for narrow viewports */
-@media (max-width: 1060px) {
+@media (max-width: 1120px) {
+  .screen-panel.drydock-panel-wide {
+    height: auto;
+    max-height: 92vh;
+  }
   .drydock-workspace {
     grid-template-columns: 260px minmax(0, 1fr);
   }
+  .drydock-pane-left {
+    max-height: none;
+    overflow-y: visible;
+    padding-right: 0;
+  }
   .drydock-pane-right {
     grid-column: 1 / -1;
+    height: auto;
+  }
+  .drydock-mod-list {
+    max-height: clamp(260px, 38vh, 380px);
   }
 }
 
@@ -1932,11 +2142,20 @@ body.rw-contrast .rw-origin-preview {
   .screen-panel.drydock-panel-wide {
     min-width: 0;
     width: 96vw;
+    height: auto;
+    max-height: 92vh;
     padding: 12px;
   }
   .drydock-workspace,
   .drydock-locker-grid {
     grid-template-columns: 1fr;
+  }
+  .drydock-hull-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .drydock-spec-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .drydock-bay-stage {
     height: 250px;
@@ -1961,6 +2180,7 @@ body.rw-colorblind .drydock-danger-note {
 }
 
 body.rw-contrast .drydock-card,
+body.rw-contrast .drydock-hull-bar,
 body.rw-contrast .drydock-slot-group,
 body.rw-contrast .drydock-selected-banner,
 body.rw-contrast .drydock-bay-host {

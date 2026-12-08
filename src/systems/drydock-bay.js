@@ -228,6 +228,17 @@ function pinGlyph(state) {
   return '○';
 }
 
+function fitSignature(fit) {
+  if (!fit || typeof fit !== 'object') return '';
+  return Object.keys(fit)
+    .sort()
+    .map((k) => {
+      const e = fit[k];
+      return `${k}:${e?.mod || ''}:${Number.isInteger(e?.group) ? e.group : ''}`;
+    })
+    .join('|');
+}
+
 function svgEl(tag, attrs, parent, text) {
   const el = document.createElementNS(SVG_NS, tag);
   if (attrs) {
@@ -500,18 +511,36 @@ export function mountDrydockBay(host, {
     : '2D Blueprint · Click or Tab/Enter a curated socket node to inspect firing arc';
   host.appendChild(legend);
 
+  let curFit = draftFit;
+  let curSelectedSlotId = selectedSlotId;
+  let curPowerOk = powerOk;
+
   if (activeMode === '2d') {
-    const bp = renderBlueprint2D(stage, {
+    let bp = renderBlueprint2D(stage, {
       classKey,
-      fit: draftFit,
-      selectedSlotId,
-      powerOk,
+      fit: curFit,
+      selectedSlotId: curSelectedSlotId,
+      powerOk: curPowerOk,
       onSelectSlot,
     });
     return {
       mode: '2d',
       snapTo() {},
-      dispose() { bp.dispose(); },
+      update({ draftFit: nextFit, selectedSlotId: nextSlotId, powerOk: nextPowerOk } = {}) {
+        if (nextFit !== undefined) curFit = nextFit;
+        if (nextSlotId !== undefined) curSelectedSlotId = nextSlotId;
+        if (nextPowerOk !== undefined) curPowerOk = nextPowerOk;
+        bp?.dispose?.();
+        stage.textContent = '';
+        bp = renderBlueprint2D(stage, {
+          classKey,
+          fit: curFit,
+          selectedSlotId: curSelectedSlotId,
+          powerOk: curPowerOk,
+          onSelectSlot,
+        });
+      },
+      dispose() { bp?.dispose?.(); },
     };
   }
 
@@ -552,19 +581,25 @@ export function mountDrydockBay(host, {
   let hullEntry = null;
   let hullSpan = 8;
   let anchors = [];
+  let cachedCssW = 0;
+  let cachedCssH = 0;
+  let pinsDirty = true;
+  let lastHardwareKey = '';
+  let view = null;
   const pinButtons = new Map();
+  const pinCache = new Map();
 
   // Create Tab-focusable overlay pin buttons for each external hardpoint
   for (let i = 0; i < layout.hardpoints.length; i++) {
     const slot = layout.hardpoints[i];
-    const state = pinStateFor(slot, draftFit, selectedSlotId, powerOk);
+    const state = pinStateFor(slot, curFit, curSelectedSlotId, curPowerOk);
     const btnEl = document.createElement('button');
     btnEl.type = 'button';
     btnEl.className = `drydock-pin is-${state}`;
     btnEl.setAttribute('data-slot-id', slot.id);
     btnEl.setAttribute('data-pin-state', state);
-    btnEl.setAttribute('aria-label', pinAriaLabel(slot, draftFit, powerOk));
-    btnEl.setAttribute('aria-pressed', slot.id === selectedSlotId ? 'true' : 'false');
+    btnEl.setAttribute('aria-label', pinAriaLabel(slot, curFit, curPowerOk));
+    btnEl.setAttribute('aria-pressed', slot.id === curSelectedSlotId ? 'true' : 'false');
     btnEl.textContent = `${pinGlyph(state)} ${slot.size}`;
     btnEl.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -584,8 +619,13 @@ export function mountDrydockBay(host, {
     pinButtons.set(slot.id, btnEl);
   }
 
+  function hardwareStateKey() {
+    return `${fitSignature(curFit)}|${curSelectedSlotId || ''}|${curPowerOk ? 1 : 0}`;
+  }
+
   function rebuildHardwareAndArcs() {
     if (!hullEntry?.object) return;
+    lastHardwareKey = hardwareStateKey();
     // Frame & center the hull mesh
     hullFit.position.set(0, 0, 0);
     hullEntry.object.updateMatrixWorld(true);
@@ -604,7 +644,7 @@ export function mountDrydockBay(host, {
     }
 
     // Mount live preview hardpoints + turrets directly onto hullFit
-    const turretSlots = extractCuratedTurretSlots(draftFit, classKey);
+    const turretSlots = extractCuratedTurretSlots(curFit, classKey);
     syncTurretRig(hullPivot, turretSlots.length, {
       mountParent: hullFit,
       measureRoot: hullEntry.object,
@@ -612,7 +652,7 @@ export function mountDrydockBay(host, {
       turretSlots: turretSlots.length > 0 ? turretSlots : null,
       force: true,
     });
-    syncHardpointRig(hullPivot, draftFit, classKey, {
+    syncHardpointRig(hullPivot, curFit, classKey, {
       mountParent: hullFit,
       measureRoot: hullEntry.object,
       force: true,
@@ -631,9 +671,9 @@ export function mountDrydockBay(host, {
     for (let i = 0; i < anchors.length; i++) {
       const a = anchors[i];
       const slot = a.slot;
-      const state = pinStateFor(slot, draftFit, selectedSlotId, powerOk);
-      const isSelected = slot.id === selectedSlotId;
-      const entry = draftFit && Object.prototype.hasOwnProperty.call(draftFit, slot.id) ? draftFit[slot.id] : null;
+      const state = pinStateFor(slot, curFit, curSelectedSlotId, curPowerOk);
+      const isSelected = slot.id === curSelectedSlotId;
+      const entry = curFit && Object.prototype.hasOwnProperty.call(curFit, slot.id) ? curFit[slot.id] : null;
       const mod = entry && typeof entry.mod === 'string' ? getModule(entry.mod) : null;
       const isTurret = slot.mountType === 'turret' || mod?.category === 'turret';
 
@@ -696,6 +736,7 @@ export function mountDrydockBay(host, {
         arcGroup.add(coneHold);
       }
     }
+    pinsDirty = true;
   }
 
   function attachHullEntry(entry) {
@@ -703,6 +744,7 @@ export function mountDrydockBay(host, {
     if (hullEntry) disposePreviewHullEntry(hullEntry);
     hullEntry = entry;
     if (hullEntry?.object) hullFit.add(hullEntry.object);
+    if (view) view.continuousAnim = typeof hullEntry?.update === 'function';
     rebuildHardwareAndArcs();
   }
 
@@ -710,7 +752,7 @@ export function mountDrydockBay(host, {
   const initialEntry = createPreviewHullEntry({ hullKind, faction, classKey }, (upgraded) => {
     if (disposed || !canvas.isConnected) return false;
     attachHullEntry(upgraded);
-    view.needsPaint = true;
+    if (view) view.needsPaint = true;
     return true;
   });
   attachHullEntry(initialEntry);
@@ -749,8 +791,9 @@ export function mountDrydockBay(host, {
     return moving;
   }
 
-  function projectPinsToOverlay() {
+  function projectPinsToOverlay(cssW, cssH) {
     hullFit.updateMatrixWorld(true);
+    const usePx = Number.isFinite(cssW) && cssW > 0 && Number.isFinite(cssH) && cssH > 0;
     for (let i = 0; i < anchors.length; i++) {
       const a = anchors[i];
       const btnEl = pinButtons.get(a.slot.id);
@@ -758,28 +801,63 @@ export function mountDrydockBay(host, {
       _worldPos.copy(a.localPos).applyMatrix4(hullFit.matrixWorld);
       _proj.copy(_worldPos).project(camera);
       const behind = _proj.z > 1 || _proj.z < -1;
-      const leftPct = Math.max(6, Math.min(94, (_proj.x * 0.5 + 0.5) * 100));
-      const topPct = Math.max(8, Math.min(92, (-_proj.y * 0.5 + 0.5) * 100));
-      btnEl.style.left = `${leftPct.toFixed(1)}%`;
-      btnEl.style.top = `${topPct.toFixed(1)}%`;
-      btnEl.style.opacity = behind ? '0.45' : '1';
+      let leftVal;
+      let topVal;
+      if (usePx) {
+        const px = Math.max(Math.round(cssW * 0.06), Math.min(Math.round(cssW * 0.94), Math.round((_proj.x * 0.5 + 0.5) * cssW)));
+        const py = Math.max(Math.round(cssH * 0.08), Math.min(Math.round(cssH * 0.92), Math.round((-_proj.y * 0.5 + 0.5) * cssH)));
+        leftVal = `${px}px`;
+        topVal = `${py}px`;
+      } else {
+        const leftPct = Math.max(6, Math.min(94, (_proj.x * 0.5 + 0.5) * 100));
+        const topPct = Math.max(8, Math.min(92, (-_proj.y * 0.5 + 0.5) * 100));
+        leftVal = `${leftPct.toFixed(1)}%`;
+        topVal = `${topPct.toFixed(1)}%`;
+      }
+      const opacityVal = behind ? '0.45' : '1';
+      const prev = pinCache.get(a.slot.id);
+      if (!prev || prev.left !== leftVal) btnEl.style.left = leftVal;
+      if (!prev || prev.top !== topVal) btnEl.style.top = topVal;
+      if (!prev || prev.opacity !== opacityVal) btnEl.style.opacity = opacityVal;
+      pinCache.set(a.slot.id, { left: leftVal, top: topVal, opacity: opacityVal });
     }
   }
 
-  const view = {
+  const ro = typeof ResizeObserver === 'function'
+    ? new ResizeObserver((entries) => {
+      const cr = entries?.[0]?.contentRect;
+      const nextW = Math.max(260, Math.round(cr?.width || stage.clientWidth || 420));
+      const nextH = Math.max(220, Math.round(cr?.height || stage.clientHeight || 290));
+      if (nextW !== cachedCssW || nextH !== cachedCssH) {
+        cachedCssW = nextW;
+        cachedCssH = nextH;
+        pinsDirty = true;
+        if (view) view.needsPaint = true;
+      }
+    })
+    : null;
+  ro?.observe(stage);
+
+  view = {
     canvas,
     ctx2d,
     needsPaint: true,
     animating: false,
+    continuousAnim: typeof hullEntry?.update === 'function',
     onPaint(renderer, glCanvas, elapsed, dt, isReduced) {
       if (disposed || !canvas.isConnected) return;
-      const rect = stage.getBoundingClientRect?.();
-      const cssW = Math.max(260, Math.round(rect?.width || 420));
-      const cssH = Math.max(220, Math.round(rect?.height || 290));
+      if (cachedCssW <= 0 || cachedCssH <= 0) {
+        const rect = stage.getBoundingClientRect?.();
+        cachedCssW = Math.max(260, Math.round(rect?.width || 420));
+        cachedCssH = Math.max(220, Math.round(rect?.height || 290));
+      }
+      const cssW = cachedCssW;
+      const cssH = cachedCssH;
       const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
       const bufW = Math.max(1, Math.round(cssW * dpr));
       const bufH = Math.max(1, Math.round(cssH * dpr));
-      if (canvas.width !== bufW || canvas.height !== bufH) {
+      const sizeChanged = canvas.width !== bufW || canvas.height !== bufH;
+      if (sizeChanged) {
         canvas.width = bufW;
         canvas.height = bufH;
       }
@@ -794,12 +872,16 @@ export function mountDrydockBay(host, {
       renderer.setSize(bufW, bufH, false);
       renderer.render(scene, camera);
       ctx2d?.drawImage(glCanvas, 0, 0, bufW, bufH);
-      projectPinsToOverlay();
+      if (moving || sizeChanged || pinsDirty) {
+        projectPinsToOverlay(cssW, cssH);
+        pinsDirty = false;
+      }
       view.needsPaint = false;
     },
     onDispose() {
       if (disposed) return;
       disposed = true;
+      ro?.disconnect();
       if (dragging) {
         dragging = false;
         activeDragCount = Math.max(0, activeDragCount - 1);
@@ -889,7 +971,36 @@ export function mountDrydockBay(host, {
   return {
     mode: '3d',
     snapTo,
+    update({ draftFit: nextFit, selectedSlotId: nextSlotId, powerOk: nextPowerOk } = {}) {
+      if (disposed) return;
+      if (nextFit !== undefined) curFit = nextFit;
+      if (nextSlotId !== undefined) curSelectedSlotId = nextSlotId;
+      if (nextPowerOk !== undefined) curPowerOk = nextPowerOk;
+
+      for (let i = 0; i < layout.hardpoints.length; i++) {
+        const slot = layout.hardpoints[i];
+        const btnEl = pinButtons.get(slot.id);
+        if (!btnEl) continue;
+        const state = pinStateFor(slot, curFit, curSelectedSlotId, curPowerOk);
+        btnEl.className = `drydock-pin is-${state}`;
+        btnEl.setAttribute('data-pin-state', state);
+        btnEl.setAttribute('aria-label', pinAriaLabel(slot, curFit, curPowerOk));
+        btnEl.setAttribute('aria-pressed', slot.id === curSelectedSlotId ? 'true' : 'false');
+        btnEl.textContent = `${pinGlyph(state)} ${slot.size}`;
+      }
+
+      for (const [k, bEl] of Object.entries(snapButtons)) {
+        bEl.classList.toggle('is-active', k === bayState.camera.snap);
+      }
+
+      if (hardwareStateKey() !== lastHardwareKey) {
+        rebuildHardwareAndArcs();
+      }
+      pinsDirty = true;
+      view.needsPaint = true;
+    },
     dispose() {
+      ro?.disconnect();
       unregisterPreviewView(view);
     },
   };

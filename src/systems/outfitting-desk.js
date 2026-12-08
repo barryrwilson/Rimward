@@ -429,13 +429,18 @@ export function ensureDrydockState(ctx, ui) {
       pickerSource: 'stock',
       roleFilter: 'all',
       tierFilter: 0,
-      collapsed: { hardpoint: false, internal: false, core: false },
+      collapsed: { hardpoint: false, internal: false, core: false, presets: true },
       bay: { viewMode: null, camera: defaultCameraState() },
       lockerFilter: 'all',
       presetDraftName: '',
     };
   }
   const d = ui.drydock;
+  if (!d.collapsed || typeof d.collapsed !== 'object') {
+    d.collapsed = { hardpoint: false, internal: false, core: false, presets: true };
+  } else if (typeof d.collapsed.presets !== 'boolean') {
+    d.collapsed.presets = true;
+  }
   if (d.tab !== 'outfit' && d.tab !== 'locker') d.tab = 'outfit';
   const hangar = ctx.world?.hangar;
   const hulls = Array.isArray(hangar?.hulls) ? hangar.hulls : [];
@@ -1114,25 +1119,103 @@ function formatDiffSummary(diffObj, candidateName = '') {
 
 // ---------- Tab 3: Three-Pane Outfit & Placement Bay ----------
 
+function findAttrNode(root, attr, val = null) {
+  if (!root) return null;
+  const stack = [root];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node) continue;
+    const got = node.getAttribute?.(attr);
+    if (got !== null && got !== undefined && (val === null || got === val)) {
+      return node;
+    }
+    const kids = node.children;
+    if (kids && kids.length > 0) {
+      for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+    }
+  }
+  return null;
+}
+
+function captureWorkspaceFocus(root) {
+  if (typeof document === 'undefined' || !root) return null;
+  const active = document.activeElement;
+  if (!active || active === document.body) return null;
+  if (typeof root.contains === 'function' && !root.contains(active)) return null;
+  const fgSlot = active.getAttribute?.('data-fg-slot');
+  const fgNum = active.getAttribute?.('data-fg-num');
+  if (fgSlot && fgNum) return { kind: 'fg', slot: fgSlot, num: fgNum };
+  const attrs = [
+    'data-drydock-slot',
+    'data-drydock-mod',
+    'data-drydock-group',
+    'data-drydock-source',
+    'data-drydock-role',
+    'data-drydock-tier',
+    'data-drydock-clear',
+    'data-drydock-reset',
+    'data-drydock-confirm',
+    'data-drydock-restock',
+    'data-drydock-preset-input',
+    'data-drydock-preset-apply',
+    'data-drydock-preset-save',
+  ];
+  for (const attr of attrs) {
+    const val = active.getAttribute?.(attr);
+    if (val !== null && val !== undefined) return { kind: 'attr', attr, val };
+  }
+  return null;
+}
+
+function restoreWorkspaceFocus(root, key) {
+  if (!root || !key) return;
+  let target = null;
+  if (key.kind === 'fg') {
+    const stack = [root];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node) continue;
+      if (node.getAttribute?.('data-fg-slot') === key.slot && node.getAttribute?.('data-fg-num') === key.num) {
+        target = node;
+        break;
+      }
+      const kids = node.children;
+      if (kids && kids.length > 0) {
+        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+      }
+    }
+  } else if (key.kind === 'attr') {
+    target = findAttrNode(root, key.attr, key.val);
+  }
+  target?.focus?.({ preventScroll: true });
+}
+
 function renderOutfitWorkspace(h, btn, panel, ctx, ui, redraw, switchTab) {
-  const d = ensureDrydockState(ctx, ui);
-  const row = targetHullFor(ctx, ui);
-  if (!d || !row) return;
+  const initialD = ensureDrydockState(ctx, ui);
+  const initialRow = targetHullFor(ctx, ui);
+  if (!initialD || !initialRow) return;
 
   const isCapture = panel?.capture === true;
-  const layout = getHullLayout(row.classKey) ?? getHullLayout('light');
-  const committedFit = row.fit || buildStockFit(row.classKey);
-  const draftFit = d.draftFit || cloneFit(committedFit);
-  const diff = diffShipFits({ ...row, fit: committedFit }, { ...row, fit: draftFit });
-  const stats = diff.after;
-  const quote = computeRefitQuote(ctx, row, draftFit);
-  const ammoQuote = computeAmmoRestockQuote(row);
-  const arcSummary = computeArcCoverageSummary(row.classKey, draftFit);
-  const cls = SHIP_CLASSES[row.classKey] || SHIP_CLASSES.light;
+
+  const computeState = () => {
+    const d = ensureDrydockState(ctx, ui);
+    const row = targetHullFor(ctx, ui);
+    const layout = getHullLayout(row?.classKey) ?? getHullLayout('light');
+    const committedFit = row?.fit || buildStockFit(row?.classKey);
+    const draftFit = d?.draftFit || cloneFit(committedFit);
+    const diff = diffShipFits({ ...row, fit: committedFit }, { ...row, fit: draftFit });
+    const stats = diff.after;
+    const quote = computeRefitQuote(ctx, row, draftFit);
+    const ammoQuote = computeAmmoRestockQuote(row);
+    const arcSummary = computeArcCoverageSummary(row?.classKey, draftFit);
+    const cls = SHIP_CLASSES[row?.classKey] || SHIP_CLASSES.light;
+    return { d, row, layout, committedFit, draftFit, diff, stats, quote, ammoQuote, arcSummary, cls };
+  };
 
   // Compact capture mode for stationDesk.peekView() — keeps VIEW_ROW_CAP headroom
   // for verbatim Quick Hull Work notes while exposing key Drydock actions.
   if (isCapture) {
+    const { d, row, draftFit, stats, quote, ammoQuote, arcSummary } = computeState();
     const capBox = h('div', 'drydock-capture-summary', panel);
     h('div', 'drydock-cap-line', capBox,
       `DRYDOCK · ${row.name || row.classKey} (${row.classKey}) · ${formatRoleSummaryBadge(row)}`);
@@ -1158,495 +1241,625 @@ function renderOutfitWorkspace(h, btn, panel, ctx, ui, redraw, switchTab) {
   }
 
   const root = h('div', 'drydock-root drydock-workspace', panel);
-  const hulls = ctx.world?.hangar?.hulls || [];
-  const mountedId = ctx.world?.hangar?.mountedId;
 
-  // ==================== LEFT PANE: HULL, PRESETS & SLOT TREE ====================
+  // Top Compact Hull Strip (spans all 3 columns)
+  const hullBarHost = h('div', 'drydock-hull-bar', root);
+
+  // Left Pane: Slot Tree & Collapsible Role Presets
   const left = h('div', 'drydock-pane drydock-pane-left', root);
+  left.setAttribute?.('data-scroll-preserve', 'drydock-left-pane');
+  left.setAttribute?.('data-scroll-context', initialRow.id);
 
-  // Quick Hull Switcher
-  const hullCard = h('div', 'drydock-card', left);
-  h('div', 'drydock-card-title', hullCard, 'ACTIVE HULL');
-  const switcher = h('div', 'drydock-hull-switcher', hullCard);
-  for (let i = 0; i < hulls.length; i++) {
-    const hRow = hulls[i];
-    const isSel = hRow.id === row.id;
-    const isMnt = hRow.id === mountedId;
-    const label = `${hRow.name || hRow.classKey} (${hRow.classKey})${isMnt ? ' ★' : ''}`;
-    const b = btn(
-      switcher,
-      label,
-      () => {
-        drydockSelectHull(ctx, ui, hRow.id);
-        redraw();
-      },
-      isSel ? 'drydock-pill is-active' : 'drydock-pill',
-    );
-    b.setAttribute?.('data-drydock-hull', hRow.id);
-  }
-  if (row.id !== mountedId) {
-    btn(hullCard, `Mount ${row.name || row.classKey} Now`, () => {
-      const r = switchTo(ctx, row.id);
-      ui.notice = r.ok ? `Mounted ${row.name || row.classKey}.` : 'Cannot mount hull right now.';
-      redraw();
-    }, 'drydock-mini-btn drydock-mount-inline');
-  }
-  const affinity = getFactionAffinity(row.faction);
-  h('div', 'drydock-role-badge', hullCard, formatRoleSummaryBadge({ ...row, fit: draftFit }));
-  if (affinity) {
-    h('div', 'drydock-affinity-line', hullCard, `${affinity.label}: ${affinity.summary}`);
-  }
+  // Center Pane: Persistent 3D/2D Bay + Selected Socket + Live Budgets
+  const center = h('div', 'drydock-pane drydock-pane-center', root);
+  const bayHost = h('div', 'drydock-bay-host', center);
+  const selBannerHost = h('div', 'drydock-selected-banner', center);
+  const budgetsHost = h('div', 'drydock-card drydock-budgets', center);
 
-  // Role Presets (1 / 2 / 3)
-  const presetCard = h('div', 'drydock-card', left);
-  h('div', 'drydock-card-title', presetCard, 'ROLE PRESETS (1–3)');
-  const nameRow = h('div', 'drydock-preset-name-row', presetCard);
-  const nameInput = document.createElement('input');
-  nameInput.type = 'text';
-  nameInput.maxLength = PRESET_NAME_MAX;
-  nameInput.className = 'drydock-text-input';
-  nameInput.placeholder = 'Preset name (optional)…';
-  nameInput.value = d.presetDraftName || '';
-  nameInput.setAttribute('aria-label', 'Role preset name');
-  nameInput.setAttribute('data-drydock-preset-input', 'true');
-  nameInput.addEventListener('input', () => {
-    d.presetDraftName = nameInput.value.slice(0, PRESET_NAME_MAX);
-  });
-  nameRow.appendChild(nameInput);
+  // Right Pane: Module Picker (Header, Controls, Fixed-Height Diff Strip, Scroller) + Cart
+  const right = h('div', 'drydock-pane drydock-pane-right', root);
+  const pickerBox = h('div', 'drydock-card drydock-picker', right);
+  const pickerHeadHost = h('div', 'drydock-picker-head', pickerBox);
+  const pickerControlsHost = h('div', 'drydock-picker-controls', pickerBox);
+  const diffStrip = h('div', 'drydock-diff-strip', pickerBox, '');
+  diffStrip.setAttribute?.('data-drydock-diff', 'true');
+  const listWrap = h('div', 'drydock-mod-list', pickerBox);
+  listWrap.setAttribute?.('data-scroll-preserve', 'drydock-mod-list');
+  const cartHost = h('div', 'drydock-card drydock-cart', right);
 
-  const presetList = h('div', 'drydock-preset-list', presetCard);
-  for (let pi = 0; pi < PRESET_CAP; pi++) {
-    const saved = Array.isArray(row.presets) ? row.presets[pi] : null;
-    const hasFit = !!(saved && saved.fit && Object.keys(saved.fit).length > 0);
-    const pRow = h('div', 'drydock-preset-row', presetList);
-    h('span', 'drydock-preset-label', pRow, `${pi + 1}. ${hasFit ? saved.name : 'Empty'}`);
-    const pActs = h('span', 'drydock-preset-actions', pRow);
-    const applyB = btn(pActs, 'Apply', () => {
-      drydockApplyPreset(ctx, ui, { index: pi, hullId: row.id });
-      redraw();
-    }, 'drydock-mini-btn');
-    applyB.disabled = !hasFit;
-    applyB.setAttribute?.('data-drydock-preset-apply', String(pi));
-    const saveB = btn(pActs, 'Save', () => {
-      const wantName = (d.presetDraftName || '').trim() || saved?.name || `Preset ${pi + 1}`;
-      drydockSavePreset(ctx, ui, { index: pi, name: wantName, hullId: row.id });
-      d.presetDraftName = '';
-      redraw();
-    }, 'drydock-mini-btn');
-    saveB.setAttribute?.('data-drydock-preset-save', String(pi));
-  }
+  let bayHandle = null;
 
-  // Collapsible Slot Groups
-  const renderSlotGroup = (layerKey, title, slots) => {
-    const grp = h('div', 'drydock-slot-group', left);
-    const isCollapsed = d.collapsed?.[layerKey] === true;
-    const headB = btn(
-      grp,
-      `${isCollapsed ? '▸' : '▾'} ${title} (${slots.length})`,
-      () => {
-        d.collapsed[layerKey] = !isCollapsed;
-        redraw();
-      },
-      'drydock-group-toggle',
-    );
-    headB.setAttribute?.('aria-expanded', isCollapsed ? 'false' : 'true');
-    if (isCollapsed) return;
+  const renderHullBar = (st) => {
+    const { row, draftFit } = st;
+    hullBarHost.textContent = '';
+    const hulls = ctx.world?.hangar?.hulls || [];
+    const mountedId = ctx.world?.hangar?.mountedId;
 
-    const list = h('div', 'drydock-slot-list', grp);
-    for (let i = 0; i < slots.length; i++) {
-      const slot = slots[i];
-      const entry = Object.prototype.hasOwnProperty.call(draftFit, slot.id) ? draftFit[slot.id] : null;
-      const mod = entry && typeof entry.mod === 'string' ? getModule(entry.mod) : null;
-      const isSelected = d.selectedSlotId === slot.id;
-      const cardCls = isSelected ? 'drydock-slot-item is-selected' : 'drydock-slot-item';
-      const item = h('div', cardCls, list);
-      item.setAttribute?.('data-slot-row', slot.id);
-
-      const mainBtn = btn(
-        item,
-        '',
+    const leftStrip = h('div', 'drydock-hull-bar-left', hullBarHost);
+    h('span', 'drydock-hull-bar-title', leftStrip, 'ACTIVE HULL');
+    const switcher = h('div', 'drydock-hull-switcher', leftStrip);
+    for (let i = 0; i < hulls.length; i++) {
+      const hRow = hulls[i];
+      const isSel = hRow.id === row.id;
+      const isMnt = hRow.id === mountedId;
+      const label = `${hRow.name || hRow.classKey} (${hRow.classKey})${isMnt ? ' ★' : ''}`;
+      const b = btn(
+        switcher,
+        label,
         () => {
-          d.selectedSlotId = slot.id;
-          if (slot.layer === 'hardpoint') {
-            const tgt = cameraTargetForSlot(slot);
-            d.bay.camera.targetYaw = tgt.yaw;
-            d.bay.camera.targetPitch = tgt.pitch;
-            d.bay.camera.targetZoom = tgt.zoom;
-            d.bay.camera.snap = tgt.snap;
-          }
+          drydockSelectHull(ctx, ui, hRow.id);
           redraw();
         },
-        'drydock-slot-select-btn',
+        isSel ? 'drydock-pill is-active' : 'drydock-pill',
       );
-      mainBtn.setAttribute?.('data-drydock-slot', slot.id);
-      mainBtn.setAttribute?.('aria-pressed', isSelected ? 'true' : 'false');
-      const topLine = h('div', 'drydock-slot-top', mainBtn);
-      h('span', 'drydock-size-tag', topLine, slot.size);
-      h('span', 'drydock-slot-name', topLine, slot.label);
-      if (slot.facing) h('span', 'drydock-facing-tag', topLine, slot.facing.toUpperCase());
+      b.setAttribute?.('data-drydock-hull', hRow.id);
+    }
+    if (row.id !== mountedId) {
+      btn(leftStrip, `Mount ${row.name || row.classKey} Now`, () => {
+        const r = switchTo(ctx, row.id);
+        ui.notice = r.ok ? `Mounted ${row.name || row.classKey}.` : 'Cannot mount hull right now.';
+        redraw();
+      }, 'drydock-mini-btn drydock-mount-inline');
+    }
 
-      const modLine = h('div', mod ? 'drydock-slot-mod' : 'drydock-slot-mod is-empty', mainBtn,
-        mod ? `${mod.name} (T${mod.tier})` : '— Empty —');
-      void modLine;
-
-      // Fire group pills (1-5) for fitted non-turret hardpoints + Clear button for non-core
-      const controls = h('div', 'drydock-slot-controls', item);
-      if (slot.layer === 'hardpoint' && mod) {
-        if (mod.category === 'turret') {
-          h('span', 'drydock-auto-tag', controls, 'AUTO');
-        } else {
-          const curGroup = Number.isInteger(entry.group) ? entry.group : defaultFireGroupFor(mod);
-          const fgWrap = h('div', 'drydock-fg-pills', controls);
-          for (let g = 1; g <= 5; g++) {
-            const gb = btn(
-              fgWrap,
-              String(g),
-              () => {
-                drydockSetFireGroup(ctx, ui, { slotId: slot.id, fireGroup: g, hullId: row.id });
-                redraw();
-              },
-              g === curGroup ? 'drydock-fg-pill is-active' : 'drydock-fg-pill',
-            );
-            gb.setAttribute?.('aria-label', `${slot.label} fire group ${g}`);
-            gb.setAttribute?.('data-fg-slot', slot.id);
-            gb.setAttribute?.('data-fg-num', String(g));
-          }
-        }
-      }
-      if (slot.layer !== 'core' && mod) {
-        const clr = btn(controls, '×', () => {
-          drydockClearSlot(ctx, ui, { slotId: slot.id, hullId: row.id });
-          redraw();
-        }, 'drydock-clear-btn');
-        clr.setAttribute?.('aria-label', `Clear ${slot.label}`);
-        clr.setAttribute?.('data-drydock-clear', slot.id);
-      }
+    const metaStrip = h('div', 'drydock-hull-bar-meta', hullBarHost);
+    h('span', 'drydock-role-badge', metaStrip, formatRoleSummaryBadge({ ...row, fit: draftFit }));
+    const affinity = getFactionAffinity(row.faction);
+    if (affinity) {
+      h('span', 'drydock-affinity-line', metaStrip, `${affinity.label}: ${affinity.summary}`);
     }
   };
 
-  renderSlotGroup('hardpoint', 'External Hardpoints', layout.hardpoints);
-  renderSlotGroup('internal', 'Internal Bays', layout.internals);
-  renderSlotGroup('core', 'Core Architecture', layout.cores);
+  const renderLeftPane = (st) => {
+    const { d, row, layout, draftFit } = st;
+    const prevLeftScroll = Number.isFinite(left.scrollTop) ? left.scrollTop : 0;
+    left.textContent = '';
+    left.setAttribute?.('data-scroll-context', row.id);
 
-  // ==================== CENTER PANE: INTERACTIVE 3D/2D BAY ====================
-  const center = h('div', 'drydock-pane drydock-pane-center', root);
-  const bayHost = h('div', 'drydock-bay-host', center);
-  mountDrydockBay(bayHost, {
+    const renderSlotGroup = (layerKey, title, slots) => {
+      const grp = h('div', 'drydock-slot-group', left);
+      const isCollapsed = d.collapsed?.[layerKey] === true;
+      const headB = btn(
+        grp,
+        `${isCollapsed ? '▸' : '▾'} ${title} (${slots.length})`,
+        () => {
+          d.collapsed[layerKey] = !isCollapsed;
+          refreshOutfitInPlace();
+        },
+        'drydock-group-toggle',
+      );
+      headB.setAttribute?.('data-drydock-group', layerKey);
+      headB.setAttribute?.('aria-expanded', isCollapsed ? 'false' : 'true');
+      if (isCollapsed) return;
+
+      const list = h('div', 'drydock-slot-list', grp);
+      for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i];
+        const entry = Object.prototype.hasOwnProperty.call(draftFit, slot.id) ? draftFit[slot.id] : null;
+        const mod = entry && typeof entry.mod === 'string' ? getModule(entry.mod) : null;
+        const isSelected = d.selectedSlotId === slot.id;
+        const cardCls = isSelected ? 'drydock-slot-item is-selected' : 'drydock-slot-item';
+        const item = h('div', cardCls, list);
+        item.setAttribute?.('data-slot-row', slot.id);
+
+        const mainBtn = btn(
+          item,
+          '',
+          () => {
+            d.selectedSlotId = slot.id;
+            if (slot.layer === 'hardpoint') {
+              const tgt = cameraTargetForSlot(slot);
+              d.bay.camera.targetYaw = tgt.yaw;
+              d.bay.camera.targetPitch = tgt.pitch;
+              d.bay.camera.targetZoom = tgt.zoom;
+              d.bay.camera.snap = tgt.snap;
+            }
+            refreshOutfitInPlace();
+          },
+          'drydock-slot-select-btn',
+        );
+        mainBtn.setAttribute?.('data-drydock-slot', slot.id);
+        mainBtn.setAttribute?.('aria-pressed', isSelected ? 'true' : 'false');
+        const topLine = h('div', 'drydock-slot-top', mainBtn);
+        h('span', 'drydock-size-tag', topLine, slot.size);
+        h('span', 'drydock-slot-name', topLine, slot.label);
+        if (slot.facing) h('span', 'drydock-facing-tag', topLine, slot.facing.toUpperCase());
+
+        h('div', mod ? 'drydock-slot-mod' : 'drydock-slot-mod is-empty', mainBtn,
+          mod ? `${mod.name} (T${mod.tier})` : '— Empty —');
+
+        if ((slot.layer === 'hardpoint' && mod) || (slot.layer !== 'core' && mod)) {
+          const controls = h('div', 'drydock-slot-controls', item);
+          if (slot.layer === 'hardpoint' && mod) {
+            if (mod.category === 'turret') {
+              h('span', 'drydock-auto-tag', controls, 'AUTO');
+            } else {
+              const curGroup = Number.isInteger(entry.group) ? entry.group : defaultFireGroupFor(mod);
+              const fgWrap = h('div', 'drydock-fg-pills', controls);
+              for (let g = 1; g <= 5; g++) {
+                const gb = btn(
+                  fgWrap,
+                  String(g),
+                  () => {
+                    const prevNotice = ui.notice;
+                    drydockSetFireGroup(ctx, ui, { slotId: slot.id, fireGroup: g, hullId: row.id });
+                    ui.notice = prevNotice;
+                    refreshOutfitInPlace();
+                  },
+                  g === curGroup ? 'drydock-fg-pill is-active' : 'drydock-fg-pill',
+                );
+                gb.setAttribute?.('aria-label', `${slot.label} fire group ${g}`);
+                gb.setAttribute?.('data-fg-slot', slot.id);
+                gb.setAttribute?.('data-fg-num', String(g));
+              }
+            }
+          }
+          if (slot.layer !== 'core' && mod) {
+            const clr = btn(controls, '×', () => {
+              const prevNotice = ui.notice;
+              drydockClearSlot(ctx, ui, { slotId: slot.id, hullId: row.id });
+              ui.notice = prevNotice;
+              refreshOutfitInPlace();
+            }, 'drydock-clear-btn');
+            clr.setAttribute?.('aria-label', `Clear ${slot.label}`);
+            clr.setAttribute?.('data-drydock-clear', slot.id);
+          }
+        }
+      }
+    };
+
+    renderSlotGroup('hardpoint', 'External Hardpoints', layout.hardpoints);
+    renderSlotGroup('internal', 'Internal Bays', layout.internals);
+    renderSlotGroup('core', 'Core Architecture', layout.cores);
+
+    // Collapsible Role Presets (1–3) below slot groups
+    let savedCount = 0;
+    for (let pi = 0; pi < PRESET_CAP; pi++) {
+      const saved = Array.isArray(row.presets) ? row.presets[pi] : null;
+      if (saved && saved.fit && Object.keys(saved.fit).length > 0) savedCount++;
+    }
+    const presetCard = h('div', 'drydock-slot-group drydock-presets-group', left);
+    const presetsCollapsed = d.collapsed?.presets !== false;
+    const presetToggle = btn(
+      presetCard,
+      `${presetsCollapsed ? '▸' : '▾'} Role Presets (${savedCount}/${PRESET_CAP})`,
+      () => {
+        d.collapsed.presets = !presetsCollapsed;
+        refreshOutfitInPlace();
+      },
+      'drydock-group-toggle',
+    );
+    presetToggle.setAttribute?.('data-drydock-group', 'presets');
+    presetToggle.setAttribute?.('aria-expanded', presetsCollapsed ? 'false' : 'true');
+
+    if (!presetsCollapsed) {
+      const presetBody = h('div', 'drydock-preset-body', presetCard);
+      const nameRow = h('div', 'drydock-preset-name-row', presetBody);
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.maxLength = PRESET_NAME_MAX;
+      nameInput.className = 'drydock-text-input';
+      nameInput.placeholder = 'Preset name (optional)…';
+      nameInput.value = d.presetDraftName || '';
+      nameInput.setAttribute('aria-label', 'Role preset name');
+      nameInput.setAttribute('data-drydock-preset-input', 'true');
+      nameInput.addEventListener('input', () => {
+        d.presetDraftName = nameInput.value.slice(0, PRESET_NAME_MAX);
+      });
+      nameRow.appendChild(nameInput);
+
+      const presetList = h('div', 'drydock-preset-list', presetBody);
+      for (let pi = 0; pi < PRESET_CAP; pi++) {
+        const saved = Array.isArray(row.presets) ? row.presets[pi] : null;
+        const hasFit = !!(saved && saved.fit && Object.keys(saved.fit).length > 0);
+        const pRow = h('div', 'drydock-preset-row', presetList);
+        h('span', 'drydock-preset-label', pRow, `${pi + 1}. ${hasFit ? saved.name : 'Empty'}`);
+        const pActs = h('span', 'drydock-preset-actions', pRow);
+        const applyB = btn(pActs, 'Apply', () => {
+          drydockApplyPreset(ctx, ui, { index: pi, hullId: row.id });
+          redraw();
+        }, 'drydock-mini-btn');
+        applyB.disabled = !hasFit;
+        applyB.setAttribute?.('data-drydock-preset-apply', String(pi));
+        const saveB = btn(pActs, 'Save', () => {
+          const wantName = (d.presetDraftName || '').trim() || saved?.name || `Preset ${pi + 1}`;
+          drydockSavePreset(ctx, ui, { index: pi, name: wantName, hullId: row.id });
+          d.presetDraftName = '';
+          redraw();
+        }, 'drydock-mini-btn');
+        saveB.setAttribute?.('data-drydock-preset-save', String(pi));
+      }
+    }
+
+    left.scrollTop = prevLeftScroll;
+  };
+
+  const renderSelectedBanner = (st) => {
+    const { d, row, draftFit } = st;
+    selBannerHost.textContent = '';
+    const selSlot = getHullSlot(row.classKey, d.selectedSlotId);
+    const selEntry = selSlot && Object.prototype.hasOwnProperty.call(draftFit, selSlot.id) ? draftFit[selSlot.id] : null;
+    const selMod = selEntry && typeof selEntry.mod === 'string' ? getModule(selEntry.mod) : null;
+    h('div', 'drydock-selected-title', selBannerHost,
+      selSlot ? `${selSlot.label} — ${selMod ? `${selMod.name} (T${selMod.tier} ${selMod.size})` : 'Empty Socket'}` : 'Select a socket');
+    h('div', 'drydock-selected-meta', selBannerHost, mountRuleLine(selSlot));
+    if (selMod) {
+      h('div', 'drydock-selected-spec', selBannerHost,
+        `${moduleStatSummary(selMod)} · ${selMod.powerMW ?? 0} MW · ${selMod.mass ?? 0} t`);
+    } else {
+      h('div', 'drydock-selected-spec is-empty', selBannerHost,
+        'Empty socket — pick a compatible module on the right.');
+    }
+  };
+
+  const renderBudgets = (st) => {
+    const { row, stats, arcSummary, cls } = st;
+    const mountedId = ctx.world?.hangar?.mountedId;
+    budgetsHost.textContent = '';
+    h('div', 'drydock-card-title', budgetsHost, 'LIVE BUDGETS & FLIGHT FEEL');
+
+    const pwrPct = stats.reactorMW > 0 ? Math.min(125, Math.round((stats.usedMW / stats.reactorMW) * 100)) : 100;
+    const pwrRow = h('div', stats.powerOk ? 'drydock-meter' : 'drydock-meter is-danger', budgetsHost);
+    const pwrHead = h('div', 'drydock-meter-head', pwrRow);
+    h('span', '', pwrHead, 'POWER');
+    h('span', 'drydock-meter-val', pwrHead,
+      `${stats.usedMW} / ${stats.reactorMW} MW (${pwrPct}%)`);
+    const pwrTrack = h('div', 'drydock-meter-track', pwrRow);
+    const pwrFill = h('div', 'drydock-meter-fill', pwrTrack);
+    pwrFill.style.width = `${Math.min(100, pwrPct)}%`;
+    if (!stats.powerOk) {
+      h('div', 'drydock-danger-note', budgetsHost, 'OVER POWER CAP — Confirm Refit locked until MW ≤ Reactor.');
+    } else if (stats.spareFrac > 0.01) {
+      h('div', 'drydock-sub-stat', budgetsHost,
+        `Spare margin +${Math.round(stats.spareFrac * 65)}% power regen (${stats.powerRegen}/s)`);
+    } else {
+      h('div', 'drydock-sub-stat', budgetsHost, 'Power at reactor cap (0% spare)');
+    }
+
+    const massPct = Math.min(100, Math.round((stats.massRatio / 1.65) * 100));
+    const massRow = h('div', 'drydock-meter', budgetsHost);
+    const massHead = h('div', 'drydock-meter-head', massRow);
+    h('span', '', massHead, 'MASS / ENVELOPE');
+    h('span', 'drydock-meter-val', massHead, `${stats.totalMass} / ${stats.optMass} t (${stats.massRatio.toFixed(2)}×)`);
+    const massTrack = h('div', 'drydock-meter-track', massRow);
+    const massFill = h('div', 'drydock-meter-fill is-mass', massTrack);
+    massFill.style.width = `${massPct}%`;
+    const cruiseNow = Math.round(cls.cruise * stats.speedMult);
+    const burnNow = Math.round(cls.burn * stats.speedMult);
+    const stopNow = (cls.stopTime * stats.stopMult).toFixed(2);
+    h('div', 'drydock-sub-stat', budgetsHost,
+      `Cruise ${cruiseNow} · Burn ${burnNow} · Turn ${Math.round(stats.turnMult * 100)}% · Stop ${stopNow}s`);
+
+    const heatRow = h('div', 'drydock-meter', budgetsHost);
+    const heatHead = h('div', 'drydock-meter-head', heatRow);
+    h('span', '', heatHead, 'THERMAL');
+    h('span', 'drydock-meter-val', heatHead, `Cap ${stats.heatMax} · Cool ${stats.coolPerSec}/s`);
+
+    const specGrid = h('div', 'drydock-spec-grid', budgetsHost);
+    const addSpecCell = (label, val) => {
+      const c = h('div', 'drydock-spec-cell', specGrid);
+      h('span', 'drydock-spec-k', c, label);
+      h('span', 'drydock-spec-v', c, val);
+    };
+    addSpecCell('Screen/Shell', `${stats.screenMax} / ${stats.shellMax}`);
+    addSpecCell('Hull', `${stats.hullMax}`);
+    addSpecCell('Hold', `${usedCargoUnits(row.id === mountedId ? ctx.cargo : row.cargo)} / ${stats.cargoCapacity} u`);
+    addSpecCell('Est. DPS', `${stats.dpsEstimate}`);
+    addSpecCell('Mining Tier', stats.miningTier > 0 ? `Hard ${stats.miningTier}` : 'None');
+    addSpecCell('Arcs', arcSummary.label);
+  };
+
+  const renderPickerAndCart = (st) => {
+    const { d, row, draftFit, diff, quote, ammoQuote } = st;
+    const mountedId = ctx.world?.hangar?.mountedId;
+    const selSlot = getHullSlot(row.classKey, d.selectedSlotId);
+    const selEntry = selSlot && Object.prototype.hasOwnProperty.call(draftFit, selSlot.id) ? draftFit[selSlot.id] : null;
+    const selMod = selEntry && typeof selEntry.mod === 'string' ? getModule(selEntry.mod) : null;
+
+    // Picker Header (slot context + inline Clear)
+    pickerHeadHost.textContent = '';
+    const headLeft = h('div', 'drydock-picker-title-wrap', pickerHeadHost);
+    h('span', 'drydock-picker-title', headLeft,
+      selSlot ? `MODULES FOR: ${selSlot.label}` : 'MODULES');
+    if (selSlot) h('span', 'drydock-size-tag', headLeft, selSlot.size);
+    if (selSlot && selSlot.layer !== 'core' && selMod) {
+      const clrHead = btn(pickerHeadHost, 'Clear', () => {
+        const prevNotice = ui.notice;
+        drydockClearSlot(ctx, ui, { slotId: selSlot.id, hullId: row.id });
+        ui.notice = prevNotice;
+        refreshOutfitInPlace();
+      }, 'drydock-clear-btn');
+      clrHead.setAttribute?.('aria-label', `Clear ${selSlot.label}`);
+      clrHead.setAttribute?.('data-drydock-clear', selSlot.id);
+    }
+
+    const dockFaction = dockFactionOf(ctx);
+    const rep = dockReputation(ctx, dockFaction);
+    const allStock = yardModulesFor(dockFaction, rep, { includeLocked: true });
+    const compatStock = selSlot ? allStock.filter((m) => canFitModule(row.classKey, selSlot.id, m.id)) : [];
+    const lockerItems = Array.isArray(ctx.world?.locker) ? ctx.world.locker : [];
+    const compatLocker = selSlot
+      ? lockerItems
+        .map((e) => ({ qty: e.qty, mod: getModule(e.id) }))
+        .filter((x) => x.mod && canFitModule(row.classKey, selSlot.id, x.mod.id))
+      : [];
+
+    // Source, Role & Tier filters
+    pickerControlsHost.textContent = '';
+    const srcBar = h('div', 'drydock-filter-row', pickerControlsHost);
+    const lockerSrcBtn = btn(
+      srcBar,
+      `Owned Locker (0 UU) [${compatLocker.length}]`,
+      () => { d.pickerSource = 'locker'; refreshOutfitInPlace(); },
+      d.pickerSource === 'locker' ? 'drydock-pill is-active' : 'drydock-pill',
+    );
+    lockerSrcBtn.setAttribute?.('data-drydock-source', 'locker');
+    const stockSrcBtn = btn(
+      srcBar,
+      `Station Stock (Buy) [${compatStock.length}]`,
+      () => { d.pickerSource = 'stock'; refreshOutfitInPlace(); },
+      d.pickerSource !== 'locker' ? 'drydock-pill is-active' : 'drydock-pill',
+    );
+    stockSrcBtn.setAttribute?.('data-drydock-source', 'stock');
+
+    const roleBar = h('div', 'drydock-filter-row is-compact', pickerControlsHost);
+    for (const rf of ROLE_FILTERS) {
+      const rb = btn(
+        roleBar,
+        rf.label,
+        () => { d.roleFilter = rf.id; refreshOutfitInPlace(); },
+        d.roleFilter === rf.id ? 'drydock-chip is-active' : 'drydock-chip',
+      );
+      rb.setAttribute?.('data-drydock-role', rf.id);
+    }
+    const tierBar = h('div', 'drydock-filter-row is-compact', pickerControlsHost);
+    for (const tVal of [0, 1, 2, 3, 4]) {
+      const tb = btn(
+        tierBar,
+        tVal === 0 ? 'All Tiers' : `T${tVal}`,
+        () => { d.tierFilter = tVal; refreshOutfitInPlace(); },
+        d.tierFilter === tVal ? 'drydock-chip is-active' : 'drydock-chip',
+      );
+      tb.setAttribute?.('data-drydock-tier', String(tVal));
+    }
+
+    // Live Hover / Draft Before-After Diff Strip (fixed height, zero reflow!)
+    const idleDiffText = d.dirty ? formatDiffSummary(diff) : 'Hover or focus a module below to preview stat deltas.';
+    diffStrip.textContent = idleDiffText;
+    diffStrip.title = idleDiffText;
+
+    // Candidate module list with context-aware scroll preservation
+    const nextScrollCtx = `${row.id}:${d.selectedSlotId || ''}:${d.pickerSource}:${d.roleFilter}:${d.tierFilter}`;
+    const prevScrollCtx = listWrap.getAttribute?.('data-scroll-context') || '';
+    const savedScroll = prevScrollCtx === nextScrollCtx && Number.isFinite(listWrap.scrollTop)
+      ? listWrap.scrollTop
+      : 0;
+    listWrap.setAttribute?.('data-scroll-context', nextScrollCtx);
+    listWrap.textContent = '';
+
+    const baseCandidates = d.pickerSource === 'locker'
+      ? compatLocker.map((x) => ({
+        mod: x.mod,
+        source: 'locker',
+        qty: x.qty,
+        price: 0,
+        eligible: true,
+        minRep: 0,
+      }))
+      : compatStock.map((m) => ({
+        mod: m,
+        source: 'stock',
+        qty: lockerCount(ctx, m.id),
+        price: lockerCount(ctx, m.id) > 0 ? 0 : m.price,
+        eligible: lockerCount(ctx, m.id) > 0 ? true : m.eligible,
+        minRep: m.minRep,
+      }));
+
+    const filtered = baseCandidates.filter((c) => {
+      if (d.tierFilter > 0 && c.mod.tier !== d.tierFilter) return false;
+      if (!moduleMatchesRole(c.mod, d.roleFilter)) return false;
+      return true;
+    });
+
+    if (!selSlot) {
+      h('div', 'drydock-empty-note', listWrap, 'Select a socket on the left or hull bay.');
+    } else if (filtered.length === 0) {
+      h('div', 'drydock-empty-note', listWrap,
+        d.pickerSource === 'locker'
+          ? 'No compatible spare modules in Locker for this filter.'
+          : 'No compatible yard modules match these filters.');
+    } else {
+      const baseRowForDiff = { ...row, fit: draftFit };
+      for (let i = 0; i < filtered.length; i++) {
+        const c = filtered[i];
+        const mod = c.mod;
+        const isCurrent = selMod?.id === mod.id;
+        const locked = !c.eligible;
+        const previewFit = { ...draftFit, [selSlot.id]: { mod: mod.id } };
+        const previewStats = resolveShipFit({ ...row, fit: previewFit });
+        const wouldOverPower = !previewStats.powerOk;
+
+        const rowCls = [
+          'drydock-mod-row',
+          isCurrent ? 'is-fitted' : '',
+          locked ? 'is-locked' : '',
+          wouldOverPower ? 'is-overpower' : '',
+        ].filter(Boolean).join(' ');
+
+        const itemBtn = btn(
+          listWrap,
+          '',
+          () => {
+            if (locked) {
+              const rankName = rankFor(c.minRep)?.name || `Rep ${c.minRep}`;
+              ui.notice = `${mod.name} requires ${rankName} (${c.minRep}) standing.`;
+              redraw();
+              return;
+            }
+            const prevNotice = ui.notice;
+            drydockFitSlot(ctx, ui, { slotId: selSlot.id, moduleId: mod.id, hullId: row.id });
+            ui.notice = prevNotice;
+            refreshOutfitInPlace();
+          },
+          rowCls,
+        );
+        itemBtn.setAttribute?.('data-drydock-mod', mod.id);
+        if (locked) itemBtn.setAttribute?.('aria-disabled', 'true');
+
+        // Row 1: Name + Price (single crisp row, never wraps price)
+        const top = h('div', 'drydock-mod-top', itemBtn);
+        h('span', 'drydock-mod-name', top, mod.name);
+        const priceText = isCurrent
+          ? 'FITTED'
+          : c.qty > 0
+            ? `0 UU · Locker ×${c.qty}`
+            : `${c.price} UU`;
+        h('span', 'drydock-mod-price', top, priceText);
+
+        // Row 2: Tier/Size/Faction tag + Stats
+        const sub = h('div', 'drydock-mod-sub', itemBtn);
+        const factionTag = Array.isArray(mod.factions) && mod.factions.length > 0
+          ? ` · ${FACTIONS[mod.factions[0]]?.name ?? mod.factions[0]}`
+          : '';
+        h('span', 'drydock-mod-tag', sub, `T${mod.tier} ${mod.size}${factionTag}`);
+        h('span', 'drydock-mod-meta', sub,
+          `${moduleStatSummary(mod)} · ${mod.powerMW ?? 0} MW · ${mod.mass ?? 0} t`);
+
+        if (locked) {
+          const rankName = rankFor(c.minRep)?.name || `Rep ${c.minRep}`;
+          h('div', 'drydock-lock-note', itemBtn, `LOCKED · Requires ${rankName} (${c.minRep}) · Current ${Math.round(rep)}`);
+        } else if (wouldOverPower) {
+          h('div', 'drydock-warn-note', itemBtn, `OVER POWER (${previewStats.usedMW}/${previewStats.reactorMW} MW)`);
+        }
+
+        const showPreview = () => {
+          const previewDiff = diffShipFits(baseRowForDiff, { ...row, fit: previewFit });
+          const txt = formatDiffSummary(previewDiff, mod.name);
+          diffStrip.textContent = txt;
+          diffStrip.title = txt;
+        };
+        const clearPreview = () => {
+          diffStrip.textContent = idleDiffText;
+          diffStrip.title = idleDiffText;
+        };
+        itemBtn.addEventListener?.('mouseenter', showPreview);
+        itemBtn.addEventListener?.('focus', showPreview);
+        itemBtn.addEventListener?.('mouseleave', clearPreview);
+        itemBtn.addEventListener?.('blur', clearPreview);
+      }
+    }
+    listWrap.scrollTop = savedScroll;
+
+    // Batch Commit Cart (pinned at bottom of Right Pane)
+    cartHost.textContent = '';
+    const lockerTakeN = quote.fromLocker.reduce((n, x) => n + x.qty, 0);
+    const buyN = quote.toBuy.reduce((n, x) => n + x.qty, 0);
+    const displacedN = quote.toLocker.reduce((n, x) => n + x.qty, 0);
+    h('div', 'drydock-cart-summary', cartHost,
+      d.dirty
+        ? `Draft: ${buyN} buy (${quote.totalCost} UU) · ${lockerTakeN} from Locker (0 UU) · ${displacedN} → Locker`
+        : 'No uncommitted refit edits.');
+    if (d.dirty && !quote.valid && quote.blockDetail) {
+      h('div', 'drydock-danger-note', cartHost, quote.blockDetail);
+    }
+    const cartBtns = h('div', 'drydock-cart-btns', cartHost);
+    const confirmBtn = btn(
+      cartBtns,
+      d.dirty ? `Confirm Refit (${quote.totalCost} UU)` : 'Confirm Refit',
+      () => {
+        drydockConfirmRefit(ctx, ui, { hullId: row.id });
+        redraw();
+      },
+      'screen-btn screen-btn-warm drydock-confirm-btn',
+    );
+    confirmBtn.disabled = !d.dirty || !quote.valid;
+    confirmBtn.setAttribute?.('data-drydock-confirm', 'true');
+
+    const resetBtn = btn(
+      cartBtns,
+      'Reset Draft',
+      () => {
+        const prevNotice = ui.notice;
+        discardDrydockDraft(ctx, ui);
+        ui.notice = prevNotice;
+        refreshOutfitInPlace();
+      },
+      'screen-btn drydock-reset-btn',
+    );
+    resetBtn.disabled = !d.dirty;
+    resetBtn.setAttribute?.('data-drydock-reset', 'true');
+
+    const chaffNeedsReload = row.id === mountedId && ctx.player
+      && Number.isFinite(ctx.player.chaffMax) && ctx.player.chaffMax > 0
+      && (Number.isFinite(ctx.player.chaffCharges) ? ctx.player.chaffCharges : 0) < ctx.player.chaffMax;
+    if (ammoQuote.missingRounds > 0 || chaffNeedsReload) {
+      const restockLabel = ammoQuote.missingRounds > 0
+        ? `Restock All Ammo — ${ammoQuote.missingRounds} rds (${ammoQuote.totalCost} UU)`
+        : 'Reload Chaff Countermeasures (0 UU)';
+      const restockBtn = btn(
+        cartHost,
+        restockLabel,
+        () => {
+          drydockRestockAll(ctx, ui, { hullId: row.id });
+          redraw();
+        },
+        'screen-btn drydock-restock-btn',
+      );
+      restockBtn.setAttribute?.('data-drydock-restock', 'true');
+    }
+  };
+
+  function refreshOutfitInPlace() {
+    const focusKey = captureWorkspaceFocus(root);
+    const st = computeState();
+    if (!st.d || !st.row) return;
+    renderHullBar(st);
+    renderLeftPane(st);
+    bayHandle?.update?.({
+      draftFit: st.draftFit,
+      selectedSlotId: st.d.selectedSlotId,
+      powerOk: st.stats.powerOk,
+    });
+    renderSelectedBanner(st);
+    renderBudgets(st);
+    renderPickerAndCart(st);
+
+    const outfitTabBtn = findAttrNode(panel, 'data-drydock-tab', 'outfit');
+    if (outfitTabBtn) {
+      if (st.d.dirty) {
+        outfitTabBtn.setAttribute?.('data-badge', 'DRAFT');
+        outfitTabBtn.setAttribute?.('data-badge-tone', 'warn');
+      } else {
+        outfitTabBtn.removeAttribute?.('data-badge');
+        outfitTabBtn.removeAttribute?.('data-badge-tone');
+      }
+    }
+    restoreWorkspaceFocus(root, focusKey);
+  }
+
+  // Initial mount
+  const initSt = computeState();
+  renderHullBar(initSt);
+  renderLeftPane(initSt);
+  bayHandle = mountDrydockBay(bayHost, {
     ctx,
-    row,
-    draftFit,
-    selectedSlotId: d.selectedSlotId,
-    powerOk: stats.powerOk,
-    bayState: d.bay,
+    row: initSt.row,
+    draftFit: initSt.draftFit,
+    selectedSlotId: initSt.d.selectedSlotId,
+    powerOk: initSt.stats.powerOk,
+    bayState: initSt.d.bay,
     onSelectSlot(slotId) {
-      d.selectedSlotId = slotId;
-      redraw();
+      const curD = ensureDrydockState(ctx, ui);
+      if (curD) curD.selectedSlotId = slotId;
+      refreshOutfitInPlace();
     },
     onToggleMode() {
       redraw();
     },
   });
-
-  // Selected socket detail banner
-  const selSlot = getHullSlot(row.classKey, d.selectedSlotId);
-  const selEntry = selSlot && Object.prototype.hasOwnProperty.call(draftFit, selSlot.id) ? draftFit[selSlot.id] : null;
-  const selMod = selEntry && typeof selEntry.mod === 'string' ? getModule(selEntry.mod) : null;
-  const selBox = h('div', 'drydock-selected-banner', center);
-  h('div', 'drydock-selected-title', selBox,
-    selSlot ? `${selSlot.label} — ${selMod ? `${selMod.name} (T${selMod.tier} ${selMod.size})` : 'Empty Socket'}` : 'Select a socket');
-  h('div', 'drydock-selected-meta', selBox, mountRuleLine(selSlot));
-  if (selMod) {
-    h('div', 'drydock-selected-spec', selBox,
-      `${moduleStatSummary(selMod)} · ${selMod.powerMW ?? 0} MW · ${selMod.mass ?? 0} t`);
-  }
-
-  // ==================== RIGHT PANE: BUDGETS, DIFF, PICKER & CART ====================
-  const right = h('div', 'drydock-pane drydock-pane-right', root);
-
-  // Live Budgets
-  const budBox = h('div', 'drydock-card drydock-budgets', right);
-  h('div', 'drydock-card-title', budBox, 'LIVE BUDGETS & FLIGHT FEEL');
-
-  // Power bar
-  const pwrPct = stats.reactorMW > 0 ? Math.min(125, Math.round((stats.usedMW / stats.reactorMW) * 100)) : 100;
-  const pwrRow = h('div', stats.powerOk ? 'drydock-meter' : 'drydock-meter is-danger', budBox);
-  const pwrHead = h('div', 'drydock-meter-head', pwrRow);
-  h('span', '', pwrHead, 'POWER');
-  h('span', 'drydock-meter-val', pwrHead,
-    `${stats.usedMW} / ${stats.reactorMW} MW (${pwrPct}%)`);
-  const pwrTrack = h('div', 'drydock-meter-track', pwrRow);
-  const pwrFill = h('div', 'drydock-meter-fill', pwrTrack);
-  pwrFill.style.width = `${Math.min(100, pwrPct)}%`;
-  if (!stats.powerOk) {
-    h('div', 'drydock-danger-note', budBox, 'OVER POWER CAP — Confirm Refit locked until MW ≤ Reactor.');
-  } else if (stats.spareFrac > 0.01) {
-    h('div', 'drydock-sub-stat', budBox,
-      `Spare margin +${Math.round(stats.spareFrac * 65)}% power regen (${stats.powerRegen}/s)`);
-  }
-
-  // Mass & Flight feel bar
-  const massPct = Math.min(100, Math.round((stats.massRatio / 1.65) * 100));
-  const massRow = h('div', 'drydock-meter', budBox);
-  const massHead = h('div', 'drydock-meter-head', massRow);
-  h('span', '', massHead, 'MASS / ENVELOPE');
-  h('span', 'drydock-meter-val', massHead, `${stats.totalMass} / ${stats.optMass} t (${stats.massRatio.toFixed(2)}×)`);
-  const massTrack = h('div', 'drydock-meter-track', massRow);
-  const massFill = h('div', 'drydock-meter-fill is-mass', massTrack);
-  massFill.style.width = `${massPct}%`;
-  const cruiseNow = Math.round(cls.cruise * stats.speedMult);
-  const burnNow = Math.round(cls.burn * stats.speedMult);
-  const stopNow = (cls.stopTime * stats.stopMult).toFixed(2);
-  h('div', 'drydock-sub-stat', budBox,
-    `Cruise ${cruiseNow} · Burn ${burnNow} · Turn ${Math.round(stats.turnMult * 100)}% · Stop ${stopNow}s`);
-
-  // Thermal bar
-  const heatRow = h('div', 'drydock-meter', budBox);
-  const heatHead = h('div', 'drydock-meter-head', heatRow);
-  h('span', '', heatHead, 'THERMAL');
-  h('span', 'drydock-meter-val', heatHead, `Cap ${stats.heatMax} · Cool ${stats.coolPerSec}/s`);
-
-  // Combat & Utility Summary Grid
-  const specGrid = h('div', 'drydock-spec-grid', budBox);
-  const addSpecCell = (label, val) => {
-    const c = h('div', 'drydock-spec-cell', specGrid);
-    h('span', 'drydock-spec-k', c, label);
-    h('span', 'drydock-spec-v', c, val);
-  };
-  addSpecCell('Screen/Shell', `${stats.screenMax} / ${stats.shellMax}`);
-  addSpecCell('Hull', `${stats.hullMax}`);
-  addSpecCell('Hold', `${usedCargoUnits(row.id === mountedId ? ctx.cargo : row.cargo)} / ${stats.cargoCapacity} u`);
-  addSpecCell('Est. DPS', `${stats.dpsEstimate}`);
-  addSpecCell('Mining Tier', stats.miningTier > 0 ? `Hard ${stats.miningTier}` : 'None');
-  addSpecCell('Arcs', arcSummary.label);
-
-  // Live Hover / Draft Before-After Diff Strip (mutated in-place on hover/focus without rebuild!)
-  const diffStrip = h('div', 'drydock-diff-strip', right,
-    d.dirty ? formatDiffSummary(diff) : 'Hover or focus a module below to preview stat deltas.');
-  diffStrip.setAttribute?.('data-drydock-diff', 'true');
-
-  // Module Picker
-  const pickerBox = h('div', 'drydock-card drydock-picker', right);
-  const dockFaction = dockFactionOf(ctx);
-  const rep = dockReputation(ctx, dockFaction);
-  const allStock = yardModulesFor(dockFaction, rep, { includeLocked: true });
-  const compatStock = selSlot ? allStock.filter((m) => canFitModule(row.classKey, selSlot.id, m.id)) : [];
-  const lockerItems = Array.isArray(ctx.world?.locker) ? ctx.world.locker : [];
-  const compatLocker = selSlot
-    ? lockerItems
-      .map((e) => ({ qty: e.qty, mod: getModule(e.id) }))
-      .filter((x) => x.mod && canFitModule(row.classKey, selSlot.id, x.mod.id))
-    : [];
-
-  // Source toggles: Owned Locker (0 UU) vs Station Stock (Buy)
-  const srcBar = h('div', 'drydock-filter-row', pickerBox);
-  const lockerSrcBtn = btn(
-    srcBar,
-    `Owned Locker (0 UU) [${compatLocker.length}]`,
-    () => { d.pickerSource = 'locker'; redraw(); },
-    d.pickerSource === 'locker' ? 'drydock-pill is-active' : 'drydock-pill',
-  );
-  lockerSrcBtn.setAttribute?.('data-drydock-source', 'locker');
-  const stockSrcBtn = btn(
-    srcBar,
-    `Station Stock (Buy) [${compatStock.length}]`,
-    () => { d.pickerSource = 'stock'; redraw(); },
-    d.pickerSource !== 'locker' ? 'drydock-pill is-active' : 'drydock-pill',
-  );
-  stockSrcBtn.setAttribute?.('data-drydock-source', 'stock');
-
-  // Role & Tier filter rows
-  const roleBar = h('div', 'drydock-filter-row is-compact', pickerBox);
-  for (const rf of ROLE_FILTERS) {
-    const rb = btn(
-      roleBar,
-      rf.label,
-      () => { d.roleFilter = rf.id; redraw(); },
-      d.roleFilter === rf.id ? 'drydock-chip is-active' : 'drydock-chip',
-    );
-    rb.setAttribute?.('data-drydock-role', rf.id);
-  }
-  const tierBar = h('div', 'drydock-filter-row is-compact', pickerBox);
-  for (const tVal of [0, 1, 2, 3, 4]) {
-    const tb = btn(
-      tierBar,
-      tVal === 0 ? 'All Tiers' : `T${tVal}`,
-      () => { d.tierFilter = tVal; redraw(); },
-      d.tierFilter === tVal ? 'drydock-chip is-active' : 'drydock-chip',
-    );
-    tb.setAttribute?.('data-drydock-tier', String(tVal));
-  }
-
-  // Build candidate list
-  const listWrap = h('div', 'drydock-mod-list', pickerBox);
-  listWrap.setAttribute?.('data-scroll-preserve', 'drydock-mod-list');
-  listWrap.setAttribute?.(
-    'data-scroll-context',
-    `${row.id}:${d.selectedSlotId || ''}:${d.pickerSource}:${d.roleFilter}:${d.tierFilter}`,
-  );
-  const baseCandidates = d.pickerSource === 'locker'
-    ? compatLocker.map((x) => ({
-      mod: x.mod,
-      source: 'locker',
-      qty: x.qty,
-      price: 0,
-      eligible: true,
-      minRep: 0,
-    }))
-    : compatStock.map((m) => ({
-      mod: m,
-      source: 'stock',
-      qty: lockerCount(ctx, m.id),
-      price: lockerCount(ctx, m.id) > 0 ? 0 : m.price,
-      eligible: lockerCount(ctx, m.id) > 0 ? true : m.eligible,
-      minRep: m.minRep,
-    }));
-
-  const filtered = baseCandidates.filter((c) => {
-    if (d.tierFilter > 0 && c.mod.tier !== d.tierFilter) return false;
-    if (!moduleMatchesRole(c.mod, d.roleFilter)) return false;
-    return true;
-  });
-
-  if (!selSlot) {
-    h('div', 'drydock-empty-note', listWrap, 'Select a socket on the left or hull bay.');
-  } else if (filtered.length === 0) {
-    h('div', 'drydock-empty-note', listWrap,
-      d.pickerSource === 'locker'
-        ? 'No compatible spare modules in Locker for this filter.'
-        : 'No compatible yard modules match these filters.');
-  } else {
-    const baseRowForDiff = { ...row, fit: draftFit };
-    for (let i = 0; i < filtered.length; i++) {
-      const c = filtered[i];
-      const mod = c.mod;
-      const isCurrent = selMod?.id === mod.id;
-      const locked = !c.eligible;
-      // Quick MW check
-      const previewFit = { ...draftFit, [selSlot.id]: { mod: mod.id } };
-      const previewStats = resolveShipFit({ ...row, fit: previewFit });
-      const wouldOverPower = !previewStats.powerOk;
-
-      const rowCls = [
-        'drydock-mod-row',
-        isCurrent ? 'is-fitted' : '',
-        locked ? 'is-locked' : '',
-        wouldOverPower ? 'is-overpower' : '',
-      ].filter(Boolean).join(' ');
-
-      const itemBtn = btn(
-        listWrap,
-        '',
-        () => {
-          if (locked) {
-            const rankName = rankFor(c.minRep)?.name || `Rep ${c.minRep}`;
-            ui.notice = `${mod.name} requires ${rankName} (${c.minRep}) standing.`;
-            redraw();
-            return;
-          }
-          drydockFitSlot(ctx, ui, { slotId: selSlot.id, moduleId: mod.id, hullId: row.id });
-          redraw();
-        },
-        rowCls,
-      );
-      itemBtn.setAttribute?.('data-drydock-mod', mod.id);
-      if (locked) itemBtn.setAttribute?.('aria-disabled', 'true');
-
-      const top = h('div', 'drydock-mod-top', itemBtn);
-      h('span', 'drydock-mod-name', top, mod.name);
-      const factionTag = Array.isArray(mod.factions) && mod.factions.length > 0
-        ? ` · ${FACTIONS[mod.factions[0]]?.name ?? mod.factions[0]}`
-        : '';
-      h('span', 'drydock-mod-tag', top, `T${mod.tier} ${mod.size}${factionTag}`);
-      const priceText = isCurrent
-        ? 'FITTED'
-        : c.qty > 0
-          ? `0 UU · Locker ×${c.qty}`
-          : `${c.price} UU`;
-      h('span', 'drydock-mod-price', top, priceText);
-
-      const meta = h('div', 'drydock-mod-meta', itemBtn,
-        `${moduleStatSummary(mod)} · ${mod.powerMW ?? 0} MW · ${mod.mass ?? 0} t`);
-      void meta;
-
-      if (locked) {
-        const rankName = rankFor(c.minRep)?.name || `Rep ${c.minRep}`;
-        h('div', 'drydock-lock-note', itemBtn, `LOCKED · Requires ${rankName} (${c.minRep}) · Current ${Math.round(rep)}`);
-      } else if (wouldOverPower) {
-        h('div', 'drydock-warn-note', itemBtn, `OVER POWER (${previewStats.usedMW}/${previewStats.reactorMW} MW)`);
-      }
-
-      // Hover & focus live spec diff preview (zero DOM rebuild!)
-      const showPreview = () => {
-        const previewDiff = diffShipFits(baseRowForDiff, { ...row, fit: previewFit });
-        diffStrip.textContent = formatDiffSummary(previewDiff, mod.name);
-      };
-      const clearPreview = () => {
-        diffStrip.textContent = d.dirty
-          ? formatDiffSummary(diff)
-          : 'Hover or focus a module below to preview stat deltas.';
-      };
-      itemBtn.addEventListener?.('mouseenter', showPreview);
-      itemBtn.addEventListener?.('focus', showPreview);
-      itemBtn.addEventListener?.('mouseleave', clearPreview);
-      itemBtn.addEventListener?.('blur', clearPreview);
-    }
-  }
-
-  // Batch Commit Cart
-  const cartBox = h('div', 'drydock-card drydock-cart', right);
-  const lockerTakeN = quote.fromLocker.reduce((n, x) => n + x.qty, 0);
-  const buyN = quote.toBuy.reduce((n, x) => n + x.qty, 0);
-  const displacedN = quote.toLocker.reduce((n, x) => n + x.qty, 0);
-  h('div', 'drydock-cart-summary', cartBox,
-    d.dirty
-      ? `Draft: ${buyN} buy (${quote.totalCost} UU) · ${lockerTakeN} from Locker (0 UU) · ${displacedN} → Locker`
-      : 'No uncommitted refit edits.');
-  if (d.dirty && !quote.valid && quote.blockDetail) {
-    h('div', 'drydock-danger-note', cartBox, quote.blockDetail);
-  }
-  const cartBtns = h('div', 'drydock-cart-btns', cartBox);
-  const confirmBtn = btn(
-    cartBtns,
-    d.dirty ? `Confirm Refit (${quote.totalCost} UU)` : 'Confirm Refit',
-    () => {
-      drydockConfirmRefit(ctx, ui, { hullId: row.id });
-      redraw();
-    },
-    'screen-btn screen-btn-warm drydock-confirm-btn',
-  );
-  confirmBtn.disabled = !d.dirty || !quote.valid;
-  confirmBtn.setAttribute?.('data-drydock-confirm', 'true');
-
-  const resetBtn = btn(
-    cartBtns,
-    'Reset Draft',
-    () => {
-      discardDrydockDraft(ctx, ui);
-      redraw();
-    },
-    'screen-btn drydock-reset-btn',
-  );
-  resetBtn.disabled = !d.dirty;
-  resetBtn.setAttribute?.('data-drydock-reset', 'true');
-
-  const chaffNeedsReload = row.id === mountedId && ctx.player
-    && Number.isFinite(ctx.player.chaffMax) && ctx.player.chaffMax > 0
-    && (Number.isFinite(ctx.player.chaffCharges) ? ctx.player.chaffCharges : 0) < ctx.player.chaffMax;
-  if (ammoQuote.missingRounds > 0 || chaffNeedsReload) {
-    const restockLabel = ammoQuote.missingRounds > 0
-      ? `Restock All Ammo — ${ammoQuote.missingRounds} rds (${ammoQuote.totalCost} UU)`
-      : 'Reload Chaff Countermeasures (0 UU)';
-    const restockBtn = btn(
-      cartBox,
-      restockLabel,
-      () => {
-        drydockRestockAll(ctx, ui, { hullId: row.id });
-        redraw();
-      },
-      'screen-btn drydock-restock-btn',
-    );
-    restockBtn.setAttribute?.('data-drydock-restock', 'true');
-  }
+  renderSelectedBanner(initSt);
+  renderBudgets(initSt);
+  renderPickerAndCart(initSt);
 }
 
 // ---------- Tab 4: Magical Module Locker ----------
