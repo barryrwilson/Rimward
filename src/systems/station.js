@@ -99,7 +99,7 @@ import { requestLaneClearance } from './npc.js';
 import { SUSPEND_AFTER_MS } from './controls.js';
 import { COURIER_SHADOW, DOSSIER_CONFLICT } from '../game/state.js';
 import { codeOf, shortLabel } from './bindings.js';
-import { settingsOwnsScreen } from './overlay-policy.js';
+import { guideOwnsScreen, settingsOwnsScreen } from './overlay-policy.js';
 import { nonMarketHoldSummaryParts } from '../game/cargo-manifest.js';
 import { renderHoldManifestBody, holdKeyShortLabel } from './hold-manifest.js';
 import {
@@ -10286,7 +10286,7 @@ export function initStation(ctx) {
   // UI-level keyboard (menu chrome — never writes ctx.input).
   window.addEventListener('keydown', (e) => {
     if (!ui.open) return;
-    if (settingsOwnsScreen() || ctx.settingsApi?.isOpen?.() === true) return;
+    if (guideOwnsScreen(ctx) || settingsOwnsScreen() || ctx.settingsApi?.isOpen?.() === true) return;
     const code = decodeKeyCode(e);
     const native = node => node && (/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName) || node.isContentEditable
       || (node.tagName === 'BUTTON' && node.id?.startsWith('market-bulk-')));

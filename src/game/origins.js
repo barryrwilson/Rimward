@@ -7,7 +7,7 @@ import { resolveShipFit } from './ship-fit.js';
 import { PHY } from './physics.js';
 import { disengage } from './autopilot.js';
 import { disengageAutomine } from './automine.js';
-import { settingsOwnsScreen } from '../systems/overlay-policy.js';
+import { guideOwnsScreen, settingsOwnsScreen } from '../systems/overlay-policy.js';
 
 /**
  * Origin selection (§25: origins create situations without imposing stories).
@@ -461,6 +461,7 @@ export function initOrigins(ctx) {
 
   function onKey(e) {
     try {
+      if (guideOwnsScreen(ctx)) return;
       if (ctx.settingsApi && typeof ctx.settingsApi.isOpen === 'function' && ctx.settingsApi.isOpen() === true) {
         return;
       }
@@ -468,7 +469,7 @@ export function initOrigins(ctx) {
     } catch {
       /* fail closed: skip choose rather than steal */
       try {
-        if (settingsOwnsScreen()) return;
+        if (guideOwnsScreen(ctx) || settingsOwnsScreen()) return;
       } catch { /* continue */ }
     }
     if (!e.code || e.code.length !== 6 || !e.code.startsWith('Digit')) return;

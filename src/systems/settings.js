@@ -341,6 +341,69 @@ export function initSettings(ctx) {
     if (A11Y_KEYS.includes(key)) addCheckbox(key, label);
   }
 
+  const guideRow = document.createElement('div');
+  guideRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;';
+  panel.appendChild(guideRow);
+
+  const openGuideBtn = document.createElement('button');
+  openGuideBtn.type = 'button';
+  openGuideBtn.textContent = "Open Pilot's Guide";
+  openGuideBtn.setAttribute('data-rw-open-guide', '1');
+  openGuideBtn.style.cssText =
+    'flex:1 1 160px;min-height:36px;padding:6px 10px;background:#102433;color:#6fd2e0;' +
+    'border:1px solid #6fd2e0;border-radius:2px;font:inherit;font-size:12px;' +
+    'letter-spacing:0.06em;cursor:pointer;';
+  openGuideBtn.addEventListener('focus', () => {
+    openGuideBtn.style.outline = '2px solid #6fd2e0';
+    openGuideBtn.style.outlineOffset = '2px';
+  });
+  openGuideBtn.addEventListener('blur', () => { openGuideBtn.style.outline = 'none'; });
+  openGuideBtn.addEventListener('click', () => {
+    try { ctx.guideApi?.open?.({ opener: openGuideBtn }); } catch { /* ignore */ }
+  });
+  guideRow.appendChild(openGuideBtn);
+
+  const replayTutBtn = document.createElement('button');
+  replayTutBtn.type = 'button';
+  replayTutBtn.textContent = 'Replay flight tutorial';
+  replayTutBtn.setAttribute('data-rw-replay-tutorial', '1');
+  replayTutBtn.style.cssText =
+    'flex:1 1 160px;min-height:36px;padding:6px 10px;background:#131e2e;color:#dfe9f4;' +
+    'border:1px solid #31445c;border-radius:2px;font:inherit;font-size:12px;' +
+    'letter-spacing:0.06em;cursor:pointer;';
+  replayTutBtn.addEventListener('focus', () => {
+    replayTutBtn.style.outline = '2px solid #6fd2e0';
+    replayTutBtn.style.outlineOffset = '2px';
+  });
+  replayTutBtn.addEventListener('blur', () => { replayTutBtn.style.outline = 'none'; });
+  guideRow.appendChild(replayTutBtn);
+
+  const guideStatus = document.createElement('div');
+  guideStatus.setAttribute('role', 'status');
+  guideStatus.setAttribute('aria-live', 'polite');
+  guideStatus.setAttribute('data-rw-tutorial-status', '1');
+  guideStatus.style.cssText = 'font-size:11px;color:#8fa6bd;min-height:14px;margin-top:4px;letter-spacing:0.04em;';
+  panel.appendChild(guideStatus);
+
+  replayTutBtn.addEventListener('click', () => {
+    try {
+      const api = ctx.onboardingApi;
+      if (!api || typeof api.replay !== 'function' || (typeof api.canReplay === 'function' && !api.canReplay())) {
+        guideStatus.textContent = 'Start or continue a run to replay the first-flight tutorial.';
+        return;
+      }
+      s.hints = true;
+      change();
+      refreshWidgets();
+      const restarted = api.replay();
+      guideStatus.textContent = restarted
+        ? 'Flight tutorial restarted — close Settings to begin Step 1.'
+        : 'Start or continue a run to replay the first-flight tutorial.';
+    } catch {
+      /* never throw from Settings */
+    }
+  });
+
   // --- text scale segmented row ---
   const scaleLabel = document.createElement('div');
   scaleLabel.textContent = 'TEXT SIZE';
@@ -1922,6 +1985,7 @@ export function initSettings(ctx) {
       root.style.pointerEvents = 'auto';
       panel.tabIndex = -1;
       panel.setAttribute('aria-modal', 'true');
+      guideStatus.textContent = '';
       refreshWidgets();
       startJoyMonitor();
       if (pendingRepairNote) {
@@ -1937,7 +2001,7 @@ export function initSettings(ctx) {
 
   function onCaptureKeyDown(e) {
     try {
-      if (!open) return;
+      if (!open || ctx.guideApi?.isOpen?.() === true) return;
       if (joyListen) {
         if (e.repeat) {
           e.preventDefault();
@@ -1985,7 +2049,7 @@ export function initSettings(ctx) {
 
   function onCaptureMouseDown(e) {
     try {
-      if (!open || !listeningId) return;
+      if (!open || !listeningId || ctx.guideApi?.isOpen?.() === true) return;
       const mcode = mouseCode(e && e.button);
       if ((e && e.button === 1) || (e && e.button === 2)) {
         try { e.preventDefault(); } catch { /* ignore */ }
@@ -2030,6 +2094,7 @@ export function initSettings(ctx) {
   window.addEventListener('keydown', (e) => {
     try {
       if (e.repeat) return;
+      if (ctx.guideApi?.isOpen?.() === true) return;
       if (joyListen) {
         if (e.code === 'Escape') {
           endJoyListen();
@@ -2077,6 +2142,13 @@ export function initSettings(ctx) {
     },
     pollJoystickNow() {
       try { if (open) pollJoyNow(); } catch { /* ignore */ }
+    },
+    setHints(next) {
+      try {
+        s.hints = next === true;
+        change();
+        refreshWidgets();
+      } catch { /* never throw */ }
     },
   };
 

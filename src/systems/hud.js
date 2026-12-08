@@ -1952,11 +1952,16 @@ export function initHud(ctx) {
   const cargoValueEl = el('div', 'rw-value', cargoRow, '0/0');
 
   // ---------- top-left controls help (collapsible, fades in combat) ----------
-  // The header button is the ONLY HUD element with pointer-events:auto so the
-  // panel can actually collapse; everything else stays click-through.
+  // The header buttons are interactive HUD controls; mousedown stops propagation
+  // and recenters the reticle so clicking them never fires weapons or pulls helm.
   const controls = el('section', 'rw-panel rw-controls rw-fade', root);
-  const controlsToggle = el('button', 'rw-controls-toggle', controls, 'CONTROLS ▸');
+  const controlsHead = el('div', 'rw-controls-head', controls);
+  const controlsToggle = el('button', 'rw-controls-toggle', controlsHead, 'CONTROLS ▸');
   controlsToggle.type = 'button';
+  const guideBtn = el('button', 'rw-guide-btn-hud', controlsHead, 'GUIDE');
+  guideBtn.type = 'button';
+  guideBtn.setAttribute('data-hud-guide', '1');
+  guideBtn.setAttribute('aria-label', "Open Pilot's Guide");
   const controlsBody = el('div', 'rw-controls-body', controls);
   const controlsList = el('ul', '', controlsBody);
   let controlsCollapsed = true;
@@ -2028,16 +2033,19 @@ export function initHud(ctx) {
     if (!controlsCollapsed) maybeFillControlsHelp(true);
     applyControlsCollapse();
   });
+  guideBtn.addEventListener('mousedown', guardHudMouseDown);
+  guideBtn.addEventListener('click', () => {
+    if (!agentOwnsShip(ctx)) neutralizeReticle(ctx);
+    guideBtn.blur?.();
+    try { ctx.guideApi?.open?.({ opener: guideBtn }); } catch { /* ignore */ }
+  });
 
-  // Onboarding creates `.rw-onboard-hint` on body (init runs before HUD).
-  // Reparent that same node onto #hud (not the reticle) so --rw-text-scale
-  // inherits. If reparent fails, stay on body and copy textScale.
+  // Onboarding keeps `.rw-onboard-hint` on document.body (z-index 25) so its
+  // docked Station Desk orientation strip sits cleanly above `.screen-overlay`
+  // (z-index 20) while still staying below Chart (30) / Hold (35) / Pause (50).
   try {
     const hintNode = document.querySelector('.rw-onboard-hint');
     if (hintNode && hintNode !== reticle && !reticle.contains(hintNode)) {
-      if (hintNode.parentNode !== root) root.appendChild(hintNode);
-    }
-    if (hintNode && hintNode.parentNode !== root) {
       const ts = ctx.settings && ctx.settings.textScale;
       if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
         hintNode.style.setProperty('--rw-text-scale', String(ts));

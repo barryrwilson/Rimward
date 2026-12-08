@@ -5,6 +5,7 @@ import { dropPartIfNotShip, toggleEnginePart } from '../game/subsys-aim.js';
 import { acceptedMiningOreKeys, fieldHasMatchingOre, rockMatchesOreKeys } from '../game/mining-ore-keys.js';
 import {
   canOpenPlayCard,
+  guideOwnsScreen,
   hailDigitsAllowed,
   overlayCause,
   playSurfaceBlocked,
@@ -234,7 +235,7 @@ export function neutralizeReticle(ctx) {
 }
 
 const HUD_INTERACTIVE_SELECTOR =
-  'button, select, input, textarea, a, [role="button"], .rw-controls, .rw-chip-stack, .rw-target';
+  'button, select, input, textarea, a, [role="button"], .rw-controls, .rw-chip-stack, .rw-target, .rw-onboard-hint, .rw-guide-overlay';
 
 function isInteractiveHudTarget(target) {
   try {
@@ -247,7 +248,7 @@ function isInteractiveHudTarget(target) {
       return true;
     }
     const cls = typeof node.className === 'string' ? node.className : '';
-    if (/\brw-(?:controls|chip-stack|target|automine|autopilot)\b/.test(cls)) return true;
+    if (/\brw-(?:controls|chip-stack|target|automine|autopilot|onboard-hint|guide-)\b/.test(cls)) return true;
   } catch {
     /* fail open to non-HUD */
   }
@@ -1622,8 +1623,9 @@ export function initControls(ctx) {
       if (physicalFireBlocked(ctx)) return;
     }
     try {
-      // Intentional Settings mutex (RW-002 PR1): skip all TRACKED while open.
+      // Intentional Settings / Pilot's Guide mutex: skip all TRACKED while open.
       if (typeof settingsOwnsScreen === 'function' && settingsOwnsScreen() === true) return;
+      if (typeof guideOwnsScreen === 'function' && guideOwnsScreen(ctx) === true) return;
     } catch { /* helper miss: keep flight keys */ }
     // Issue #163: Escape is the only human takeover while the agent owns the
     // ship. Under an overlay it keeps its overlay meaning (never rebindable).
