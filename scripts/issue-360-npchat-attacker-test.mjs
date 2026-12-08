@@ -95,7 +95,7 @@ function npcHitUntilRow(shooter, victim, budget = 40) {
 // 1 — source and schema pins.
 const combatSrc = readFileSync(new URL('../src/systems/combat.js', import.meta.url), 'utf8');
 const worldSrc = readFileSync(new URL('../src/game/world.js', import.meta.url), 'utf8');
-pin('combat.js mining npcHit names the player', /ctx\.emit\('npcHit', \{ ship: bestShip, damage: dmg, \.\.\.playerAttacker\(\) \}\)/.test(combatSrc));
+pin('combat.js mining npcHit names the player', /ctx\.emit\('npcHit', \{ ship: bestShip, damage: dmg,[^}]*\.\.\.playerAttacker\(\)[^}]*\}\)/.test(combatSrc));
 pin('combat.js projectile npcHit derives the shooter', /const npcWho = p\.fromPlayer \? playerAttacker\(\) : attackerIdentity\(p\.shooter\);/.test(combatSrc));
 pin('combat.js unknown shooter publishes the explicit marker', /\.\.\.\(npcWho \|\| \{ attackerUnknown: true \}\)/.test(combatSrc));
 pin('world.js fireMilestone carries cause', /function fireMilestone\(ctx, id, line, cause = 'player'\)/.test(worldSrc));

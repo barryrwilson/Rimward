@@ -359,6 +359,7 @@ function setPaused(next) {
     else pauseEl.style.display = 'none';
     syncPauseCover();
     try { ctx.berthApi?.syncPausedLoad?.(); } catch { /* berth LOAD text is optional */ }
+    try { ctx.songApi?.syncPaused?.(ctx.flags.paused); } catch { /* audio pause sync is optional */ }
   } catch { /* never throw from pause paint */ }
 }
 ctx.setPaused = setPaused;
