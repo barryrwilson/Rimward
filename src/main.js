@@ -31,7 +31,7 @@ import { attachCelestialLayer, syncCelestialCamera } from './systems/celestial-l
 // Input + simulation systems
 import { initControls, agentControlClear, clearPhysicalFire } from './systems/controls.js';
 import { decodeKeyCode } from './systems/key-code.js';
-import { overlayIsOpen, settingsOwnsScreen, titleOwnsScreen } from './systems/overlay-policy.js';
+import { guideOwnsScreen, overlayIsOpen, settingsOwnsScreen, titleOwnsScreen } from './systems/overlay-policy.js';
 import { codeOf, shortLabel } from './systems/bindings.js';
 import { initBio } from './game/bio.js';
 import { initWorld } from './game/world.js';
@@ -54,6 +54,7 @@ import { initSave } from './game/save.js';
 import { initSettings } from './systems/settings.js';
 import { initOrigins } from './game/origins.js';
 import { initOnboarding } from './systems/onboarding.js';
+import { initPilotsGuide } from './systems/pilots-guide.js';
 import { initGalaxyChart } from './systems/galaxychart.js';
 import { initHoldManifest } from './systems/hold-manifest.js';
 import { initAgentApi } from './systems/agent-api.js';
@@ -203,6 +204,7 @@ const systemDefs = [
   ['save', initSave],
   ['origins', initOrigins],
   ['onboarding', initOnboarding],
+  ['pilotsGuide', initPilotsGuide],
   ['galaxyChart', initGalaxyChart],
   ['holdManifest', initHoldManifest],
   ['modelsBrowser', initModelsBrowser],
@@ -353,7 +355,7 @@ pauseLegend.style.cssText =
   'text-align:center;letter-spacing:.12em;font-size:13px;color:#9fd9d0;margin-bottom:8px;';
 pausePanel.appendChild(pauseLegend);
 
-const PAUSE_ACTIONS = Object.freeze(['resume', 'settings', 'berth', 'title']);
+const PAUSE_ACTIONS = Object.freeze(['resume', 'guide', 'settings', 'berth', 'title']);
 function addPauseButton(id, label) {
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -377,6 +379,7 @@ function addPauseButton(id, label) {
   pausePanel.appendChild(btn);
 }
 addPauseButton('resume', 'RESUME');
+addPauseButton('guide', "PILOT'S GUIDE");
 addPauseButton('settings', 'SETTINGS');
 addPauseButton('berth', 'BERTH RECORDS');
 addPauseButton('title', 'TITLE');
@@ -384,6 +387,7 @@ document.body.appendChild(pauseEl);
 
 function pauseCovered() {
   try {
+    if (guideOwnsScreen(ctx)) return true;
     if (titleOwnsScreen()) return true;
     if (overlayIsOpen(ctx, 'berth')) return true;
     if (settingsOwnsScreen()) return true;
@@ -437,6 +441,7 @@ function setPaused(next) {
   } catch { /* never throw from pause paint */ }
 }
 ctx.setPaused = setPaused;
+try { ctx.guideApi?.setOnChange?.(() => syncPauseCover()); } catch { /* ignore */ }
 
 function runPauseAction(id) {
   try {
@@ -450,6 +455,14 @@ function runPauseAction(id) {
     if (pauseCovered()) return;
     if (id === 'resume') {
       setPaused(false);
+      return;
+    }
+    if (id === 'guide') {
+      try {
+        const opener = pausePanel.querySelector('[data-pause-action="guide"]');
+        ctx.guideApi?.open?.({ opener });
+      } catch { /* skip guide open */ }
+      syncPauseCover();
       return;
     }
     if (id === 'settings') {
@@ -491,6 +504,7 @@ function overlayBindCode(id, fallback) {
 
 function settingsMutexOwns() {
   try {
+    if (guideOwnsScreen(ctx)) return true;
     if (settingsOwnsScreen()) return true;
     if (ctx.settingsApi && typeof ctx.settingsApi.isOpen === 'function' && ctx.settingsApi.isOpen() === true) {
       return true;

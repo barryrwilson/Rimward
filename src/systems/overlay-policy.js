@@ -96,6 +96,21 @@ export function settingsOwnsScreen() {
   }
 }
 
+/** Pilot's Guide z-82 modal: sits above Settings (80), Title (70), and Pause (50). */
+export function guideOwnsScreen(ctx) {
+  try {
+    if (ctx && ctx.guideApi && typeof ctx.guideApi.isOpen === 'function' && ctx.guideApi.isOpen() === true) {
+      return true;
+    }
+    const w = typeof window !== 'undefined' ? window : null;
+    const api = w && w.__ctx && w.__ctx.guideApi;
+    if (api && typeof api.isOpen === 'function' && api.isOpen() === true) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function isTypingFocus() {
   try {
     const focus = typeof document !== 'undefined' ? document.activeElement : null;
@@ -115,6 +130,9 @@ export function isTypingFocus() {
  */
 export function overlayCause(ctx) {
   try {
+    if (guideOwnsScreen(ctx) === true) return 'guide';
+  } catch { /* helper miss */ }
+  try {
     if (typeof titleOwnsScreen === 'function' && titleOwnsScreen() === true) return 'title';
   } catch { /* helper miss */ }
   try {
@@ -131,6 +149,7 @@ export function overlayCause(ctx) {
 
 export function playSurfaceBlocked(ctx) {
   try {
+    if (guideOwnsScreen(ctx)) return true;
     if (titleOwnsScreen()) return true;
     if (ctx && ctx.models && typeof ctx.models.isOpen === 'function' && ctx.models.isOpen()) return true;
     if (isTypingFocus()) return true;

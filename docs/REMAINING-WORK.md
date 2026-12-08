@@ -1,3 +1,19 @@
+## Action-verified first-flight tutorial & replayable in-game Pilot's Guide — #465
+
+Implemented on `feat/issue-465-tutorial-pilots-guide`. Replaced the self-destructing dismiss-on-any-key onboarding toast flashes with a calm, non-blocking, action-verified 6-step first-flight checklist and added a replayable, live-keybind-aware in-game **Pilot's Guide** accessible from Title, Pause (`P`), Settings (`O`), and HUD:
+
+- `src/systems/onboarding.js` & `src/ui/hud.css`:
+  - Removed the destructive global `keydown → hide()` auto-dismiss so movement or unbound keys never wipe unread guidance.
+  - Added the 6-step action-verified checklist (`look` Steer & Center → `throttle` Throttle & Full Stop → `dock` Dock at Home Station → `station` Station Desk Orientation → `chart` Chart & Travel → `sensors` Sensors, Hailing & Hold) with live keybind/steering-mode prompts, live progress cues, and explicit `Skip step`, `Guide`, and `Dismiss` buttons (reticle-neutralized and `mousedown`-isolated so clicking never fires weapons or pulls the nose).
+  - Kept `.rw-onboard-hint` on `document.body` at `z-index: 25` (above docked `.screen-overlay` `20`, below Chart `30` / Hold `35` / Hail `40` / Pause `50`) outside the 80 px HUD-01 reticle hub and clear of the docked `.screen-panel`, never setting `ctx.flags.paused` or auto-opening overlays.
+  - Persists progress solely inside existing JSON-safe `ctx.world.onboarding.seen` (no new `WORLD_FIELDS`), preserves legacy save compatibility for pre-#465 6-ID `seen` arrays so contextual hints (`gate`, `combat`, `mine`, `feed`, `repair`, `saved`) continue seamlessly, respects live `ctx.settings.hints`, `--rw-text-scale`, `rw-colorblind`, `rw-contrast`, and `rw-reduced-motion`, and exposes session-only `ctx.onboardingApi` (`canReplay`, `replay`, `skipStep`, `dismiss`, `getState`).
+- `src/systems/pilots-guide.js` & `src/ui/screens.css` (new, text-safe `textContent` only, 0 `innerHTML`, 0 `Math.random()`):
+  - Full keyboard-accessible modal overlay (`#rw-pilots-guide`, `z-index: 82`, above Settings `80`, Models `80`, Title `70`, Pause `50`; below WebGL-lost `95` & Fatal `99`) with 4 live-keybind-aware tabs (`Getting Started`, `Flight & Controls`, `Contracts & Nav`, `Combat & Cargo`), active steering-mode callout, `Replay Flight Tutorial` footer action, focus trapping, arrow-key tab switching, and Escape close that preserves underlying surfaces and restores opener focus.
+- Entry points & overlay mutex (`src/systems/overlay-policy.js`, `src/systems/title.js`, `src/main.js`, `src/systems/settings.js`, `src/systems/hud.js`, `src/systems/controls.js`, `src/systems/station.js`, `src/game/origins.js`, `scripts/lib/boot-harness.mjs`):
+  - Added `guideOwnsScreen(ctx)` to `overlayCause` (`'guide'`) and `playSurfaceBlocked` while keeping `OVERLAY_IDS` unchanged.
+  - Added `PILOT'S GUIDE` to Title (`#rw-title-guide`), Pause (`[data-pause-action="guide"]`), Settings (`Open Pilot's Guide` + `Replay flight tutorial` under `Onboarding hints`), and the HUD `.rw-controls` header (`GUIDE`, firing 0 shots on click).
+- Tests: updated `scripts/boot-test.mjs` Wave 6 onboarding and Wave 40 title pins; added `scripts/issue-465-onboarding-pilots-guide-test.mjs` (`npm run test:onboarding-guide`, wired into `test:boot`) and `scripts/issue-465-onboarding-pilots-guide-live-probe.mjs` (`npm run test:onboarding-guide-live`).
+
 ## Laptop trackpad & keyboard flight comfort, steering modes & HUD click-fire fix — #467
 
 Implemented on `feat/issue-467-laptop-trackpad-flight`. Eliminated zero-deadzone raw cursor twitchiness, added full keyboard pitch/yaw and secondary fire, added trackpad-friendly steering modes and scroll-wheel throttle, fixed interactive HUD clicks firing weapons and yanking the ship's nose, and collapsed the `JOYSTICK` section in Settings when no flight stick is detected:

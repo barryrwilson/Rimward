@@ -264,6 +264,7 @@ export async function bootGameSystems() {
   const { initSave, snapshot, restore, clearAutosave } = await import('../../src/game/save.js');
   const { initOrigins } = await import('../../src/game/origins.js');
   const { initOnboarding } = await import('../../src/systems/onboarding.js');
+  const { initPilotsGuide } = await import('../../src/systems/pilots-guide.js');
   const { initGalaxyChart } = await import('../../src/systems/galaxychart.js'); // wave-21 runtime chart (same init slot as main.js)
   const { initHoldManifest } = await import('../../src/systems/hold-manifest.js'); // issue #449: in-flight hold/manifest overlay (same slot as main.js)
   const { initWakes } = await import('../../src/systems/wakes.js'); // wave 30: flee wake trails + wreck-field discovery (same init slot as main.js)
@@ -289,7 +290,7 @@ export async function bootGameSystems() {
     ['station', initStation], ['landmarks', initLandmarks], ['gate', initGate], ['controls', initControls], ['autopilot', initAutopilot], ['automine', initAutomine], ['flee', initAgentFlee], ['settings', initSettings], ['bio', initBio],
     ['ship', initShip], ['world', initWorld], ['contacts', initContacts], ['mystery', initMystery], ['epics', initEpics], ['jump', initJump], ['nav', initNav], ['traffic', initTraffic],
     ['npc', initNpc], ['midTraffic', initMidTraffic], ['farTraffic', initFarTraffic], ['combat', initCombat], ['pods', initPods], ['wakes', initWakes], ['hail', initHail],
-    ['song', initSong], ['save', initSave], ['origins', initOrigins], ['onboarding', initOnboarding], ['galaxychart', initGalaxyChart], ['holdManifest', initHoldManifest], ['agentapi', initAgentApi], ['hud', initHud],
+    ['song', initSong], ['save', initSave], ['origins', initOrigins], ['onboarding', initOnboarding], ['pilotsGuide', initPilotsGuide], ['galaxychart', initGalaxyChart], ['holdManifest', initHoldManifest], ['agentapi', initAgentApi], ['hud', initHud],
   ];
   // Canonical pre-GLB procedural station UUID Math.random strides. When a
   // faction migrates from procedural JS boxes to a Blender GLB (which makes 0

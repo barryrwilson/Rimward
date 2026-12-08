@@ -1415,8 +1415,15 @@ body.rw-contrast #hud .rw-contacts-stroke {
   padding: 6px 10px;
 }
 
+.rw-controls-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
 .rw-controls-toggle {
-  pointer-events: auto; /* CONTROLS toggle; flight-chip / rock buttons also click */
+  pointer-events: auto; /* CONTROLS toggle; GUIDE / flight-chip / rock buttons also click */
   cursor: pointer;
   background: none;
   border: none;
@@ -1426,6 +1433,29 @@ body.rw-contrast #hud .rw-contacts-stroke {
   letter-spacing: 0.28em;
   text-transform: uppercase;
   color: var(--cyan);
+}
+
+.rw-guide-btn-hud {
+  pointer-events: auto;
+  cursor: pointer;
+  background: rgba(111, 242, 224, 0.08);
+  border: 1px solid rgba(111, 242, 224, 0.35);
+  border-radius: 2px;
+  padding: 1px 6px;
+  font: inherit;
+  font-size: calc(9px * var(--rw-text-scale, 1));
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+
+.rw-guide-btn-hud:hover,
+.rw-guide-btn-hud:focus-visible {
+  color: var(--white);
+  border-color: var(--cyan);
+  background: rgba(111, 242, 224, 0.18);
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
 }
 
 .rw-controls-toggle:hover,
@@ -1450,26 +1480,153 @@ body.rw-contrast #hud .rw-contacts-stroke {
 
 .rw-controls.collapsed .rw-controls-body { display: none; }
 
-/* First-minute lesson rail (Onb01). One node, not the 80 px reticle.
-   Tokens work on #hud (after reparent) and on body (if #hud is missing). */
+/* Action-verified first-flight checklist & contextual hint rail (#465).
+   Lives on document.body at z-index 25: above docked .screen-overlay (20),
+   below Galaxy Chart (30), Hold Manifest (35), Hail (40), and Pause (50).
+   Outside the 80 px HUD-01 reticle hub. */
 .rw-onboard-hint {
-  position: absolute;
+  --rw-accent: #6ff2e0;
+  --rw-warn: #ffb454;
+  --panel: rgba(9, 16, 30, 0.86);
+  --panel-edge: rgba(111, 242, 224, 0.32);
+  --white: #dce8f4;
+  --dim: #9ab0c7;
+  position: fixed;
   left: 14px;
-  top: 48px;
-  z-index: 35;
-  padding: 6px 14px;
-  background: var(--panel, rgba(9, 16, 30, 0.78));
-  border: 1px solid rgba(111, 242, 224, 0.25);
+  top: 52px;
+  z-index: 25;
+  width: min(330px, calc(100vw - 28px));
+  padding: 9px 12px;
+  background: var(--panel);
+  border: 1px solid var(--panel-edge);
+  border-left: 3px solid var(--rw-accent);
   border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(2, 6, 13, 0.6), 0 4px 16px rgba(0, 0, 0, 0.5);
   font-family: 'Cascadia Mono', Consolas, Menlo, 'Courier New', monospace;
   font-size: calc(11px * var(--rw-text-scale, 1));
-  letter-spacing: 0.08em;
-  color: var(--cyan, var(--rw-accent, #6ff2e0));
+  line-height: 1.42;
+  letter-spacing: 0.03em;
+  color: var(--white);
   pointer-events: none;
 }
 
-body > .rw-onboard-hint {
-  position: fixed;
+.rw-onboard-hint.is-context-hint {
+  width: auto;
+  max-width: min(420px, calc(100vw - 28px));
+  padding: 6px 12px;
+  color: var(--rw-accent);
+  letter-spacing: 0.06em;
+}
+
+.rw-onboard-hint.is-docked-strip {
+  left: 14px;
+  top: 52px;
+  transform: none;
+  width: min(300px, calc(100vw - 28px));
+  padding: 9px 12px;
+  background: rgba(9, 16, 30, 0.94);
+  border-color: rgba(111, 242, 224, 0.45);
+}
+
+@media (max-width: 1120px) {
+  .rw-onboard-hint.is-docked-strip {
+    left: 50%;
+    top: auto;
+    bottom: 8px;
+    transform: translateX(-50%);
+    width: min(740px, calc(100vw - 24px));
+    padding: 6px 12px;
+  }
+}
+
+.rw-onboard-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.rw-onboard-tag {
+  font-size: calc(9.5px * var(--rw-text-scale, 1));
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--rw-accent);
+}
+
+.rw-onboard-title {
+  font-size: calc(11px * var(--rw-text-scale, 1));
+  font-weight: 600;
+  color: var(--white);
+}
+
+.rw-onboard-body {
+  color: var(--white);
+}
+
+.rw-onboard-hint.is-context-hint .rw-onboard-body {
+  color: var(--rw-accent);
+}
+
+.rw-onboard-progress {
+  margin-top: 5px;
+  font-size: calc(10px * var(--rw-text-scale, 1));
+  color: var(--rw-warn);
+  letter-spacing: 0.04em;
+}
+
+.rw-onboard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.rw-onboard-hint.is-docked-strip .rw-onboard-actions {
+  margin-top: 5px;
+}
+
+.rw-onboard-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  min-height: 24px;
+  padding: 3px 8px;
+  background: rgba(14, 25, 42, 0.92);
+  color: var(--white);
+  border: 1px solid rgba(111, 242, 224, 0.36);
+  border-radius: 2px;
+  font: inherit;
+  font-size: calc(10px * var(--rw-text-scale, 1));
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.rw-onboard-btn:hover,
+.rw-onboard-btn:focus-visible {
+  color: var(--rw-accent);
+  border-color: var(--rw-accent);
+  background: rgba(20, 38, 60, 0.96);
+  outline: 2px solid var(--rw-accent);
+  outline-offset: 2px;
+}
+
+body.rw-colorblind .rw-onboard-hint {
+  --rw-accent: #56B4E9;
+  --rw-warn: #E69F00;
+}
+
+body.rw-contrast .rw-onboard-hint {
+  --white: #ffffff;
+  --dim: #c6d8ea;
+  --panel: rgba(4, 8, 17, 0.96);
+  --panel-edge: rgba(160, 205, 245, 0.72);
+}
+
+body.rw-reduced-motion .rw-onboard-hint,
+body.rw-reduced-motion .rw-onboard-hint * {
+  animation: none !important;
+  transition: none !important;
 }
 
 /* hull state text flag: redundant cue beside the petals (color/blink alone

@@ -45,7 +45,7 @@
 import { hasAutosave, clearAutosave } from '../game/save.js';
 import { disengage } from '../game/autopilot.js';
 import { disengageAutomine } from '../game/automine.js';
-import { settingsOwnsScreen } from './overlay-policy.js';
+import { guideOwnsScreen, settingsOwnsScreen } from './overlay-policy.js';
 import { codeOf } from './bindings.js';
 
 /**
@@ -59,6 +59,7 @@ export function initTitle(ctx) {
   let confirmArmed = false;
   let newBtn = null;
   let newIndex = 0;
+  let guideBtn = null;
   let startEntries = [];
 
   function closeTitle() {
@@ -90,6 +91,7 @@ export function initTitle(ctx) {
     confirmArmed = false;
     newBtn = null;
     newIndex = 0;
+    guideBtn = null;
 
     const hasSave = hasAutosave();
     const showContinue = fromPause === true || hasSave;
@@ -151,6 +153,18 @@ export function initTitle(ctx) {
           }
         },
       },
+      {
+        id: 'rw-title-guide',
+        action: 'guide',
+        label: "PILOT'S GUIDE",
+        run: () => {
+          try {
+            ctx.guideApi?.open?.({ opener: guideBtn });
+          } catch {
+            /* never throw */
+          }
+        },
+      },
     ];
     const visibleEntries = showContinue
       ? entries
@@ -190,6 +204,8 @@ export function initTitle(ctx) {
       if (entry.action === 'new') {
         newBtn = btn;
         newIndex = index + 1;
+      } else if (entry.action === 'guide') {
+        guideBtn = btn;
       }
       menu.appendChild(btn);
     });
@@ -212,6 +228,9 @@ export function initTitle(ctx) {
       // early-out the title would swallow the browser's own keys before it ever
       // sees them (init order, not z-order, decides who runs first).
       if (ctx.models?.isOpen?.()) return;
+      try {
+        if (guideOwnsScreen(ctx)) return;
+      } catch { /* yield check is best-effort */ }
       try {
         if (ctx.settingsApi && typeof ctx.settingsApi.isOpen === 'function' && ctx.settingsApi.isOpen() === true) {
           return;

@@ -1499,35 +1499,49 @@ ctx.player.hull = 1e9;
 // Travel: post-hotfix we are in hollowreach — BFS-hop back to freehold.
 travelTo('freehold', 'wave6 return');
 
-// -- a. onboarding: one-time hint shows, key-dismisses, honors the setting ---
+// -- a. onboarding: action-verified checklist, non-dismissal on unrelated keys, hints toggle ---
 // Test SETUP: replay the teaching pass from scratch — earlier waves already
 // showed (and banked) most hints. Pin origin so the lesson gate holds even if
-// a prior section cleared it. The module re-resolves ctx.world.onboarding
-// every frame (save restores swap the field wholesale), so resetting the
-// current record's seen is enough. First visible lesson card is look.
+// a prior section cleared it. Step 1 ('look') displays after origin pick, must
+// NOT vanish on an unrelated key (KeyZ), advances on real steer + settle (or
+// explicit skip), and respects ctx.settings.hints = false live.
 ctx.world.origin = 'greenhand';
 ctx.world.onboarding ??= { seen: [] };
 ctx.world.onboarding.seen.length = 0;
-tick(2, 'onboarding look hint');
-const hintCardVisible = (frag) => [...walkDom(document.body)]
-  .some((n) => typeof n.textContent === 'string' && n.textContent.includes(frag) && n.style?.display === 'block');
-const lookHintShown = hintCardVisible('look and turn');
+ctx.onboardingApi?.replay?.();
+tick(2, 'onboarding look checklist');
+const onboardNode = ctx.onboardingApi?.element
+  ?? [...walkDom(document.body)].find((n) => typeof n.className === 'string' && n.className.split(/\s+/).includes('rw-onboard-hint'));
+const onboardTextNow = () => (onboardNode
+  ? [...walkDom(onboardNode)].map((n) => n.textContent || '').join(' ')
+  : '');
+const hintCardVisible = (frag) => !!(onboardNode && onboardNode.style?.display === 'block' && onboardTextNow().includes(frag));
+const lookHintShown = hintCardVisible('Steer & Center');
+const lookNotPrematurelySeen = !ctx.world.onboarding.seen.includes('look');
+dispatchKey('KeyZ'); // unrelated key must NOT dismiss the checklist
+tick(2, 'hint survives unrelated key');
+const lookSurvivesUnrelatedKey = hintCardVisible('Steer & Center') && !ctx.world.onboarding.seen.includes('look');
+// Complete Step 1 via real keyboard steering + release through controls.js:
+for (const fn of winListeners.keydown ?? []) fn({ code: 'ArrowRight', repeat: false, preventDefault() {} });
+tick(3, 'onboarding steer turn');
+for (const fn of winListeners.keyup ?? []) fn({ code: 'ArrowRight', preventDefault() {} });
+tick(12, 'onboarding steer settle');
 const lookSeen = ctx.world.onboarding.seen.includes('look');
-dispatchKey('KeyZ'); // any key dismisses the visible hint; KeyZ is unbound
-tick(1, 'hint dismiss');
-const lookHintHidden = !hintCardVisible('look and turn');
+const advancedToThrottle = hintCardVisible('Throttle & Full Stop');
 // Suppression: hints off, fresh 'dock' condition (parked by the station) —
 // no card, no seen entry.
 ctx.settings.hints = false;
 ctx.ship.object.position.set(...SYSTEMS.freehold.station.position);
 ctx.ship.velocity.set(0, 0, 0);
 tick(3, 'hints suppressed');
-const dockHintSuppressed = !ctx.world.onboarding.seen.includes('dock') && !hintCardVisible('J — dock');
+const dockHintSuppressed = !ctx.world.onboarding.seen.includes('dock') && onboardNode?.style?.display === 'none';
 ctx.settings.hints = true; // restore — later sections read settings live
 const w6onboardingChecks = {
   lookHintShown,
+  lookNotPrematurelySeen,
+  lookSurvivesUnrelatedKey,
   lookSeenOnce: lookSeen && ctx.world.onboarding.seen.filter((id) => id === 'look').length === 1,
-  dismissedOnKey: lookHintHidden,
+  advancedToThrottle,
   suppressionRespected: dockHintSuppressed,
   hintsRestored: ctx.settings.hints === true,
 };
@@ -9728,10 +9742,10 @@ const w40aClass = w40Root()?.className ?? '';
 const w40aChecks = {
   pausedWhileOpen: ctx40a.flags.paused === true,
   rootClassed: w40aClass.includes('screen-overlay') && w40aClass.includes('title-overlay'),
-  threeEntries: w40aBtns.length === 3,
+  fourEntries: w40aBtns.length === 4,
   noContinueEntry: !w40aBtns.some((b) => b.dataset?.titleAction === 'continue'),
-  labelsExact: w40aBtns.map((b) => b.textContent).join('|') === '[1] NEW GAME|[2] MODELS|[3] SETTINGS',
-  legendExact: w40Text('title-legend') === 'PRESS 1-3 OR CLICK',
+  labelsExact: w40aBtns.map((b) => b.textContent).join('|') === "[1] NEW GAME|[2] MODELS|[3] SETTINGS|[4] PILOT'S GUIDE",
+  legendExact: w40Text('title-legend') === 'PRESS 1-4 OR CLICK',
   taglineExact: w40Text('title-tagline') === 'A LIVING FRONTIER',
 };
 console.log('wave40a fresh boot menu:', JSON.stringify(w40aChecks));
@@ -9755,9 +9769,9 @@ const ctx40c = w40Ctx();
 initTitle(ctx40c);
 const w40cBtns = w40Buttons();
 const w40cChecks = {
-  fourEntries: w40cBtns.length === 4,
+  fiveEntries: w40cBtns.length === 5,
   continueLeads: w40cBtns[0]?.dataset?.titleAction === 'continue' && w40cBtns[0]?.textContent === '[1] CONTINUE',
-  legendExact: w40Text('title-legend') === 'PRESS 1-4 OR CLICK',
+  legendExact: w40Text('title-legend') === 'PRESS 1-5 OR CLICK',
   pausedWhileOpen: ctx40c.flags.paused === true,
 };
 titleActionBtn('continue').click();
