@@ -181,6 +181,7 @@ export function initSettings(ctx) {
     document.body.classList.toggle('rw-contrast', s.highContrast);
     document.body.classList.toggle('rw-reduced-motion', s.reducedMotion);
     if (hudEl) hudEl.style.setProperty('--rw-text-scale', String(s.textScale));
+    try { ctx.songApi?.syncAudioSettings?.(); } catch { /* audio settings sync is optional */ }
   }
 
   function persist() {

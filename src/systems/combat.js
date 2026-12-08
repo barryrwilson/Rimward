@@ -1558,7 +1558,11 @@ export function initCombat(ctx) {
 
   /** Beam off: hide every beam-layer visual and re-prime the emission
    * clocks. Particle pools are NOT touched — live bursts finish naturally. */
+  let miningAudioMode = 'off';
+  let miningAudioTier = 1;
+
   function hideMiningFx() {
+    miningAudioMode = 'off';
     beamMesh.visible = false;
     beamCore.visible = false;
     beamGlow.visible = false;
@@ -2316,7 +2320,13 @@ export function initCombat(ctx) {
 
   function applyNpcHitEvents(s, dmg, events, p, hitPos, hitVel, vFam, fam, shielded) {
     const npcWho = p.fromPlayer ? playerAttacker() : attackerIdentity(p.shooter);
-    ctx.emit('npcHit', { ship: s, damage: dmg, ...(npcWho || { attackerUnknown: true }) });
+    ctx.emit('npcHit', {
+      ship: s,
+      damage: dmg,
+      shielded: !!shielded,
+      family: fam || vFam || 'energy',
+      ...(npcWho || { attackerUnknown: true }),
+    });
     let shieldBrokeLayer = null;
     for (let j = 0; j < events.length; j++) {
       const ev = events[j];
@@ -2402,7 +2412,7 @@ export function initCombat(ctx) {
         bestShip.ai.lastAttacker = 'player';
       }
       markPlayerEngaged(bestShip, now);
-      ctx.emit('npcHit', { ship: bestShip, damage: dmg, ...playerAttacker() });
+      ctx.emit('npcHit', { ship: bestShip, damage: dmg, shielded: !!shielded, family: 'beam', ...playerAttacker() });
       let beamShieldBroke = null;
       for (let j = 0; j < events.length; j++) {
         const ev = events[j];
@@ -3216,7 +3226,9 @@ export function initCombat(ctx) {
         bestShip.ai.lastAttacker = 'player';
       }
       markPlayerEngaged(bestShip, now);
-      ctx.emit('npcHit', { ship: bestShip, damage: dmg, ...playerAttacker() });
+      ctx.emit('npcHit', { ship: bestShip, damage: dmg, shielded: !!bestShielded, family: 'mining', ...playerAttacker() });
+      miningAudioTier = laserTier;
+      miningAudioMode = 'cutting';
       let beamShieldBroke = null;
       for (const ev of events) {
         if (ev.type === 'shieldDown') {
@@ -3242,6 +3254,10 @@ export function initCombat(ctx) {
       const hardness = bestEntry.hardness ?? 1;
       const oreDef = ORE_TYPES[oreKey];
       const blocked = hardness > laserTier; // wave-51 hardness gate
+      miningAudioTier = laserTier;
+      if (!secondaryOnly || miningAudioMode === 'off') {
+        miningAudioMode = blocked ? 'blocked' : 'cutting';
+      }
       if (!secondaryOnly) {
         paintContactGlow(blocked ? BLOCKED_TINT : oreDef.sparkColor, reduced, laserBeamWidth);
         paintCutRing(blocked ? BLOCKED_TINT : oreDef.sparkColor, laserCoreColor, blocked, reduced, tierNorm, beamBoost);
@@ -3289,10 +3305,15 @@ export function initCombat(ctx) {
         }
       }
     } else if (!secondaryOnly) {
+      miningAudioTier = laserTier;
+      if (miningAudioMode === 'off') miningAudioMode = 'beam';
       beamGlow.visible = false;
       cutRing.visible = false;
       mineSparkClock = MINE_SPARK_INTERVAL;
       mineDustClock = MINE_DUST_INTERVAL;
+    } else {
+      miningAudioTier = laserTier;
+      if (miningAudioMode === 'off') miningAudioMode = 'beam';
     }
     return true;
   }
@@ -3705,6 +3726,7 @@ export function initCombat(ctx) {
   return {
     update(dt) {
       const now = ctx.world.time;
+      miningAudioMode = 'off';
       reclaimHullMarks();
       // Wave 51: a fresh field reuses asteroid ids — reset the mineBlocked
       // throttle so the first refusal in the new system fires immediately.
@@ -3736,6 +3758,7 @@ export function initCombat(ctx) {
         hideMiningFx();
         clearMiningParticles();
         hideAllCombatBeams();
+        ctx.songApi?.setMiningBeam?.('off', 1);
         return;
       }
       const player = ctx.player;
@@ -4077,6 +4100,7 @@ export function initCombat(ctx) {
       // 8. Volumetric 3D shields, HDR weapon shader clocks, hull flinch springs,
       // molten armor burns, shockwave rings, missile/psionic trails & damage plumes.
       fx.update(dt, missilePool, npcMissilePool, pool);
+      ctx.songApi?.setMiningBeam?.(miningAudioMode, miningAudioTier);
     },
   };
 }

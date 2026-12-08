@@ -1,3 +1,68 @@
+## Per-weapon & impact SFX, mining beam audio & Living Ship voices — #455
+
+Implemented on `feat/issue-454-faction-combat-music`. Replaced uniform weapon/impact pips with distinct per-family procedural SFX, mining beam feedback, shield-vs-hull impact separation, and Living-Ship-gated cetacean voices:
+
+- `src/game/weapon-sfx.js` (new, pure, DOM-free):
+  - Covers all 18 weapon families (`energy`, `beam`, `plasma`, `kinetic`, `rail`, `flak`, `disruptor`, `emp`, `missile`, `torpedo`, `swarm`, `mine`, `tractor`, `turret`, `turret_pd`, `turret_kinetic`, `psionic`, `mining`) with per-family throttle intervals (`MIN_GAP_BY_FAMILY`), slot-size pitch scaling (`sizeScaleForMod`), shield-vs-hull impact resolution (`resolveImpactKind`), and `screen`-vs-`shell` break classification (`resolveShieldBreakKind`).
+- `src/game/living-voice.js` (new, pure, DOM-free):
+  - Gates shipboard whalesong strictly on `isLivingPlayerHull(ctx)` (`resolveLivingVoiceProfile`), defining distinct cetacean/abyssal voice profiles across all 6 Living Ship hull classes (`light`, `cutter`, `heavy`, `ace`, `freighter`, `frigate`) aligned with `LIVING_GAIT` and colored by `beautiful` vs `unknowables` lineages (`LINEAGE_COLORING`) plus burner and `bio.mood` shifts.
+- `src/systems/combat.js` & `src/systems/song.js`:
+  - Added additive `{ shielded, family }` payload fields to all 3 `npcHit` emit sites in `combat.js` and tracked live mining audio state (`off`, `beam`, `cutting`, `blocked`, plus `miningAudioTier`) via `ctx.songApi?.setMiningBeam(mode, tier)`.
+  - Replaced uniform cue playback for `playerFire`/`npcFire`/`playerHit`/`npcHit`/`shieldDown`/`npcDestroyed`/`mineHit`/`mineBlocked` with pooled procedural synthesizers (`MAX_SFX_VOICES = 18`, `sfxOsc`/`sfxNoise`, persistent `miningBed` resonator) routed through the `effects` bus with strict `onended` disconnect cleanup.
+  - Wired `playCetaceanGlide`, `playEcholocationClicks`, and stereo shimmer delay (`voiceDelaySend`) on the `voice` bus for living hulls, keeping mechanical (`built`) hulls silent while preserving §29 `songShift` (`answering`/`deepened`/`answered`) mystery echoes.
+- `scripts/issue-455-weapon-sfx-bio-voices-test.mjs` (`npm run test:weapon-sfx-bio`, wired into `test:boot`) and `scripts/issue-455-weapon-sfx-bio-live-probe.mjs` (`npm run test:weapon-sfx-bio-live`) verify all 18 weapon families, mining beam/cutting/blocked PCM audio, shield-vs-hull impact + break separation, built hull silence + §29 echo, all 6 × 2 living ship voices, and zero console/page/network errors.
+
+## Per-faction system music & adaptive combat tension music — #454
+
+Implemented on `feat/issue-454-faction-combat-music`. Replaced the bare
+two-oscillator mood pad and flat 55 Hz combat hum with composed procedural
+per-faction system themes across all 12 `FACTIONS` and a multi-layered
+cinematic adaptive combat tension score:
+
+- `src/game/faction-music.js` (new, pure, DOM-free):
+  - Authored `FACTION_THEMES` with distinct tempos, 4-chord harmonic
+    progressions (`chords`), 3 curated melodic motifs per faction (`motifs`),
+    pad voicings, and 4-bar combat chord/ostinato profiles (`combat.chords`)
+    for all 12 `FACTIONS` keys (`freehold`, `redledger`, `veridian`, `hollow`,
+    `independent`, `ferrous`, `gilded`, `beautiful`, `congregation`, `assembly`,
+    `lamplighter`, `unknowables`).
+  - Added `factionThemeFor`, `computeFactionPhraseGap`,
+    `initialFactionPhraseDelay`, `bandPadScale`, `createCombatTracker`,
+    `stepCombatTracker`, and `combatStageFor` to scale phrase pacing by
+    `BANDS[band].songGapMult` and track dynamic combat intensity (`calm` /
+    `alert` / `engaged` / `critical`) from `ctx.flags.combat`, hostile threat
+    count/proximity, shield/hull damage, and combat events with smooth attack
+    and release ramps.
+- `src/systems/song.js`, `src/main.js`, `src/systems/settings.js`:
+  - Built dual-deck 4-voice stereo-spread analog pads (`padDecks`) gliding
+    smoothly through each faction's 4-chord progression (`chordIndex`), plus 5
+    procedural instrument synthesizers (`playPluck`, `playHorn`, `playBell` 2-op
+    FM, `playChoir` formant-filtered, `playPulse` VCF-plucked) performing each
+    faction's composed motifs through a warm lowpassed space reverb IR and
+    persistent stereo ping-pong delay (`musicDelaySend`) routed through `music`
+    bus (`musicVolume`, `masterVolume`, `muted`).
+  - Replaced the flat 55 Hz hum with a harmonic-progressing `combatBed` +
+    lookahead 8th-note sequencer (VCF-pulsed sub-bass, taiko/war-drum,
+    stereo-delayed dark synth arpeggios, tactical percussion, and critical
+    low-brass horn swells), ducking the ambient pad during combat and cooling
+    down smoothly afterward.
+  - Added capture-phase gesture unlock/resume (`keydown`, `pointerdown`,
+    `pointerup`, `click`) with suspended-state deck recovery, soft limiter
+    (`DynamicsCompressorNode`), `pauseGain` master gate, and `ctx.songApi`
+    (`getState`, `getAudioLevel`, `syncPaused`, `syncAudioSettings`) wired into
+    `setPaused` (`src/main.js`) and `apply` (`src/systems/settings.js`), while
+    preserving `reducedMotion`, docked attenuation, all existing
+    `CUES`/`HUD_ALERT_TYPES`, and §29 `songShift` whalesong on `voice` bus.
+- `scripts/issue-454-faction-combat-music-test.mjs` (`npm run
+  test:faction-combat-music`, wired into `test:boot`) and
+  `scripts/issue-454-faction-combat-music-live-probe.mjs` (`npm run
+  test:faction-combat-music-live`) verify all 12 faction themes, chord
+  progressions and motifs, `systemLoaded` deck crossfades, suspended gesture
+  recovery, `BANDS[band].songGapMult` deep-rim spacing, adaptive combat
+  escalation/cooldown, settings/pause/mute handling, headless safety, and live
+  Chromium WebAudio unlock + audible non-clipping PCM output with zero
+  console/page/network errors.
+
 ## Equippable Automine Computer module, ore selector & continuous system mining — #457
 
 Implemented on `feat/issue-457-automine-module`. Replaced the built-in
