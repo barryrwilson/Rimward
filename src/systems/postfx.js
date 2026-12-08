@@ -35,7 +35,12 @@ export function createPostFx(renderer, scene, camera, opts = {}) {
   const tunnel = opts.tunnel || null;
   const hasDualPass = !!(bgScene && bgCamera);
 
+  const isContextLost = () => {
+    try { return !!renderer?.getContext?.()?.isContextLost?.(); } catch { return false; }
+  };
+
   const renderDirect = () => {
+    if (isContextLost()) return;
     const prevAutoClear = renderer.autoClear;
     if (!hasDualPass) {
       if (tunnel && tunnel.active) {
@@ -140,9 +145,12 @@ export function createPostFx(renderer, scene, camera, opts = {}) {
       bloomPass,
       baseBloomStrength: opts.strength ?? BLOOM_TUNING.strength,
       render() {
+        if (isContextLost()) return;
         composer.render();
       },
       setSize(width, height) {
+        if (isContextLost()) return;
+        if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return;
         const w = Math.max(1, Math.round(width));
         const h = Math.max(1, Math.round(height));
         const pr = renderer.getPixelRatio ? renderer.getPixelRatio() : 1;

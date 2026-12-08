@@ -20,7 +20,8 @@ import { configureShipAssets } from './systems/ship-assets.js';
 import { configureStationAssets } from './systems/station-assets.js';
 import { configureGateAssets } from './systems/gate-assets.js';
 import { configureLandmarkAssets } from './systems/landmark-assets.js';
-import { applyShipLighting, applyShipToneMapping } from './systems/ship-lighting.js';
+import { applyShipLighting, applyShipToneMapping, rebuildShipLighting } from './systems/ship-lighting.js';
+import { withoutGlobalRandom } from './game/random-scope.js';
 import { createPostFx } from './systems/postfx.js';
 import { createGateTransitTunnel } from './systems/gate-transit-tunnel.js';
 import { createGateTransitPass } from './systems/gate-transit-pass.js';
@@ -59,28 +60,38 @@ import { initAgentApi } from './systems/agent-api.js';
 import { initWakes } from './systems/wakes.js';
 import { SYSTEMS } from './game/state.js';
 
-let renderer;
-try {
-  renderer = new THREE.WebGLRenderer({ antialias: true });
-} catch (err) {
-  // MSAA context allocation can fail under GPU memory pressure (or a
-  // half-crashed GPU process) even when a plain context would succeed —
-  // retry once without antialiasing before declaring WebGL unavailable.
+function createWebGLRenderer({ fatalOnFail = true } = {}) {
+  let next;
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: false });
-    console.warn('WebSim: antialiased WebGL context failed; running without MSAA.', err);
-  } catch (err2) {
-    window.__websimFatal?.(
-      'WebGL is unavailable in this browser, so the sim cannot render.\n\n' +
-        String(err2) +
-        '\n\nCheck chrome://gpu — "WebGL" should say Hardware accelerated. If hardware acceleration is disabled (Settings → System), enable it and relaunch.',
-    );
-    throw err2;
+    next = new THREE.WebGLRenderer({ antialias: true });
+  } catch (err) {
+    // MSAA context allocation can fail under GPU memory pressure (or a
+    // half-crashed GPU process) even when a plain context would succeed —
+    // retry once without antialiasing before declaring WebGL unavailable.
+    try {
+      next = new THREE.WebGLRenderer({ antialias: false });
+      console.warn('WebSim: antialiased WebGL context failed; running without MSAA.', err);
+    } catch (err2) {
+      if (fatalOnFail) {
+        window.__websimFatal?.(
+          'WebGL is unavailable in this browser, so the sim cannot render.\n\n' +
+            String(err2) +
+            '\n\nCheck chrome://gpu — "WebGL" should say Hardware accelerated. If hardware acceleration is disabled (Settings → System), enable it and relaunch.',
+        );
+        throw err2;
+      }
+      return null;
+    }
   }
+  const w = Math.max(1, Math.floor(window.innerWidth || 1280));
+  const h = Math.max(1, Math.floor(window.innerHeight || 720));
+  next.setSize(w, h);
+  next.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  applyShipToneMapping(next);
+  return next;
 }
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-applyShipToneMapping(renderer);
+
+let renderer = createWebGLRenderer({ fatalOnFail: true });
 document.getElementById('app').appendChild(renderer.domElement);
 configureShipAssets(renderer);
 configureStationAssets(renderer);
@@ -114,7 +125,7 @@ attachCelestialLayer(ctx, {
 });
 const transitTunnel = createGateTransitTunnel();
 const transitPass = createGateTransitPass();
-const postfx = createPostFx(renderer, scene, camera, {
+let postfx = createPostFx(renderer, scene, camera, {
   bgScene: celestialScene,
   bgCamera: celestialCamera,
   tunnel: transitTunnel,
@@ -201,18 +212,57 @@ const systemDefs = [
 ];
 const systems = systemDefs.map(([name, init]) => ({ name, update: init(ctx)?.update }));
 
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+const IDLE_PAUSED_RENDER_MS = 1000;
+const WARMUP_RENDER_MS = 3000;
+const RECOVERY_RETRY_DELAYS_MS = [1500, 3000, 4500];
+
+let contextLost = false;
+let pausedByContextLoss = false;
+let recoveryTimer = null;
+let recoveryAttempts = 0;
+let lastRenderWallMs = 0;
+let warmupUntilWallMs = performance.now() + WARMUP_RENDER_MS;
+let needsRender = true;
+let lastPausedState = null;
+
+function isRendererContextLost(r = renderer) {
+  try {
+    return !!r?.getContext?.()?.isContextLost?.();
+  } catch {
+    return false;
+  }
+}
+
+function syncViewportSize() {
+  const w = Math.floor(window.innerWidth || 0);
+  const h = Math.floor(window.innerHeight || 0);
+  // Display sleep or window minimization can emit 0x0 resize events; skip so
+  // camera.aspect never becomes 0 / 0 = NaN and render targets stay >= 1px.
+  if (w < 1 || h < 1) return false;
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
   celestialCamera.aspect = camera.aspect;
   celestialCamera.updateProjectionMatrix();
   transitTunnel.syncLens(camera);
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  postfx.setSize(window.innerWidth, window.innerHeight);
+  if (!isRendererContextLost()) {
+    renderer.setSize(w, h);
+    postfx.setSize(w, h);
+  }
+  needsRender = true;
+  return true;
+}
+
+window.addEventListener('resize', () => {
+  syncViewportSize();
 });
 
 const clock = new THREE.Clock();
-renderer.setAnimationLoop(() => {
+function frameLoop() {
+  if (!contextLost && isRendererContextLost()) {
+    onContextLost(null);
+  }
+  if (contextLost) return;
+
   const dt = Math.min(clock.getDelta(), 0.1);
   ctx.elapsed += dt;
   // Issue #121: stamp the frame so observe() can tell a suspended loop (a
@@ -220,6 +270,12 @@ renderer.setAnimationLoop(() => {
   const frameWallMs = performance.now();
   ctx.frameGapMs = ctx.frameWallMs > 0 ? frameWallMs - ctx.frameWallMs : 0;
   ctx.frameWallMs = frameWallMs;
+
+  if (lastPausedState !== ctx.flags.paused) {
+    lastPausedState = ctx.flags.paused;
+    needsRender = true;
+  }
+
   // Title/models can also pause directly. Clear physical fire even when the
   // simulation (and therefore controls.update) is frozen by their ownership.
   if (ctx.flags.paused) clearPhysicalFire(ctx);
@@ -239,6 +295,18 @@ renderer.setAnimationLoop(() => {
     ctx.lastEvents = ctx.events; // previous frame's queue, for early-system consumers
     ctx.events = [];             // fresh queue for this frame
   }
+
+  // Throttle GPU rendering while hidden (0 FPS) or resting paused after boot
+  // warmup (1 FPS heartbeat) so sitting at the title screen overnight never
+  // hammers the GPU with 60 FPS MSAA + HalfFloat bloom passes.
+  if (document.hidden === true) return;
+  if (ctx.flags.paused) {
+    const due = needsRender ||
+      frameWallMs < warmupUntilWallMs ||
+      (frameWallMs - lastRenderWallMs >= IDLE_PAUSED_RENDER_MS);
+    if (!due) return;
+  }
+
   syncCelestialCamera(ctx);
   if (transitTunnel.active) transitTunnel.syncLens(camera);
   if (ctx.perf) {
@@ -248,7 +316,13 @@ renderer.setAnimationLoop(() => {
   } else {
     postfx.render();
   }
-});
+  needsRender = false;
+  lastRenderWallMs = frameWallMs;
+  if (!contextLost && isRendererContextLost()) {
+    onContextLost(null);
+  }
+}
+renderer.setAnimationLoop(frameLoop);
 
 // Pause is orchestrator-owned: a direct listener so it works while the
 // system loop is frozen (controls.js doesn't run when paused).
@@ -451,6 +525,236 @@ window.addEventListener('keydown', (e) => {
     }
   } catch { /* never throw from pause keys */ }
 });
+
+// ---- WebGL context-loss recovery (prevents white broken-canvas screen after sleep) ----
+const recoveryOverlay = document.createElement('div');
+recoveryOverlay.setAttribute('role', 'alertdialog');
+recoveryOverlay.setAttribute('aria-modal', 'true');
+recoveryOverlay.setAttribute('aria-label', 'Graphics context reset');
+recoveryOverlay.style.cssText =
+  'position:fixed;inset:0;display:none;align-items:center;justify-content:center;' +
+  'padding:24px;background:rgba(2,6,13,0.92);color:#dce8f4;z-index:95;' +
+  'font:14px/1.45 "Cascadia Mono",Consolas,"Courier New",monospace;pointer-events:auto;';
+
+const recoveryPanel = document.createElement('div');
+recoveryPanel.style.cssText =
+  'display:flex;flex-direction:column;gap:12px;min-width:280px;max-width:480px;' +
+  'padding:20px 24px;background:linear-gradient(180deg,#101826 0%,#0a101b 100%);' +
+  'border:1px solid #2c3d52;border-radius:2px;box-shadow:0 12px 48px rgba(0,0,0,0.65);';
+recoveryOverlay.appendChild(recoveryPanel);
+
+const recoveryTitle = document.createElement('div');
+recoveryTitle.textContent = 'GRAPHICS CONTEXT RESET';
+recoveryTitle.style.cssText =
+  'font-size:16px;letter-spacing:0.22em;color:#6ff2e0;text-transform:uppercase;';
+recoveryPanel.appendChild(recoveryTitle);
+
+const recoveryBody = document.createElement('div');
+recoveryBody.textContent = 'Restoring the 3D view after display sleep or GPU reset…';
+recoveryBody.style.cssText = 'color:#dce8f4;';
+recoveryPanel.appendChild(recoveryBody);
+
+const recoveryReloadBtn = document.createElement('button');
+recoveryReloadBtn.type = 'button';
+recoveryReloadBtn.textContent = 'RELOAD';
+recoveryReloadBtn.style.cssText =
+  'min-height:44px;min-width:44px;width:100%;padding:10px 14px;cursor:pointer;' +
+  'font:14px "Cascadia Mono",Consolas,"Courier New",monospace;letter-spacing:0.12em;' +
+  'color:#6ff2e0;background:#0a1418;border:1px solid rgba(111,242,224,0.55);text-transform:uppercase;';
+recoveryReloadBtn.addEventListener('click', () => {
+  try { window.location.reload(); } catch { /* ignore */ }
+});
+recoveryPanel.appendChild(recoveryReloadBtn);
+document.body.appendChild(recoveryOverlay);
+
+function setRecoveryOverlayVisible(visible, text = null) {
+  if (typeof text === 'string') recoveryBody.textContent = text;
+  recoveryOverlay.style.display = visible ? 'flex' : 'none';
+}
+
+function clearRecoveryTimer() {
+  if (recoveryTimer !== null) {
+    clearTimeout(recoveryTimer);
+    recoveryTimer = null;
+  }
+}
+
+function scheduleContextRecovery(delayMs) {
+  clearRecoveryTimer();
+  recoveryTimer = setTimeout(() => {
+    recoveryTimer = null;
+    recreateRenderer();
+  }, delayMs);
+}
+
+function rebuildGpuResources() {
+  withoutGlobalRandom(() => {
+    applyShipToneMapping(renderer);
+    configureShipAssets(renderer);
+    configureStationAssets(renderer);
+    configureGateAssets(renderer);
+    configureLandmarkAssets(renderer);
+    rebuildShipLighting(renderer, scene);
+    try { postfx?.dispose?.(); } catch { /* ignore stale targets */ }
+    postfx = createPostFx(renderer, scene, camera, {
+      bgScene: celestialScene,
+      bgCamera: celestialCamera,
+      tunnel: transitTunnel,
+      transitPass,
+    });
+    attachGateTransitPostFx(transitPass, postfx, ctx, transitTunnel);
+    syncViewportSize();
+  });
+}
+
+function finishContextRecovery() {
+  clearRecoveryTimer();
+  contextLost = false;
+  recoveryAttempts = 0;
+  warmupUntilWallMs = performance.now() + WARMUP_RENDER_MS;
+  needsRender = true;
+  clock.getDelta();
+  if (renderer?.domElement?.style) renderer.domElement.style.visibility = '';
+  setRecoveryOverlayVisible(false);
+  if (pausedByContextLoss) {
+    pausedByContextLoss = false;
+    setPaused(false);
+  }
+  if (document.hidden !== true && !isRendererContextLost()) {
+    syncCelestialCamera(ctx);
+    if (transitTunnel.active) transitTunnel.syncLens(camera);
+    postfx.render();
+    needsRender = false;
+    lastRenderWallMs = performance.now();
+  }
+}
+
+function onContextLost(e) {
+  try { e?.preventDefault?.(); } catch { /* ignore */ }
+  if (contextLost) {
+    if (document.hidden !== true && recoveryTimer === null) {
+      scheduleContextRecovery(RECOVERY_RETRY_DELAYS_MS[0]);
+    }
+    return;
+  }
+  contextLost = true;
+  recoveryAttempts = 0;
+  // Hide the dead canvas immediately so Chrome never paints its white broken-canvas
+  // surface + corner icon over the dark #000 page background.
+  if (renderer?.domElement?.style) renderer.domElement.style.visibility = 'hidden';
+  clearPhysicalFire(ctx);
+  if (!ctx.flags.paused) {
+    pausedByContextLoss = true;
+    setPaused(true);
+  }
+  setRecoveryOverlayVisible(true, 'Restoring the 3D view after display sleep or GPU reset…');
+  if (document.hidden !== true) {
+    scheduleContextRecovery(RECOVERY_RETRY_DELAYS_MS[0]);
+  }
+}
+
+function onContextRestored() {
+  clearRecoveryTimer();
+  if (isRendererContextLost()) {
+    if (document.hidden !== true) scheduleContextRecovery(RECOVERY_RETRY_DELAYS_MS[0]);
+    return;
+  }
+  try {
+    rebuildGpuResources();
+    finishContextRecovery();
+  } catch (err) {
+    console.warn('WebSim: failed to rebuild GPU resources after context restore.', err);
+    contextLost = true;
+    if (renderer?.domElement?.style) renderer.domElement.style.visibility = 'hidden';
+    setRecoveryOverlayVisible(true, 'Restoring the 3D view after display sleep or GPU reset…');
+    if (document.hidden !== true) scheduleContextRecovery(RECOVERY_RETRY_DELAYS_MS[0]);
+  }
+}
+
+function detachCanvasListeners(canvas) {
+  if (!canvas || typeof canvas.removeEventListener !== 'function') return;
+  canvas.removeEventListener('webglcontextlost', onContextLost, false);
+  canvas.removeEventListener('webglcontextrestored', onContextRestored, false);
+}
+
+function attachCanvasListeners(canvas) {
+  if (!canvas || typeof canvas.addEventListener !== 'function') return;
+  canvas.addEventListener('webglcontextlost', onContextLost, false);
+  canvas.addEventListener('webglcontextrestored', onContextRestored, false);
+}
+
+function recreateRenderer() {
+  if (!contextLost || document.hidden === true) return;
+  if (!isRendererContextLost()) {
+    onContextRestored();
+    return;
+  }
+  recoveryAttempts += 1;
+  let swapped = false;
+  let oldRenderer = renderer;
+  let nextRenderer = null;
+  try {
+    withoutGlobalRandom(() => {
+      nextRenderer = createWebGLRenderer({ fatalOnFail: false });
+      if (!nextRenderer || isRendererContextLost(nextRenderer)) {
+        try { nextRenderer?.dispose?.(); } catch { /* ignore */ }
+        throw new Error('Replacement WebGL context unavailable');
+      }
+      oldRenderer.setAnimationLoop?.(null);
+      detachCanvasListeners(oldRenderer.domElement);
+      try { postfx?.dispose?.(); } catch { /* ignore */ }
+      try { oldRenderer.dispose?.(); } catch { /* ignore */ }
+      try { oldRenderer.domElement?.remove?.(); } catch { /* ignore */ }
+
+      renderer = nextRenderer;
+      ctx.renderer = renderer;
+      if (renderer.domElement?.style) renderer.domElement.style.visibility = 'hidden';
+      const appEl = document.getElementById('app');
+      appEl?.appendChild(renderer.domElement);
+      attachCanvasListeners(renderer.domElement);
+      swapped = true;
+
+      rebuildGpuResources();
+      renderer.setAnimationLoop(frameLoop);
+    });
+    finishContextRecovery();
+  } catch (err) {
+    console.warn('WebSim: automatic WebGL renderer replacement failed.', err);
+    if (!swapped && nextRenderer && nextRenderer !== renderer) {
+      try { nextRenderer.dispose?.(); } catch { /* ignore */ }
+      try { nextRenderer.domElement?.remove?.(); } catch { /* ignore */ }
+    }
+    if (recoveryAttempts < RECOVERY_RETRY_DELAYS_MS.length) {
+      scheduleContextRecovery(RECOVERY_RETRY_DELAYS_MS[recoveryAttempts]);
+    } else {
+      setRecoveryOverlayVisible(
+        true,
+        'The browser could not restore WebGL automatically after sleep. Click RELOAD to resume.',
+      );
+      try { recoveryReloadBtn.focus(); } catch { /* ignore */ }
+    }
+  }
+}
+
+function handleWakeOrFocus() {
+  if (document.hidden === true) return;
+  clock.getDelta();
+  syncViewportSize();
+  needsRender = true;
+  if (isRendererContextLost()) {
+    if (!contextLost) {
+      onContextLost(null);
+    } else if (recoveryTimer === null && recoveryAttempts < RECOVERY_RETRY_DELAYS_MS.length) {
+      scheduleContextRecovery(RECOVERY_RETRY_DELAYS_MS[recoveryAttempts]);
+    }
+  } else if (contextLost) {
+    onContextRestored();
+  }
+}
+
+attachCanvasListeners(renderer.domElement);
+document.addEventListener('visibilitychange', handleWakeOrFocus);
+window.addEventListener('focus', handleWakeOrFocus);
 
 // Fatal trap (index.html): errors after this flag are mid-session, not startup.
 window.__rimwardBooted = true;

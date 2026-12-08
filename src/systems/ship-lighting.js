@@ -228,3 +228,25 @@ export function applyShipLighting(renderer, scene) {
     scene.environmentIntensity = SHIP_LIGHT_RIG.environmentIntensity;
   }
 }
+
+/**
+ * Dispose any previously cached PMREM environment texture for `renderer` and
+ * rebuild `scene.environment` synchronously (used after WebGL context loss).
+ *
+ * @param {THREE.WebGLRenderer} renderer
+ * @param {THREE.Scene} scene
+ */
+export function rebuildShipLighting(renderer, scene) {
+  if (!renderer || !scene || typeof renderer.getContext !== 'function') return;
+  const cached = environments.get(renderer);
+  const current = scene.environment;
+  if (cached) {
+    environments.delete(renderer);
+    try { cached.dispose?.(); } catch { /* ignore stale GL handle */ }
+  }
+  if (current && current !== cached) {
+    try { current.dispose?.(); } catch { /* ignore stale GL handle */ }
+  }
+  scene.environment = null;
+  applyShipLighting(renderer, scene);
+}

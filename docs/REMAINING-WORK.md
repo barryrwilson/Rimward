@@ -1,3 +1,18 @@
+## WebGL context-loss recovery & idle title-screen GPU throttle
+
+Fixed the overnight solid-white canvas behind the live HUD (Chrome's `webglcontextlost` broken-canvas surface + corner icon after Windows sleep, GPU reset, or Chrome Memory Saver eviction while sitting paused on the Title screen):
+
+- `src/systems/ship-lighting.js`:
+  - Added `rebuildShipLighting(renderer, scene)` to dispose any stale cached PMREM `scene.environment` texture and synchronously regenerate the 360-degree HDR reflection rig inside `withoutGlobalRandom`.
+- `src/systems/postfx.js`:
+  - Guarded `renderDirect()`, `render()`, and `setSize()` in `createPostFx` with `isContextLost()` and finite `>= 1` dimension checks so `EffectComposer` and `UnrealBloomPass` never render against a lost GL context.
+- `src/main.js`:
+  - Added `webglcontextlost` / `webglcontextrestored` listeners plus wake/focus/tick `isContextLost()` detection, immediately hiding the dead `<canvas>` over `#000`, pausing active flight while recovering, and showing a dark `GRAPHICS CONTEXT RESET` dialog with a `RELOAD` fallback.
+  - Rebuilds asset-loader renderer bindings, tone mapping, PMREM lighting, and `postfx` on native `webglcontextrestored`; if the browser never restores the context within `1500 ms` (with `3000 ms` / `4500 ms` retries), `recreateRenderer()` swaps in a fresh `WebGLRenderer`, disposes the dead one, rebuilds GPU resources, and resumes rendering automatically.
+  - Throttled GPU rendering when `document.hidden === true` (0 FPS) or paused after the 3 s boot/restore warmup (1 FPS heartbeat via `IDLE_PAUSED_RENDER_MS = 1000`, immediate on state/resize/focus changes) while keeping active flight unthrottled, and ignored `0x0` display-sleep resize events in `syncViewportSize()` so `camera.aspect` never becomes `NaN`.
+
+Verified: `npm run build` and `npm run test:boot` pass; live headless Chromium WebGL verification against `vite preview` of `dist/` confirmed idle title-screen 1 FPS throttling (3 composite frames / 48 passes over 2.51 s across 347 rAF ticks vs 26/26 unthrottled flight frames in 1 s), transient `WEBGL_lose_context` + `restoreContext()` recovery, permanent `WEBGL_lose_context` automatic `WebGLRenderer` replacement, `0x0` resize `camera.aspect` preservation, `0%` white pixels during/after loss, and 0 console/page errors.
+
 ## Per-weapon & impact SFX, mining beam audio & Living Ship voices — #455
 
 Implemented on `feat/issue-454-faction-combat-music`. Replaced uniform weapon/impact pips with distinct per-family procedural SFX, mining beam feedback, shield-vs-hull impact separation, and Living-Ship-gated cetacean voices:
