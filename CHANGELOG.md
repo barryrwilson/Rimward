@@ -1,5 +1,122 @@
 # Changelog
 
+## v0.3.0 — 2026-12-08
+
+> **Note:** For my friend Luke, thanks for giving Rimward a spin.
+
+Rimward v0.3.0 delivers 26 commits of outfitting, audio, onboarding, controls,
+navigation, and visual upgrades since v0.2.0, distributed as a download-only
+static `dist/` archive. Issue numbers link the GitHub issue; PR-only entries
+link the pull request.
+
+### Shipyard, Drydock, and Outfitting
+
+- **Curated hull sockets, T1–T4 catalog, & save v3 migration:** added curated
+  per-hull sockets, a T1–T4 weapon and equipment catalog, a shared module
+  locker, and automatic v2→v3 save migration
+  ([#441](https://github.com/barryrwilson/Rimward/issues/441),
+  [#445](https://github.com/barryrwilson/Rimward/pull/445)).
+- **Unified 4-tab Drydock & 3D/2D Placement Bay:** Hangar, Yard, Outfit &
+  Placement, and Locker tabs with an interactive 3D orbit hull bay, 2D SVG
+  blueprint fallback, live mounted 3D hardpoints and articulated turrets, Role
+  Presets, live power/mass/heat budgets, smooth scroll-preserving sub-menus, a
+  redesigned jitter-free 3-pane layout, and Agent API drydock parity
+  ([#442](https://github.com/barryrwilson/Rimward/issues/442),
+  [#446](https://github.com/barryrwilson/Rimward/pull/446),
+  [#463](https://github.com/barryrwilson/Rimward/issues/463)).
+- **T1–T4 weapons, configurable fire groups, & career equipment:** 16 weapon
+  families and 4 turret classes across configurable fire groups 1–5, plus
+  reactor, drive, shield, armor, field repair, chaff, refinery, smuggler hold,
+  stealth/sensor, passenger cabin, and reinforced brig modules with faction
+  yard stock ([#443](https://github.com/barryrwilson/Rimward/issues/443),
+  [#448](https://github.com/barryrwilson/Rimward/pull/448)).
+- **4-channel subsystem damage & yard repairs:** directional engine, weapons,
+  shields, and sensors damage states (Nominal/Degraded/Offline), `K` subsystem
+  targeting cycle, compact HUD plant/target subsystem rails, out-of-combat
+  auto-reboot, and 7-channel yard repairs
+  ([#444](https://github.com/barryrwilson/Rimward/issues/444),
+  [#451](https://github.com/barryrwilson/Rimward/pull/451)).
+
+### Onboarding, navigation, contracts, and cargo
+
+- **Action-verified Flight Tutorial & Pilot's Guide:** interactive step-by-step
+  flight tutorial verified against real player actions, paired with an in-game
+  Pilot's Guide reference
+  ([#465](https://github.com/barryrwilson/Rimward/issues/465),
+  [#469](https://github.com/barryrwilson/Rimward/pull/469)).
+- **Active Contract HUD Tracker & Galaxy Chart job markers:** live HUD tracker
+  for active contracts with automatic and one-click route plotting plus Galaxy
+  Chart markers for job destinations
+  ([#466](https://github.com/barryrwilson/Rimward/issues/466),
+  [#470](https://github.com/barryrwilson/Rimward/pull/470)).
+- **Multi-hop autopilot continuity & recovery beacons:** route autopilot now
+  persists across intermediate warp jumps and disengages immediately under
+  hostile fire or Escape, alongside high-visibility 3D salvage distress
+  beacons, edge-clamped directional arrows, and System Chart markers for
+  recovery pods ([#456](https://github.com/barryrwilson/Rimward/issues/456)).
+- **Ship Hold / Manifest overlay & cargo clarity:** dedicated Ship Hold overlay
+  (`I` in flight or from Dock Home) with commodity legality/unload guidance,
+  survivor and archive pod grouping, market hold reconciliation, and safe
+  in-flight jettison or docked discard
+  ([#449](https://github.com/barryrwilson/Rimward/issues/449),
+  [#452](https://github.com/barryrwilson/Rimward/pull/452)), plus station-aware
+  open-trade legality copy, Gilded transfer desk discoverability, and brig hold
+  capacity fixes ([#450](https://github.com/barryrwilson/Rimward/issues/450),
+  [#453](https://github.com/barryrwilson/Rimward/pull/453)).
+
+### Audio, controls, and VFX
+
+- **Per-faction music, adaptive combat score, & procedural SFX:** composed
+  ambient themes across all 12 factions, multi-stage adaptive combat music,
+  distinct procedural SFX across all 18 weapon families, mining resonance,
+  shield/hull impact and explosion separation, and Living Ship cetacean voices
+  ([#454](https://github.com/barryrwilson/Rimward/issues/454),
+  [#455](https://github.com/barryrwilson/Rimward/issues/455),
+  [#462](https://github.com/barryrwilson/Rimward/pull/462)).
+- **Laptop trackpad, keyboard, & flight-stick controls:** improved laptop
+  trackpad and keyboard flight with selectable steering modes and HUD click
+  handling ([#467](https://github.com/barryrwilson/Rimward/issues/467),
+  [#468](https://github.com/barryrwilson/Rimward/pull/468)), native Web Gamepad
+  / PXN-2113 Pro flight-stick support with live Settings calibration, 3-tier
+  enemy-fire joystick vibration via PXN WebHID auto-connect, and high-contrast
+  Settings checkboxes.
+- **Combat & propulsion VFX:** distinct twin-helix, phase-ring, and harmonic
+  resonance VFX for Psionic bolts
+  ([#447](https://github.com/barryrwilson/Rimward/pull/447)) and distinct
+  volumetric 3D afterburner plumes for Mech vs. Living hulls.
+
+### Mining, origins, world traffic, and stability
+
+- **Equippable Automine Computer & mining fixes:** equippable Automine Computer
+  module with ore selector and continuous in-system mining
+  ([#457](https://github.com/barryrwilson/Rimward/issues/457),
+  [#461](https://github.com/barryrwilson/Rimward/pull/461)), plus cleaned-up
+  depleted mining particle pools
+  ([#458](https://github.com/barryrwilson/Rimward/issues/458)).
+- **Origin starter hulls & station clearance:** Beautiful Ones Initiate begins
+  on the procedural Player Living Hull while other origins fly their starting
+  faction's light mechanical hull; enforced 320u rock-free station clearance
+  across all 101 systems, preloaded system traffic during warp emergence, and
+  tuned NPC role AI and station clearance
+  ([#459](https://github.com/barryrwilson/Rimward/issues/459),
+  [#460](https://github.com/barryrwilson/Rimward/pull/460)).
+- **Renderer resilience:** automatic WebGL context-loss recovery with PMREM
+  lighting rebuild, invalid-resize guards, and idle/hidden title GPU render
+  throttling.
+
+### Distribution and verification
+
+- Extract `rimward-v0.3.0-dist.zip` and serve its `dist/` directory over HTTP
+  at the origin root (for example,
+  `python -m http.server 8000 --bind 127.0.0.1 --directory dist`, then open
+  `http://localhost:8000/`). Opening `dist/index.html` directly over `file://`
+  or below a URL subpath is not supported because built assets use
+  root-absolute `/assets/` URLs.
+- Published assets (`rimward-v0.3.0-dist.zip`,
+  `rimward-v0.3.0-dist.zip.sha256`, and `release-manifest.json`) are built and
+  verified locally against the exact tagged commit with `npm run build`,
+  `npm run test:boot`, and `npm run release:package`.
+
 ## v0.2.0 — 2026-12-04
 
 Rimward v0.2.0 delivers 421 commits of visual, systemic, career, and Agent API
