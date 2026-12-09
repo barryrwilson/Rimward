@@ -1407,6 +1407,191 @@ body.rw-contrast #hud .rw-contacts-stroke {
   min-width: 132px;
 }
 
+/* ---------- active contract tracker (Issue #466, top-right below resources) ---------- */
+.rw-contract-tracker {
+  top: calc(24px + 86px * var(--rw-text-scale, 1));
+  right: 14px;
+  width: 278px;
+  max-width: min(304px, 34vw);
+  padding: 7px 10px;
+  border-left: 2px solid #f6c453;
+  pointer-events: none;
+  z-index: 25;
+}
+
+.rw-contract-tracker.is-hidden {
+  display: none;
+}
+
+.rw-contract-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.rw-contract-kicker {
+  font-size: calc(8.5px * var(--rw-text-scale, 1));
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: #f6c453;
+}
+
+.rw-contract-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+}
+
+.rw-contract-pager.is-hidden {
+  display: none;
+}
+
+.rw-contract-cycle {
+  pointer-events: auto;
+  cursor: pointer;
+  background: rgba(9, 16, 30, 0.72);
+  border: 1px solid rgba(111, 242, 224, 0.3);
+  border-radius: 2px;
+  color: var(--cyan);
+  font: inherit;
+  font-size: calc(9px * var(--rw-text-scale, 1));
+  line-height: 1;
+  padding: 2px 5px;
+}
+
+.rw-contract-cycle:hover,
+.rw-contract-cycle:focus-visible {
+  border-color: var(--cyan);
+  color: var(--white);
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+
+.rw-contract-count {
+  font-size: calc(9px * var(--rw-text-scale, 1));
+  color: var(--dim);
+  letter-spacing: 0.06em;
+}
+
+.rw-contract-timer {
+  margin-left: auto;
+  font-size: calc(10px * var(--rw-text-scale, 1));
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+}
+
+.rw-contract-timer.is-urgent {
+  color: var(--amber, #f5b952);
+  font-weight: 600;
+}
+
+.rw-contract-timer.is-hidden {
+  display: none;
+}
+
+.rw-contract-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rw-contract-title {
+  font-size: calc(11px * var(--rw-text-scale, 1));
+  color: var(--white);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rw-contract-pay {
+  flex-shrink: 0;
+  font-size: calc(10px * var(--rw-text-scale, 1));
+  color: var(--good, #7dd87d);
+  letter-spacing: 0.06em;
+}
+
+.rw-contract-pay.is-hidden {
+  display: none;
+}
+
+.rw-contract-dest {
+  margin-top: 2px;
+  font-size: calc(9.5px * var(--rw-text-scale, 1));
+  color: var(--cyan);
+  letter-spacing: 0.04em;
+  line-height: 1.25;
+}
+
+.rw-contract-dest.is-hidden {
+  display: none;
+}
+
+.rw-contract-step {
+  margin-top: 2px;
+  font-size: calc(9.5px * var(--rw-text-scale, 1));
+  color: var(--dim);
+  letter-spacing: 0.03em;
+  line-height: 1.3;
+}
+
+.rw-contract-actions {
+  margin-top: 5px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.rw-contract-actions.is-hidden {
+  display: none;
+}
+
+.rw-contract-plot {
+  pointer-events: auto;
+  cursor: pointer;
+  background: rgba(9, 16, 30, 0.85);
+  border: 1px solid rgba(111, 242, 224, 0.45);
+  border-radius: 2px;
+  color: var(--cyan);
+  font: inherit;
+  font-size: calc(9px * var(--rw-text-scale, 1));
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+}
+
+.rw-contract-plot:hover,
+.rw-contract-plot:focus-visible {
+  background: rgba(111, 242, 224, 0.14);
+  border-color: var(--cyan);
+  color: var(--white);
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+
+body.rw-contrast #hud .rw-contract-tracker {
+  background: rgba(4, 8, 17, 0.94);
+  border-color: rgba(160, 205, 245, 0.55);
+  border-left: 2px solid #f6c453;
+}
+
+body.rw-colorblind #hud .rw-contract-kicker,
+body.rw-colorblind #hud .rw-contract-timer.is-urgent {
+  color: #E69F00;
+}
+
+body.rw-colorblind #hud .rw-contract-tracker {
+  border-left-color: #E69F00;
+}
+
+/* Keep the contract tracker clear of the ?agent=1 badge on the right rail. */
+body:has(.rw-agent-badge:not(.is-hidden)) #hud .rw-contract-tracker {
+  right: 180px;
+}
+
 /* ---------- controls help (top-left, collapsible, fades in combat) ---------- */
 .rw-controls {
   top: 14px;
@@ -2454,6 +2639,120 @@ body.rw-reduced-motion #hud[data-family='bio'] .rw-reticle::after {
 .rw-shadow-assignment button:disabled { opacity: .65; cursor: default; }
 .rw-shadow-assignment button:focus-visible { outline: 2px solid var(--rw-accent); outline-offset: 3px; }
 
+/* Issue #466: active contracts strip inside Galaxy Chart */
+.rw-galaxy-contracts {
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  border: 1px solid rgba(246, 196, 83, 0.38);
+  border-left: 3px solid #f6c453;
+  background: rgba(14, 21, 34, 0.85);
+  max-height: 120px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.rw-galaxy-contracts[hidden] {
+  display: none;
+}
+
+.rw-galaxy-contracts-title {
+  margin: 0 0 4px;
+  font-size: calc(9.5px * var(--rw-text-scale, 1));
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #f6c453;
+}
+
+.rw-galaxy-contracts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rw-galaxy-contract-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: calc(10.5px * var(--rw-text-scale, 1));
+  line-height: 1.3;
+}
+
+.rw-galaxy-contract-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rw-galaxy-contract-title {
+  color: var(--white);
+  font-weight: 500;
+}
+
+.rw-galaxy-contract-dest {
+  color: var(--rw-accent);
+}
+
+.rw-galaxy-contract-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+
+.rw-galaxy-contract-time.is-urgent {
+  color: var(--amber, #f5b952);
+  font-weight: 600;
+}
+
+.rw-galaxy-contract-time.is-hidden {
+  display: none;
+}
+
+.rw-galaxy-contract-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.rw-galaxy-contract-plot,
+.rw-galaxy-contract-ap {
+  cursor: pointer;
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: 2px;
+  border: 1px solid rgba(111, 242, 224, 0.4);
+  background: rgba(6, 13, 24, 0.9);
+  color: var(--rw-accent);
+  font: inherit;
+  font-size: calc(9.5px * var(--rw-text-scale, 1));
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.rw-galaxy-contract-plot.is-plotted {
+  border-color: #7dd87d;
+  color: #7dd87d;
+}
+
+.rw-galaxy-contract-plot:hover:not(:disabled),
+.rw-galaxy-contract-plot:focus-visible,
+.rw-galaxy-contract-ap:hover:not(:disabled),
+.rw-galaxy-contract-ap:focus-visible {
+  border-color: var(--white);
+  color: var(--white);
+  outline: 2px solid var(--rw-accent);
+  outline-offset: 1px;
+}
+
+.rw-galaxy-contract-plot:disabled,
+.rw-galaxy-contract-ap:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 /* Dossier terms and Agent play controls must remain independently reachable.
    Reserve a bottom band only while the dossier chart is visible; the original
    badge position and chart layout return as soon as that surface closes. */
@@ -2686,6 +2985,30 @@ body:has(.rw-agent-badge:not(.is-hidden)) .rw-galaxy-chart:has(.rw-shadow-assign
   stroke-dasharray: 5 4;
 }
 
+/* active contract map markers: gold diamond halo + pin (shape + color, non-blocking) */
+.rw-galaxy-contract-layer,
+.rw-galaxy-contract-halo,
+.rw-galaxy-contract-pin {
+  pointer-events: none;
+}
+
+.rw-galaxy-contract-halo {
+  fill: none;
+  stroke: #f6c453;
+  stroke-width: 2.4;
+}
+
+.rw-galaxy-contract-pin {
+  fill: #f6c453;
+  stroke: rgba(2, 6, 13, 0.92);
+  stroke-width: 1.2;
+}
+
+.rw-galaxy-node.is-contract-dest:not(.is-current):not(.is-dest) {
+  stroke: #f6c453;
+  stroke-width: 2.8;
+}
+
 /* nodes: faction fill comes from the inline --rw-node-color set at build */
 .rw-galaxy-node {
   fill: var(--rw-node-color, #9aa7b8);
@@ -2853,6 +3176,13 @@ body:has(.rw-agent-badge:not(.is-hidden)) .rw-galaxy-chart:has(.rw-shadow-assign
   border-top: 3px solid var(--rw-accent);
 }
 
+.rw-galaxy-legend-contract::before {
+  width: 9px;
+  height: 9px;
+  border: 2px solid #f6c453;
+  transform: rotate(45deg);
+}
+
 .rw-galaxy-hover {
   margin: 6px 0 0;
   min-height: 4.05em;
@@ -2876,6 +3206,15 @@ body:has(.rw-agent-badge:not(.is-hidden)) .rw-galaxy-chart:has(.rw-shadow-assign
 .rw-galaxy-hover-control,
 .rw-galaxy-hover-standing {
   color: var(--dim);
+}
+
+.rw-galaxy-hover-jobs {
+  color: #f6c453;
+  margin-top: 2px;
+}
+
+.rw-galaxy-hover-jobs.is-hidden {
+  display: none;
 }
 
 .rw-galaxy-plot-status {
@@ -2917,6 +3256,24 @@ body.rw-contrast .rw-galaxy-chart .rw-galaxy-plot {
 body.rw-colorblind .rw-galaxy-chart .rw-galaxy-plot-unreach,
 body.rw-colorblind .rw-galaxy-chart .rw-galaxy-node.is-unreachable {
   stroke: #E69F00;
+}
+
+body.rw-colorblind .rw-galaxy-chart .rw-galaxy-contract-halo,
+body.rw-colorblind .rw-galaxy-chart .rw-galaxy-node.is-contract-dest:not(.is-current):not(.is-dest) {
+  stroke: #F0E442;
+}
+
+body.rw-colorblind .rw-galaxy-chart .rw-galaxy-contract-pin {
+  fill: #F0E442;
+}
+
+body.rw-colorblind .rw-galaxy-chart .rw-galaxy-contracts {
+  border-left-color: #F0E442;
+}
+
+body.rw-colorblind .rw-galaxy-chart .rw-galaxy-contracts-title,
+body.rw-colorblind .rw-galaxy-chart .rw-galaxy-hover-jobs {
+  color: #F0E442;
 }
 
 body.rw-reduced-motion .rw-galaxy-chart,

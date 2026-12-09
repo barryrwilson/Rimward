@@ -584,6 +584,17 @@
 .job-card .screen-btn {
   width: auto;
   padding: 4px 10px;
+  margin-right: 8px;
+}
+
+.job-card .job-plot-btn {
+  border-color: var(--rw-accent);
+  color: var(--rw-accent);
+}
+
+.job-card .job-plot-btn.is-plotted {
+  border-color: var(--rw-good);
+  color: var(--rw-good);
 }
 
 .job-state {

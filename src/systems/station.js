@@ -64,6 +64,8 @@ import { flushDisconnectedPreviews } from './yard-preview.js';
 import { syncPlayerHardware } from './ship.js';
 import { decodeKeyCode } from './key-code.js';
 import { JOB_MAX_HOPS, authoredHops, chartedAuthored, longRunDests, postingHops, postingHopsOk, hopPayMult, hopSpanMult, hopsLabel } from '../game/job-distance.js';
+import { plotRoute } from '../game/nav.js';
+import { formatStationSystem, resolveJobObjective } from '../game/job-tracker.js';
 import { writeMountedGear, applyAbominationStanding, restockChaff, applyFlightEnvelope } from '../game/hangar.js';
 import { resolveMountedFit, effectiveTargetRange } from '../game/ship-fit.js';
 import {
@@ -3269,7 +3271,7 @@ function tradeDestId(ctx, origin) {
 
 function tradeStationName(sysId) {
   if (!Object.hasOwn(SYSTEMS, sysId)) return null;
-  return SYSTEMS[sysId].station?.name ?? SYSTEMS[sysId].name;
+  return formatStationSystem(sysId, SYSTEMS[sysId].station?.name ?? SYSTEMS[sysId].name);
 }
 
 function tradeCommodityName(key) {
@@ -3874,7 +3876,7 @@ function passengerDestId(ctx, origin) {
 
 function passengerStationName(sysId) {
   if (!Object.hasOwn(SYSTEMS, sysId)) return null;
-  return SYSTEMS[sysId].station?.name ?? SYSTEMS[sysId].name;
+  return formatStationSystem(sysId, SYSTEMS[sysId].station?.name ?? SYSTEMS[sysId].name);
 }
 
 /**
@@ -4467,9 +4469,9 @@ function resolveEspionageDest(ctx, origin, slot) {
 
 function spyCardDestName(ctx, job, origin, slot) {
   const dest = resolveEspionageDest(ctx, origin, slot);
-  if (dest) return spyStationName(dest, 'the far dock');
+  if (dest) return formatStationSystem(dest, 'the far dock');
   const fallback = job && typeof job.destSystem === 'string' ? job.destSystem : null;
-  if (fallback && Object.hasOwn(SYSTEMS, fallback)) return spyStationName(fallback, 'the far dock');
+  if (fallback && Object.hasOwn(SYSTEMS, fallback)) return formatStationSystem(fallback, 'the far dock');
   return 'the far dock';
 }
 
@@ -4500,7 +4502,7 @@ function makeEspionageJob(ctx, sysId, slot) {
   if (!dest) return null;
   const id = nextEspionageId(ctx.world.jobs, sysId);
   if (!id) return null;
-  const destName = spyStationName(dest, 'the far dock');
+  const destName = formatStationSystem(dest, 'the far dock');
   const homeName = spyStationName(sysId, 'the home dock');
   const employerName = spyEmployerName(sysId);
   const employerLine = employerName ? ` for ${employerName}` : '';
@@ -7663,7 +7665,7 @@ export function initStation(ctx) {
   }
 
   // ---- jobs ----
-  function acceptJob(job) {
+  function acceptJob(job, opts = null) {
     if (!ctx.flags.docked) {
       ui.notice = 'Dock first.';
       render();
@@ -8169,6 +8171,25 @@ export function initStation(ctx) {
     if (job.kind === 'passenger') {
       ui.notice = `${passengerPayLine(ctx, job)}. ${passengerTermsFor(jobHops(job))}`;
     }
+    if (!opts || opts.interactive !== false) {
+      const obj = resolveJobObjective(ctx, job);
+      if (obj && obj.canPlot) {
+        const nav = ctx.world.nav;
+        const activePlotted = !!(nav && typeof nav === 'object' && nav.status === 'plotted'
+          && typeof nav.dest === 'string' && nav.dest && nav.dest !== ctx.world.currentSystem);
+        const chartKey = shortLabel(codeOf(ctx, 'chart') || 'KeyM') || 'M';
+        if (!activePlotted) {
+          plotRoute(ctx, obj.targetSystemId);
+          if (ctx.world.nav?.status === 'plotted' && ctx.world.nav.dest === obj.targetSystemId) {
+            ui.notice += ` Route plotted to ${obj.destinationLabel} (${hopsLabel(ctx.world.nav.remaining)}) — launch and follow the cyan gate marker, or open Galaxy Chart (${chartKey}) → Autopilot.`;
+          }
+        } else if (nav.dest === obj.targetSystemId) {
+          ui.notice += ` Route active to ${obj.destinationLabel} (${hopsLabel(nav.remaining)}) — launch and follow the cyan gate marker, or open Galaxy Chart (${chartKey}) → Autopilot.`;
+        } else {
+          ui.notice += ` Click Plot route on the card to switch navigation to ${obj.destinationLabel}, or open Galaxy Chart (${chartKey}).`;
+        }
+      }
+    }
     requestAutosave(ctx);
     render();
     return true;
@@ -8334,9 +8355,7 @@ export function initStation(ctx) {
         const originId = Object.hasOwn(SYSTEMS, job.originSystem) ? job.originSystem : currentId;
         const destId = warDestId(originId);
         const name = warCardName(ctx, job);
-        const destName = destId
-          ? (SYSTEMS[destId].station?.name ?? SYSTEMS[destId].name ?? 'the far dock')
-          : 'the far dock';
+        const destName = destId ? formatStationSystem(destId, 'the far dock') : 'the far dock';
         const employerName = factionDisplayName(Object.hasOwn(SYSTEMS, originId) ? SYSTEMS[originId].faction : '');
         const targetName = destId ? factionDisplayName(SYSTEMS[destId].faction) : '';
         const employerLine = employerName ? ` ${employerName} pays on a witnessed kill.` : ' The posting dock pays on a witnessed kill.';
@@ -8374,7 +8393,7 @@ export function initStation(ctx) {
       if (job.kind === 'haul') {
         const originId = job.state === 'accepted' ? (job.originSystem ?? currentId) : currentId;
         const destId = otherSystemId(ctx, originId);
-        const destName = ctx.systems?.[destId]?.station?.name ?? 'the far station';
+        const destName = formatStationSystem(destId, ctx.systems?.[destId]?.station?.name ?? 'the far station');
         const est = peekJobReward(job, false, h === hDom);
         rewardLine = `Haul ${HAUL_UNITS} Provisions to ${destName} — pays ${est} UU (140% of buy cost)`;
         // Issue #179: the haul is not fronted — the player buys the cargo. Say
@@ -8386,7 +8405,7 @@ export function initStation(ctx) {
         const destId = job.state === 'accepted'
           ? job.destSystem
           : (postingHopsOk(currentId, job.destSystem) ? job.destSystem : otherSystemId(ctx, currentId));
-        const destName = ctx.systems?.[destId]?.station?.name ?? 'the far station';
+        const destName = formatStationSystem(destId, ctx.systems?.[destId]?.station?.name ?? 'the far station');
         const ferryHopCount = job.state === 'accepted'
           ? ferryHops(ctx, job, currentId)
           : postingHops(currentId, destId);
@@ -8472,9 +8491,7 @@ export function initStation(ctx) {
         const originId = Object.hasOwn(SYSTEMS, job.originSystem) ? job.originSystem : currentId;
         const name = warCardName(ctx, job);
         const destId = warDestId(originId);
-        const destName = destId
-          ? (SYSTEMS[destId].station?.name ?? SYSTEMS[destId].name ?? 'the far dock')
-          : 'the far dock';
+        const destName = destId ? formatStationSystem(destId, 'the far dock') : 'the far dock';
         const est = job.state === 'accepted'
           ? (Number.isFinite(job.payQuoted) ? clampJobPay(job.payQuoted) : 0)
           : jobPayFor(ctx, originId, PATROL_REWARD);
@@ -8558,10 +8575,11 @@ export function initStation(ctx) {
           const lane = pirateLanePhrase(ctx, currentId);
           if (lane) stateLine += ` · Lane read: ${lane}.`;
         } else if (job.kind === 'haul') {
-          const destName = ctx.systems?.[otherSystemId(ctx, job.originSystem ?? currentId)]?.station?.name ?? 'the far station';
+          const destId = otherSystemId(ctx, job.originSystem ?? currentId);
+          const destName = formatStationSystem(destId, ctx.systems?.[destId]?.station?.name ?? 'the far station');
           stateLine = `ACCEPTED — deliver to ${destName}`;
         } else if (job.kind === 'ferry') {
-          const destName = ctx.systems?.[job.destSystem]?.station?.name ?? 'the far station';
+          const destName = formatStationSystem(job.destSystem, ctx.systems?.[job.destSystem]?.station?.name ?? 'the far station');
           stateLine = `ACCEPTED — consignment to ${destName} (${hopsLabel(ferryHops(ctx, job, currentId))}, ${holdUnits(ctx, 'provisions')}/${FERRY_UNITS} aboard)`;
           const ferryLeft = miningTimeLeftLabel(ctx, job);
           if (ferryLeft) stateLine += ` · ${ferryLeft}`;
@@ -8631,16 +8649,18 @@ export function initStation(ctx) {
           if (left) stateLine += ` · ${left}`;
         } else if (job.kind === 'war') {
           const name = warCardName(ctx, job);
+          const originId = Object.hasOwn(SYSTEMS, job.originSystem) ? job.originSystem : currentId;
+          const destId = (typeof job.destSystem === 'string' && Object.hasOwn(SYSTEMS, job.destSystem))
+            ? job.destSystem : warDestId(originId);
+          const destName = destId ? formatStationSystem(destId, 'the far dock') : '';
           const left = miningTimeLeftLabel(ctx, job);
-          stateLine = `ACCEPTED — strike ${name}`;
+          stateLine = destName ? `ACCEPTED — strike ${name} at ${destName}` : `ACCEPTED — strike ${name}`;
           if (left) stateLine += ` · ${left}`;
         } else if (job.kind === 'chain') {
           const parsed = parseChainId(job.id);
           if (parsed && parsed.step === 2) {
             const destId = chainDestSystem(parsed.employerKey, 2);
-            const destName = destId
-              ? (SYSTEMS[destId].station?.name ?? SYSTEMS[destId].name ?? 'the far dock')
-              : 'the far dock';
+            const destName = destId ? formatStationSystem(destId, 'the far dock') : 'the far dock';
             stateLine = `ACCEPTED — dock at ${destName}`;
           } else {
             const homeName = spyStationName(job.originSystem, 'the home dock');
@@ -8659,6 +8679,30 @@ export function initStation(ctx) {
           stateLine = 'ACCEPTED';
         }
         h('div', 'job-state job-accepted', card, stateLine);
+        const trackedObj = resolveJobObjective(ctx, job);
+        if (trackedObj && trackedObj.canPlot) {
+          const plotBtn = btn(
+            card,
+            trackedObj.isPlotted ? 'Route plotted' : 'Plot route',
+            () => {
+              plotRoute(ctx, trackedObj.targetSystemId);
+              if (ctx.world.nav?.status === 'plotted' && ctx.world.nav.dest === trackedObj.targetSystemId) {
+                const chartKey = shortLabel(codeOf(ctx, 'chart') || 'KeyM') || 'M';
+                ui.notice = `Route plotted to ${trackedObj.destinationLabel} (${hopsLabel(ctx.world.nav.remaining)}) — launch and follow the cyan gate marker, or open Galaxy Chart (${chartKey}) → Autopilot.`;
+              } else {
+                ui.notice = `No route to ${trackedObj.destinationLabel} from here.`;
+              }
+              requestAutosave(ctx);
+              render();
+            },
+          );
+          if (plotBtn) {
+            plotBtn.className = trackedObj.isPlotted ? 'screen-btn job-plot-btn is-plotted' : 'screen-btn job-plot-btn';
+            plotBtn.setAttribute?.('data-job-plot', job.id);
+            plotBtn.setAttribute?.('data-dest-system', trackedObj.targetSystemId);
+            plotBtn.setAttribute?.('aria-label', `Plot route to ${trackedObj.destinationLabel}`);
+          }
+        }
         const abandonment = abandonPolicy(ctx, job);
         if (abandonment.faction) btn(card, abandonment.label, () => abandonJobDesk(job.id, job));
         else h('div', 'screen-note', card, abandonment.notice);
@@ -11108,7 +11152,7 @@ export function initStation(ctx) {
       const duplicateAboard = live?.state === 'accepted' && ['ferry', 'passenger'].includes(live.kind);
       if (live && (returnFerry || returnPatrol || duplicateAboard || (live.state === 'offered' && boardJobs(ctx, currentId).includes(live)))) {
         ui.notice = '';
-        return deskResult(acceptJob(live) === true);
+        return deskResult(acceptJob(live, { interactive: false }) === true);
       }
       if (live) return { ok: false, token: 'not-offered', notice: 'That posting is not offered at this dock.' };
       if (!Object.hasOwn(job, 'kind')) {
@@ -11117,7 +11161,7 @@ export function initStation(ctx) {
         return deskResult(false);
       }
     }
-    return deskResult(acceptJob(job) === true);
+    return deskResult(acceptJob(job, { interactive: false }) === true);
   }
 
   ctx.stationDesk = {

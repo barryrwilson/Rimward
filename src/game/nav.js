@@ -143,6 +143,14 @@ function pathEdgesOk(path) {
   return true;
 }
 
+export function findRoutePath(from, dest) {
+  const start = sanitizeSystemId(from);
+  const end = sanitizeSystemId(dest);
+  if (!start || !end) return null;
+  if (start === end) return [start];
+  return bfsPath(start, end);
+}
+
 function bfsPath(from, dest) {
   const cap = systemCount();
   if (!from || !dest || from === dest) return null;

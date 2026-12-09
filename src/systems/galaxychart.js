@@ -9,6 +9,7 @@ import { canOpenPlayCard, playSurfaceBlocked, isTypingFocus, settingsOwnsScreen 
 import { decodeKeyCode } from './key-code.js';
 import { codeOf } from './bindings.js';
 import { guardShadowDossierSpace } from '../game/courier-shadow.js';
+import { resolveActiveContracts, activeContractsBySystem, formatSystemStation } from '../game/job-tracker.js';
 import { renderSystemChart, systemChartIdentity, SYSTEM_CHART_REFRESH_SECONDS } from './systemchart.js';
 import '../ui/hud.css';
 
@@ -316,7 +317,8 @@ export function initGalaxyChart(ctx) {
     if (!sys || !Array.isArray(sys.chart)) continue;
     const sid = sanitizeSystemId(id);
     if (!sid) continue;
-    destOpts.push({ id: sid, name: destLabel(sid) });
+    const name = destLabel(sid);
+    destOpts.push({ id: sid, name, optionLabel: formatSystemStation(sid, name) });
   }
   destOpts.sort((a, b) => {
     const byName = String(a.name).localeCompare(String(b.name));
@@ -327,7 +329,7 @@ export function initGalaxyChart(ctx) {
     const rec = destOpts[i];
     const opt = document.createElement('option');
     opt.value = rec.id;
-    opt.textContent = rec.name;
+    opt.textContent = rec.optionLabel;
     destSelect.appendChild(opt);
     destOptById.set(rec.id, opt);
   }
@@ -443,10 +445,14 @@ export function initGalaxyChart(ctx) {
   const legendPlot = document.createElement('span');
   legendPlot.className = 'rw-galaxy-legend-item rw-galaxy-legend-plot';
   legendPlot.textContent = 'plotted route';
+  const legendContract = document.createElement('span');
+  legendContract.className = 'rw-galaxy-legend-item rw-galaxy-legend-contract';
+  legendContract.textContent = 'active contract';
   legend.appendChild(legendGate);
   legend.appendChild(legendRoute);
   legend.appendChild(legendHub);
   legend.appendChild(legendPlot);
+  legend.appendChild(legendContract);
 
   // Compact faction color key for every faction represented on the chart.
   const chartedFactions = new Set();
@@ -595,7 +601,10 @@ export function initGalaxyChart(ctx) {
     labelLayer.appendChild(label);
     nodesById.set(id, { el: node, x, y, hit, label, hubRing, alwaysLabel });
   }
+  // Active contract destination markers (shape + color, non-blocking above nodes).
+  const contractLayer = svgEl('g', { class: 'rw-galaxy-contract-layer' });
   svg.appendChild(nodeLayer);
+  svg.appendChild(contractLayer);
   svg.appendChild(hitLayer);
   svg.appendChild(labelLayer);
 
@@ -627,9 +636,12 @@ export function initGalaxyChart(ctx) {
   hoverControlEl.className = 'rw-galaxy-hover-control';
   const hoverStandingEl = document.createElement('div');
   hoverStandingEl.className = 'rw-galaxy-hover-standing';
+  const hoverJobsEl = document.createElement('div');
+  hoverJobsEl.className = 'rw-galaxy-hover-jobs is-hidden';
   hoverReadout.appendChild(hoverNameEl);
   hoverReadout.appendChild(hoverControlEl);
   hoverReadout.appendChild(hoverStandingEl);
+  hoverReadout.appendChild(hoverJobsEl);
   const hoverPricesEl = document.createElement('div');
   hoverPricesEl.className = 'rw-galaxy-hover-prices';
   hoverReadout.appendChild(hoverPricesEl);
@@ -702,6 +714,206 @@ export function initGalaxyChart(ctx) {
       if (!pursuing && !deep.canStart && deep.state === 'available') row.status.textContent += ` Start unavailable: ${deep.startBlockedReason}.`;
     }
   }
+  const contractsSection = document.createElement('section');
+  contractsSection.className = 'rw-galaxy-contracts';
+  contractsSection.setAttribute('aria-label', 'Active contracts');
+  contractsSection.hidden = true;
+  const contractsTitle = document.createElement('h3');
+  contractsTitle.className = 'rw-galaxy-contracts-title';
+  contractsTitle.textContent = 'Active contracts';
+  const contractsList = document.createElement('div');
+  contractsList.className = 'rw-galaxy-contracts-list';
+  contractsSection.appendChild(contractsTitle);
+  contractsSection.appendChild(contractsList);
+  panel.appendChild(contractsSection);
+  const contractRows = new Map();
+  let lastContractMarkerKey = '';
+  let cachedContractsBySystem = new Map();
+
+  function engageAutopilotForDest(destId) {
+    const sid = sanitizeSystemId(destId);
+    if (!sid) return;
+    if (apFlying() && ctx.world.nav?.dest === sid) {
+      disengage(ctx, 'cancel');
+      if (ctx.flags && ctx.flags.chartOpen === true) showApLive(apLine('cancel'));
+      syncApButton();
+      paintActiveContracts();
+      return;
+    }
+    const bag = navBag();
+    if (!bag || bag.status !== 'plotted' || bag.dest !== sid) {
+      plotRoute(ctx, sid);
+      retargetPlot(true);
+    }
+    const token = tryEngage(ctx);
+    if (token) {
+      const line = apLine(token);
+      showApLive(line);
+      if (line) ctx.emit('commLine', { text: line });
+    } else {
+      showApLive('');
+      setOpen(false);
+      try {
+        const doc = typeof document !== 'undefined' ? document : null;
+        if (doc) {
+          const ae = doc.activeElement;
+          if (ae && typeof root.contains === 'function' && root.contains(ae) && typeof ae.blur === 'function') {
+            ae.blur();
+          }
+          const chip = typeof doc.querySelector === 'function'
+            ? doc.querySelector('#hud .rw-autopilot-cancel')
+            : null;
+          const wrap = chip && typeof chip.closest === 'function' ? chip.closest('.rw-autopilot') : null;
+          const visible = !!(wrap && wrap.classList && !wrap.classList.contains('is-hidden'));
+          if (visible && typeof chip.focus === 'function') chip.focus();
+        }
+      } catch { /* close still wins */ }
+    }
+    syncApButton();
+    paintActiveContracts();
+  }
+
+  function paintContractMarkers(bySystem) {
+    const keys = Array.from(bySystem.keys()).sort();
+    const sig = keys.map((k) => `${k}:${bySystem.get(k).length}`).join('|');
+    if (sig === lastContractMarkerKey) return;
+    lastContractMarkerKey = sig;
+    clearChildren(contractLayer);
+    for (const rec of nodesById.values()) {
+      rec.el.classList.remove('is-contract-dest');
+    }
+    for (let i = 0; i < keys.length; i++) {
+      const sid = keys[i];
+      const rec = nodesById.get(sid);
+      if (!rec) continue;
+      rec.el.classList.add('is-contract-dest');
+      const r = NODE_R + 11;
+      const haloPts = `${rec.x},${rec.y - r} ${rec.x + r},${rec.y} ${rec.x},${rec.y + r} ${rec.x - r},${rec.y}`;
+      contractLayer.appendChild(svgEl('polygon', {
+        class: 'rw-galaxy-contract-halo',
+        points: haloPts,
+        fill: 'none',
+        'data-system-id': sid,
+      }));
+      const py = rec.y - r - 6;
+      const pr = 4.5;
+      const pinPts = `${rec.x},${py - pr} ${rec.x + pr},${py} ${rec.x},${py + pr} ${rec.x - pr},${py}`;
+      contractLayer.appendChild(svgEl('polygon', {
+        class: 'rw-galaxy-contract-pin',
+        points: pinPts,
+        'data-system-id': sid,
+      }));
+    }
+  }
+
+  function paintActiveContracts() {
+    let list;
+    try {
+      list = resolveActiveContracts(ctx);
+    } catch {
+      list = [];
+    }
+    const bySystem = new Map();
+    for (let i = 0; i < list.length; i++) {
+      const obj = list[i];
+      if (!obj.targetSystemId) continue;
+      let bucket = bySystem.get(obj.targetSystemId);
+      if (!bucket) {
+        bucket = [];
+        bySystem.set(obj.targetSystemId, bucket);
+      }
+      bucket.push(obj);
+    }
+    cachedContractsBySystem = bySystem;
+    paintContractMarkers(bySystem);
+
+    const seen = new Set();
+    contractsSection.hidden = list.length === 0;
+    for (let i = 0; i < list.length; i++) {
+      const obj = list[i];
+      seen.add(obj.id);
+      let row = contractRows.get(obj.id);
+      if (!row) {
+        const el = document.createElement('div');
+        el.className = 'rw-galaxy-contract-row';
+        const info = document.createElement('div');
+        info.className = 'rw-galaxy-contract-info';
+        const heading = document.createElement('span');
+        heading.className = 'rw-galaxy-contract-title';
+        const destEl = document.createElement('span');
+        destEl.className = 'rw-galaxy-contract-dest';
+        const timeEl = document.createElement('span');
+        timeEl.className = 'rw-galaxy-contract-time';
+        info.appendChild(heading);
+        info.appendChild(destEl);
+        info.appendChild(timeEl);
+
+        const btnWrap = document.createElement('div');
+        btnWrap.className = 'rw-galaxy-contract-actions';
+        const plotBtn = document.createElement('button');
+        plotBtn.type = 'button';
+        plotBtn.className = 'rw-galaxy-contract-plot';
+        const rowApBtn = document.createElement('button');
+        rowApBtn.type = 'button';
+        rowApBtn.className = 'rw-galaxy-contract-ap';
+        rowApBtn.addEventListener('keydown', guardAutopilotSpace);
+
+        row = { el, heading, destEl, timeEl, plotBtn, rowApBtn, targetSystemId: '' };
+        plotBtn.addEventListener('click', () => {
+          if (plotBtn.disabled || !row.targetSystemId) return;
+          activateSystem(row.targetSystemId);
+          syncApButton();
+          paintActiveContracts();
+        });
+        rowApBtn.addEventListener('click', () => {
+          if (rowApBtn.disabled || !row.targetSystemId) return;
+          engageAutopilotForDest(row.targetSystemId);
+        });
+        btnWrap.appendChild(plotBtn);
+        btnWrap.appendChild(rowApBtn);
+        el.appendChild(info);
+        el.appendChild(btnWrap);
+        contractsList.appendChild(el);
+        contractRows.set(obj.id, row);
+      }
+      row.targetSystemId = obj.targetSystemId || '';
+      row.el.dataset.contractId = obj.id;
+      row.el.dataset.kind = obj.kind;
+      const payPart = obj.payQuoted > 0 ? ` · ${obj.payQuoted} UU` : '';
+      const headingText = `${obj.title}${payPart}`;
+      if (row.heading.textContent !== headingText) row.heading.textContent = headingText;
+      const destPart = obj.destinationLabel
+        ? (obj.hopLabel ? `${obj.destinationLabel} · ${obj.hopLabel}` : obj.destinationLabel)
+        : '';
+      if (row.destEl.textContent !== destPart) row.destEl.textContent = destPart;
+      if (row.timeEl.textContent !== obj.remainingLabel) row.timeEl.textContent = obj.remainingLabel;
+      row.timeEl.classList.toggle('is-hidden', !obj.remainingLabel);
+      row.timeEl.classList.toggle('is-urgent', obj.urgent);
+
+      const plotText = !obj.needsJump ? 'In system' : (obj.isPlotted ? 'Plotted' : 'Plot');
+      if (row.plotBtn.textContent !== plotText) row.plotBtn.textContent = plotText;
+      row.plotBtn.disabled = !obj.canPlot;
+      row.plotBtn.classList.toggle('is-plotted', obj.isPlotted);
+      row.plotBtn.setAttribute('aria-label', obj.canPlot
+        ? `Plot route to ${obj.destinationLabel} for ${obj.title}`
+        : `${obj.title} — in current system`);
+
+      const flyingThis = !!(apFlying() && obj.targetSystemId && ctx.world.nav?.dest === obj.targetSystemId);
+      const apText = flyingThis ? 'Cancel AP' : 'Autopilot';
+      if (row.rowApBtn.textContent !== apText) row.rowApBtn.textContent = apText;
+      row.rowApBtn.disabled = !obj.canPlot && !flyingThis;
+      row.rowApBtn.setAttribute('aria-label', flyingThis
+        ? `Cancel autopilot to ${obj.destinationLabel}`
+        : `Autopilot to ${obj.destinationLabel} for ${obj.title}`);
+    }
+    for (const [id, row] of contractRows) {
+      if (!seen.has(id)) {
+        row.el.remove();
+        contractRows.delete(id);
+      }
+    }
+  }
+
   panel.appendChild(destField);
   panel.appendChild(filterRow);
   panel.appendChild(itinerary);
@@ -766,22 +978,32 @@ export function initGalaxyChart(ctx) {
         hoverNameEl.textContent = '';
         hoverControlEl.textContent = '';
         hoverStandingEl.textContent = '';
+        hoverJobsEl.textContent = '';
+        hoverJobsEl.classList.add('is-hidden');
         hoverPricesEl.textContent = '';
         lastHoverAria = '';
       }
       return;
     }
+    const displayName = formatSystemStation(model.id, model.name);
     const standingLine = `Standing: ${hoverStandingValue(model)}`;
+    const matched = cachedContractsBySystem.get(model.id) || activeContractsBySystem(ctx).get(model.id) || [];
+    const jobsLine = matched.length
+      ? `${matched.length === 1 ? 'Active contract' : `Active contracts (${matched.length})`}: `
+        + matched.map((c) => `${c.title}${c.remainingLabel ? ` (${c.remainingLabel})` : ''}`).join(' · ')
+      : '';
     const prices = rememberedPrices(ctx.world, model.id);
     const pricesLine = prices.length
       ? `Remembered SELL · ${prices[0].station}, ${prices[0].age} · ${prices.map(row => `${COMMODITIES[row.commodity].name} ${row.sell} UU`).join(' · ')}. Last seen, not guaranteed now.`
       : 'No remembered market prices.';
-    const ariaKey = `${model.id}\n${standingLine}\n${pricesLine}`;
+    const ariaKey = `${model.id}\n${displayName}\n${standingLine}\n${jobsLine}\n${pricesLine}`;
     if (ariaKey !== lastHoverAria) {
       lastHoverAria = ariaKey;
-      hoverNameEl.textContent = model.name;
+      hoverNameEl.textContent = displayName;
       hoverControlEl.textContent = `Control: ${hoverControlValue(model)}`;
       hoverStandingEl.textContent = standingLine;
+      hoverJobsEl.textContent = jobsLine;
+      hoverJobsEl.classList.toggle('is-hidden', !jobsLine);
       hoverPricesEl.textContent = pricesLine;
     }
     hoverReadout.removeAttribute('aria-hidden');
@@ -842,6 +1064,7 @@ export function initGalaxyChart(ctx) {
     try {
       const here = sanitizeSystemId(ctx.world && ctx.world.currentSystem);
       if (here) out.add(here);
+      for (const sid of cachedContractsBySystem.keys()) out.add(sid);
       const bag = navBag();
       if (!bag) return out;
       const dest = sanitizeSystemId(typeof bag.dest === 'string' ? bag.dest : '');
@@ -1080,6 +1303,7 @@ export function initGalaxyChart(ctx) {
       panMovedThisGesture = false;
       plottedIdThisGesture = null;
       resetView();
+      paintActiveContracts();
       applyFilters();
       paintItinerary();
       paintShadowAssignments();
@@ -1102,7 +1326,7 @@ export function initGalaxyChart(ctx) {
   let systemView = null;
   let lastSystemViewKey = '';
   let systemViewPaintAt = -Infinity;
-  const galaxyOnlyEls = [shadowSection, destField, filterRow, itinerary, svg, hoverReadout, status, legend];
+  const galaxyOnlyEls = [shadowSection, contractsSection, destField, filterRow, itinerary, svg, hoverReadout, status, legend];
 
   function refreshSystemView(force) {
     if (!open || chartView !== 'system') return;
@@ -1389,6 +1613,7 @@ export function initGalaxyChart(ctx) {
     if (sid === here) clearRoute(ctx);
     else plotRoute(ctx, sid);
     retargetPlot(true);
+    paintActiveContracts();
     applyHoverId(sid);
   }
 
@@ -1398,6 +1623,7 @@ export function initGalaxyChart(ctx) {
   clearBtn.addEventListener('click', () => {
     clearRoute(ctx);
     retargetPlot(true);
+    paintActiveContracts();
     syncApButton();
   });
 
@@ -1613,6 +1839,7 @@ export function initGalaxyChart(ctx) {
     if (open) {
       if (ctx.elapsed < shadowPaintAt || ctx.elapsed - shadowPaintAt >= .2) {
         paintShadowAssignments();
+        paintActiveContracts();
         shadowPaintAt = ctx.elapsed;
       }
       const scale = ctx.settings.textScale;
