@@ -3975,19 +3975,51 @@ function passengerCabinProfile(ctx) {
   return { seats, fareBonus, fareMult, extraSlots };
 }
 
-function passengerPayLine(ctx, job) {
-  const originId = Object.hasOwn(SYSTEMS, job.originSystem) ? job.originSystem : ctx.world.currentSystem;
+/**
+ * Issue #472: single derived fare evaluator for passenger postings and
+ * accepted contracts. Offered rows quote the origin dock's live fare
+ * (distance × fitted cabin × origin epic/faction-service jobPayFor);
+ * accepted rows keep their stamped payQuoted, with legacy unstamped saves
+ * deriving the exact fallback tickDeliveryJobs settles.
+ */
+export function passengerPayQuote(ctx, job, fallbackOrigin = ctx?.world?.currentSystem) {
+  if (!ctx || !job || typeof job !== 'object') return 0;
+  const state = Object.hasOwn(job, 'state') ? job.state : undefined;
+  const rawQuoted = Object.hasOwn(job, 'payQuoted') ? job.payQuoted : undefined;
+  if (state === 'accepted' && typeof rawQuoted === 'number' && Number.isFinite(rawQuoted)) {
+    return clampJobPay(rawQuoted);
+  }
+  const rawOrigin = Object.hasOwn(job, 'originSystem') ? job.originSystem : undefined;
+  const originId = typeof rawOrigin === 'string' && Object.hasOwn(SYSTEMS, rawOrigin)
+    ? rawOrigin
+    : fallbackOrigin;
+  if (typeof originId !== 'string' || !Object.hasOwn(SYSTEMS, originId)) return 0;
+  const rawDest = Object.hasOwn(job, 'destSystem') ? job.destSystem : undefined;
+  const destId = typeof rawDest === 'string' && postingHopsOk(originId, rawDest)
+    ? rawDest
+    : otherSystemId(ctx, originId);
+  const hops = postingHops(originId, destId);
+  const cabin = passengerCabinProfile(ctx);
+  const base = Math.round(FERRY_REWARD * hopPayMult(hops) * cabin.fareMult);
+  return clampJobPay(jobPayFor(ctx, originId, base));
+}
+
+function passengerPayLine(ctx, job, estOverride) {
+  const rawOrigin = Object.hasOwn(job, 'originSystem') ? job.originSystem : undefined;
+  const originId = typeof rawOrigin === 'string' && Object.hasOwn(SYSTEMS, rawOrigin)
+    ? rawOrigin
+    : ctx.world.currentSystem;
   // Issue 176: the posted destination and its distance, not the primary gate.
-  const destId = postingHopsOk(originId, job.destSystem)
-    ? job.destSystem
+  const rawDest = Object.hasOwn(job, 'destSystem') ? job.destSystem : undefined;
+  const destId = typeof rawDest === 'string' && postingHopsOk(originId, rawDest)
+    ? rawDest
     : otherSystemId(ctx, originId);
   const destName = passengerStationName(destId) ?? 'the far station';
   const hops = postingHops(originId, destId);
   const cabin = passengerCabinProfile(ctx);
-  const base = Math.round(FERRY_REWARD * hopPayMult(hops) * cabin.fareMult);
-  const est = job.state === 'accepted'
-    ? (Number.isFinite(job.payQuoted) ? clampJobPay(job.payQuoted) : clampJobPay(jobPayFor(ctx, originId, base)))
-    : clampJobPay(jobPayFor(ctx, originId, base));
+  const est = typeof estOverride === 'number' && Number.isFinite(estOverride)
+    ? clampJobPay(estOverride)
+    : passengerPayQuote(ctx, job, originId);
   const cabinNote = cabin.seats > 0
     ? ` (${cabin.seats} berths, +${Math.round((cabin.fareMult - 1) * 100)}% cabin fare)`
     : '';
@@ -6561,9 +6593,10 @@ function tickDeliveryJobs(ctx, ui, render) {
         continue;
       }
       job.state = 'failed';
-      const pay = Number.isFinite(job.payQuoted)
-        ? clampJobPay(job.payQuoted)
-        : clampJobPay(jobPayFor(ctx, origin, passengerRunBase(job, ctx)));
+      const rawQuoted = Object.hasOwn(job, 'payQuoted') ? job.payQuoted : undefined;
+      const pay = typeof rawQuoted === 'number' && Number.isFinite(rawQuoted)
+        ? clampJobPay(rawQuoted)
+        : passengerPayQuote(ctx, job, origin);
       noteJobOutcome(ctx, job, 'delivered', pay);
       recordJobHistory(ctx, job, {
         title: 'Escort passengers',
@@ -8365,7 +8398,9 @@ export function initStation(ctx) {
         return;
       }
       job.destSystem = dest;
-      job.payQuoted = clampJobPay(jobPayFor(ctx, job.originSystem, passengerRunBase(job, ctx)));
+      // Issue #472: the accepted agreement is the exact origin fare quote
+      // peekJobReward / the Jobs card / API offer displayed; one source of truth.
+      job.payQuoted = peekJobReward(job);
       job.deadline = ctx.world.time + MINING_DEADLINE * hopSpanMult(jobHops(job));
     } else if (job.kind === 'explore') {
       if (job.state !== 'offered') {
@@ -8668,7 +8703,7 @@ export function initStation(ctx) {
     ui.notice = `Accepted: ${job.title}`;
     if (job.kind === 'haul' || job.kind === 'trade') ui.notice += ` — pays ${job.payQuoted} UU.`;
     if (job.kind === 'passenger') {
-      ui.notice = `${passengerPayLine(ctx, job)}. ${passengerTermsFor(jobHops(job))}`;
+      ui.notice = `${passengerPayLine(ctx, job, peekJobReward(job))}. ${passengerTermsFor(jobHops(job))}`;
     }
     if (!opts || opts.interactive !== false) {
       const obj = resolveJobObjective(ctx, job);
@@ -9066,7 +9101,10 @@ export function initStation(ctx) {
         rewardLine = `Hunt ${name} in this system — pays ${est} UU`;
         huntTierNote = huntTierOf(rec) === 'hard' ? 'HARDENED QUARRY — a veteran crew. They hit back; repair before you dock.' : null;
       } else if (job.kind === 'passenger') {
-        rewardLine = passengerPayLine(ctx, job);
+        // Issue #472: one source of truth with the API row (peekJobReward) —
+        // offered cards quote the live origin fare, accepted cards keep payQuoted.
+        const est = peekJobReward(job, false, h === hDom);
+        rewardLine = passengerPayLine(ctx, job, est);
       } else if (job.kind === 'explore') {
         // Issue #326: one source of truth with the API row (peekJobReward) —
         // offered cards quote the live origin pay, accepted cards keep payQuoted.
@@ -11275,6 +11313,14 @@ export function initStation(ctx) {
       }
       if (Number.isFinite(job.payQuoted)) return clampJobPay(job.payQuoted);
       return clampJobPay(jobPay(ctx, job.reward));
+    }
+    // Issue #472: a passenger posting quotes the origin dock's live fare
+    // (distance x fitted cabin x origin epic/faction-service jobPayFor) —
+    // the same line the Jobs card prints — and an accepted contract reads its
+    // stamped payQuoted (unstamped legacy rows derive the exact settlement
+    // fallback). The persisted reward stays the unmultiplied base fare.
+    if (job.kind === 'passenger') {
+      return passengerPayQuote(ctx, job, currentId);
     }
     if (job.kind !== 'haul' && job.kind !== 'trade') return undefined;
     if (job.state === 'accepted' && Number.isFinite(job.payQuoted)) return clampJobPay(job.payQuoted);

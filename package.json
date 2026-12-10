@@ -13,6 +13,8 @@
     "release:package": "pwsh -NoProfile -File scripts/package-release.ps1",
     "preview": "vite preview",
     "test:boot": "node scripts/run-boot-tests.mjs",
+    "test:passenger-quote": "node --import ./scripts/with-css-stub.mjs scripts/issue-472-passenger-quote-test.mjs",
+    "test:passenger-quote-live": "node scripts/issue-472-passenger-quote-live-probe.mjs",
     "test:completejob-pay-receipt": "node --import ./scripts/with-css-stub.mjs scripts/issue-471-completejob-pay-receipt-test.mjs",
     "test:completejob-pay-receipt-live": "node scripts/issue-471-completejob-pay-receipt-live-probe.mjs",
     "test:arbitrage-balance": "node --import ./scripts/with-css-stub.mjs scripts/issue-476-arbitrage-balance-test.mjs",

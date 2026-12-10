@@ -1,3 +1,12 @@
+## Passenger fare quote parity via `peekJobReward` — #472
+
+Implemented on `fix/issue-472-passenger-peek-job-reward`. Offered and accepted `passenger` contracts now route through `peekJobReward` via a single derived fare evaluator so the Jobs board card, acceptance notice, `observe().jobs.offers[].reward`, `observe().jobs.active[].reward` & `payQuoted`, HUD Active Contract Tracker, and delivery settlement always quote and pay the exact same epic/faction-service/cabin-adjusted amount:
+
+- `src/systems/station.js`:
+  - Added pure, prototype-safe, zero-RNG `passengerPayQuote(ctx, job, fallbackOrigin)` deriving offered fares from `FERRY_REWARD × hopPayMult(hops) × passengerCabinProfile(ctx).fareMult` through `jobPayFor(ctx, originId, base)` (clamped via `clampJobPay`), returning locked `clampJobPay(job.payQuoted)` for accepted contracts, and computing the exact settlement fallback for legacy unstamped accepted saves without adding any new `save.js WORLD_FIELDS`.
+  - Wired `peekJobReward`, `passengerPayLine`, `renderJobs`, `acceptJob`, and `tickDeliveryJobs` through `passengerPayQuote` / `peekJobReward` (matching `#326` explore and `#375` recovery parity while keeping persisted raw `job.reward` untouched and updating live on epic/cabin changes without stale caches).
+- `scripts/issue-472-passenger-quote-test.mjs` (`npm run test:passenger-quote`, wired into `scripts/run-boot-tests.mjs` / `test:boot`) and `scripts/issue-472-passenger-quote-live-probe.mjs` (`npm run test:passenger-quote-live`) verify `passengerPayQuote` edge cases/prototype safety/clamping, Freehold Epic Stage 0 (`350 UU`) and Stage 2 (`402 UU` across card, API offer, API & DOM accept notices, active row, HUD tracker, save/restore lock, and Veridian Spire delivery), multi-hop + epic scaling, Passenger Cabin + epic composition & post-accept removal lock, non-authored `FACTION_SERVICES` `jobPayMult`, legacy unstamped accepted saves, full `test:boot` (96/96 suites), and live Chromium WebGL Freehold → Veridian Spire autopilot delivery (`+402 UU`, `jobState.pay === 402`, `jobHistory.pay === 402`) with 0 console/page/network errors.
+
 ## Agent API `completeJob` `jobState` event-ring `pay` receipts — #471
 
 Implemented on `fix/issue-471-completejob-pay-receipt`. Completing any contract settled through `completeJob` (`recovery`, `patrol`, pirate & ace `bounty`, `ferry`, `haul`, and `chain` step 3) now publishes the actual credited `pay` on the public Agent API `jobState` event-ring receipt, matching `explore`, `passenger`, `trade`, `mining`, `espionage`, `war`, and `hunt`:

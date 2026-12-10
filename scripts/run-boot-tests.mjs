@@ -105,6 +105,7 @@ const BOOT_TESTS = [
   ['--import', CSS_STUB, 'scripts/issue-475-explore-band-scaling-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-476-arbitrage-balance-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-471-completejob-pay-receipt-test.mjs'],
+  ['--import', CSS_STUB, 'scripts/issue-472-passenger-quote-test.mjs'],
 ];
 
 for (let i = 0; i < BOOT_TESTS.length; i++) {
