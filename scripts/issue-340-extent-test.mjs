@@ -194,6 +194,14 @@ function stripGeometry(def) {
   // contract — every field that existed before P5b is unchanged — intact.
   delete copy.regions;
   delete copy.lanes;
+  // Issue #476: high-value commodity priceBase spreads on authored systems
+  // were intentionally rebalanced (verified by issue-476-arbitrage-balance-test.mjs);
+  // keep staple and lower-ore priceBase keys strictly pinned against BASE.
+  if (copy.priceBase && typeof copy.priceBase === 'object' && 'wakeglass' in copy.priceBase) {
+    for (const k of ['livingRock', 'emberglass', 'gildvein', 'voidPlatinum', 'wakeglass']) {
+      delete copy.priceBase[k];
+    }
+  }
   return copy;
 }
 

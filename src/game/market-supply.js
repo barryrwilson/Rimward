@@ -89,12 +89,32 @@ export function commitMarketSupply(world, systemId, key, stock, delta) {
   };
 }
 
+const DEFAULT_ELASTICITY = Object.freeze({
+  depthScale: 1,
+  pricePressure: MARKET_SUPPLY.pricePressure,
+});
+
+/** Pure, prototype-safe demand elasticity profile for a commodity key. */
+export function supplyElasticity(key) {
+  const table = MARKET_SUPPLY.elasticity;
+  if (typeof key === 'string' && table && Object.hasOwn(table, key)) {
+    return table[key];
+  }
+  return DEFAULT_ELASTICITY;
+}
+
 /** Scarcity raises asks; surplus lowers bids. One bounded pressure curve, with
  * each side anchored at equilibrium so buying then selling cannot pump bids.
  * Nominal capacity is the recovery target, not a ceiling on delivered goods.
+ * Issue #476: optional commodity `key` selects thin-market elasticity for
+ * high-value luxury/exotic commodities while keeping 2-arg callers and bulk
+ * staples on the baseline (depthScale 1, pricePressure 0.5) curve.
  */
-export function marketSupplyMultiplier(stock, buying) {
-  if (!stock.capacity) return 1;
-  const pressure = Math.max(-1, Math.min(1, 1 - stock.units / stock.capacity));
-  return 1 + MARKET_SUPPLY.pricePressure * (buying ? Math.max(0, pressure) : Math.min(0, pressure));
+export function marketSupplyMultiplier(stock, buying, key) {
+  if (!stock || !Number.isFinite(stock.capacity) || stock.capacity <= 0 || !Number.isFinite(stock.units)) return 1;
+  const { depthScale, pricePressure } = supplyElasticity(key);
+  const depth = stock.capacity * depthScale;
+  if (!Number.isFinite(depth) || depth <= 0) return 1;
+  const pressure = Math.max(-1, Math.min(1, (stock.capacity - stock.units) / depth));
+  return 1 + pricePressure * (buying ? Math.max(0, pressure) : Math.min(0, pressure));
 }

@@ -810,7 +810,22 @@ export const COMMODITIES = {
 export const REFINED_ORE_MULT = [1.6, 2.2]; // §10.3
 export const PRICE_BAND = 0.4; // prices stay within ±40% of baseline §8.4
 // Issue #55: station sale stock. Player sales remain uncapped at the counter.
-export const MARKET_SUPPLY = Object.freeze({ bulkCapacity: 160, otherCapacity: 20, refillSeconds: 1200, pricePressure: 0.5 });
+// Issue #476: per-commodity elasticity overrides for thin-demand luxury / exotic
+// goods (`depthScale` sets the fraction of nominal capacity that saturates full
+// pricePressure; bulk staples keep depthScale 1 / pricePressure 0.50).
+export const MARKET_SUPPLY = Object.freeze({
+  bulkCapacity: 160,
+  otherCapacity: 20,
+  refillSeconds: 1200,
+  pricePressure: 0.5,
+  elasticity: Object.freeze({
+    livingRock: Object.freeze({ depthScale: 0.25, pricePressure: 0.65 }),
+    emberglass: Object.freeze({ depthScale: 0.5, pricePressure: 0.65 }),
+    gildvein: Object.freeze({ depthScale: 0.5, pricePressure: 0.65 }),
+    voidPlatinum: Object.freeze({ depthScale: 0.5, pricePressure: 0.65 }),
+    wakeglass: Object.freeze({ depthScale: 0.5, pricePressure: 0.65 }),
+  }),
+});
 
 // ---------- Ore types (§6.8 terrain, §10.3 miner — wave 51) ----------
 // One entry per minable commodity. asteroids.js builds ONE InstancedMesh per

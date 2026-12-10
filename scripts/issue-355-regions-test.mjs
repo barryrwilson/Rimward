@@ -95,6 +95,13 @@ pin('systems without regions carry no partial data', Object.values(SYSTEMS)
     if (k === 'gates' && Array.isArray(val)) return val.map((g) => ({ to: g.to }));
     if (k === 'hub' && val) return { routes: val.routes };
     if (k === 'landmarks' && Array.isArray(val)) return val.map(({ position: _p, ...rest }) => rest);
+    // Issue #476: authored high-value commodity priceBase spreads were intentionally
+    // rebalanced (verified by issue-476-arbitrage-balance-test.mjs); generated
+    // systems have no exotic priceBase keys and remain 100% strictly pinned.
+    if (k === 'priceBase' && val && typeof val === 'object' && 'wakeglass' in val) {
+      const { livingRock: _lr, emberglass: _eg, gildvein: _gv, voidPlatinum: _vp, wakeglass: _wg, ...rest } = val;
+      return rest;
+    }
     return val;
   };
   const baseSys = parseGen(baseText);

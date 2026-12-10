@@ -47,14 +47,15 @@ export const AUTHORED_SYSTEMS = {
     station: { name: 'Freehold Landing', position: [240, 20, 1240], palette: 0xb0703a },
     field: { center: [-900, -30, -500], radius: 320, count: 130, oreMult: 1 },
     gates: [{ position: [-800, 60, -2100], to: 'veridian' }],
-    // Wave 51: exotic-ore spread. A system pays MORE for ore its own band
-    // cannot produce and LESS for what its field is full of, so hauling
-    // hard ore coreward is the paying direction. Generated systems carry no
-    // exotic entries and fall through to ×1.0 (market.js baselineFor).
+    // Wave 51 / Issue #476: band-monotonic exotic-ore and living-rock spread.
+    // Systems pay more for ore their own band cannot produce and less for what
+    // their field is full of, while keeping adjacent Band 0/1 pairs bounded so
+    // short core flips cannot print 100k+ UU/hr on scout hulls. Generated
+    // systems carry no exotic entries and fall through to ×1.0 (baselineFor).
     priceBase: {
-      provisions: 1.0, refinedMetals: 1.1, restrictedComponents: 1.0, rawOre: 1.0, livingRock: 0.9,
-      slagIron: 0.85, brineIce: 0.90, chromeSalt: 1.15, gildvein: 1.25,
-      emberglass: 1.20, voidPlatinum: 1.35, wakeglass: 1.40,
+      provisions: 1.0, refinedMetals: 1.1, restrictedComponents: 1.0, rawOre: 1.0, livingRock: 0.98,
+      slagIron: 0.85, brineIce: 0.90, chromeSalt: 1.15, gildvein: 1.12,
+      emberglass: 1.12, voidPlatinum: 1.14, wakeglass: 1.12,
     },
     cast: { traders: 8, pirates: 4, patrols: 2, ace: true },
     // Issue #339 (system scale/population Phase 2): ambient crowd records are
@@ -100,10 +101,12 @@ export const AUTHORED_SYSTEMS = {
       { position: [2200, 45, -750], to: 'redmarch' },
     ],
     // Combine refineries bid up smeltable feedstock and dump what they finish.
+    // Issue #476: Band 0 exotic ores track core scarcity instead of discounting
+    // wakeglass/emberglass below Band 2-3 rim prices.
     priceBase: {
-      provisions: 1.35, refinedMetals: 0.75, restrictedComponents: 1.2, rawOre: 0.8, livingRock: 1.3,
-      slagIron: 1.20, brineIce: 1.05, chromeSalt: 1.30, gildvein: 1.10,
-      emberglass: 0.95, voidPlatinum: 1.15, wakeglass: 0.85,
+      provisions: 1.35, refinedMetals: 0.75, restrictedComponents: 1.2, rawOre: 0.8, livingRock: 1.08,
+      slagIron: 1.20, brineIce: 1.05, chromeSalt: 1.30, gildvein: 1.06,
+      emberglass: 1.04, voidPlatinum: 1.06, wakeglass: 1.04,
     },
     cast: { traders: 7, pirates: 3, patrols: 3, ace: false },
     crowd: { traders: 15, pirates: 8, patrols: 3, miners: 2 },
@@ -144,9 +147,9 @@ export const AUTHORED_SYSTEMS = {
     ],
     // The Ledger settles in gildvein more often than in UU.
     priceBase: {
-      provisions: 1.3, refinedMetals: 0.9, restrictedComponents: 0.7, rawOre: 1.1, livingRock: 1.2,
-      slagIron: 1.05, brineIce: 1.10, chromeSalt: 1.00, gildvein: 1.35,
-      emberglass: 1.10, voidPlatinum: 1.20, wakeglass: 0.90,
+      provisions: 1.3, refinedMetals: 0.9, restrictedComponents: 0.7, rawOre: 1.1, livingRock: 1.06,
+      slagIron: 1.05, brineIce: 1.10, chromeSalt: 1.00, gildvein: 1.16,
+      emberglass: 1.02, voidPlatinum: 1.00, wakeglass: 0.94,
     },
     cast: { traders: 5, pirates: 7, patrols: 1, ace: false },
     crowd: { traders: 12, pirates: 10, patrols: 2, miners: 2 },
@@ -188,9 +191,9 @@ export const AUTHORED_SYSTEMS = {
     ],
     // oreMult 2.0: the Reach is knee-deep in rock and short of everything else.
     priceBase: {
-      provisions: 1.6, refinedMetals: 1.2, restrictedComponents: 0.6, rawOre: 0.9, livingRock: 0.7,
-      slagIron: 0.80, brineIce: 0.75, chromeSalt: 0.85, gildvein: 0.90,
-      emberglass: 0.85, voidPlatinum: 0.95, wakeglass: 1.00,
+      provisions: 1.6, refinedMetals: 1.2, restrictedComponents: 0.6, rawOre: 0.9, livingRock: 0.94,
+      slagIron: 0.80, brineIce: 0.75, chromeSalt: 0.85, gildvein: 0.96,
+      emberglass: 0.94, voidPlatinum: 0.92, wakeglass: 0.90,
     },
     cast: { traders: 2, pirates: 3, patrols: 0, ace: false },
     crowd: { traders: 12, pirates: 7, patrols: 1, miners: 3 },
@@ -235,9 +238,9 @@ export const AUTHORED_SYSTEMS = {
     ],
     // Band 3: hard ore underfoot, and emberglass keeps the lamps lit.
     priceBase: {
-      provisions: 1.9, refinedMetals: 1.3, restrictedComponents: 0.55, rawOre: 0.85, livingRock: 0.6,
-      slagIron: 0.75, brineIce: 0.70, chromeSalt: 0.80, gildvein: 0.85,
-      emberglass: 1.15, voidPlatinum: 0.80, wakeglass: 0.85,
+      provisions: 1.9, refinedMetals: 1.3, restrictedComponents: 0.55, rawOre: 0.85, livingRock: 0.90,
+      slagIron: 0.75, brineIce: 0.70, chromeSalt: 0.80, gildvein: 0.88,
+      emberglass: 1.06, voidPlatinum: 0.84, wakeglass: 0.86,
     },
     cast: { traders: 1, pirates: 2, patrols: 0, ace: false },
     crowd: { traders: 11, pirates: 7, patrols: 1, miners: 3 },
@@ -270,9 +273,9 @@ export const AUTHORED_SYSTEMS = {
     // The terminus. Wakeglass is native here, so it is worth least where it
     // grows — HERMIT's ×1.25 scarcity multipliers ride on top of these.
     priceBase: {
-      provisions: 2.2, refinedMetals: 1.4, restrictedComponents: 0.5, rawOre: 0.8, livingRock: 0.5,
-      slagIron: 0.70, brineIce: 0.65, chromeSalt: 0.75, gildvein: 0.80,
-      emberglass: 1.05, voidPlatinum: 0.70, wakeglass: 0.70,
+      provisions: 2.2, refinedMetals: 1.4, restrictedComponents: 0.5, rawOre: 0.8, livingRock: 0.84,
+      slagIron: 0.70, brineIce: 0.65, chromeSalt: 0.75, gildvein: 0.82,
+      emberglass: 1.00, voidPlatinum: 0.74, wakeglass: 0.72,
     },
     cast: { traders: 0, pirates: 1, patrols: 0, ace: false },
     // Hermit economy: crowd traders stay at 0, so no trader ever comes.
@@ -306,9 +309,9 @@ export const AUTHORED_SYSTEMS = {
     field: { center: [-640, -40, -520], radius: 160, count: 40, oreMult: 2.2 },
     gates: [{ position: [0, 80, -2200], to: 'hush' }],
     priceBase: {
-      provisions: 1.9, refinedMetals: 1.3, restrictedComponents: 0.55, rawOre: 0.85, livingRock: 0.6,
-      slagIron: 0.75, brineIce: 0.70, chromeSalt: 0.80, gildvein: 0.85,
-      emberglass: 1.15, voidPlatinum: 0.80, wakeglass: 0.85,
+      provisions: 1.9, refinedMetals: 1.3, restrictedComponents: 0.55, rawOre: 0.85, livingRock: 0.90,
+      slagIron: 0.75, brineIce: 0.70, chromeSalt: 0.80, gildvein: 0.88,
+      emberglass: 1.06, voidPlatinum: 0.84, wakeglass: 0.86,
     },
     cast: { traders: 0, pirates: 0, patrols: 0, ace: false },
     crowd: { traders: 14, pirates: 8, patrols: 1, miners: 2 },

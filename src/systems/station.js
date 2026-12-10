@@ -7426,7 +7426,7 @@ export function initStation(ctx) {
     const fx = epicEffects(ctx, currentDef.faction);
     return Math.round(priceOf(ctx, key)
       * (fx.buyMult ?? 1) * (currentService?.buyMult ?? 1) * hermitBuyMult()
-      * marketSupplyMultiplier(stock, true));
+      * marketSupplyMultiplier(stock, true, key));
   }
   /** Qty-1 SELL fill in UU with every modifier applied, BEFORE the cap. */
   function tradeSellUnitRaw(key) {
@@ -7463,7 +7463,7 @@ export function initStation(ctx) {
     const neutralBuy = tradeBuyUnit(key, { units: stock.capacity, capacity: stock.capacity });
     const sellCap = Math.floor(neutralBuy * ECON.counterSellPercent / 100);
     return Math.floor(Math.min(tradeSellUnitRaw(key), sellCap)
-      * marketSupplyMultiplier(stock, false));
+      * marketSupplyMultiplier(stock, false, key));
   }
   function lockerAllowed() {
     if (ui.fenceUnlocked) return true;
