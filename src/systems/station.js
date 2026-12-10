@@ -200,7 +200,14 @@ import {
 } from '../game/restitution.js';
 import { POLICE_LEAVE_LINE, POLICE_LEAVE_RADIUS } from '../game/police-leave.js';
 import { noteSessionEvent } from '../game/agent-schema.js';
-import { exploreLandmarkOk, resolveExploreSite, exploreSurveyBasePay, exploreSiteHops } from '../game/survey-nav.js';
+import {
+  exploreLandmarkOk,
+  exploreSiteCount,
+  isExploreSlotValid,
+  resolveExploreSite,
+  exploreSurveyBasePay,
+  exploreSiteHops,
+} from '../game/survey-nav.js';
 import { LANDMARK_RADIUS } from '../game/mystery.js';
 import { COVERING_LINE, COVERING_STANDING_MIN } from '../game/police-cover.js';
 import { JUMP_REFUSE_LINE, JUMP_REFUSE_STANDING, JUMP_REFUSE_SKIP } from '../game/jump.js';
@@ -3034,12 +3041,20 @@ function healOfferedMiningTwins(ctx, sysId) {
 }
 
 function jobSlotOf(job) {
+  if (!job || typeof job !== 'object' || !Object.hasOwn(job, 'slot')) return null;
   if (job.slot === 1) return 1;
   if (job.slot === 0) return 0;
   // Issue #236: slot 2 exists for the EXACT courier-shadow subtype and for
-  // nothing else. Slot alone never opens it, so an old or stuffed espionage
-  // row with slot 2 still has no slot at all.
+  // nothing else in espionage, so an old or stuffed espionage row with slot 2
+  // still has no slot at all.
   if (job.slot === COURIER_SHADOW.slot && isShadowJob(job)) return COURIER_SHADOW.slot;
+  // Issue #473: multi-landmark origins (> 2 landmarks, e.g. `hush` -> `th_veil`)
+  // index explore slots 2..N-1 while keeping max EXPLORE_SLOTS_PER_SYSTEM (2)
+  // concurrent postings on the board.
+  if (job.kind === 'explore' && Number.isInteger(job.slot) && job.slot >= 2
+    && isExploreSlotValid(null, job.originSystem, job.slot)) {
+    return job.slot;
+  }
   return null;
 }
 
@@ -4513,19 +4528,43 @@ function syncExploreJobs(ctx, sysId) {
   // survey is the one payment the work has earned.
   for (const j of jobs.slice()) {
     if (j.kind !== 'explore' || j.originSystem !== sysId || j.state !== 'offered') continue;
-    const site = resolveExploreSite(ctx, sysId, j.slot);
-    if (!site || exploreVisitedHas(ctx, site.landmark.id) || exploreTwin(ctx, sysId, j.slot, j)) {
-      replaceExploreJob(ctx, j);
+    const slot = jobSlotOf(j);
+    const site = slot == null ? null : resolveExploreSite(ctx, sysId, slot);
+    if (!site || exploreVisitedHas(ctx, site.landmark.id) || exploreTwin(ctx, sysId, slot, j)) {
+      detachJobSlot(ctx, j, 'explore');
     }
   }
-  // Fill every open slot independently. A witnessed slot is skipped without
-  // stopping the other slot, so a two-landmark system keeps its remaining
-  // unwitnessed survey until that one is filed too.
-  for (let slot = 0; slot < EXPLORE_SLOTS_PER_SYSTEM; slot++) {
+  // Issue #473: fill up to EXPLORE_SLOTS_PER_SYSTEM (2) concurrent live
+  // surveys by scanning every surveyable landmark index (0..siteCount-1) in
+  // order. Witnessed landmarks are skipped (#327), so systems with > 2
+  // landmarks (e.g. `hush` -> `th_veil`) advance into open board seats once
+  // earlier sites are witnessed without increasing the 2-card concurrent cap.
+  let liveCount = 0;
+  for (let i = 0; i < jobs.length; i++) {
+    const j = jobs[i];
+    if (j && j.kind === 'explore' && j.originSystem === sysId
+      && (j.state === 'offered' || j.state === 'accepted')) {
+      liveCount++;
+    }
+  }
+  if (liveCount > EXPLORE_SLOTS_PER_SYSTEM) {
+    for (let i = jobs.length - 1; i >= 0 && liveCount > EXPLORE_SLOTS_PER_SYSTEM; i--) {
+      const j = jobs[i];
+      if (j && j.kind === 'explore' && j.originSystem === sysId && j.state === 'offered') {
+        jobs.splice(i, 1);
+        liveCount--;
+      }
+    }
+  }
+  const siteCap = Math.max(EXPLORE_SLOTS_PER_SYSTEM, exploreSiteCount(ctx, sysId));
+  for (let slot = 0; slot < siteCap && liveCount < EXPLORE_SLOTS_PER_SYSTEM; slot++) {
     if (jobSlotTaken(jobs, sysId, slot, 'explore')) continue;
     if (!resolveExploreSite(ctx, sysId, slot)) continue;
     const next = makeExploreJob(ctx, sysId, slot);
-    if (next) jobs.push(next);
+    if (next) {
+      jobs.push(next);
+      liveCount++;
+    }
   }
 }
 
@@ -4546,7 +4585,8 @@ function exploreBoardExhausted(ctx, sysId) {
       && (j.state === 'offered' || j.state === 'accepted')) return false;
   }
   let seen = false;
-  for (let slot = 0; slot < EXPLORE_SLOTS_PER_SYSTEM; slot++) {
+  const siteCap = Math.max(EXPLORE_SLOTS_PER_SYSTEM, exploreSiteCount(ctx, sysId));
+  for (let slot = 0; slot < siteCap; slot++) {
     const site = resolveExploreSite(ctx, sysId, slot);
     if (!site) continue;
     seen = true;
@@ -4560,9 +4600,36 @@ function replaceExploreJob(ctx, job) {
   if (slot == null) return;
   const jobs = ctx.world.jobs;
   const origin = job.originSystem;
-  if (!resolveExploreSite(ctx, origin, slot)) return;
-  const next = makeExploreJob(ctx, origin, slot);
-  if (next) jobs.push(next);
+  // Refill the same slot first (preserves same-slot replacement on offered or
+  // accepted expiry for an unwitnessed site, e.g. Wave 78e & #327).
+  if (resolveExploreSite(ctx, origin, slot)) {
+    const next = makeExploreJob(ctx, origin, slot);
+    if (next) {
+      jobs.push(next);
+      return;
+    }
+  }
+  // Issue #473: when the retired slot is now witnessed (#327), advance the
+  // freed board seat to the next unwitnessed landmark (e.g. `hush` -> `th_veil`)
+  // without exceeding EXPLORE_SLOTS_PER_SYSTEM concurrent live surveys.
+  let liveCount = 0;
+  for (let i = 0; i < jobs.length; i++) {
+    const j = jobs[i];
+    if (j && j.kind === 'explore' && j.originSystem === origin
+      && (j.state === 'offered' || j.state === 'accepted')) {
+      liveCount++;
+    }
+  }
+  if (liveCount >= EXPLORE_SLOTS_PER_SYSTEM) return;
+  const siteCap = Math.max(EXPLORE_SLOTS_PER_SYSTEM, exploreSiteCount(ctx, origin));
+  for (let s = 0; s < siteCap; s++) {
+    if (s === slot || jobSlotTaken(jobs, origin, s, 'explore')) continue;
+    const next = makeExploreJob(ctx, origin, s);
+    if (next) {
+      jobs.push(next);
+      return;
+    }
+  }
 }
 
 function spyStationName(sysId, fallback) {

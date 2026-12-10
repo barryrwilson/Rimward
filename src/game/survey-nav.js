@@ -11,25 +11,58 @@ export function exploreLandmarkOk(lm) {
     && typeof lm.name === 'string' && lm.name.trim());
 }
 
-function pickLandmark(system, slot) {
-  const lms = SYSTEMS[system]?.landmarks;
-  if (!Array.isArray(lms) || !lms.length) return null;
-  const lm = lms[slot % lms.length];
-  return exploreLandmarkOk(lm) ? lm : null;
+function exploreSitePool(ctx, origin) {
+  if (typeof origin !== 'string' || !Object.hasOwn(SYSTEMS, origin)) return null;
+  const ownLms = SYSTEMS[origin]?.landmarks;
+  if (Array.isArray(ownLms) && ownLms.some(exploreLandmarkOk)) {
+    return { siteSystem: origin, landmarks: ownLms };
+  }
+  const gates = ctx?.systems?.[origin]?.gates ?? SYSTEMS[origin]?.gates;
+  const fallback = Array.isArray(gates) ? gates[0]?.to : null;
+  if (typeof fallback !== 'string' || !fallback || fallback === origin || !Object.hasOwn(SYSTEMS, fallback)) {
+    return null;
+  }
+  const fbLms = SYSTEMS[fallback]?.landmarks;
+  if (Array.isArray(fbLms) && fbLms.some(exploreLandmarkOk)) {
+    return { siteSystem: fallback, landmarks: fbLms };
+  }
+  return null;
+}
+
+/** Number of surveyable landmarks in `origin` (or its primary-gate fallback). */
+export function exploreSiteCount(ctx, origin) {
+  const pool = exploreSitePool(ctx, origin);
+  return pool ? pool.landmarks.length : 0;
+}
+
+/**
+ * True when `slot` is a valid explore landmark slot index for `origin`.
+ * Keeps slots 0..1 valid for legacy 1-landmark saves (twin-collapse parity)
+ * while allowing slots 2..N-1 for multi-landmark systems (Issue #473, e.g.
+ * `hush` and its `veil` fallback: 0=th_lanes_end, 1=th_first_garden, 2=th_veil).
+ */
+export function isExploreSlotValid(ctx, origin, slot) {
+  if (typeof origin !== 'string' || !Object.hasOwn(SYSTEMS, origin)) return false;
+  if (!Number.isInteger(slot) || slot < 0) return false;
+  if (slot === 0 || slot === 1) return true;
+  return slot < exploreSiteCount(ctx, origin);
 }
 
 export function resolveExploreSite(ctx, origin, slot, out = {}) {
-  if (!Object.hasOwn(SYSTEMS, origin)) return null;
-  const n = slot === 1 ? 1 : 0;
-  let system = origin;
-  let landmark = pickLandmark(system, n);
-  if (!landmark) {
-    system = ctx.systems?.[origin]?.gates?.[0]?.to;
-    if (!system || system === origin || !Object.hasOwn(SYSTEMS, system)) return null;
-    landmark = pickLandmark(system, n);
+  if (typeof origin !== 'string' || !Object.hasOwn(SYSTEMS, origin)) return null;
+  if (!Number.isInteger(slot) || slot < 0) return null;
+  const pool = exploreSitePool(ctx, origin);
+  if (!pool) return null;
+  const lms = pool.landmarks;
+  let landmark = null;
+  if (slot < lms.length) {
+    landmark = lms[slot];
+  } else if (slot === 1 && lms.length === 1) {
+    // Preserve legacy 1-landmark slot-1 twin-collapse parity (Wave 78e / #327).
+    landmark = lms[0];
   }
-  if (!landmark) return null;
-  out.siteSystem = system;
+  if (!exploreLandmarkOk(landmark)) return null;
+  out.siteSystem = pool.siteSystem;
   out.landmark = landmark;
   return out;
 }
@@ -55,7 +88,7 @@ export function exploreBandPayMult(band) {
  */
 export function exploreSiteHops(ctx, origin, slot) {
   if (typeof origin !== 'string' || !Object.hasOwn(SYSTEMS, origin)) return 0;
-  const site = (slot === 0 || slot === 1) ? resolveExploreSite(ctx, origin, slot) : null;
+  const site = isExploreSlotValid(ctx, origin, slot) ? resolveExploreSite(ctx, origin, slot) : null;
   if (!site || !site.siteSystem || site.siteSystem === origin) return 0;
   const hops = routeHops(origin, site.siteSystem);
   return Number.isInteger(hops) && hops >= 1 ? hops : 1;
@@ -69,7 +102,7 @@ export function exploreSiteHops(ctx, origin, slot) {
  */
 export function exploreSurveyBasePay(ctx, origin, slot) {
   const originBand = exploreBandFor(origin);
-  const site = (typeof origin === 'string' && Object.hasOwn(SYSTEMS, origin) && (slot === 0 || slot === 1))
+  const site = (typeof origin === 'string' && Object.hasOwn(SYSTEMS, origin) && isExploreSlotValid(ctx, origin, slot))
     ? resolveExploreSite(ctx, origin, slot)
     : null;
   const siteBand = site?.siteSystem ? exploreBandFor(site.siteSystem) : originBand;
@@ -86,10 +119,12 @@ export function exploreSurveyBasePay(ctx, origin, slot) {
 }
 
 function acceptedSite(ctx, job, out) {
-  if (!job || job.kind !== 'explore' || job.state !== 'accepted' || job.need !== 1
-    || (job.slot !== 0 && job.slot !== 1)
+  if (!job || typeof job !== 'object' || job.kind !== 'explore' || job.state !== 'accepted' || job.need !== 1) return null;
+  const origin = Object.hasOwn(job, 'originSystem') ? job.originSystem : undefined;
+  const slot = Object.hasOwn(job, 'slot') ? job.slot : undefined;
+  if (!isExploreSlotValid(ctx, origin, slot)
     || (Number.isFinite(job.deadline) && ctx.world?.time >= job.deadline)) return null;
-  return resolveExploreSite(ctx, job.originSystem, job.slot, out);
+  return resolveExploreSite(ctx, origin, slot, out);
 }
 
 const markerSite = {};

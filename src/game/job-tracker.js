@@ -248,7 +248,7 @@ export function resolveJobObjective(ctx, job, opts = {}) {
   } else if (kind === 'mining') {
     targetSystemId = originId;
   } else if (kind === 'explore') {
-    const slot = job.slot === 1 ? 1 : (job.slot === 0 ? 0 : null);
+    const slot = Object.hasOwn(job, 'slot') && Number.isInteger(job.slot) && job.slot >= 0 ? job.slot : null;
     if (originId && slot != null) {
       exploreSite = resolveExploreSite(ctx, originId, slot);
     }

@@ -300,14 +300,17 @@ check('4 cross-system fallback veil -> hush scales pay to 788 UU, widens deadlin
   assert.equal(ctx.world.credits, creditsBefore + 788, 'veil fallback paid 788 UU once');
 
   // Dock at hush: the landmark witnessed via veil must stay retired at hush,
-  // while hush's second unwitnessed landmark still posts at Band 3 (630 UU).
+  // while hush's two remaining unwitnessed landmarks (th_first_garden + th_veil,
+  // #473) fill the 2 open board seats at Band 3 (630 UU each).
   dock('hush');
   openBoard();
   tick(10, 'hush after veil');
   const hushLive = exploreLive('hush');
-  assert.equal(hushLive.length, 1, 'hush keeps only its unwitnessed landmark');
-  assert.notEqual(resolveExploreSite(ctx, 'hush', hushLive[0].slot).landmark.id, site.landmark.id);
-  assert.equal(ctx.stationDesk.peekJobReward(hushLive[0]), 630, 'hush local Band 3 survey quotes 630 UU');
+  assert.equal(hushLive.length, 2, 'hush offers its two remaining unwitnessed landmarks (th_first_garden + th_veil)');
+  for (const hJob of hushLive) {
+    assert.notEqual(resolveExploreSite(ctx, 'hush', hJob.slot).landmark.id, site.landmark.id);
+    assert.equal(ctx.stationDesk.peekJobReward(hJob), 630, 'hush local Band 3 survey quotes 630 UU');
+  }
 });
 
 // 5. Generated Band 4 faction service + epic composition + save/restore drift immunity.

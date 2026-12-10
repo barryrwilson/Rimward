@@ -35,6 +35,7 @@ import { normalizeMarketSupply } from './market-supply.js';
 import { normalizePriceMemory } from './price-memory.js';
 // Issue #340 / #441: pure v1->v2->v3 save migration chain.
 import { SAVE_VERSION, migrateSnapshot } from './save-migrate.js';
+import { isExploreSlotValid } from './survey-nav.js';
 
 /**
  * Save system — localStorage 'rimward-save-v1', {v:2} envelope (doc §4.4).
@@ -586,8 +587,7 @@ function sanitizeOneJob(raw) {
     job.slot = src.slot;
   } else if (kind === 'explore') {
     if (origin !== tokens[1]) return null;
-    if (src.slot !== 0 && src.slot !== 1) return null;
-    if (!Number.isInteger(src.slot)) return null;
+    if (!isExploreSlotValid(null, origin, src.slot)) return null;
     job.originSystem = origin;
     job.slot = src.slot;
   } else if (kind === 'espionage') {
@@ -882,6 +882,37 @@ function extraOfferedExplore(jobs) {
   return extraOfferedFamily(jobs, 'explore');
 }
 
+function overCapOfferedExplore(jobs) {
+  // Issue #473: multi-landmark origins (e.g. `hush`, `veil` with slots 0..2)
+  // still cap live concurrent board seats at EXPLORE_SLOTS_PER_SYSTEM (2).
+  const excess = new Set();
+  const bySys = new Map();
+  for (let i = 0; i < jobs.length; i++) {
+    const j = jobs[i];
+    if (j.kind !== 'explore' || (j.state !== 'offered' && j.state !== 'accepted')) continue;
+    let list = bySys.get(j.originSystem);
+    if (!list) {
+      list = [];
+      bySys.set(j.originSystem, list);
+    }
+    list.push(j);
+  }
+  bySys.forEach((list) => {
+    if (list.length <= EXPLORE_SLOTS_PER_SYSTEM) return;
+    list.sort((a, b) => {
+      const sa = a.state === 'accepted' ? 0 : 1;
+      const sb = b.state === 'accepted' ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+      if (a.slot !== b.slot) return a.slot - b.slot;
+      return miningNFromId(a.id) - miningNFromId(b.id);
+    });
+    for (let i = EXPLORE_SLOTS_PER_SYSTEM; i < list.length; i++) {
+      if (list[i].state !== 'accepted') excess.add(list[i]);
+    }
+  });
+  return excess;
+}
+
 function extraOfferedEspionage(jobs) {
   return extraOfferedFamily(jobs, 'espionage');
 }
@@ -1044,11 +1075,13 @@ function sanitizeJobs(ctx) {
   const extraHuntDup = extraDuplicateHuntRecords(out);
   const extraPassenger = extraOfferedPassenger(out);
   const extraExplore = extraOfferedExplore(out);
+  const excessExplore = overCapOfferedExplore(out);
   const extraEspionage = extraOfferedEspionage(out);
   const extraWar = extraOfferedWar(out);
   const extraWarDup = extraDuplicateWarRecords(out);
   const extraChain = extraChainRows(out);
-  let jobs = dropJobsUntilCap(out, (j) => extraMine.has(j) && !uniqueJobId(j.id) && j.state !== 'accepted');
+  let jobs = excessExplore.size ? out.filter((j) => !excessExplore.has(j)) : out;
+  jobs = dropJobsUntilCap(jobs, (j) => extraMine.has(j) && !uniqueJobId(j.id) && j.state !== 'accepted');
   jobs = dropJobsUntilCap(jobs, (j) => extraTrade.has(j) && !uniqueJobId(j.id) && j.state !== 'accepted');
   jobs = dropJobsUntilCap(jobs, (j) => (
     (extraHunt.has(j) || extraHuntDup.has(j)) && !uniqueJobId(j.id) && j.state !== 'accepted'
