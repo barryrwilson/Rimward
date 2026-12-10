@@ -1,6 +1,7 @@
 /** #223: quote survives real periodic board refresh and economic drift. */
 import assert from 'node:assert/strict';
 import { seedBootRandom, installDomStubs, bootGameSystems } from './lib/boot-harness.mjs';
+import { hopPayMult, postingHops } from '../src/game/job-distance.js';
 seedBootRandom();
 const dom = installDomStubs();
 const { ctx, systems } = await bootGameSystems();
@@ -29,6 +30,8 @@ function cardPay(job) {
 // synchronization demotes, then re-promotes the SAME offered trade record.
 const first = ctx.world.jobs.find(j => j.kind === 'trade' && j.state === 'offered');
 const farDest = first.destSystem;
+const farHops = postingHops(ctx.world.currentSystem, farDest);
+assert.ok(farHops >= 2, `initial trade offer should be multi-hop (${farDest}, ${farHops} jumps)`);
 const farPay = cardPay(first);
 const ferry = ctx.world.jobs.find(j => j.id === 'ferry-consignment');
 const savedFerry = JSON.parse(JSON.stringify(ferry));
@@ -36,19 +39,24 @@ Object.assign(ferry, { state: 'accepted', originSystem: ctx.world.currentSystem,
   destSystem: farDest, payQuoted: 1 });
 station.update(1.1);
 assert.notEqual(first.destSystem, farDest, 'real seat owner demotes the offered run');
+assert.equal(postingHops(ctx.world.currentSystem, first.destSystem), 1, 'demoted trade offer is 1 jump');
 const nearPay = cardPay(first);
-assert.ok(Math.abs(farPay - Math.round(nearPay * 1.25)) <= 1, `${farPay} vs ${nearPay}`);
+assert.ok(Math.abs(farPay - Math.round(nearPay * hopPayMult(farHops))) <= 1, `${farPay} vs ${nearPay} (${farHops} jumps)`);
 assert.equal(rw.observe().jobs.offers.find(j => j.id === first.id).reward, nearPay);
 for (const key of Object.keys(ferry)) delete ferry[key];
 Object.assign(ferry, savedFerry);
 station.update(1.1);
+const repromotedHops = postingHops(ctx.world.currentSystem, first.destSystem);
+assert.ok(repromotedHops >= 2, `vacated seat re-promotes to multi-hop (${first.destSystem}, ${repromotedHops} jumps)`);
 assert.notEqual(first.destSystem, ctx.world.jobs.find(j => j.kind === 'trade' && j !== first).destSystem);
-assert.equal(cardPay(first), farPay, 'vacated seat promotes the existing posting at two-gate pay');
-assert.equal(rw.observe().jobs.offers.find(j => j.id === first.id).reward, farPay);
-console.log('PASS #223 contract retarget invalidates cached quote', { farPay, nearPay });
+const repromotedPay = cardPay(first);
+assert.ok(Math.abs(repromotedPay - Math.round(nearPay * hopPayMult(repromotedHops))) <= 1,
+  `vacated seat promotes the existing posting at hop-scaled pay (${repromotedPay} vs ${Math.round(nearPay * hopPayMult(repromotedHops))})`);
+assert.equal(rw.observe().jobs.offers.find(j => j.id === first.id).reward, repromotedPay);
+console.log('PASS #223 contract retarget invalidates cached quote', { farPay, nearPay, repromotedPay, farHops, repromotedHops });
 ctx.world.prices[first.commodity] += 1;
 const refreshed = ctx.stationDesk.peekJobReward(first, true);
-assert.notEqual(refreshed, farPay, 'explicit owner refresh keeps its force-reprice contract');
+assert.notEqual(refreshed, repromotedPay, 'explicit owner refresh keeps its force-reprice contract');
 station.update(1.1);
 assert.equal(cardPay(first), refreshed, 'next board draw prints the explicitly refreshed quote');
 for (const drift of [false, true]) {

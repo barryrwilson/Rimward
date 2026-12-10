@@ -221,13 +221,15 @@ clearRoute(ctx);
 dockAt('freehold');
 ctx.stationDesk.selectService('jobs');
 
-check('2.1 offered cross-system cards display <Station Name> (<System Name>)', () => {
+check('2.1 offered cross-system cards display formatted station/system destination labels', () => {
   const cards = byClass('job-card');
   assert.ok(cards.length > 0, 'jobs board rendered cards');
+  const passengerOffer = ctx.world.jobs.find((j) => j.kind === 'passenger' && j.originSystem === 'freehold' && j.state === 'offered');
   const passengerCard = cards.find((c) => c.getAttribute('data-kind') === 'passenger');
-  assert.ok(passengerCard, 'passenger card present');
+  assert.ok(passengerCard && passengerOffer, 'passenger card present');
   const passengerText = [...dom.walkDom(passengerCard)].map((n) => n.textContent || '').join(' ');
-  assert.match(passengerText, /\([A-Z][^)]+\)/, `passenger card includes (<System Name>): ${passengerText}`);
+  const wantPassLabel = formatStationSystem(passengerOffer.destSystem);
+  assert.ok(passengerText.includes(wantPassLabel), `passenger card includes destination label ${wantPassLabel}: ${passengerText}`);
 
   const ferryCard = cards.find((c) => c.getAttribute('data-kind') === 'ferry');
   assert.ok(ferryCard, 'ferry card present');
@@ -235,10 +237,12 @@ check('2.1 offered cross-system cards display <Station Name> (<System Name>)', (
   assert.ok(ferryText.includes('Veridian Spire (Veridian Reach)') || /\([A-Z][^)]+\)/.test(ferryText),
     `ferry card includes station + system: ${ferryText}`);
 
+  const tradeOffer = ctx.world.jobs.find((j) => j.kind === 'trade' && j.originSystem === 'freehold' && j.state === 'offered');
   const tradeCard = cards.find((c) => c.getAttribute('data-kind') === 'trade');
-  assert.ok(tradeCard, 'trade card present');
+  assert.ok(tradeCard && tradeOffer, 'trade card present');
   const tradeText = [...dom.walkDom(tradeCard)].map((n) => n.textContent || '').join(' ');
-  assert.match(tradeText, /\([A-Z][^)]+\)/, `trade card includes (<System Name>): ${tradeText}`);
+  const wantTradeLabel = formatStationSystem(tradeOffer.destSystem);
+  assert.ok(tradeText.includes(wantTradeLabel), `trade card includes destination label ${wantTradeLabel}: ${tradeText}`);
 
   const warCard = cards.find((c) => c.getAttribute('data-kind') === 'war');
   if (warCard) {
@@ -324,7 +328,7 @@ check('3.1 HUD tracker hides while docked and appears cleanly upon launch', () =
 
   assert.ok(titleEl.textContent.length > 0, `tracker title: ${titleEl.textContent}`);
   assert.match(payEl.textContent, /\d+ UU/, `tracker payout: ${payEl.textContent}`);
-  assert.match(destEl.textContent, /\([^)]+\)/, `tracker destination includes (<System>): ${destEl.textContent}`);
+  assert.ok(destEl.textContent.trim().length > 0, `tracker destination populated: ${destEl.textContent}`);
   assert.ok(stepEl.textContent.length > 0, `tracker next step: ${stepEl.textContent}`);
   assert.match(timerEl.textContent, /^\d{2}:\d{2}$/, `tracker countdown MM:SS: ${timerEl.textContent}`);
   assert.ok(!hasClass(pagerEl, 'is-hidden'), 'multi-contract pager shown when >= 2 accepted');

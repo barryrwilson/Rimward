@@ -1256,10 +1256,9 @@ export async function runAgentParityWave142(deps) {
     recoverIfDead142('w142 dock trade pre');
     ensureDocked142('w142 dock trade');
     openJobs142('w142 trade board');
-    // Issue 176: a board may now post ONE trade run two gates out. This
-    // scenario flies the fixed freehold -> veridian -> freehold route, so it
-    // takes the offered trade bound for the ADJACENT dock. Multi-hop delivery
-    // has its own runtime coverage (scripts/issue-176-two-gate-jobs-test.mjs).
+    // Issue #176 / #474: a board now posts multi-hop and hub-route destinations
+    // across the full galaxy. Prefer an adjacent veridian trade if offered, or
+    // fly the accepted trade's real posted destination via travelTo().
     const tradeAdjacent142 = SYSTEMS[ctx.world.currentSystem]?.gates?.[0]?.to;
     const tradeOffer = offers142('trade').find((j) => j.destSystem === tradeAdjacent142)
       || offers142('trade')[0] || null;
@@ -1275,6 +1274,7 @@ export async function runAgentParityWave142(deps) {
     if (tradeOffer) {
       const commodity = typeof tradeOffer.commodity === 'string' ? tradeOffer.commodity : 'provisions';
       const need = Number.isFinite(tradeOffer.need) ? tradeOffer.need : 5;
+      const tradeDest = typeof tradeOffer.destSystem === 'string' && tradeOffer.destSystem ? tradeOffer.destSystem : 'veridian';
       const acc = accept142('trade', tradeOffer.id);
       if (!(ctx.world.credits >= 4000)) ctx.world.credits = 4000; // privilegedFixture: buy-in stake
       rw142.act({ v: 2, name: 'openService', args: { id: 'market' } });
@@ -1283,27 +1283,29 @@ export async function runAgentParityWave142(deps) {
       step142('trade', 'trade:buy', buy, `buy ${need} ${commodity} through the desk closure`);
       tick(1, 'w142 buy settle');
       const stocked = hold142(commodity) >= need;
-      const plotV = rw142.act({ v: 2, name: 'plotRoute', args: { dest: 'veridian' } });
-      step142('navigation', 'plotRoute', plotV, 'freehold->veridian');
+      const plotT = rw142.act({ v: 2, name: 'plotRoute', args: { dest: tradeDest } });
+      step142('navigation', 'plotRoute', plotT, `freehold->${tradeDest}`);
       ensureUndocked142('w142 trade undock');
-      const arrivedV = travelTo('veridian', 'w142 to veridian');
-      if (arrivedV) {
-        ensureDocked142('w142 dock veridian');
+      const arrivedT = travelTo(tradeDest, `w142 to ${tradeDest}`);
+      if (arrivedT) {
+        ensureDocked142(`w142 dock ${tradeDest}`);
         const tradeDelivered = stocked && awaitJobState142(tradeOffer.id, ['delivered'], 60 * 5, 'w142 trade terminal');
         tradeOk = !!(acc && acc.ok === true && tradeDelivered);
-        tradeNote = `offer=${tradeOffer.id} commodity=${commodity} stocked=${stocked} terminal=${tradeDelivered}`;
+        tradeNote = `offer=${tradeOffer.id} dest=${tradeDest} commodity=${commodity} stocked=${stocked} terminal=${tradeDelivered}`;
       } else {
-        tradeNote = `offer=${tradeOffer.id} commodity=${commodity} stocked=${stocked} travel failed`;
+        tradeNote = `offer=${tradeOffer.id} dest=${tradeDest} commodity=${commodity} stocked=${stocked} travel failed`;
       }
     }
     let spyProgress = false;
-    if (spyOffer && !tradeOffer) {
-      // Espionage still needs the veridian leg when no trade ran it.
+    if (ctx.world.currentSystem !== 'veridian') {
+      // Espionage & veridian passenger leg require reaching veridian.
       const plotV2 = rw142.act({ v: 2, name: 'plotRoute', args: { dest: 'veridian' } });
-      step142('navigation', 'plotRoute', plotV2, 'freehold->veridian (spy)');
-      undockStation();
+      step142('navigation', 'plotRoute', plotV2, `${ctx.world.currentSystem}->veridian (spy)`);
+      if (ctx.flags.docked) undockStation();
       ensureUndocked142('w142 spy undock');
       if (travelTo('veridian', 'w142 spy to veridian')) ensureDocked142('w142 dock veridian spy');
+    } else if (!ctx.flags.docked) {
+      ensureDocked142('w142 dock veridian');
     }
     if (spyOffer && ctx.flags.docked && ctx.world.currentSystem === 'veridian') {
       tick(40, 'w142 spy dest stamp'); // throttled delivery tick sets progress=1
@@ -1312,21 +1314,30 @@ export async function runAgentParityWave142(deps) {
     }
     if (ctx.flags.docked && ctx.world.currentSystem === 'veridian') {
       openJobs142('w142 veridian board');
-      const paxOffer = offers142('passenger')[0] || null;
+      const paxOffers = offers142('passenger');
+      const paxOffer = paxOffers.find((j) => j.destSystem === 'freehold') || paxOffers[0] || null;
+      const paxDest = paxOffer && typeof paxOffer.destSystem === 'string' && paxOffer.destSystem
+        ? paxOffer.destSystem : 'freehold';
       let paxAcc = null;
       if (paxOffer) paxAcc = accept142('passenger', paxOffer.id);
-      const plotF = rw142.act({ v: 2, name: 'plotRoute', args: { dest: 'freehold' } });
-      step142('navigation', 'plotRoute', plotF, 'veridian->freehold');
-      ensureUndocked142('w142 return undock');
-      if (travelTo('freehold', 'w142 to freehold')) {
-        ensureDocked142('w142 dock freehold return');
+      const plotP = rw142.act({ v: 2, name: 'plotRoute', args: { dest: paxDest } });
+      step142('navigation', 'plotRoute', plotP, `veridian->${paxDest}`);
+      ensureUndocked142('w142 passenger undock');
+      if (travelTo(paxDest, `w142 to ${paxDest}`)) {
+        ensureDocked142(`w142 dock ${paxDest}`);
         if (paxOffer && paxAcc) {
           paxOk = paxAcc.ok === true && awaitJobState142(paxOffer.id, ['delivered'], 60 * 5, 'w142 passenger terminal');
-          paxNote = `offer=${paxOffer.id} terminal=${paxOk}`;
+          paxNote = `offer=${paxOffer.id} dest=${paxDest} terminal=${paxOk}`;
         } else {
           paxNote = paxOffer ? `offer=${paxOffer.id} accept refused` : 'no passenger offer at the veridian board';
         }
-        if (spyOffer && spyAcc) {
+        if (ctx.world.currentSystem !== 'freehold') {
+          const plotHome = rw142.act({ v: 2, name: 'plotRoute', args: { dest: 'freehold' } });
+          step142('navigation', 'plotRoute', plotHome, `${paxDest}->freehold`);
+          ensureUndocked142('w142 return freehold undock');
+          if (travelTo('freehold', 'w142 to freehold')) ensureDocked142('w142 dock freehold return');
+        }
+        if (spyOffer && spyAcc && ctx.flags.docked && ctx.world.currentSystem === 'freehold') {
           const spyDelivered = awaitJobState142(spyOffer.id, ['delivered'], 60 * 5, 'w142 espionage terminal');
           spyOk = !!(spyAcc.ok === true && spyProgress && spyDelivered);
           spyNote = `offer=${spyOffer.id} progressAtDest=${spyProgress} terminal=${spyDelivered}`;

@@ -114,6 +114,13 @@ function fallbackFarSystem(originId) {
       if (to && to !== sid) return to;
     }
   }
+  const routes = SYSTEMS[sid]?.hub?.routes;
+  if (Array.isArray(routes)) {
+    for (let i = 0; i < routes.length; i++) {
+      const to = validSystemId(routes[i]);
+      if (to && to !== sid) return to;
+    }
+  }
   return null;
 }
 
@@ -223,14 +230,18 @@ export function resolveJobObjective(ctx, job, opts = {}) {
   let pursuingDeep = false;
 
   if (kind === 'passenger') {
+    targetSystemId = (originId
+      ? (postingHopsOk(originId, job.destSystem) ? validSystemId(job.destSystem) : null)
+      : validSystemId(job.destSystem))
+      || fallbackFarSystem(originId);
+  } else if (kind === 'ferry') {
     targetSystemId = (originId && postingHopsOk(originId, job.destSystem) && validSystemId(job.destSystem))
       || validSystemId(job.destSystem)
       || fallbackFarSystem(originId);
-  } else if (kind === 'ferry') {
-    targetSystemId = validSystemId(job.destSystem) || fallbackFarSystem(originId);
   } else if (kind === 'trade') {
-    targetSystemId = (originId && postingHopsOk(originId, job.destSystem) && validSystemId(job.destSystem))
-      || validSystemId(job.destSystem)
+    targetSystemId = (originId
+      ? (postingHopsOk(originId, job.destSystem) ? validSystemId(job.destSystem) : null)
+      : validSystemId(job.destSystem))
       || fallbackFarSystem(originId);
   } else if (kind === 'haul') {
     targetSystemId = validSystemId(job.destSystem) || fallbackFarSystem(originId);

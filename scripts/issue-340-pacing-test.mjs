@@ -120,11 +120,14 @@ pin('agent combat steering is normalized by the turn-rate law', combatSrc.includ
 pin('agent combat closing damping stays speed-proportional', combatSrc.includes('/ 350'));
 
 // ---- 7. Job pay/windows stay hop-based (no absolute-u distance term). -----
-pin('hop pay multiplier is unchanged', hopPayMult(1) === 1 && hopPayMult(2) === 1.25);
-pin('hop deadline multiplier is unchanged', hopSpanMult(1) === 1 && hopSpanMult(2) === 2);
-pin('job distance cap is unchanged', JOB_MAX_HOPS === 2);
+pin('hop pay multiplier at 1-2 hops is unchanged and scales monotonically beyond 2',
+  hopPayMult(1) === 1 && hopPayMult(2) === 1.25 && hopPayMult(3) > hopPayMult(2) && hopPayMult(5) > hopPayMult(3));
+pin('hop deadline multiplier is hop-based and scales linearly',
+  hopSpanMult(1) === 1 && hopSpanMult(2) === 2 && hopSpanMult(3) === 3 && hopSpanMult(5) === 5);
+// Issue #474 widened cross-system routing beyond 2 hops across the full galaxy.
+pin('job distance allows unbounded multi-hop routing (#474)', JOB_MAX_HOPS > 2);
 const jobSrc = (await import('node:fs')).readFileSync(new URL('../src/game/job-distance.js', import.meta.url), 'utf8');
-pin('job-distance derives hops from the charted ring, not absolute units', jobSrc.includes('authoredHops') && !/Math\.hypot/.test(jobSrc));
+pin('job-distance derives hops from the navigable graph, not absolute units', jobSrc.includes('authoredHops') && !/Math\.hypot/.test(jobSrc));
 
 // ---- 8. Documented travel times at the ×2 extent. -------------------------
 const ids = Object.keys(SYSTEMS);

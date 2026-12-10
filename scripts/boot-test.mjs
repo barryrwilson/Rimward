@@ -16196,10 +16196,10 @@ removeLiveShip(w42indyCtx, w42indy);
     payJob76.commodity = 'refinedMetals';
     payJob76.need = 5;
     payJob76.deadline = ctx.world.time + 600;
-    // Issue 176 widened the posted range to TWO gates, so the stuffed id moves
-    // to hollowreach (three gates from freehold): still outside any posting a
-    // board can make, which is what this pin has always asserted.
-    payJob76.destSystem = 'hollowreach';
+    // Issue #474 widened valid postings to any reachable charted system, so
+    // an invalid/unknown id ('notasystem') is what fails postingHopsOk and
+    // falls back fail-closed to otherSystemId(ctx, origin).
+    payJob76.destSystem = 'notasystem';
   }
   const credStuff76 = ctx.world.credits;
   if (ctx.flags.docked) undockStation();
@@ -16243,8 +16243,9 @@ removeLiveShip(w42indyCtx, w42indy);
     ctx.emit('systemLoaded', { to: 'freehold' });
     tick(2, 'wave76 second shipment origin');
     ctx.cargo.push({ commodity: 'refinedMetals', units: 5 });
-    ctx.world.currentSystem = destId76 || 'veridian';
-    ctx.emit('systemLoaded', { to: destId76 || 'veridian' });
+    const againDest76 = again76.destSystem || destId76 || 'veridian';
+    ctx.world.currentSystem = againDest76;
+    ctx.emit('systemLoaded', { to: againDest76 });
     tick(2, 'wave76 second shipment arrival');
     dockAtCurrentStation('wave76 dock deliver again');
   }
@@ -16821,8 +16822,9 @@ removeLiveShip(w42indyCtx, w42indy);
     payJob78p.payQuoted = 18;
     payJob78p.need = 1;
     payJob78p.deadline = ctx.world.time + 600;
-    // Issue 176: out of posting range means three gates now (see wave 76).
-    payJob78p.destSystem = 'hollowreach';
+    // Issue #474: any reachable charted system is legal; an unknown id is
+    // rejected by postingHopsOk and falls back fail-closed to otherSystemId.
+    payJob78p.destSystem = 'notasystem';
   }
   freezeSlotJobs78p(payJob78p);
   const cargoBeforeStuff = JSON.stringify(ctx.cargo ?? []);
@@ -16867,6 +16869,14 @@ removeLiveShip(w42indyCtx, w42indy);
     again78p.payQuoted = 19;
     again78p.need = 1;
     again78p.deadline = ctx.world.time + 600;
+    const againDest78p = again78p.destSystem || destId78p || 'veridian';
+    if (ctx.world.currentSystem !== againDest78p) {
+      if (ctx.flags.docked) undockStation();
+      ctx.world.currentSystem = againDest78p;
+      ctx.emit('systemLoaded', { to: againDest78p });
+      tick(2, 'wave78p warp again');
+      dockAtCurrentStation('wave78p dock again');
+    }
   }
   freezeSlotJobs78p(again78p);
   tick(40, 'wave78p deliver again');
@@ -16982,52 +16992,58 @@ removeLiveShip(w42indyCtx, w42indy);
   if (!Object.values(w78p).every(Boolean)) { console.log('WAVE78 PASSENGER FAIL'); errors++; }
 }
 
-// ---- WAVE176: two-gate transport postings (issue 176) ---------------------
-// Pure pins: the charted-ring distance table and the source contract that
-// drives it. The behavioural distribution across every authored board (one
-// long run per origin, per-origin seat, distance-scaled pay and window,
-// far-dock settlement) is covered by scripts/issue-176-two-gate-jobs-test.mjs.
+// ---- WAVE176: multi-hop galaxy transport postings (issues #176 & #474) -----
+// Pure pins: the galaxy-wide distance table and the source contract that
+// drives it. Behavioural coverage lives in issue-176-two-gate-jobs-test.mjs
+// and issue-474-multi-hop-job-routing-test.mjs.
 {
   const { AUTHORED_SYSTEMS: authored176 } = await import('../src/game/authored-systems.js');
   const dist176 = await import('../src/game/job-distance.js');
   const here176 = dirname(fileURLToPath(import.meta.url));
   const st176 = readFileSync(join(here176, '..', 'src/systems/station.js'), 'utf8');
   const save176 = readFileSync(join(here176, '..', 'src/game/save.js'), 'utf8');
-  const chartedIds176 = Object.keys(SYSTEMS).filter((id) => dist176.chartedAuthored(id));
+  const chartedIds176 = Object.keys(SYSTEMS).filter((id) => dist176.chartedSystem(id));
   const generated176 = Object.keys(SYSTEMS).filter((id) => !Object.hasOwn(authored176, id));
 
-  // Every authored charted board can actually post a two-gate run, and every
-  // id it may name is exactly two gates out on the authored ring.
-  const everyOriginHasRun176 = chartedIds176.length === Object.keys(authored176).length
+  // Every charted system across the 101-system galaxy can post multi-hop runs,
+  // and every destination it names is genuinely >= 2 jumps out and !== origin.
+  const everyOriginHasRun176 = chartedIds176.length === Object.keys(SYSTEMS).length
     && chartedIds176.every((id) => {
       const dests = dist176.longRunDests(id);
       return dests.length >= 1
-        && dests.every((to) => dist176.authoredHops(id, to) === dist176.JOB_MAX_HOPS && to !== id);
+        && dests.every((to) => dist176.routeHops(id, to) >= dist176.LONG_RUN_MIN_HOPS && to !== id);
     });
 
-  // The walk never leaves the charted authored ring: no procedural id is
-  // reachable, and nothing beyond two gates is a legal posting.
-  const ringOnly176 = generated176.length > 0
-    && generated176.every((id) => !dist176.chartedAuthored(id)
-      && dist176.authoredHops('freehold', id) === null
-      && !dist176.postingHopsOk('freehold', id));
-  const rangeClosed176 = dist176.authoredHops('freehold', 'hollowreach') === 3
-    && !dist176.postingHopsOk('freehold', 'hollowreach')
+  // Issue #474: hub-connected generated systems are reachable and legal
+  // destinations, while reserved/unknown/self IDs still fail closed.
+  const fullGalaxy176 = generated176.length > 0
+    && generated176.every((id) => dist176.chartedSystem(id)
+      && dist176.routeHops('freehold', id) >= 1
+      && dist176.postingHopsOk('freehold', id))
+    && dist176.hubRunDests('freehold').length >= 4
+    && dist176.hubRunDests('freehold').every((id) => dist176.routeHops('freehold', id) === 1);
+  const rangeClosed176 = dist176.routeHops('freehold', 'hollowreach') === 3
+    && dist176.postingHopsOk('freehold', 'hollowreach')
     && dist176.postingHopsOk('freehold', 'redmarch')
     && dist176.postingHopsOk('freehold', 'veridian')
-    && !dist176.postingHopsOk('freehold', 'freehold');
+    && !dist176.postingHopsOk('freehold', 'freehold')
+    && !dist176.postingHopsOk('freehold', 'notasystem')
+    && !dist176.postingHopsOk('freehold', '__proto__');
 
-  // Pay and window ladders: 140% -> 175% of buy cost, one window per gate.
+  // Pay and window ladders: 140% -> 175% -> 210%... monotonically, one window per jump.
   const ladder176 = dist176.hopPayMult(1) === 1 && dist176.hopPayMult(2) === 1.25
+    && dist176.hopPayMult(3) === 1.5 && dist176.hopPayMult(5) === 2
     && dist176.hopSpanMult(1) === 1 && dist176.hopSpanMult(2) === 2
-    && dist176.hopsLabel(1) === '1 jump' && dist176.hopsLabel(2) === '2 jumps';
+    && dist176.hopSpanMult(3) === 3 && dist176.hopSpanMult(5) === 5
+    && dist176.hopsLabel(1) === '1 jump' && dist176.hopsLabel(2) === '2 jumps'
+    && dist176.hopsLabel(4) === '4 jumps';
 
   const w176 = {
     everyOriginHasRun: everyOriginHasRun176,
-    ringOnly: ringOnly176,
+    fullGalaxy: fullGalaxy176,
     rangeClosed: rangeClosed176,
     payAndWindowLadder: ladder176,
-    // The board refresh owns the single seat, and the seat is per origin.
+    // The board refresh owns the multi-hop seats, and seats are per origin.
     boardRefreshSyncs: st176.includes('syncLongRunPostings(ctx, currentId)')
       && st176.includes('function syncLongRunPostings'),
     perOriginSeat: /function longRunCandidates[\s\S]*?j\.originSystem === sysId/.test(st176),
@@ -17043,11 +17059,13 @@ removeLiveShip(w42indyCtx, w42indy);
     focusedTestPresent: (() => {
       try {
         return readFileSync(join(here176, 'issue-176-two-gate-jobs-test.mjs'), 'utf8')
-          .includes('ISSUE-176 TWO-GATE JOBS OK');
+          .includes('ISSUE-176 TWO-GATE JOBS OK')
+          && readFileSync(join(here176, 'issue-474-multi-hop-job-routing-test.mjs'), 'utf8')
+            .includes('ISSUE-474 MULTI-HOP JOB ROUTING');
       } catch { return false; }
     })(),
   };
-  console.log('wave176 two-gate jobs:', JSON.stringify(w176));
+  console.log('wave176 multi-hop jobs:', JSON.stringify(w176));
   if (!Object.values(w176).every(Boolean)) { console.log('WAVE176 TWO-GATE FAIL'); errors++; }
 }
 

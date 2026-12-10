@@ -63,7 +63,19 @@ import {
 import { flushDisconnectedPreviews } from './yard-preview.js';
 import { syncPlayerHardware } from './ship.js';
 import { decodeKeyCode } from './key-code.js';
-import { JOB_MAX_HOPS, authoredHops, chartedAuthored, longRunDests, postingHops, postingHopsOk, hopPayMult, hopSpanMult, hopsLabel } from '../game/job-distance.js';
+import {
+  LONG_RUN_MIN_HOPS,
+  chartedSystem,
+  nearRunDests,
+  hubRunDests,
+  pickWeightedLongRunDest,
+  postingHops,
+  postingHopsOk,
+  hopPayMult,
+  hopSpanMult,
+  hopsLabel,
+} from '../game/job-distance.js';
+import { destJumpRefused } from '../game/jump.js';
 import { plotRoute } from '../game/nav.js';
 import { formatStationSystem, resolveJobObjective } from '../game/job-tracker.js';
 import { writeMountedGear, applyAbominationStanding, restockChaff, applyFlightEnvelope } from '../game/hangar.js';
@@ -3222,12 +3234,13 @@ function isTradeCommodity(key) {
   return true;
 }
 
-function tradeTwin(ctx, origin, commodity, skip) {
-  const pay = jobPayFor(ctx, origin, tradePayBase(ctx, commodity, HAUL_UNITS));
+function tradeTwin(ctx, origin, commodity, skip, dest = skip?.destSystem) {
+  const hops = dest && postingHopsOk(origin, dest) ? postingHops(origin, dest) : 1;
+  const pay = jobPayFor(ctx, origin, Math.round(tradePayBase(ctx, commodity, HAUL_UNITS) * hopPayMult(hops)));
   return ctx.world.jobs.some(j => j !== skip && j.kind === 'trade'
     && j.originSystem === origin && j.commodity === commodity && j.need === HAUL_UNITS
     && (j.state === 'offered' || (j.state === 'accepted'
-      && j.destSystem === tradeDestId(ctx, origin) && j.payQuoted === pay)));
+      && (!dest || j.destSystem === dest) && j.payQuoted === pay)));
 }
 
 function pickTradeCommodity(ctx, origin) {
@@ -3264,9 +3277,71 @@ function tradePayBase(ctx, commodity, need) {
 
 function tradeDestId(ctx, origin) {
   if (!Object.hasOwn(SYSTEMS, origin)) return null;
-  const dest = otherSystemId(ctx, origin);
-  if (!dest || dest === origin || !Object.hasOwn(SYSTEMS, dest)) return null;
-  return dest;
+  const primary = otherSystemId(ctx, origin);
+  if (primary && primary !== origin && Object.hasOwn(SYSTEMS, primary)) return primary;
+  const near = nearRunDests(origin);
+  return near.length ? near[0] : null;
+}
+
+function canOfferDest(ctx, dest) {
+  if (typeof dest !== 'string' || !Object.hasOwn(SYSTEMS, dest)) return false;
+  return !destJumpRefused(dest, ctx?.world?.reputation);
+}
+
+function usedNearDests(ctx, origin, kind = null, skip = null) {
+  const used = new Set();
+  const jobs = ctx?.world?.jobs;
+  if (!Array.isArray(jobs)) return used;
+  for (let i = 0; i < jobs.length; i++) {
+    const j = jobs[i];
+    if (!j || j === skip || (j.state !== 'offered' && j.state !== 'accepted')) continue;
+    if (j.originSystem !== origin) continue;
+    if (kind ? j.kind !== kind : (j.kind !== 'trade' && j.kind !== 'passenger')) continue;
+    if (j.destSystem && postingHops(origin, j.destSystem) === 1) used.add(j.destSystem);
+  }
+  return used;
+}
+
+function boardHasHubNear(ctx, origin, skip = null) {
+  const hubs = hubRunDests(origin);
+  if (!hubs.length) return false;
+  const hubSet = new Set(hubs);
+  const jobs = ctx?.world?.jobs;
+  if (!Array.isArray(jobs)) return false;
+  for (let i = 0; i < jobs.length; i++) {
+    const j = jobs[i];
+    if (!j || j === skip || (j.state !== 'offered' && j.state !== 'accepted')) continue;
+    if (j.originSystem !== origin) continue;
+    if (j.kind !== 'trade' && j.kind !== 'passenger') continue;
+    if (hubSet.has(j.destSystem)) return true;
+  }
+  return false;
+}
+
+/**
+ * Pick one direct 1-jump destination across all outbound `gates[]` and
+ * `hub.routes[]` links, diversifying sibling postings and avoiding standing-
+ * refused destinations when alternatives exist.
+ */
+function pickNearRunDest(ctx, origin, opts = null) {
+  const near = nearRunDests(origin);
+  if (!near.length) return tradeDestId(ctx, origin);
+  let pool = near.filter((id) => canOfferDest(ctx, id));
+  if (!pool.length) pool = near;
+  if (opts?.preferHub) {
+    const hubs = hubRunDests(origin);
+    if (hubs.length) {
+      const hubSet = new Set(hubs);
+      const hubPool = pool.filter((id) => hubSet.has(id));
+      if (hubPool.length) pool = hubPool;
+    }
+  }
+  const exclude = opts?.exclude;
+  if (exclude && typeof exclude.has === 'function') {
+    const fresh = pool.filter((id) => !exclude.has(id));
+    if (fresh.length) pool = fresh;
+  }
+  return pool[(Math.random() * pool.length) | 0];
 }
 
 function tradeStationName(sysId) {
@@ -3280,7 +3355,7 @@ function tradeCommodityName(key) {
 
 function makeTradeJob(ctx, sysId, slot) {
   if (!Object.hasOwn(SYSTEMS, sysId)) return null;
-  const dest = tradeDestId(ctx, sysId);
+  const dest = pickNearRunDest(ctx, sysId, { exclude: usedNearDests(ctx, sysId, 'trade') });
   if (!dest) return null;
   const commodity = pickTradeCommodity(ctx, sysId);
   if (!commodity) return null;
@@ -3289,6 +3364,7 @@ function makeTradeJob(ctx, sysId, slot) {
   const name = COMMODITIES[commodity].name;
   const destName = tradeStationName(dest) ?? 'the far station';
   const need = HAUL_UNITS;
+  const hops = postingHops(sysId, dest);
   return {
     id,
     kind: 'trade',
@@ -3297,12 +3373,12 @@ function makeTradeJob(ctx, sysId, slot) {
     destSystem: dest,
     commodity,
     title: `Haul ${name}`,
-    detail: tradeRunDetail(need, name, destName, postingHops(sysId, dest)),
-    reward: tradePayBase(ctx, commodity, need),
+    detail: tradeRunDetail(need, name, destName, hops),
+    reward: Math.round(tradePayBase(ctx, commodity, need) * hopPayMult(hops)),
     need,
     progress: 0,
     state: 'offered',
-    deadline: ctx.world.time + MINING_DEADLINE,
+    deadline: ctx.world.time + MINING_DEADLINE * hopSpanMult(hops),
   };
 }
 
@@ -3869,9 +3945,10 @@ function replaceHuntJob(ctx, job) {
 
 function passengerDestId(ctx, origin) {
   if (!Object.hasOwn(SYSTEMS, origin)) return null;
-  const dest = otherSystemId(ctx, origin);
-  if (!dest || dest === origin || !Object.hasOwn(SYSTEMS, dest)) return null;
-  return dest;
+  const primary = otherSystemId(ctx, origin);
+  if (primary && primary !== origin && Object.hasOwn(SYSTEMS, primary)) return primary;
+  const near = nearRunDests(origin);
+  return near.length ? near[0] : null;
 }
 
 function passengerStationName(sysId) {
@@ -3909,8 +3986,8 @@ function passengerPayLine(ctx, job) {
   const cabin = passengerCabinProfile(ctx);
   const base = Math.round(FERRY_REWARD * hopPayMult(hops) * cabin.fareMult);
   const est = job.state === 'accepted'
-    ? (Number.isFinite(job.payQuoted) ? clampJobPay(job.payQuoted) : jobPayFor(ctx, originId, base))
-    : jobPayFor(ctx, originId, base);
+    ? (Number.isFinite(job.payQuoted) ? clampJobPay(job.payQuoted) : clampJobPay(jobPayFor(ctx, originId, base)))
+    : clampJobPay(jobPayFor(ctx, originId, base));
   const cabinNote = cabin.seats > 0
     ? ` (${cabin.seats} berths, +${Math.round((cabin.fareMult - 1) * 100)}% cabin fare)`
     : '';
@@ -3940,11 +4017,16 @@ function nextPassengerId(jobs, sysId) {
 
 function makePassengerJob(ctx, sysId, slot) {
   if (!Object.hasOwn(SYSTEMS, sysId)) return null;
-  const dest = passengerDestId(ctx, sysId);
+  const dest = pickNearRunDest(ctx, sysId, {
+    preferHub: hubRunDests(sysId).length > 0 && !boardHasHubNear(ctx, sysId),
+    exclude: usedNearDests(ctx, sysId, 'passenger'),
+  });
   if (!dest) return null;
   const id = nextPassengerId(ctx.world.jobs, sysId);
   if (!id) return null;
   const destName = passengerStationName(dest) ?? 'the far station';
+  const hops = postingHops(sysId, dest);
+  const cabin = passengerCabinProfile(ctx);
   return {
     id,
     kind: 'passenger',
@@ -3952,12 +4034,12 @@ function makePassengerJob(ctx, sysId, slot) {
     originSystem: sysId,
     destSystem: dest,
     title: 'Escort passengers',
-    detail: passengerRunDetail(destName, postingHops(sysId, dest)),
-    reward: Math.round(FERRY_REWARD * hopPayMult(postingHops(sysId, dest))),
+    detail: passengerRunDetail(destName, hops),
+    reward: Math.round(FERRY_REWARD * hopPayMult(hops) * cabin.fareMult),
     need: 1,
     progress: 0,
     state: 'offered',
-    deadline: ctx.world.time + MINING_DEADLINE,
+    deadline: ctx.world.time + MINING_DEADLINE * hopSpanMult(hops),
   };
 }
 
@@ -4160,43 +4242,115 @@ function longRunCandidates(ctx, sysId) {
   return ordered;
 }
 
-/** Pick one destination two gates out. Stable once written onto the posting. */
-function pickLongRunDest(sysId) {
-  const dests = longRunDests(sysId);
-  if (!dests.length) return null;
-  return dests[(Math.random() * dests.length) | 0];
+/** Pick one multi-hop destination across the galaxy. Stable once written onto the posting. */
+function pickLongRunDest(ctx, sysId, exclude = null) {
+  return pickWeightedLongRunDest(sysId, {
+    filter: (id) => canOfferDest(ctx, id),
+    exclude,
+  });
 }
 
 /**
- * Board refresh pass: leave exactly one live long run on an authored charted
- * board, promoting the first free seat when none is held and demoting any
- * extra OFFERED long posting back to its one-gate destination.
+ * Board refresh pass (Issues #176 & #474):
+ * Every charted, stationed dock across the 101-system galaxy maintains:
+ *  - one live multi-hop `trade` run (an accepted multi-hop `ferry-consignment`
+ *    from this origin counts toward the cargo long-run seat, preserving #223),
+ *  - one live multi-hop `passenger` run,
+ *  - direct 1-jump near runs across `gates[]` + `hub.routes[]` on remaining
+ *    slots (ensuring hub docks always showcase at least one `hub.routes[]`
+ *    destination), and
+ *  - `ferry-consignment` as the fallback multi-hop seat only when every
+ *    renewable trade/passenger slot is already occupied by 1-hop work.
+ *
+ * Accepted contracts are agreements and are never rewritten. Offered postings
+ * stay stable across periodic board redraws once seated.
  */
 function syncLongRunPostings(ctx, sysId) {
-  if (!Array.isArray(ctx.world?.jobs) || !chartedAuthored(sysId)) return;
-  const near = tradeDestId(ctx, sysId);
-  if (!near) return;
+  if (!Array.isArray(ctx.world?.jobs) || !chartedSystem(sysId)) return;
+  if (!tradeDestId(ctx, sysId)) return;
   const ordered = longRunCandidates(ctx, sysId);
-  const isLong = (job) => (job.kind === 'ferry' ? ferryHops(ctx, job, sysId) : jobHops(job)) >= JOB_MAX_HOPS;
-  const longs = ordered.filter(isLong);
-  // An accepted agreement outranks an offered card for the single seat.
-  const holder = longs.find((j) => j.state === 'accepted') ?? longs[0] ?? null;
-  for (let i = 0; i < longs.length; i++) {
-    const job = longs[i];
-    if (job === holder || job.state !== 'offered') continue;
-    if (job.kind === 'trade') applyTradeRunDest(ctx, job, near);
-    else if (job.kind === 'passenger') applyPassengerRunDest(ctx, job, near);
-    else applyFerryRunDest(ctx, job, sysId, null);
-  }
-  if (holder) return;
-  const dest = pickLongRunDest(sysId);
-  if (!dest) return;
+  const trades = [];
+  const passengers = [];
+  let ferry = null;
   for (let i = 0; i < ordered.length; i++) {
-    const job = ordered[i];
-    if (job.state !== 'offered') continue;
-    if (job.kind === 'trade' && applyTradeRunDest(ctx, job, dest)) return;
-    if (job.kind === 'passenger' && applyPassengerRunDest(ctx, job, dest)) return;
-    if (job.kind === 'ferry' && applyFerryRunDest(ctx, job, sysId, dest)) return;
+    const j = ordered[i];
+    if (j.kind === 'trade') trades.push(j);
+    else if (j.kind === 'passenger') passengers.push(j);
+    else if (j.kind === 'ferry') ferry = j;
+  }
+  const isLong = (job) => (job.kind === 'ferry' ? ferryHops(ctx, job, sysId) : jobHops(job)) >= LONG_RUN_MIN_HOPS;
+  const usedLongDests = new Set();
+
+  // 1. Trade multi-hop seat (accepted multi-hop ferry from this dock shares it).
+  const ferryAcceptedLong = !!(ferry && ferry.state === 'accepted' && ferry.originSystem === sysId && isLong(ferry));
+  const longTrades = trades.filter(isLong);
+  const tradeHolder = ferryAcceptedLong
+    ? ferry
+    : (longTrades.find((j) => j.state === 'accepted') ?? longTrades[0] ?? null);
+  for (let i = 0; i < longTrades.length; i++) {
+    const job = longTrades[i];
+    if (job === tradeHolder || job.state !== 'offered') continue;
+    const near = pickNearRunDest(ctx, sysId, { exclude: usedNearDests(ctx, sysId, 'trade', job) });
+    if (near) applyTradeRunDest(ctx, job, near);
+  }
+  if (tradeHolder?.destSystem) usedLongDests.add(tradeHolder.destSystem);
+
+  // Record any already-held passenger long-run dest before choosing a trade dest.
+  const longPassengersBefore = passengers.filter(isLong);
+  const passHolder = longPassengersBefore.find((j) => j.state === 'accepted') ?? longPassengersBefore[0] ?? null;
+  if (passHolder?.destSystem) usedLongDests.add(passHolder.destSystem);
+
+  if (!tradeHolder) {
+    const target = trades.find((j) => j.state === 'offered');
+    if (target) {
+      const dest = pickLongRunDest(ctx, sysId, usedLongDests);
+      if (dest && applyTradeRunDest(ctx, target, dest)) usedLongDests.add(dest);
+    }
+  }
+
+  // 2. Passenger multi-hop seat.
+  for (let i = 0; i < longPassengersBefore.length; i++) {
+    const job = longPassengersBefore[i];
+    if (job === passHolder || job.state !== 'offered') continue;
+    const near = pickNearRunDest(ctx, sysId, {
+      preferHub: hubRunDests(sysId).length > 0 && !boardHasHubNear(ctx, sysId, job),
+      exclude: usedNearDests(ctx, sysId, 'passenger', job),
+    });
+    if (near) applyPassengerRunDest(ctx, job, near);
+  }
+  if (!passHolder) {
+    const target = passengers.find((j) => j.state === 'offered');
+    if (target) {
+      const dest = pickLongRunDest(ctx, sysId, usedLongDests);
+      if (dest && applyPassengerRunDest(ctx, target, dest)) usedLongDests.add(dest);
+    }
+  }
+
+  // 3. On hub docks, ensure at least one 1-hop slot points into `hub.routes[]`
+  //    (once seated, boardHasHubNear() is true so periodic redraws stay idle).
+  if (hubRunDests(sysId).length > 0 && !boardHasHubNear(ctx, sysId)) {
+    const nearPass = passengers.find((j) => j.state === 'offered' && !isLong(j));
+    const nearTrade = trades.find((j) => j.state === 'offered' && !isLong(j));
+    const hubSlot = nearPass || nearTrade;
+    if (hubSlot) {
+      const hubDest = pickNearRunDest(ctx, sysId, { preferHub: true });
+      if (hubDest) {
+        if (hubSlot.kind === 'passenger') applyPassengerRunDest(ctx, hubSlot, hubDest);
+        else applyTradeRunDest(ctx, hubSlot, hubDest);
+      }
+    }
+  }
+
+  // 4. Unique consignment fallback seat: stays a 1-hop timeless tutorial run
+  //    whenever any renewable slot carries a multi-hop run.
+  if (ferry && ferry.state === 'offered') {
+    const hasRenewableLong = trades.some(isLong) || passengers.some(isLong);
+    if (hasRenewableLong) {
+      applyFerryRunDest(ctx, ferry, sysId, null);
+    } else if (!(ferry.destSystem && postingHopsOk(sysId, ferry.destSystem) && isLong(ferry))) {
+      const dest = pickLongRunDest(ctx, sysId, usedLongDests);
+      if (dest) applyFerryRunDest(ctx, ferry, sysId, dest);
+    }
   }
 }
 
@@ -8048,10 +8202,10 @@ export function initStation(ctx) {
       const ferryBase = ferryRunBase(ctx, job, job.originSystem);
       job.reward = ferryBase;
       job.payQuoted = clampJobPay(jobPayFor(ctx, job.destSystem, ferryBase));
-      // Issue 176: the agreement carries the distance-scaled window. A
-      // one-gate consignment keeps its pre-176 timeless shape.
+      // Issue #176 / #474: multi-hop consignments carry a distance-scaled window;
+      // a one-gate consignment keeps its pre-176 timeless shape.
       const ferryRunHops = postingHops(job.originSystem, job.destSystem);
-      if (ferryRunHops >= JOB_MAX_HOPS) {
+      if (ferryRunHops >= LONG_RUN_MIN_HOPS) {
         job.deadline = ctx.world.time + MINING_DEADLINE * hopSpanMult(ferryRunHops);
       } else {
         delete job.deadline;

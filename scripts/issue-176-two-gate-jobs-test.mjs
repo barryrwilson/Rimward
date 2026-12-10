@@ -13,7 +13,16 @@ import { fileURLToPath } from 'node:url';
 import { seedBootRandom, installDomStubs, bootGameSystems } from './lib/boot-harness.mjs';
 import { requestAutosave } from '../src/game/save.js';
 import { SYSTEMS } from '../src/game/state.js';
-import { JOB_MAX_HOPS, authoredHops, longRunDests, chartedAuthored } from '../src/game/job-distance.js';
+import { findRoutePath } from '../src/game/nav.js';
+import {
+  LONG_RUN_MIN_HOPS,
+  authoredHops,
+  longRunDests,
+  nearRunDests,
+  chartedAuthored,
+  hopPayMult,
+  hopSpanMult,
+} from '../src/game/job-distance.js';
 
 seedBootRandom();
 const dom = installDomStubs();
@@ -79,7 +88,7 @@ function hopsOf(job, sysId) {
   return authoredHops(origin, job.destSystem) ?? 1;
 }
 
-const longRuns = (sysId) => boardRuns(sysId).filter((j) => hopsOf(j, sysId) >= JOB_MAX_HOPS);
+const longRuns = (sysId) => boardRuns(sysId).filter((j) => hopsOf(j, sysId) >= LONG_RUN_MIN_HOPS);
 
 /** Rendered card text, keyed by job title, straight out of the stub DOM. */
 function cards() {
@@ -119,8 +128,8 @@ if (reboot) {
   const agreement = ctx.world.jobs.find((j) => j.id === input.longId);
   assert.ok(agreement, 'the restored long run is on the board');
   assert.equal(agreement.state, 'accepted');
-  assert.equal(agreement.destSystem, input.longDest, 'restored dest is the two-gate dock');
-  assert.equal(authoredHops(agreement.originSystem, agreement.destSystem), JOB_MAX_HOPS);
+  assert.equal(agreement.destSystem, input.longDest, 'restored dest is the multi-hop dock');
+  assert.ok(authoredHops(agreement.originSystem, agreement.destSystem) >= LONG_RUN_MIN_HOPS);
   ctx.flags.paused = false;
   ctx.flags.combat = false;
   const credits = ctx.world.credits;
@@ -155,59 +164,65 @@ for (const sysId of AUTHORED) {
   });
 }
 
-check('A1 every authored charted board posts exactly one two-gate run', () => {
+check('A1 every authored charted board posts multi-hop trade and passenger runs', () => {
   for (const sysId of AUTHORED) {
     const row = boards.get(sysId);
     assert.ok(row.runs >= 4, `${sysId} posts trade + passenger work (${row.runs} rows)`);
-    assert.equal(row.longs.length, 1, `${sysId} long runs: ${JSON.stringify(row.longs)}`);
+    const tradeLongs = row.longs.filter((l) => l.kind === 'trade');
+    const passLongs = row.longs.filter((l) => l.kind === 'passenger');
+    assert.equal(tradeLongs.length, 1, `${sysId} trade long runs: ${JSON.stringify(row.longs)}`);
+    assert.equal(passLongs.length, 1, `${sysId} passenger long runs: ${JSON.stringify(row.longs)}`);
   }
 });
 
-check('A2 each long run names a real two-gate destination on the charted ring', () => {
+check('A2 each long run names a real multi-hop destination across the galaxy', () => {
   for (const sysId of AUTHORED) {
-    const [long] = boards.get(sysId).longs;
-    assert.ok(longRunDests(sysId).includes(long.dest),
-      `${sysId} -> ${long.dest} is not two gates out (${longRunDests(sysId).join('/')})`);
-    assert.equal(authoredHops(sysId, long.dest), JOB_MAX_HOPS);
+    for (const long of boards.get(sysId).longs) {
+      assert.ok(longRunDests(sysId).includes(long.dest),
+        `${sysId} -> ${long.dest} is not multi-hop`);
+      assert.ok(authoredHops(sysId, long.dest) >= LONG_RUN_MIN_HOPS);
+    }
   }
 });
 
 check('A3 the long run never lands on the unique consignment while a slot is free', () => {
   for (const sysId of AUTHORED) {
-    assert.notEqual(boards.get(sysId).longs[0].kind, 'ferry',
+    assert.ok(boards.get(sysId).longs.every((l) => l.kind !== 'ferry'),
       `${sysId} pushed the tutorial consignment onto the long run`);
   }
 });
 
 // ---------------------------------------------------------------------------
-// B. Card copy: the two-gate card names the FAR dock and its distance in the
+// B. Card copy: the multi-hop card names the FAR dock and its distance in the
 //    detail line, not just the reward line. (Regression: the board rebuilt the
 //    detail from otherSystemId every frame and named the adjacent dock.)
 // ---------------------------------------------------------------------------
 const HOME = 'freehold';
 dock(HOME);
 openBoard();
-const homeLong = longRuns(HOME)[0];
+const homeLong = longRuns(HOME).find((j) => j.kind === 'trade') ?? longRuns(HOME)[0];
 const homeFar = homeLong.destSystem;
+const homeFarHops = authoredHops(HOME, homeFar);
 const homeNear = nearDestOf(HOME);
 
-check('B1 the two-gate card detail names the far dock and the jump count', () => {
-  assert.equal(authoredHops(HOME, homeFar), JOB_MAX_HOPS);
+check('B1 the multi-hop card detail names the far dock and the jump count', () => {
+  assert.ok(homeFarHops >= LONG_RUN_MIN_HOPS);
   const title = homeLong.kind === 'trade' ? 'Haul ' : 'Escort passengers';
   const card = cards().find((c) => c.title.includes(title) && c.reward.includes(stationName(homeFar)));
   assert.ok(card, `no card names ${stationName(homeFar)}: ${JSON.stringify(cards(), null, 1)}`);
   const copy = `${card.detail} ${card.reward}`;
   assert.ok(copy.includes(stationName(homeFar)), 'copy names the far station');
-  assert.ok(copy.includes('2 jumps'), `copy states the distance: ${copy}`);
+  assert.ok(copy.includes(`${homeFarHops} jumps`), `copy states the distance (${homeFarHops} jumps): ${copy}`);
   assert.ok(!card.detail.includes(stationName(homeNear)),
     `detail still names the adjacent dock ${stationName(homeNear)}: ${card.detail}`);
 });
 
-check('B2 the one-gate cards on the same board keep their adjacent dock and label', () => {
-  const near = boardRuns(HOME).filter((j) => j !== homeLong && j.state === 'offered' && j.kind !== 'ferry');
-  assert.ok(near.length >= 1, 'the board still posts one-gate work');
+check('B2 the one-jump cards on the same board keep valid 1-jump destinations and label', () => {
+  const near = boardRuns(HOME).filter((j) => hopsOf(j, HOME) === 1 && j.state === 'offered' && j.kind !== 'ferry');
+  const validNear = new Set(nearRunDests(HOME));
+  assert.ok(near.length >= 1, 'the board still posts one-jump work');
   for (const job of near) {
-    assert.equal(job.destSystem, homeNear, `${job.id} drifted off the primary gate`);
+    assert.ok(validNear.has(job.destSystem), `${job.id} dest ${job.destSystem} is not a 1-jump neighbor`);
     assert.ok(job.detail.includes('1 jump'), `${job.id} copy: ${job.detail}`);
   }
 });
@@ -215,7 +230,7 @@ check('B2 the one-gate cards on the same board keep their adjacent dock and labe
 // ---------------------------------------------------------------------------
 // C. Reward and deadline scale with the jump count.
 // ---------------------------------------------------------------------------
-check('C1 a two-gate quote is 125% of the same card at one gate (140% -> 175%)', () => {
+check('C1 a multi-hop quote scales by hopPayMult over the same card at one jump', () => {
   const far = ctx.stationDesk.peekJobReward(homeLong, true);
   const saved = homeLong.destSystem;
   homeLong.destSystem = homeNear;
@@ -224,34 +239,36 @@ check('C1 a two-gate quote is 125% of the same card at one gate (140% -> 175%)',
     : null;
   homeLong.destSystem = saved;
   if (near === null) return; // passenger fare is checked through the card below
-  assert.ok(far > near, `two gates must pay more (${far} vs ${near})`);
-  assert.ok(Math.abs(far - Math.round(near * 1.25)) <= 1, `${far} vs ${Math.round(near * 1.25)}`);
+  assert.ok(far > near, `multi-hop must pay more (${far} vs ${near})`);
+  const expected = Math.round(near * hopPayMult(homeFarHops));
+  assert.ok(Math.abs(far - expected) <= 1, `${far} vs ${expected} (${homeFarHops} jumps)`);
 });
 
-check('C2 the offered two-gate window is one deadline per gate', () => {
+check('C2 the offered multi-hop window is one deadline per jump', () => {
   openBoard();
-  const long = longRuns(HOME)[0];
-  assert.ok(Math.abs((long.deadline - ctx.world.time) - MINING_DEADLINE * JOB_MAX_HOPS) <= 5,
-    `two-gate window ${long.deadline - ctx.world.time}s`);
-  const near = boardRuns(HOME).find((j) => j !== long && j.state === 'offered'
+  const long = longRuns(HOME).find((j) => j.id === homeLong.id) ?? longRuns(HOME)[0];
+  const longHops = hopsOf(long, HOME);
+  assert.ok(Math.abs((long.deadline - ctx.world.time) - MINING_DEADLINE * hopSpanMult(longHops)) <= 5,
+    `multi-hop window ${long.deadline - ctx.world.time}s for ${longHops} jumps`);
+  const near = boardRuns(HOME).find((j) => hopsOf(j, HOME) === 1 && j.state === 'offered'
     && j.kind !== 'ferry' && Number.isFinite(j.deadline));
   assert.ok(Math.abs((near.deadline - ctx.world.time) - MINING_DEADLINE) <= 5,
-    `one-gate window ${near.deadline - ctx.world.time}s`);
+    `one-jump window ${near.deadline - ctx.world.time}s`);
 });
 
 // ---------------------------------------------------------------------------
-// D. The single seat counts ACCEPTED work, per origin.
+// D. The single seat per family counts ACCEPTED work, per origin.
 // ---------------------------------------------------------------------------
 const longId = homeLong.id;
-check('D1 accepting the two-gate run holds the seat: no second long run appears', () => {
+check('D1 accepting the multi-hop run holds its family seat: no second long run of that family appears', () => {
   const accepted = ctx.stationDesk.acceptJob(longId);
   assert.equal(accepted.ok, true, JSON.stringify(accepted));
   assert.equal(homeLong.state, 'accepted');
   assert.equal(homeLong.destSystem, homeFar, 'accept kept the posted far dock');
   for (let i = 0; i < 3; i++) { openBoard(); step(2); }
-  const longs = longRuns(HOME);
-  assert.equal(longs.length, 1, `farmed a second long run: ${JSON.stringify(longs.map((j) => j.id))}`);
-  assert.equal(longs[0].id, longId, 'the accepted agreement is the seat holder');
+  const familyLongs = longRuns(HOME).filter((j) => j.kind === homeLong.kind);
+  assert.equal(familyLongs.length, 1, `farmed a second ${homeLong.kind} long run: ${JSON.stringify(familyLongs.map((j) => j.id))}`);
+  assert.equal(familyLongs[0].id, longId, 'the accepted agreement is the seat holder');
 });
 
 check('D2 an accepted long run at one origin does not suppress another origin', () => {
@@ -261,9 +278,9 @@ check('D2 an accepted long run at one origin does not suppress another origin', 
   step(2);
   openBoard();
   const longs = longRuns(other);
-  assert.equal(longs.length, 1, `${other} lost its own long run: ${JSON.stringify(longs)}`);
-  assert.notEqual(longs[0].originSystem, HOME, 'the seat is per origin, not global');
-  assert.equal(authoredHops(other, longs[0].destSystem), JOB_MAX_HOPS);
+  assert.ok(longs.length >= 1, `${other} lost its own long runs: ${JSON.stringify(longs)}`);
+  assert.ok(longs.every((l) => l.originSystem === other), 'the seat is per origin, not global');
+  assert.ok(longs.every((l) => authoredHops(other, l.destSystem) >= LONG_RUN_MIN_HOPS));
 });
 
 check('D3 the accepted quote is the agreement: a redraw cannot move it', () => {
@@ -278,16 +295,18 @@ check('D3 the accepted quote is the agreement: a redraw cannot move it', () => {
 // ---------------------------------------------------------------------------
 // E. Settlement binds the TRUE destination: the intermediate dock pays nothing.
 // ---------------------------------------------------------------------------
-const midway = SYSTEMS[HOME].gates[0].to;
+const routeToFar = findRoutePath(HOME, homeFar);
+assert.ok(routeToFar && routeToFar.length >= 3, `route ${HOME} -> ${homeFar}: ${JSON.stringify(routeToFar)}`);
+const midway = routeToFar[1];
 const expectedPay = homeLong.payQuoted;
 check('E1 the intermediate system on the route pays nothing', () => {
-  assert.equal(authoredHops(HOME, midway), 1, 'midway is the one-gate hop of the route');
+  assert.equal(authoredHops(HOME, midway), 1, 'midway is the one-jump hop of the route');
   ctx.cargo.length = 0;
   if (homeLong.kind === 'trade') ctx.cargo.push({ commodity: homeLong.commodity, units: homeLong.need });
   const credits = ctx.world.credits;
   dock(midway);
   step(120);
-  assert.equal(ctx.world.credits, credits, 'a mid-route dock cannot settle a two-gate run');
+  assert.equal(ctx.world.credits, credits, 'a mid-route dock cannot settle a multi-hop run');
   assert.equal(homeLong.state, 'accepted', 'the agreement stays open');
 });
 
@@ -312,22 +331,23 @@ check('E2 the named far station settles the run for the stamped two-gate quote',
   assert.notEqual(homeLong.state, 'accepted', 'the settled agreement leaves the board');
 });
 
-check('E3 settling frees the seat: the origin board posts a fresh two-gate run', () => {
+check('E3 settling frees the seat: the origin board posts a fresh multi-hop run', () => {
   dock(HOME);
   for (let i = 0; i < 3; i++) { openBoard(); step(2); }
-  const longs = longRuns(HOME);
+  const longs = longRuns(HOME).filter((j) => j.kind === homeLong.kind);
   assert.equal(longs.length, 1, JSON.stringify(longs.map((j) => j.id)));
   assert.notEqual(longs[0].id, longId, 'a replacement posting, not the settled row');
 });
 
 // ---------------------------------------------------------------------------
-// F. Expiry withdraws the two-gate posting and the seat refills.
+// F. Expiry withdraws the multi-hop posting and the seat refills.
 // ---------------------------------------------------------------------------
-check('F1 an expired two-gate posting is withdrawn, pays nothing and is replaced', () => {
+check('F1 an expired multi-hop posting is withdrawn, pays nothing and is replaced', () => {
   dock(HOME);
   openBoard();
   const stale = longRuns(HOME)[0];
   const staleId = stale.id;
+  const staleKind = stale.kind;
   const credits = ctx.world.credits;
   ctx.world.time = stale.deadline + 1;
   step(120);
@@ -336,7 +356,7 @@ check('F1 an expired two-gate posting is withdrawn, pays nothing and is replaced
   assert.ok(!survivor || (survivor.state !== 'accepted' && survivor.state !== 'offered'),
     'the stale posting left the board');
   for (let i = 0; i < 3; i++) { openBoard(); step(2); }
-  const longs = longRuns(HOME);
+  const longs = longRuns(HOME).filter((j) => j.kind === staleKind);
   assert.equal(longs.length, 1, JSON.stringify(longs.map((j) => j.id)));
   assert.notEqual(longs[0].id, staleId);
 });
@@ -362,23 +382,25 @@ check('G1 with every renewable slot taken, the consignment carries the long run'
   assert.equal(ferry.state, 'offered', 'the consignment is still on offer');
   openBoard();
   assert.ok(ferry.destSystem, 'the consignment was promoted to a posted destination');
-  assert.equal(authoredHops(HOME, ferry.destSystem), JOB_MAX_HOPS);
+  const ferryHops = authoredHops(HOME, ferry.destSystem);
+  assert.ok(ferryHops >= LONG_RUN_MIN_HOPS, `consignment promoted to multi-hop (${ferryHops})`);
   assert.ok(ferry.reward > 350, `the consignment fee scales with distance (${ferry.reward})`);
-  assert.ok(ferry.detail.includes('2 gates'), `consignment copy: ${ferry.detail}`);
+  assert.ok(ferry.detail.includes(`${ferryHops} gates`), `consignment copy: ${ferry.detail}`);
 });
 
 check('G2 a second board redraw does not wipe the promoted consignment', () => {
   const ferry = ctx.world.jobs.find((j) => j.id === 'ferry-consignment');
   const dest = ferry.destSystem;
+  const ferryHops = authoredHops(HOME, dest);
   for (let i = 0; i < 4; i++) { openBoard(); step(2); }
   assert.equal(ferry.destSystem, dest, 'the redraw cleared the posted consignment dest');
   const card = cards().find((c) => c.title.includes('Ferry a consignment'));
   assert.ok(card, 'the consignment card is drawn');
   assert.ok(card.reward.includes(stationName(dest)), `card names ${stationName(dest)}: ${card.reward}`);
-  assert.ok(card.reward.includes('2 jumps'), `card states the distance: ${card.reward}`);
+  assert.ok(card.reward.includes(`${ferryHops} jumps`), `card states the distance: ${card.reward}`);
 });
 
-check('G2b an expired OFFERED two-gate posting is withdrawn, then re-posted', () => {
+check('G2b an expired OFFERED multi-hop posting is withdrawn, then re-posted', () => {
   const ferry = ctx.world.jobs.find((j) => j.id === 'ferry-consignment');
   const staleDest = ferry.destSystem;
   const staleDeadline = ferry.deadline;
@@ -386,9 +408,6 @@ check('G2b an expired OFFERED two-gate posting is withdrawn, then re-posted', ()
   assert.ok(Number.isFinite(staleDeadline), 'the posting carries a window');
   const credits = ctx.world.credits;
   const cargoBefore = JSON.stringify(ctx.cargo);
-  // The window closes with no board refresh in between, so only the throttled
-  // delivery tick can withdraw it. Its accepted-only guard used to drop the
-  // offered row here and leave a stale far posting on the board.
   ctx.world.time = staleDeadline + 1;
   step(120);
   assert.equal(ferry.state, 'offered', 'an unaccepted posting stays on offer');
@@ -399,14 +418,11 @@ check('G2b an expired OFFERED two-gate posting is withdrawn, then re-posted', ()
   assert.equal(ctx.world.credits, credits, 'a withdrawn posting pays nothing');
   assert.equal(JSON.stringify(ctx.cargo), cargoBefore,
     'nothing was fronted on an unaccepted posting, so nothing is reclaimed');
-  // The seat is free again: the next refresh posts one fresh eligible long
-  // run. The renewable slots expired alongside it, so they outrank the
-  // consignment for the seat again — which is the seat order working.
   openBoard();
   const fresh = longRuns(HOME);
-  assert.equal(fresh.length, 1, `one fresh long run: ${JSON.stringify(fresh.map((j) => j.id))}`);
-  assert.equal(authoredHops(HOME, fresh[0].destSystem), JOB_MAX_HOPS);
-  assert.ok(fresh[0].deadline > ctx.world.time, 'the fresh posting carries a fresh window');
+  assert.ok(fresh.length >= 1, `fresh multi-hop runs: ${JSON.stringify(fresh.map((j) => j.id))}`);
+  assert.ok(fresh.every((j) => authoredHops(HOME, j.destSystem) >= LONG_RUN_MIN_HOPS));
+  assert.ok(fresh.every((j) => j.deadline > ctx.world.time), 'the fresh postings carry fresh windows');
   // Re-arm the G1 fixture so the consignment carries the seat for G3 below.
   for (const job of boardRuns(HOME)) {
     if (job.kind === 'ferry') continue;
@@ -417,7 +433,7 @@ check('G2b an expired OFFERED two-gate posting is withdrawn, then re-posted', ()
   }
   openBoard();
   assert.ok(ferry.destSystem, 'the consignment carries the seat once the slots are taken');
-  assert.equal(authoredHops(HOME, ferry.destSystem), JOB_MAX_HOPS);
+  assert.ok(authoredHops(HOME, ferry.destSystem) >= LONG_RUN_MIN_HOPS);
 });
 
 check('G3 accepting the promoted consignment keeps the posted far dock', () => {
@@ -426,17 +442,18 @@ check('G3 accepting the promoted consignment keeps the posted far dock', () => {
   const ferry = ctx.world.jobs.find((j) => j.id === 'ferry-consignment');
   assert.equal(ferry.state, 'accepted');
   assert.equal(ferry.originSystem, HOME);
-  assert.equal(authoredHops(ferry.originSystem, ferry.destSystem), JOB_MAX_HOPS);
+  assert.ok(authoredHops(ferry.originSystem, ferry.destSystem) >= LONG_RUN_MIN_HOPS);
   assert.ok(Number.isFinite(ferry.payQuoted) && ferry.payQuoted > 350,
     `distance-scaled consignment quote ${ferry.payQuoted}`);
 });
 
-check('G4 the two-gate consignment carries a distance-scaled window', () => {
+check('G4 the multi-hop consignment carries a distance-scaled window', () => {
   const ferry = ctx.world.jobs.find((j) => j.id === 'ferry-consignment');
+  const ferryHops = authoredHops(ferry.originSystem, ferry.destSystem);
   assert.equal(ferry.state, 'accepted');
   assert.ok(Number.isFinite(ferry.deadline), 'the far consignment has a window');
-  assert.ok(Math.abs((ferry.deadline - ctx.world.time) - MINING_DEADLINE * JOB_MAX_HOPS) <= 5,
-    `two-gate consignment window ${ferry.deadline - ctx.world.time}s`);
+  assert.ok(Math.abs((ferry.deadline - ctx.world.time) - MINING_DEADLINE * hopSpanMult(ferryHops)) <= 5,
+    `multi-hop consignment window ${ferry.deadline - ctx.world.time}s for ${ferryHops} jumps`);
 });
 
 check('G5 the closed window pays nothing, reclaims the fronted units and re-offers', () => {
