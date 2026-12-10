@@ -187,6 +187,8 @@ export const WORLD_FIELDS = [
   'nav',
   // issue #441: magical dock-global spare module locker [{ id, qty }]
   'locker',
+  // completed contracts history log [{ id, kind, title, summary, pay, ... }]
+  'jobHistory',
 ];
 
 const SURVIVOR = 'survivor';
@@ -241,6 +243,13 @@ const CHAIN_NEED = 1;
 const RECORD_ID = /^rec-(0|[1-9][0-9]*)$/;
 const JOB_TITLE_MAX = 240;
 const JOB_DETAIL_MAX = 720;
+export const JOB_HISTORY_MAX = 100;
+const JOB_HISTORY_SUMMARY_MAX = 240;
+const JOB_HISTORY_OUTCOMES = new Set(['done', 'delivered', 'betrayed']);
+const JOB_HISTORY_FIELD_ALLOW = new Set([
+  'id', 'kind', 'title', 'summary', 'pay', 'originSystem', 'destSystem',
+  'completedAt', 'outcome', 'target',
+]);
 const JOB_KINDS = new Set(['bounty', 'patrol', 'haul', 'ferry', 'recovery', 'mining', 'trade', 'hunt', 'passenger', 'explore', 'espionage', 'war', 'chain']);
 const JOB_STATES = new Set(['offered', 'accepted', 'done', 'failed']);
 const UNIQUE_JOB_KIND = {
@@ -1082,6 +1091,61 @@ function sanitizeJobs(ctx) {
   ctx.world.jobs = jobs;
 }
 
+function sanitizeOneJobHistory(raw) {
+  if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const keys = Object.keys(raw);
+  const src = {};
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (reservedId(k) || k === '__proto__') continue;
+    if (!JOB_HISTORY_FIELD_ALLOW.has(k)) continue;
+    if (!Object.hasOwn(raw, k)) continue;
+    src[k] = raw[k];
+  }
+  if (!JOB_KINDS.has(src.kind)) return null;
+  if (!jobIdTokens(src.id)) return null;
+  const title = jobText(src.title, JOB_TITLE_MAX);
+  if (!title) return null;
+  const summary = src.summary === undefined ? '' : (jobText(src.summary, JOB_HISTORY_SUMMARY_MAX) ?? '');
+  const pay = src.pay === undefined ? 0 : (clampQuoted(src.pay) ?? 0);
+  const completedAt = (typeof src.completedAt === 'number' && Number.isFinite(src.completedAt) && src.completedAt >= 0)
+    ? src.completedAt
+    : 0;
+  const outcome = JOB_HISTORY_OUTCOMES.has(src.outcome) ? src.outcome : 'done';
+  const entry = {
+    id: src.id,
+    kind: src.kind,
+    title,
+    summary,
+    pay,
+    completedAt,
+    outcome,
+  };
+  const origin = sanitizeJobSystem(src.originSystem);
+  if (origin) entry.originSystem = origin;
+  const dest = sanitizeJobSystem(src.destSystem);
+  if (dest) entry.destSystem = dest;
+  const target = src.target === undefined ? null : jobText(src.target, NAME_MAX);
+  if (target) entry.target = target;
+  return entry;
+}
+
+function sanitizeJobHistory(ctx) {
+  const raw = ctx.world.jobHistory;
+  if (!Array.isArray(raw)) {
+    ctx.world.jobHistory = [];
+    return;
+  }
+  const out = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry = sanitizeOneJobHistory(raw[i]);
+    if (entry) out.push(entry);
+  }
+  ctx.world.jobHistory = out.length > JOB_HISTORY_MAX
+    ? out.slice(out.length - JOB_HISTORY_MAX)
+    : out;
+}
+
 export function stripControlChars(s) {
   let out = '';
   for (let i = 0; i < s.length; i++) {
@@ -1227,6 +1291,7 @@ export function snapshot(ctx) {
   captureLiveEscapes(ctx);
   sanitizeLocker(ctx);
   sanitizeHangar(ctx);
+  if (ctx.world.jobHistory !== undefined) sanitizeJobHistory(ctx);
   // sanitizeNav heals the route for the record but rewrites the live bag
   // with autopilot:false (a restore never resumes the helm — nav.js wave 85).
   // A snapshot taken mid-flight (idle/dock/jump autosave) must not silently
@@ -1526,6 +1591,7 @@ function sanitizeRestored(ctx) {
   sanitizeFieldOre(ctx);
   sanitizeFieldRespawn(ctx);
   sanitizeJobs(ctx);
+  sanitizeJobHistory(ctx);
   sanitizeClaimedHulls(ctx.world); // issue #147 follow-up: corrupt ledger dropped, entries healed
   sanitizeReputation(ctx);
   sanitizeEscapes(ctx);
@@ -1717,6 +1783,10 @@ export function restore(ctx, snap) {
   if (snap.world.fieldRespawn === undefined) delete ctx.world.fieldRespawn;
   // Omitted jobs is missing (MSN contract §1.2) — do not keep a live board.
   if (snap.world.jobs === undefined) delete ctx.world.jobs;
+  // Legacy blob with no jobHistory must not inherit a prior timeline's completed log.
+  if (!Object.hasOwn(snap.world, 'jobHistory') || snap.world.jobHistory === undefined) {
+    ctx.world.jobHistory = [];
+  }
   // Omitted nav is idle — do not keep a live plot from a prior session.
   if (snap.world.nav === undefined) delete ctx.world.nav;
   // A system id the current build doesn't know (stale/modded save) must not

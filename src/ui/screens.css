@@ -261,8 +261,14 @@
 
 .job-card[data-kind='trade'],
 .job-card[data-kind='passenger'],
-.job-card[data-kind='ferry'] {
+.job-card[data-kind='ferry'],
+.job-card[data-kind='haul'] {
   border-left-color: var(--rw-accent);
+}
+
+.job-card[data-kind='espionage'],
+.job-card[data-kind='chain'] {
+  border-left-color: #8f84d8;
 }
 
 /* Outfitter card hierarchy, affordability dimming, and locked slot indicators */
@@ -549,6 +555,47 @@
 }
 
 /* jobs board */
+
+.jobs-tabs {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+
+.jobs-tabs .jobs-tab {
+  flex: 1 1 160px;
+  width: auto;
+  text-align: center;
+  padding: 7px 10px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+
+.jobs-tabs .jobs-tab.is-active {
+  background: rgba(122, 83, 38, 0.22);
+}
+
+.jobs-history-summary {
+  margin: 4px 0 10px;
+  color: #b8cadc;
+}
+
+.jobs-history-empty {
+  margin: 12px 0;
+}
+
+.job-history-card {
+  background: rgba(13, 21, 34, 0.88);
+}
+
+.job-history-meta {
+  color: #7d93ab;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-bottom: 5px;
+}
 
 .job-card {
   margin: 8px 0;
@@ -933,6 +980,8 @@ body.rw-contrast .title-menu .screen-btn {
 
 body.rw-contrast .screen-note,
 body.rw-contrast .job-detail,
+body.rw-contrast .job-history-meta,
+body.rw-contrast .jobs-history-summary,
 body.rw-contrast .people-meta,
 body.rw-contrast .people-chart-line,
 body.rw-contrast .bar-hint,

@@ -155,7 +155,7 @@ import {
   requestWarReplenish, // issue #367: the war slot refill asks world.js for one bounded replenish pick
   requestRecoveryReplenish, // issue #370: the recovery board asks world.js for one bounded lane-wreck replenish when dry
 } from '../game/world.js';
-import { requestAutosave, stripControlChars, NAME_MAX } from '../game/save.js';
+import { requestAutosave, stripControlChars, NAME_MAX, JOB_HISTORY_MAX } from '../game/save.js';
 import {
   DATA_CRYSTAL,
   DATA_CUBE,
@@ -5042,6 +5042,15 @@ function tickShadowJob(ctx, job) {
   const employerName = factionDisplayName(employer);
   const repLine = employerName ? ' ' + employerName + ' standing +' + MINING_REP + '.' : '';
   const homeName = spyStationName(origin, 'the home dock');
+  recordJobHistory(ctx, job, {
+    title: job.title,
+    summary: `Shadow report on ${job.target} filed at ${homeName}.`,
+    pay,
+    originSystem: origin,
+    destSystem: dest,
+    target: job.target,
+    outcome: 'delivered',
+  });
   // Issue #240: an exclusive assignment names the tier, the employer, the real
   // total and the ordinary reward it just earned, and says the rival closed.
   const honourLine = job.shadow?.conflict?.state === 'honored'
@@ -5513,11 +5522,19 @@ function finishChainStep(ctx, job, parsed) {
   const repLine = employerName ? ` ${employerName} standing +${MINING_REP}.` : '';
   const jobs = ctx.world.jobs;
   if (parsed.step < 3) {
+    const copy = chainCardCopy(parsed.employerKey, parsed.step);
+    recordJobHistory(ctx, job, {
+      title: copy.title,
+      summary: 'Chain paper filed — next step issued.',
+      pay: 0,
+      originSystem: origin,
+      destSystem: ctx.world.currentSystem,
+      outcome: 'delivered',
+    });
     const idx = Array.isArray(jobs) ? jobs.indexOf(job) : -1;
     if (idx >= 0) jobs.splice(idx, 1);
     const next = makeChainJob(parsed.employerKey, parsed.step + 1);
     if (next && Array.isArray(jobs)) jobs.push(next);
-    const copy = chainCardCopy(parsed.employerKey, parsed.step);
     ctx.emit('commLine', { text: `${copy.title} filed.${repLine}` });
     return;
   }
@@ -5526,7 +5543,15 @@ function finishChainStep(ctx, job, parsed) {
   const granted = grantChainSku(ctx, parsed.employerKey);
   if (!granted && Number.isFinite(ctx.world.credits)) ctx.world.credits += 2;
   const grantLine = granted ? ' Gear seated.' : ' Compact thanks +2 UU.';
-  completeJob(ctx, job, `Chain sealed — ${pay} UU posted.${repLine}${grantLine}`);
+  const finalCopy = chainCardCopy(parsed.employerKey, parsed.step);
+  completeJob(ctx, job, `Chain sealed — ${pay} UU posted.${repLine}${grantLine}`, {
+    title: finalCopy.title,
+    summary: granted ? 'Chain sealed — gear seated.' : 'Chain sealed.',
+    pay,
+    originSystem: origin,
+    destSystem: ctx.world.currentSystem,
+    outcome: 'done',
+  });
 }
 
 function warPayComplete(ctx, job, rec) {
@@ -5550,6 +5575,15 @@ function warPayComplete(ctx, job, rec) {
   const repLine = employerName ? ` ${employerName} standing +${MINING_REP}.` : '';
   const destLine = destName ? ` ${destName} standing ${WAR_TARGET_DELTA}.` : '';
   const name = warDisplayName(rec.name) || WAR_FALLBACK_NAME;
+  recordJobHistory(ctx, job, {
+    title: `Strike ${name}`,
+    summary: `Strike confirmed on ${name}.`,
+    pay,
+    originSystem: origin,
+    destSystem: destId || undefined,
+    target: rec?.name,
+    outcome: 'done',
+  });
   ctx.emit('commLine', { text: `Strike confirmed: ${name} — ${pay} UU posted.${repLine}${destLine}` });
   replaceWarJob(ctx, job);
 }
@@ -5610,12 +5644,158 @@ function huntPayComplete(ctx, job, rec, huntPaidNames) {
   const employerName = factionDisplayName(faction);
   const repLine = employerName ? ` ${employerName} standing +${MINING_REP}.` : '';
   const name = huntDisplayName(rec.name) || HUNT_FALLBACK_NAME;
+  recordJobHistory(ctx, job, {
+    title: `Hunt ${name}`,
+    summary: `Hunt confirmed on ${name}.`,
+    pay,
+    originSystem: origin,
+    target: rec?.name,
+    outcome: 'done',
+  });
   ctx.emit('commLine', { text: `Hunt confirmed: ${name} — ${pay} UU posted.${repLine}` });
   if (rec.name) {
     huntPaidNames.add(rec.name);
     silenceOverlayForHunt(ctx, rec.name);
   }
   replaceHuntJob(ctx, job);
+}
+
+const JOBS_TAB_BOARD = 'board';
+const JOBS_TAB_HISTORY = 'history';
+const JOB_KIND_LABELS = Object.freeze({
+  bounty: 'BOUNTY',
+  patrol: 'PATROL',
+  haul: 'HAUL',
+  ferry: 'CONSIGNMENT',
+  recovery: 'RECOVERY',
+  mining: 'MINING',
+  trade: 'TRADE',
+  hunt: 'HUNT',
+  passenger: 'PASSENGER',
+  explore: 'SURVEY',
+  espionage: 'ESPIONAGE',
+  war: 'WAR',
+  chain: 'CHAIN',
+});
+const JOB_HISTORY_TITLE_MAX = 240;
+const JOB_HISTORY_SUMMARY_MAX = 240;
+const JOB_HISTORY_OUTCOMES = new Set(['done', 'delivered', 'betrayed']);
+
+function sanitizeHistoryText(value, max) {
+  if (typeof value !== 'string') return '';
+  return stripControlChars(value).trim().slice(0, max);
+}
+
+function recordJobHistory(ctx, job, meta = {}) {
+  try {
+    if (!ctx?.world || !job || typeof job.id !== 'string' || !job.id) return;
+    if (typeof job.kind !== 'string' || !Object.hasOwn(JOB_KIND_LABELS, job.kind)) return;
+    if (!Array.isArray(ctx.world.jobHistory)) ctx.world.jobHistory = [];
+    const title = sanitizeHistoryText(meta.title ?? job.title ?? '', JOB_HISTORY_TITLE_MAX)
+      || (JOB_KIND_LABELS[job.kind] ?? 'Contract');
+    const summary = sanitizeHistoryText(meta.summary ?? '', JOB_HISTORY_SUMMARY_MAX);
+    const payRaw = Number.isFinite(meta.pay) ? meta.pay : 0;
+    const pay = clampJobPay(payRaw);
+    const completedAt = Number.isFinite(ctx.world.time) && ctx.world.time >= 0 ? ctx.world.time : 0;
+    const outcome = JOB_HISTORY_OUTCOMES.has(meta.outcome) ? meta.outcome : 'done';
+    const entry = {
+      id: job.id,
+      kind: job.kind,
+      title,
+      summary,
+      pay,
+      completedAt,
+      outcome,
+    };
+    const originCand = meta.originSystem ?? job.originSystem ?? job.system ?? ctx.world.currentSystem;
+    if (typeof originCand === 'string' && Object.hasOwn(SYSTEMS, originCand)) {
+      entry.originSystem = originCand;
+    }
+    const destCand = meta.destSystem ?? job.destSystem;
+    if (typeof destCand === 'string' && Object.hasOwn(SYSTEMS, destCand)) {
+      entry.destSystem = destCand;
+    }
+    const targetCand = sanitizeHistoryText(meta.target ?? job.target ?? '', NAME_MAX);
+    if (targetCand) entry.target = targetCand;
+    ctx.world.jobHistory.push(entry);
+    if (ctx.world.jobHistory.length > JOB_HISTORY_MAX) {
+      ctx.world.jobHistory.splice(0, ctx.world.jobHistory.length - JOB_HISTORY_MAX);
+    }
+  } catch {
+    /* history recording never blocks a settlement */
+  }
+}
+
+function legacyHistoryEntryForJob(ctx, job) {
+  let title = sanitizeHistoryText(job.title ?? '', JOB_HISTORY_TITLE_MAX);
+  let summary = '';
+  const kind = job.kind;
+  if (kind === 'chain') {
+    const parsed = parseChainId(job.id);
+    if (parsed) title = chainCardCopy(parsed.employerKey, parsed.step).title;
+    summary = 'Chain contract sealed.';
+  } else if (kind === 'recovery') {
+    const dockName = miningStationName(job.originSystem) ?? 'the issuing dock';
+    summary = `Salvage accounted at ${dockName}.`;
+  } else if (kind === 'bounty') {
+    summary = job.target ? `Bounty confirmed on ${job.target}.` : 'Bounty confirmed.';
+  } else if (kind === 'patrol') {
+    summary = 'Patrol contract fulfilled.';
+  } else if (kind === 'ferry') {
+    summary = 'Fronted consignment landed.';
+  } else if (kind === 'haul') {
+    summary = 'Provisions consignment delivered.';
+  } else {
+    summary = sanitizeHistoryText(job.detail ?? '', JOB_HISTORY_SUMMARY_MAX);
+  }
+  const rawPay = Number.isFinite(job.payQuoted)
+    ? job.payQuoted
+    : (Number.isFinite(job.reward) ? jobPayFor(ctx, job.originSystem ?? job.system ?? ctx.world.currentSystem, job.reward) : 0);
+  const entry = {
+    id: job.id,
+    kind: job.kind,
+    title: title || (JOB_KIND_LABELS[job.kind] ?? 'Contract'),
+    summary,
+    pay: clampJobPay(rawPay),
+    completedAt: null,
+    outcome: 'done',
+  };
+  const originCand = job.originSystem ?? job.system;
+  if (typeof originCand === 'string' && Object.hasOwn(SYSTEMS, originCand)) entry.originSystem = originCand;
+  if (typeof job.destSystem === 'string' && Object.hasOwn(SYSTEMS, job.destSystem)) entry.destSystem = job.destSystem;
+  if (typeof job.target === 'string' && job.target) entry.target = job.target;
+  return entry;
+}
+
+/** Completed contracts newest-first, combining jobHistory with any legacy done rows in world.jobs. */
+function completedJobsForDisplay(ctx) {
+  const out = [];
+  const seenIds = new Set();
+  const huntedTargets = new Set();
+  const hist = Array.isArray(ctx?.world?.jobHistory) ? ctx.world.jobHistory : [];
+  for (let i = hist.length - 1; i >= 0; i--) {
+    const entry = hist[i];
+    if (!entry || typeof entry !== 'object') continue;
+    out.push(entry);
+    if (typeof entry.id === 'string' && entry.id) seenIds.add(entry.id);
+    if (entry.kind === 'hunt' && typeof entry.target === 'string' && entry.target) {
+      huntedTargets.add(entry.target);
+    }
+  }
+  const jobs = Array.isArray(ctx?.world?.jobs) ? ctx.world.jobs : [];
+  for (let i = jobs.length - 1; i >= 0; i--) {
+    const j = jobs[i];
+    if (!j || j.state !== 'done' || typeof j.id !== 'string' || !j.id) continue;
+    if (seenIds.has(j.id)) continue;
+    // A pirate bounty silenced because a Hunt contract already claimed the same
+    // quarry is not a separate completed contract.
+    if (j.kind === 'bounty' && j.id.startsWith('bounty-pirate-') && j.target && huntedTargets.has(j.target)) {
+      continue;
+    }
+    seenIds.add(j.id);
+    out.push(legacyHistoryEntryForJob(ctx, j));
+  }
+  return out;
 }
 
 /** Board-visible jobs: offered pirate bounties post only at their home system. */
@@ -5632,11 +5812,14 @@ function boardJobs(ctx, sysId) {
     // ACCEPTED agreement still shows its card, so the player can read the run
     // he is already committed to and fly it to the dock that pays.
     if (retiredHaulRow(j) && j.state !== 'accepted') continue;
+    // Hide EVERY completed job on the main postings board; keep persisted rows
+    // (hide ≠ splice) so recovery/bounty/chain/unique-four dedup invariants stay
+    // intact while completed contracts move to the Completed tab.
+    if (j.state === 'done') continue;
     if (j.kind === 'bounty' && j.id.startsWith('bounty-pirate-')
       && j.state === 'offered' && j.system !== sysId) continue;
     if ((j.state === 'offered' || (j.kind === 'recovery' && j.state === 'failed')) && j.originSystem !== sysId
       && ['recovery', 'mining', 'trade', 'hunt', 'passenger', 'explore', 'espionage', 'war'].includes(j.kind)) continue;
-    if (j.kind === 'chain' && j.state === 'done') continue;
     // Offered/accepted unique four stay on every dock (WAVE26 re-offer).
     if ((j.id === 'bounty-ace' || j.id === 'patrol-lane'
       || j.id === 'haul-provisions' || j.id === 'ferry-consignment')
@@ -5644,11 +5827,6 @@ function boardJobs(ctx, sysId) {
       out.push(j);
       continue;
     }
-    // Hide unique DONE on the board; keep the persist row (hide ≠ splice).
-    if (j.state === 'done' && (
-      j.id === 'bounty-ace' || j.id === 'patrol-lane'
-      || j.id === 'haul-provisions' || j.id === 'ferry-consignment'
-    )) continue;
     if (j.kind === 'chain' && j.state === 'offered' && j.originSystem !== sysId) continue;
     if (j.kind === 'chain' && j.state === 'offered') {
       const parsed = parseChainId(j.id);
@@ -5832,7 +6010,7 @@ function noteJobOutcome(ctx, job, outcome, pay) {
   }
 }
 
-function completeJob(ctx, job, notice) {
+function completeJob(ctx, job, notice, historyMeta = null) {
   const list = ctx.world.jobs;
   if (job && typeof job.id === 'string' && uniqueFourId(job.id)) {
     const persist = persistJobById(list, job.id);
@@ -5847,6 +6025,11 @@ function completeJob(ctx, job, notice) {
       }
     }
   }
+  recordJobHistory(ctx, job, historyMeta || {
+    title: job?.title,
+    pay: Number.isFinite(job?.payQuoted) ? job.payQuoted : (Number.isFinite(job?.reward) ? job.reward : 0),
+    outcome: 'done',
+  });
   noteJobOutcome(ctx, job, 'done');
   rewardJobContacts(ctx, job);
   if (notice) ctx.emit('commLine', { text: notice });
@@ -5881,7 +6064,13 @@ function tickPatrolJob(ctx) {
         const pay = jobPay(ctx, PATROL_REWARD);
         ctx.world.credits += pay;
         const freeholdName = factionDisplayName('freehold') || 'Freehold';
-        completeJob(ctx, job, `Patrol contract fulfilled — ${pay} UU posted. ${freeholdName} standing +${PATROL_REP}.`);
+        completeJob(ctx, job, `Patrol contract fulfilled — ${pay} UU posted. ${freeholdName} standing +${PATROL_REP}.`, {
+          title: job.title,
+          summary: 'Patrol contract fulfilled.',
+          pay,
+          originSystem: ctx.world.currentSystem,
+          outcome: 'done',
+        });
         break; // one payout per contract, even for a multi-kill frame
       }
     }
@@ -6071,6 +6260,13 @@ function tickDeliveryJobs(ctx, ui, render) {
         ? clampJobPay(job.payQuoted)
         : clampJobPay(jobPayFor(ctx, origin, base));
       noteJobOutcome(ctx, job, 'delivered', pay);
+      recordJobHistory(ctx, job, {
+        title: `Mine ${COMMODITIES[commodity].name}`,
+        summary: `Delivered ${need} ${COMMODITIES[commodity].name} at ${miningStationName(origin) ?? 'the dock'}.`,
+        pay,
+        originSystem: origin,
+        outcome: 'delivered',
+      });
       ctx.world.credits += pay;
       const repLine = rewardDeliveryStanding(ctx, job, SYSTEMS[origin].faction);
       ctx.emit('commLine', { text: `${COMMODITIES[commodity].name} delivered — ${pay} UU posted at the dock.${repLine}` });
@@ -6133,6 +6329,14 @@ function tickDeliveryJobs(ctx, ui, render) {
         ? clampJobPay(job.payQuoted)
         : clampJobPay(jobPayFor(ctx, origin, base));
       noteJobOutcome(ctx, job, 'delivered', pay);
+      recordJobHistory(ctx, job, {
+        title: `Haul ${COMMODITIES[commodity].name}`,
+        summary: `Delivered ${need} ${COMMODITIES[commodity].name} to ${tradeStationName(dest) ?? 'the far station'}.`,
+        pay,
+        originSystem: origin,
+        destSystem: dest,
+        outcome: 'delivered',
+      });
       ctx.world.credits += pay;
       const repLine = rewardDeliveryStanding(ctx, job, SYSTEMS[origin].faction);
       ctx.emit('commLine', { text: `${COMMODITIES[commodity].name} delivered — ${pay} UU posted at the dock.${repLine}` });
@@ -6182,6 +6386,14 @@ function tickDeliveryJobs(ctx, ui, render) {
         ? clampJobPay(job.payQuoted)
         : clampJobPay(jobPayFor(ctx, origin, passengerRunBase(job, ctx)));
       noteJobOutcome(ctx, job, 'delivered', pay);
+      recordJobHistory(ctx, job, {
+        title: 'Escort passengers',
+        summary: `Delivered passengers to ${passengerStationName(dest) ?? 'the far station'}.`,
+        pay,
+        originSystem: origin,
+        destSystem: dest,
+        outcome: 'delivered',
+      });
       ctx.world.credits += pay;
       const repLine = rewardDeliveryStanding(ctx, job, SYSTEMS[origin].faction);
       ctx.emit('commLine', { text: `Party delivered — ${pay} UU posted at the dock.${repLine}` });
@@ -6260,6 +6472,14 @@ function tickDeliveryJobs(ctx, ui, render) {
       const repLine = rewardDeliveryStanding(ctx, job, SYSTEMS[origin].faction, EXPLORE_REP);
       const lmName = exploreSiteName(site);
       const dockName = exploreStationName(origin);
+      recordJobHistory(ctx, job, {
+        title: `Survey ${lmName}`,
+        summary: `Survey of ${lmName} filed at ${dockName}.`,
+        pay,
+        originSystem: origin,
+        destSystem: site?.siteSystem || undefined,
+        outcome: 'delivered',
+      });
       ctx.emit('commLine', { text: `Survey of ${lmName} filed at ${dockName} — ${pay} UU posted.${repLine}` });
       replaceExploreJob(ctx, job);
       settled = true;
@@ -6347,6 +6567,14 @@ function tickDeliveryJobs(ctx, ui, render) {
       const repLine = employerName ? ` ${employerName} standing +${MINING_REP}.` : '';
       const destName = spyStationName(dest, 'the far dock');
       const homeName = spyStationName(origin, 'the home dock');
+      recordJobHistory(ctx, job, {
+        title: `Spy at ${destName}`,
+        summary: `Intel from ${destName} filed at ${homeName}.`,
+        pay,
+        originSystem: origin,
+        destSystem: dest,
+        outcome: 'delivered',
+      });
       ctx.emit('commLine', {
         text: `Intel from ${destName} filed at ${homeName} — ${pay} UU posted.${repLine}`,
       });
@@ -6475,7 +6703,14 @@ function tickDeliveryJobs(ctx, ui, render) {
         if (latestIncidentFor(ctx, job.target)?.causer !== 'player') continue;
         const acePay = jobPay(ctx, job.reward);
         ctx.world.credits += acePay;
-        completeJob(ctx, job, `Bounty confirmed: ${job.target} — ${acePay} UU posted.`);
+        completeJob(ctx, job, `Bounty confirmed: ${job.target} — ${acePay} UU posted.`, {
+          title: job.title,
+          summary: `Bounty confirmed on ${job.target}.`,
+          pay: acePay,
+          originSystem: ctx.world.currentSystem,
+          target: job.target,
+          outcome: 'done',
+        });
         settled = true;
       } else {
         // Pirate bounty: a witnessed, player-caused kill of the named reaver.
@@ -6509,7 +6744,14 @@ function tickDeliveryJobs(ctx, ui, render) {
         writeFactionStanding(ctx, bountyFac, MINING_REP);
         const bountyFacName = factionDisplayName(bountyFac);
         const repLine = bountyFacName ? ` ${bountyFacName} standing +${MINING_REP}.` : '';
-        completeJob(ctx, job, `Bounty confirmed: ${job.target} — ${bountyPay} UU posted.${repLine}`);
+        completeJob(ctx, job, `Bounty confirmed: ${job.target} — ${bountyPay} UU posted.${repLine}`, {
+          title: job.title,
+          summary: captured ? `Captured ${job.target} for the Compact.` : `Bounty confirmed on ${job.target}.`,
+          pay: bountyPay,
+          originSystem: bountySys,
+          target: job.target,
+          outcome: 'done',
+        });
         for (let k = jobs.length - 1; k >= 0; k--) {
           const hj = jobs[k];
           if (!hj || hj.kind !== 'hunt') continue;
@@ -6559,7 +6801,14 @@ function tickDeliveryJobs(ctx, ui, render) {
         const persistFerry = job.id === 'ferry-consignment'
           ? (persistJobById(jobs, 'ferry-consignment') || job)
           : job;
-        completeJob(ctx, persistFerry, `Consignment landed intact — ${ferryPay} UU from the factor at ${destName}.`);
+        completeJob(ctx, persistFerry, `Consignment landed intact — ${ferryPay} UU from the factor at ${destName}.`, {
+          title: persistFerry.title,
+          summary: `Consignment landed at ${destName}.`,
+          pay: ferryPay,
+          originSystem: job.originSystem,
+          destSystem: job.destSystem,
+          outcome: 'delivered',
+        });
         settled = true;
       } else if (ui) {
         // Fronted goods came up short: the contract stays open but unpaid.
@@ -6575,12 +6824,19 @@ function tickDeliveryJobs(ctx, ui, render) {
           ? clampJobPay(job.payQuoted)
           : jobPay(ctx, job.reward);
         ctx.world.credits += salvagePay;
-        completeJob(ctx, job, `Salvage accounted — ${salvagePay} UU from the yard.`);
+        const dockName = miningStationName(job.originSystem) ?? 'the issuing dock';
+        completeJob(ctx, job, `Salvage accounted — ${salvagePay} UU from the yard.`, {
+          title: job.title,
+          summary: `Salvage accounted at ${dockName}.`,
+          pay: salvagePay,
+          originSystem: job.originSystem,
+          outcome: 'done',
+        });
         settled = true;
       }
     }
   }
-  if (boardDirty) maybeRefreshJobsBoard(ctx, ui, render);
+  if (boardDirty || settled) maybeRefreshJobsBoard(ctx, ui, render);
   // Issue 182: a freshly latched arrival notice is drawn now rather than waiting
   // on the one-second berth refresh. It latches once per agreement per berth, so
   // this cannot turn into a per-frame render.
@@ -6629,7 +6885,14 @@ function settleHaulJob(ctx, ui, jobs, job) {
   const persistHaul = job.id === 'haul-provisions'
     ? (persistJobById(jobs, 'haul-provisions') || job)
     : job;
-  completeJob(ctx, persistHaul, `Provisions delivered — ${reward} UU paid at 140% of buy cost by ${destName}.`);
+  completeJob(ctx, persistHaul, `Provisions delivered — ${reward} UU paid at 140% of buy cost by ${destName}.`, {
+    title: persistHaul.title,
+    summary: `Provisions delivered to ${destName}.`,
+    pay: reward,
+    originSystem: origin,
+    destSystem: dest,
+    outcome: 'delivered',
+  });
   return true;
 }
 
@@ -6710,6 +6973,7 @@ export function initStation(ctx) {
     keeperComp: false, // session-scoped (wave 11): a keeper's marker comps the yard
     compNote: null, // session-scoped (wave 26): the repair screen note a comp speaks
     shipyardPane: SHIPYARD_PANE_HANGAR,
+    jobsTab: JOBS_TAB_BOARD,
     trafficPending: null,
     trafficBusy: false,
     dataPending: null,
@@ -7313,6 +7577,61 @@ export function initStation(ctx) {
   // blur must not wedge the refresh: click and blur are unconditional releases.
   window.addEventListener('click', releaseBulkHold, true);
   window.addEventListener('blur', releaseBulkHold);
+
+  // ---- Jobs Board scroll & pointer hold ---------------------------------
+  // While the player is actively scrolling or holding a pointer press inside
+  // the Jobs Board (wheel, trackpad, scrollbar drag, or Accept/Plot/Abandon
+  // press), defer periodic refreshes so the scroller is never disrupted mid-
+  // gesture. Explicit actions (Accept, Plot route, Abandon, Back) still render
+  // immediately and release any held pointer press.
+  const jobsPress = new Set();
+  let jobsScrollUntil = 0;
+  const JOBS_SCROLL_HOLD_MS = 600;
+  function stationNowMs() {
+    return typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+  }
+  function isInNode(ancestor, target) {
+    if (!ancestor || !target) return false;
+    if (target === ancestor) return true;
+    if (typeof ancestor.contains === 'function' && ancestor.contains(target)) return true;
+    for (let cur = target; cur; cur = cur.parentElement ?? cur.parent ?? null) {
+      if (cur === ancestor) return true;
+    }
+    return false;
+  }
+  function inJobsPanel(target) {
+    if (!ui.open || !ctx.flags.docked || ui.level !== 2 || ui.service !== 'jobs') return false;
+    return isInNode(renderedPanel, target);
+  }
+  function jobsHoldActive() {
+    if (!ui.open || !ctx.flags.docked || ui.level !== 2 || ui.service !== 'jobs') return false;
+    return jobsPress.size > 0 || jobsScrollUntil > stationNowMs();
+  }
+  function releaseJobsPress() { jobsPress.clear(); }
+  function resetJobsHold() {
+    jobsPress.clear();
+    jobsScrollUntil = 0;
+  }
+  window.addEventListener('pointerdown', (e) => {
+    if (inJobsPanel(e?.target)) jobsPress.add(pointerToken(e));
+  }, true);
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    window.addEventListener(type, (e) => jobsPress.delete(pointerToken(e)), true);
+  }
+  window.addEventListener('mouseup', () => { jobsPress.clear(); }, true);
+  window.addEventListener('pointermove', (e) => {
+    if (jobsPress.size > 0 && e?.buttons === 0) jobsPress.clear();
+  }, { capture: true, passive: true });
+  window.addEventListener('click', releaseJobsPress, true);
+  window.addEventListener('blur', resetJobsHold);
+  window.addEventListener('wheel', (e) => {
+    if (inJobsPanel(e?.target)) jobsScrollUntil = Math.max(jobsScrollUntil, stationNowMs() + JOBS_SCROLL_HOLD_MS);
+  }, { capture: true, passive: true });
+  window.addEventListener('scroll', (e) => {
+    if (inJobsPanel(e?.target)) jobsScrollUntil = Math.max(jobsScrollUntil, stationNowMs() + JOBS_SCROLL_HOLD_MS);
+  }, { capture: true, passive: true });
 
   function renderBulk(panel) {
     const order = ui.bulk;
@@ -8232,9 +8551,134 @@ export function initStation(ctx) {
     }
   }
 
+  function currentJobsTabId() {
+    return ui.jobsTab === JOBS_TAB_HISTORY ? JOBS_TAB_HISTORY : JOBS_TAB_BOARD;
+  }
+
+  function switchJobsTab(tabId, opts = {}) {
+    if (!ctx.flags.docked) return;
+    const next = tabId === JOBS_TAB_HISTORY ? JOBS_TAB_HISTORY : JOBS_TAB_BOARD;
+    if (currentJobsTabId() === next && ui.level === 2 && ui.service === 'jobs') return;
+    ui.jobsTab = next;
+    ui.notice = '';
+    renderedJobsKey = '';
+    resetJobsHold();
+    render();
+    if (opts.focusTab && renderedPanel && typeof renderedPanel.querySelector === 'function') {
+      renderedPanel.querySelector(`[data-jobs-tab="${next}"]`)?.focus({ preventScroll: true });
+    }
+  }
+
+  function renderJobsTabs(panel, activeTab, boardCount, historyCount) {
+    const bar = h('div', 'screen-btnrow jobs-tabs', panel);
+    if (typeof bar?.setAttribute === 'function') {
+      bar.setAttribute('role', 'tablist');
+      bar.setAttribute('aria-label', 'Jobs Board views');
+    }
+    const tabs = [
+      { id: JOBS_TAB_BOARD, label: `Postings (${boardCount})` },
+      { id: JOBS_TAB_HISTORY, label: `Completed (${historyCount})` },
+    ];
+    tabs.forEach((t, idx) => {
+      const isActive = activeTab === t.id;
+      const b = btn(
+        bar,
+        t.label,
+        () => switchJobsTab(t.id),
+        isActive ? 'screen-btn screen-btn-warm jobs-tab is-active' : 'screen-btn jobs-tab',
+      );
+      if (typeof b?.setAttribute === 'function') {
+        b.setAttribute('role', 'tab');
+        b.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        b.setAttribute('data-jobs-tab', t.id);
+      }
+      if (typeof b?.addEventListener === 'function') {
+        b.addEventListener('keydown', (ev) => {
+          if (ev.code === 'ArrowRight' || ev.key === 'ArrowRight') {
+            ev.preventDefault();
+            switchJobsTab(tabs[(idx + 1) % tabs.length].id, { focusTab: true });
+          } else if (ev.code === 'ArrowLeft' || ev.key === 'ArrowLeft') {
+            ev.preventDefault();
+            switchJobsTab(tabs[(idx + tabs.length - 1) % tabs.length].id, { focusTab: true });
+          }
+        });
+      }
+    });
+    return bar;
+  }
+
+  function renderJobsHistory(panel, historyList) {
+    if (historyList.length === 0) {
+      h('div', 'screen-note jobs-history-empty', panel,
+        'No completed contracts yet. Finished jobs from any dock will be logged here.');
+      return;
+    }
+    let totalPay = 0;
+    for (let i = 0; i < historyList.length; i++) {
+      if (Number.isFinite(historyList[i]?.pay) && historyList[i].pay > 0) totalPay += historyList[i].pay;
+    }
+    const capNote = historyList.length >= JOB_HISTORY_MAX ? ` · Showing latest ${JOB_HISTORY_MAX}` : '';
+    h('div', 'screen-note jobs-history-summary', panel,
+      `Completed contracts: ${historyList.length} · Total paid: ${totalPay} UU${capNote}`);
+    for (let i = 0; i < historyList.length; i++) {
+      const entry = historyList[i];
+      const card = h('div', 'job-card job-history-card', panel);
+      if (typeof card.setAttribute === 'function') {
+        if (typeof entry.kind === 'string' && entry.kind) card.setAttribute('data-kind', entry.kind);
+        if (typeof entry.id === 'string' && entry.id) card.setAttribute('data-job-id', entry.id);
+      }
+      h('div', 'job-title', card, entry.title);
+      const kindLabel = JOB_KIND_LABELS[entry.kind] || String(entry.kind || 'CONTRACT').toUpperCase();
+      const originLabel = entry.originSystem && Object.hasOwn(SYSTEMS, entry.originSystem)
+        ? formatStationSystem(entry.originSystem, SYSTEMS[entry.originSystem].station?.name ?? entry.originSystem)
+        : '';
+      const destLabel = entry.destSystem && entry.destSystem !== entry.originSystem && Object.hasOwn(SYSTEMS, entry.destSystem)
+        ? formatStationSystem(entry.destSystem, SYSTEMS[entry.destSystem].station?.name ?? entry.destSystem)
+        : '';
+      const routeLabel = originLabel && destLabel
+        ? `${originLabel} → ${destLabel}`
+        : (originLabel || destLabel);
+      h('div', 'job-history-meta', card, routeLabel ? `${kindLabel} · ${routeLabel}` : kindLabel);
+      if (entry.summary) h('div', 'job-detail', card, entry.summary);
+      h('div', 'job-reward', card, entry.pay > 0 ? `Paid: ${entry.pay} UU` : 'Standing awarded');
+      const outcomeLabel = entry.outcome === 'betrayed'
+        ? 'SOLD TO RIVAL'
+        : (entry.outcome === 'delivered' ? 'DELIVERED' : 'COMPLETED');
+      const outcomeCls = entry.outcome === 'betrayed' ? 'job-state job-accepted' : 'job-state job-done';
+      h('div', outcomeCls, card, outcomeLabel);
+    }
+  }
+
   function renderJobs(panel) {
-    h('div', 'screen-sub', panel, `JOBS BOARD — ${currentDef.station.name} postings`);
     syncRecoveryJob(ctx, currentId);
+    syncPirateBounties(ctx, currentId);
+    syncMiningJobs(ctx, currentId);
+    syncTradeJobs(ctx, currentId);
+    syncHuntJobs(ctx, currentId);
+    syncPassengerJobs(ctx, currentId);
+    syncExploreJobs(ctx, currentId);
+    syncEspionageJobs(ctx, currentId);
+    syncWarJobs(ctx, currentId);
+    syncChainJobs(ctx, currentId);
+    // Issue 176: one — and only one — two-gate run across trade/passenger/ferry.
+    syncLongRunPostings(ctx, currentId);
+    const liveFerry = (ctx.world.jobs ?? []).find((j) => j && j.id === 'ferry-consignment');
+    if (liveFerry && liveFerry.state === 'offered') reofferFerryHandles(liveFerry);
+
+    const activeTab = currentJobsTabId();
+    const visibleJobs = boardJobs(ctx, currentId);
+    const historyList = completedJobsForDisplay(ctx);
+
+    h('div', 'screen-sub', panel, activeTab === JOBS_TAB_HISTORY
+      ? 'JOBS BOARD — Completed contracts'
+      : `JOBS BOARD — ${currentDef.station.name} postings`);
+    renderJobsTabs(panel, activeTab, visibleJobs.length, historyList.length);
+
+    if (activeTab === JOBS_TAB_HISTORY) {
+      renderJobsHistory(panel, historyList);
+      return;
+    }
+
     const salvage = ctx.world.jobs.some(j => j.kind === 'recovery' && j.originSystem === currentId
       && (j.state === 'offered' || j.state === 'accepted'));
     // Collapse static salvage & rep policy copy into an expandable disclosure
@@ -8253,15 +8697,6 @@ export function initStation(ctx) {
     if (currentService?.jobPayMult) h('div', 'screen-note', policy, currentService.line);
     h('div', 'screen-note', policy,
       `Mining, hunt, passenger, spy, and war credit the dock flag (+${MINING_REP}); explore surveys credit +${EXPLORE_REP}. Patrol credits ${factionDisplayName('freehold') || 'Freehold'} (+${PATROL_REP}).`);
-    syncPirateBounties(ctx, currentId);
-    syncMiningJobs(ctx, currentId);
-    syncTradeJobs(ctx, currentId);
-    syncHuntJobs(ctx, currentId);
-    syncPassengerJobs(ctx, currentId);
-    syncExploreJobs(ctx, currentId);
-    syncEspionageJobs(ctx, currentId);
-    syncWarJobs(ctx, currentId);
-    syncChainJobs(ctx, currentId);
     // Issue #327: a dock whose landmarks are all witnessed has no survey work
     // left; name the reason and point the explorer at the next gate.
     if (exploreBoardExhausted(ctx, currentId)) {
@@ -8272,16 +8707,15 @@ export function initStation(ctx) {
     if (!huntBoardHasWork(ctx, currentId)) {
       h('div', 'screen-note', panel, HUNT_BOARD_EMPTY_LINE);
     }
-    // Issue 176: one — and only one — two-gate run across trade/passenger/ferry.
-    syncLongRunPostings(ctx, currentId);
-    const liveFerry = (ctx.world.jobs ?? []).find((j) => j && j.id === 'ferry-consignment');
-    if (liveFerry && liveFerry.state === 'offered') reofferFerryHandles(liveFerry);
     // Issue #240: the competing buyer is drawn FIRST. It is the one
     // consequential, irreversible choice on this board, and the station view
     // caps its published rows — a section appended after every ordinary card
     // could fall outside that cap and stop being observable at all.
     renderDossierBuyer(panel);
-    boardJobs(ctx, currentId).forEach((job, i) => {
+    if (visibleJobs.length === 0) {
+      h('div', 'screen-note', panel, 'No open postings at this dock right now.');
+    }
+    visibleJobs.forEach((job, i) => {
       trackJob(job);
       const card = h('div', 'job-card', panel);
       if (typeof card.setAttribute === 'function' && typeof job.kind === 'string' && job.kind) {
@@ -9591,6 +10025,49 @@ export function initStation(ctx) {
 
   let renderedView = null; // 'level:service' of the last render
   let renderedDrydockKey = '';
+  let renderedJobsKey = '';
+
+  function findJobsPolicy(root) {
+    const kids = root?.children;
+    if (!kids || kids.length === 0) return null;
+    for (let i = 0; i < kids.length; i++) {
+      const node = kids[i];
+      if (!node) continue;
+      const tag = (node.tagName || node.tag || '').toLowerCase();
+      const cls = typeof node.className === 'string' && node.className
+        ? node.className
+        : (typeof node.cls === 'string' ? node.cls : '');
+      if (tag === 'details' && cls.split(/\s+/).includes('jobs-policy')) return node;
+    }
+    return null;
+  }
+
+  function serializePanelChildren(root) {
+    const kids = root?.children;
+    if (!kids || kids.length === 0) return '';
+    const out = [];
+    const walk = (node) => {
+      if (!node) return;
+      const tag = (node.tagName || node.tag || '').toLowerCase();
+      const cls = typeof node.className === 'string' && node.className
+        ? node.className
+        : (typeof node.cls === 'string' ? node.cls : '');
+      const childList = node.children;
+      const hasChildren = !!(childList && childList.length > 0);
+      const text = hasChildren ? '' : (node.capture ? (node.text || '') : (node.textContent || ''));
+      out.push(`${tag}|${cls}|${text}`);
+      if (hasChildren) {
+        for (let i = 0; i < childList.length; i++) walk(childList[i]);
+      }
+    };
+    for (let i = 0; i < kids.length; i++) walk(kids[i]);
+    return out.join('\n');
+  }
+
+  function jobsRefreshSignature() {
+    const cap = captureView();
+    return cap ? serializePanelChildren(cap.root) : '';
+  }
 
   function collectScrollPreservers(root) {
     const out = [];
@@ -9833,12 +10310,15 @@ export function initStation(ctx) {
     // across the rebuild or the board snaps to the top mid-scroll. Only
     // same-view rebuilds restore: navigation (Back / service select / Drydock
     // sub-tab switch) resets to the top as expected.
-    const subView = ui.level === 2 ? (currentDrydockTabId() || '') : '';
+    const subView = ui.level === 2
+      ? (ui.service === 'jobs' ? currentJobsTabId() : (currentDrydockTabId() || ''))
+      : '';
     const view = `${ui.level}:${ui.service}:${ui.holdOpen ? 'hold' : ''}:${subView}`;
     // This rebuild replaces any pressed node, so a held activation is already
     // over: drop the hold instead of letting it wedge the periodic refresh.
     releaseBulkHold();
     releaseDrydockHold();
+    releaseJobsPress();
     if (ui.service !== 'market' || !ctx.flags.docked) ui.bulk = null;
     const focused = document.activeElement;
     const focusId = focused?.id?.startsWith('market-bulk-') || focused?.id === 'market-memory-toggle' ? focused.id : null;
@@ -9857,11 +10337,37 @@ export function initStation(ctx) {
         });
       }
     }
-    oldPanel?.remove();
-    const wideDrydock = ui.level === 2 && ui.service === 'outfitting';
-    const panel = h('div', wideDrydock ? 'screen-panel station-panel drydock-panel-wide' : 'screen-panel station-panel', overlay);
-    renderedPanel = panel;
-    buildPanel(panel);
+    const panelAttached = !!oldPanel && (oldPanel.parentNode === overlay || oldPanel.parent === overlay);
+    const reuseJobsPanel = sameView && panelAttached && ui.level === 2 && ui.service === 'jobs';
+    let panel;
+    if (reuseJobsPanel) {
+      // Keep the Jobs Board scroll container mounted in overlay on same-view
+      // updates so Chromium never tears down its scroll node or scrollbar.
+      const prevPolicyOpen = !!findJobsPolicy(oldPanel)?.open;
+      const frag = document.createDocumentFragment();
+      buildPanel(frag);
+      if (prevPolicyOpen) {
+        const nextPolicy = findJobsPolicy(frag);
+        if (nextPolicy) {
+          nextPolicy.open = true;
+          nextPolicy.setAttribute?.('open', '');
+        }
+      }
+      if (typeof oldPanel.replaceChildren === 'function') {
+        oldPanel.replaceChildren(frag);
+      } else {
+        oldPanel.textContent = '';
+        while (frag.children.length > 0) oldPanel.appendChild(frag.children.shift());
+      }
+      panel = oldPanel;
+      renderedPanel = panel;
+    } else {
+      oldPanel?.remove();
+      const wideDrydock = ui.level === 2 && ui.service === 'outfitting';
+      panel = h('div', wideDrydock ? 'screen-panel station-panel drydock-panel-wide' : 'screen-panel station-panel', overlay);
+      renderedPanel = panel;
+      buildPanel(panel);
+    }
     if (ui.level !== 2 || (ui.service !== 'shipyard' && ui.service !== 'outfitting')) {
       flushDisconnectedPreviews();
     }
@@ -9870,7 +10376,7 @@ export function initStation(ctx) {
       target?.focus({ preventScroll: true });
       if (range && typeof target?.setSelectionRange === 'function') target.setSelectionRange(...range);
     }
-    panel.scrollTop = scrollY; // after content: clamped against the new scrollHeight
+    if (panel.scrollTop !== scrollY) panel.scrollTop = scrollY; // after content: clamped against the new scrollHeight
     if (nestedScrolls.size > 0) {
       for (const el of collectScrollPreservers(panel)) {
         const key = el.getAttribute('data-scroll-preserve');
@@ -9883,6 +10389,9 @@ export function initStation(ctx) {
     renderedView = view;
     renderedDrydockKey = (ui.level === 2 && (ui.service === 'outfitting' || ui.service === 'shipyard'))
       ? drydockRefreshKey()
+      : '';
+    renderedJobsKey = (ui.level === 2 && ui.service === 'jobs')
+      ? serializePanelChildren(panel)
       : '';
   }
 
@@ -10121,6 +10630,9 @@ export function initStation(ctx) {
       const d = ensureDrydockState(ctx, ui);
       if (d) d.tab = 'outfit';
     }
+    ui.jobsTab = JOBS_TAB_BOARD;
+    renderedJobsKey = '';
+    resetJobsHold();
     render();
   }
 
@@ -10176,9 +10688,12 @@ export function initStation(ctx) {
     // leftover throttle must not deliver during dock settle
     jobTick = 0;
     setShipyardPane(ui, SHIPYARD_PANE_HANGAR);
+    ui.jobsTab = JOBS_TAB_BOARD;
     resetShipyardSale(ui);
     renderedDrydockKey = '';
+    renderedJobsKey = '';
     releaseDrydockHold();
+    resetJobsHold();
     resetDrydockState(ui);
     ui.renamePendingId = null;
     overlay.style.display = 'flex';
@@ -10317,11 +10832,16 @@ export function initStation(ctx) {
     ui.seedPending = false;
     ui.seedBusy = false;
     ui.renamePendingId = null;
+    ui.jobsTab = JOBS_TAB_BOARD;
     renderedDrydockKey = '';
+    renderedJobsKey = '';
     releaseDrydockHold();
+    resetJobsHold();
     resetDrydockState(ui);
     overlay.style.display = 'none';
     overlay.textContent = '';
+    renderedPanel = null;
+    renderedView = null;
     flushDisconnectedPreviews();
     ctx.emit('undocked');
     return { ok: true, token: '', notice: '' };
@@ -10488,6 +11008,7 @@ export function initStation(ctx) {
     if (!code.startsWith('Digit')) return;
     const n = Number(code.slice(5));
     if (ui.service === 'jobs') {
+      if (currentJobsTabId() !== JOBS_TAB_BOARD) return;
       const job = boardJobs(ctx, ctx.world.currentSystem)[n - 1];
       if (job && job.state === 'offered') acceptJob(job);
     } else if (ui.service === 'bar') {
@@ -11118,6 +11639,15 @@ export function initStation(ctx) {
     // Exactly ONE terminal receipt. The agent watcher skips ids already noted,
     // so no generic failed/closed duplicate follows this row.
     noteJobOutcome(ctx, job, 'betrayed', buyerPay);
+    recordJobHistory(ctx, job, {
+      title: job.title,
+      summary: `Sold shadow dossier on ${job.target} to rival buyer.`,
+      pay: buyerPay,
+      originSystem: job.originSystem,
+      destSystem: job.destSystem,
+      target: job.target,
+      outcome: 'betrayed',
+    });
     ctx.world.credits += buyerPay;
     writeFactionStanding(ctx, employer, DOSSIER_CONFLICT.betrayEmployerStanding);
     writeFactionStanding(ctx, buyer, DOSSIER_CONFLICT.betrayBuyerStanding);
@@ -11284,13 +11814,17 @@ export function initStation(ctx) {
       }
       if (ctx.flags.docked) {
         // Periodic refresh so prices/jobs/credits stay live behind the panel.
-        // A held bulk control or active Drydock interaction keeps the rebuild
-        // waiting; Drydock/Shipyard also skips redundant 1s teardowns when its
-        // visible state key is unchanged so scrolling & 3D previews stay smooth.
+        // A held bulk control or active Drydock/Jobs interaction keeps the
+        // rebuild waiting; Drydock/Shipyard and Jobs Board also skip redundant
+        // 1s teardowns when their visible state key is unchanged so scrolling
+        // & 3D previews stay smooth.
         refreshTick += dt;
-        if (refreshTick >= 1 && !bulkHoldActive() && !isDrydockHoldActive()) {
+        if (refreshTick >= 1 && !bulkHoldActive() && !isDrydockHoldActive() && !jobsHoldActive()) {
           const inDrydock = ui.level === 2 && (ui.service === 'outfitting' || ui.service === 'shipyard');
+          const inJobs = ui.level === 2 && ui.service === 'jobs';
           if (inDrydock && drydockRefreshKey() === renderedDrydockKey) {
+            refreshTick = 0;
+          } else if (inJobs && jobsRefreshSignature() === renderedJobsKey) {
             refreshTick = 0;
           } else {
             refreshTick = 0;
@@ -11340,9 +11874,16 @@ export function initStation(ctx) {
       // integrate on the VISIBLE rendered frame, not on the half-second job
       // tick, so their caps are per-frame and a suspended tab advances none
       // of them. Nothing else moved in this update order.
-      if (tickShadowFrame(ctx, dt) && ctx.flags.docked) render();
+      const renderJobsFromTick = () => {
+        if (ui.level === 2 && ui.service === 'jobs' && jobsHoldActive()) {
+          refreshTick = Math.max(refreshTick, 1);
+          return;
+        }
+        render();
+      };
+      if (tickShadowFrame(ctx, dt) && ctx.flags.docked) renderJobsFromTick();
       jobTick += dt;
-      if (jobTick >= 0.5) { jobTick = 0; tickDeliveryJobs(ctx, ui, render); }
+      if (jobTick >= 0.5) { jobTick = 0; tickDeliveryJobs(ctx, ui, renderJobsFromTick); }
     },
   };
 }
