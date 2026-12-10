@@ -200,7 +200,7 @@ import {
 } from '../game/restitution.js';
 import { POLICE_LEAVE_LINE, POLICE_LEAVE_RADIUS } from '../game/police-leave.js';
 import { noteSessionEvent } from '../game/agent-schema.js';
-import { exploreLandmarkOk, resolveExploreSite } from '../game/survey-nav.js';
+import { exploreLandmarkOk, resolveExploreSite, exploreSurveyBasePay, exploreSiteHops } from '../game/survey-nav.js';
 import { LANDMARK_RADIUS } from '../game/mystery.js';
 import { COVERING_LINE, COVERING_STANDING_MIN } from '../game/police-cover.js';
 import { JUMP_REFUSE_LINE, JUMP_REFUSE_STANDING, JUMP_REFUSE_SKIP } from '../game/jump.js';
@@ -360,11 +360,11 @@ const EXPLORE_SLOTS_PER_SYSTEM = 2;
 const ESPIONAGE_SLOTS_PER_SYSTEM = 2;
 const WAR_SLOTS_PER_SYSTEM = 2;
 const MINING_REP = 2;
-// Issue #377: explorer survey balance. Surveys no longer borrow the
+// Issue #377 / #475: explorer survey balance. Surveys no longer borrow the
 // RECOVERY_REWARD * HAUL_MARGIN (420 UU) pod-haul quote, the 600 s
 // MINING_DEADLINE, or the +2 MINING_REP standing grant; they use dedicated
-// explorer-tuned constants (180 UU base, 240 s deadline, +1 standing).
-const EXPLORE_REWARD_BASE = 180;
+// explorer-tuned constants (180 UU Band 0 base in state.js scaled via
+// BANDS[band].explorePayMult, 240 s in-system deadline, +1 standing).
 const EXPLORE_DEADLINE = 240;
 const EXPLORE_REP = 1;
 const SPY_EXPOSE_DELTA = -2;
@@ -4374,10 +4374,16 @@ function explorePayBase() {
   return Math.round(RECOVERY_REWARD * HAUL_MARGIN);
 }
 
-// Issue #377: explorer-tuned survey quote base (decoupled from espionage's
-// explorePayBase pod-haul formula).
-function surveyPayBase() {
-  return EXPLORE_REWARD_BASE;
+// Issue #377 / #475: explorer-tuned survey quote base (decoupled from
+// espionage's explorePayBase pod-haul formula), derived from BANDS[band]
+// and cross-system fallback hop distance via survey-nav.js.
+function surveyPayBase(ctx, origin, slot) {
+  return exploreSurveyBasePay(ctx, origin, slot);
+}
+
+function exploreDeadlineSpan(ctx, origin, slot) {
+  const hops = exploreSiteHops(ctx, origin, slot);
+  return EXPLORE_DEADLINE * (1 + hops);
 }
 
 // Issue #375: hazard-aware recovery pay. Recovery is single-system — the job
@@ -4426,7 +4432,7 @@ function nextExploreId(jobs, sysId) {
 function exploreTwin(ctx, origin, slot, skip) {
   const site = resolveExploreSite(ctx, origin, slot);
   if (!site) return false;
-  const pay = jobPayFor(ctx, origin, surveyPayBase());
+  const pay = jobPayFor(ctx, origin, surveyPayBase(ctx, origin, slot));
   return ctx.world.jobs.some(j => {
     if (j === skip || j.kind !== 'explore' || j.originSystem !== origin || j.need !== 1
       || (j.state !== 'offered' && !(j.state === 'accepted' && j.payQuoted === pay))) return false;
@@ -4461,7 +4467,7 @@ function makeExploreJob(ctx, sysId, slot) {
     need: 1,
     progress: 0,
     state: 'offered',
-    deadline: ctx.world.time + EXPLORE_DEADLINE,
+    deadline: ctx.world.time + exploreDeadlineSpan(ctx, sysId, slot),
   };
 }
 
@@ -6620,7 +6626,7 @@ function tickDeliveryJobs(ctx, ui, render) {
       job.state = 'failed';
       const pay = Number.isFinite(job.payQuoted)
         ? clampJobPay(job.payQuoted)
-        : clampJobPay(jobPayFor(ctx, origin, surveyPayBase()));
+        : clampJobPay(jobPayFor(ctx, origin, surveyPayBase(ctx, origin, slot)));
       noteJobOutcome(ctx, job, 'delivered', pay);
       ctx.world.credits += pay;
       const repLine = rewardDeliveryStanding(ctx, job, SYSTEMS[origin].faction, EXPLORE_REP);
@@ -8368,10 +8374,11 @@ export function initStation(ctx) {
         render();
         return;
       }
-      // Issue #326: the accepted agreement is the same origin quote the card
-      // and the API offer displayed; one source of truth, stamped as payQuoted.
+      // Issue #326 / #475: the accepted agreement is the same band-scaled
+      // origin quote the card and API offer displayed; one source of truth,
+      // stamped as payQuoted. Cross-system fallbacks widen the deadline per hop.
       job.payQuoted = peekJobReward(job);
-      job.deadline = ctx.world.time + EXPLORE_DEADLINE;
+      job.deadline = ctx.world.time + exploreDeadlineSpan(ctx, job.originSystem, slot);
     } else if (job.kind === 'espionage') {
       if (job.state !== 'offered') {
         render();
@@ -11234,7 +11241,7 @@ export function initStation(ctx) {
     if (job.kind === 'explore') {
       const origin = Object.hasOwn(SYSTEMS, job.originSystem) ? job.originSystem : currentId;
       if (job.state === 'accepted' && Number.isFinite(job.payQuoted)) return clampJobPay(job.payQuoted);
-      return clampJobPay(jobPayFor(ctx, origin, surveyPayBase()));
+      return clampJobPay(jobPayFor(ctx, origin, surveyPayBase(ctx, origin, jobSlotOf(job))));
     }
     // Issue #375: a recovery posting quotes the origin dock's hazard-derived
     // pay — the same line the Jobs card prints — and an accepted contract

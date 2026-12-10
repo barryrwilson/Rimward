@@ -1,3 +1,16 @@
+## Band-scaled Explore survey rewards & Explorer progression — #475
+
+Implemented on `feat/issue-475-band-scaled-explore-rewards`. Explore survey payouts now scale rimward with `BANDS[band].explorePayMult` (and cross-system fallback jump distance) so pure exploration can naturally fund `Lamplighter Cutter` → `Ace` + Tier-3 `Lamplighter Wayfarer S3` / `Deep-Eye S3` outfitting without turning Band 0 core docks into an infinite farm:
+
+- `src/game/state.js`:
+  - Added `explorePayMult` to `BANDS` (`0: 1.0`, `1: 1.25`, `2: 2.25`, `3: 3.5`, `4: 5.0`), mapping the `EXPLORE_REWARD_BASE = 180` baseline cleanly to Band 0 `180 UU`, Band 1 `225 UU`, Band 2 `405 UU`, Band 3 `630 UU`, and Band 4 `900 UU`, and exported `EXPLORE_REWARD_BASE` and `EXPLORE_CROSS_HOP_STEP = 0.25`.
+  - Raises galaxy-wide 104-landmark survey wealth from `18,720 UU` to `62,730 UU` raw (`65,358 UU` with faction services; `14,034 UU` across Bands 0–2 to fund a `Lamplighter Cutter`), while keeping Band 0 core space strictly capped at `180 UU` × 2 landmarks (`360 UU`).
+- `src/game/survey-nav.js` & `src/systems/station.js`:
+  - Added pure, prototype-safe, zero-RNG derived helpers `exploreBandFor`, `exploreBandPayMult`, `exploreSiteHops`, and `exploreSurveyBasePay(ctx, origin, slot)` (using `Math.max(originBand, siteBand)` and `1 + 0.25 * hops` for cross-system fallback sites like `veil -> hush` at `788 UU`, zero new `WORLD_FIELDS`).
+  - Wired `surveyPayBase(ctx, origin, slot)` across `exploreTwin`, `peekJobReward`, and legacy unstamped `tickDeliveryJobs` settlement so offered cards, Agent API rows, HUD Active Contract Tracker, accepted `payQuoted`, `jobState.pay`, and `jobHistory` stay locked to one derived source of truth.
+  - Added `exploreDeadlineSpan(ctx, origin, slot)` (`EXPLORE_DEADLINE * (1 + hops)`) so in-system surveys keep `#377`'s exact `240 s` window while 1-hop cross-system fallbacks (`veil -> hush`) receive `480 s`.
+- `scripts/issue-475-explore-band-scaling-test.mjs` (`npm run test:explore-band-scaling`, wired into `test:boot`), `scripts/issue-475-explore-band-scaling-live-probe.mjs` (`npm run test:explore-band-scaling-live`), and updated `#377` / `#326` pins verify all 5 bands, progression math, cross-system `veil -> hush` scaling and cross-dock `#327` retirement, save/restore drift immunity, legacy unstamped fallback, and live Chromium WebGL flows across `freehold` (`180 UU`), `lastbeacon` (`630 UU`), `veil` (`788 UU`), `hush` (`630 UU`), and `verge` (`900 UU`) with 0 console/page/network errors.
+
 ## Galaxy-wide hub.routes[] & multi-hop passenger/trade/ferry job routing — #474
 
 Implemented on `feat/issue-474-multi-hop-job-routing`. Cross-system `passenger`, `trade`, and fallback `ferry` job boards now route across all 101 charted, stationed systems in the galaxy — traversing both `gates[]` and `hub.routes[]` at any reachable hop count — with monotonic hop-scaled payouts and delivery deadlines:

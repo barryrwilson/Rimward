@@ -1,13 +1,15 @@
 /**
  * Issue #377 — Explorer survey loop balance:
  *  A. Explorer-tuned quote base (EXPLORE_REWARD_BASE = 180 UU instead of the
- *     borrowed round(RECOVERY_REWARD * HAUL_MARGIN) = 420 UU pod-haul formula):
- *     baseline authored dock quotes 180 UU, generated Veridian dock quotes
- *     round(180 * 1.15) = 207 UU; card reward line === peekJobReward ===
- *     observe().jobs.offers[].reward === accept-stamped payQuoted === one-time
- *     settlement credit; persisted raw job.reward stays RECOVERY_REWARD = 300.
- *     At the measured 67 s zero-risk accept->witness->file loop, baseline
- *     throughput drops from ~3,002 UU/h to ~967 UU/h (~1,112 UU/h at Veridian).
+ *     borrowed round(RECOVERY_REWARD * HAUL_MARGIN) = 420 UU pod-haul formula),
+ *     scaled rimward by BANDS[band].explorePayMult (Issue #475):
+ *     Band 0 authored dock (Freehold) stays 180 UU; Band 1 generated Veridian
+ *     dock (vd_survey) quotes round(180 * 1.25 * 1.15) = 259 UU; card reward
+ *     line === peekJobReward === observe().jobs.offers[].reward ===
+ *     accept-stamped payQuoted === one-time settlement credit; persisted raw
+ *     job.reward stays RECOVERY_REWARD = 300.
+ *     At the measured 67 s zero-risk core loop, Band 0 baseline throughput
+ *     drops from ~3,002 UU/h to ~967 UU/h (~1,260 UU/h at 7 surveys/h).
  *  B. Binding survey deadline (EXPLORE_DEADLINE = 240 s instead of borrowing
  *     the 600 s MINING_DEADLINE): stamped on offer and re-stamped on accept;
  *     comfortably covers worst-case in-system landmark round trip (3089 u each
@@ -23,9 +25,9 @@
  */
 import assert from 'node:assert/strict';
 import { seedBootRandom, installDomStubs, bootGameSystems, makeTick } from './lib/boot-harness.mjs';
-import { SYSTEMS, FACTION_SERVICES, SHIP_CLASSES } from '../src/game/state.js';
+import { SYSTEMS, BANDS, FACTION_SERVICES, SHIP_CLASSES, EXPLORE_REWARD_BASE } from '../src/game/state.js';
 import { AUTHORED_SYSTEMS } from '../src/game/authored-systems.js';
-import { resolveExploreSite } from '../src/game/survey-nav.js';
+import { resolveExploreSite, exploreSurveyBasePay } from '../src/game/survey-nav.js';
 import { epicEffects } from '../src/game/epics.js';
 import { snapshot } from '../src/game/save.js';
 
@@ -62,13 +64,12 @@ const exploreLive = (sys) => ctx.world.jobs.filter((j) => j && j.kind === 'explo
 const apiOffers = () => observe().jobs.offers.filter((j) => j.kind === 'explore');
 const apiActive = () => observe().jobs.active.filter((j) => j.kind === 'explore');
 
-const EXPLORE_REWARD_BASE = 180;
 const EXPLORE_DEADLINE = 240;
 const EXPLORE_REP = 1;
 const MINING_DEADLINE = 600;
 const STAMP_TOLERANCE = 3;
 
-function expectedOriginPay(ctx2, sysId, base = EXPLORE_REWARD_BASE) {
+function expectedOriginPay(ctx2, sysId, base = exploreSurveyBasePay(ctx2, sysId, 0)) {
   const faction = ctx2.systems?.[sysId]?.faction;
   const fx = epicEffects(ctx2, faction);
   const mult = Number.isFinite(fx?.jobPayMult) ? fx.jobPayMult : 1;
@@ -140,8 +141,9 @@ check('A1 Freehold survey quotes 180 UU (not borrowed 420) and bounds 67s loop i
   assert.equal(hourlyAt7PerHour, 1260, '7 surveys/h baseline rate is 1,260 UU/h');
 });
 
-// A2. Generated Veridian dock applies FACTION_SERVICES.veridian.jobPayMult (1.15) -> 207 UU.
-check('A2 generated Veridian dock quotes 180 x 1.15 = 207 UU (down from 483)', () => {
+// A2. Generated Veridian Band 1 dock applies BANDS[1].explorePayMult (1.25)
+// and FACTION_SERVICES.veridian.jobPayMult (1.15) -> round(225 * 1.15) = 259 UU.
+check('A2 generated Veridian Band 1 dock quotes band-scaled 225 x 1.15 = 259 UU', () => {
   const genVeridian = Object.keys(SYSTEMS).find((id) => !AUTHORED_SYSTEMS[id]
     && SYSTEMS[id].faction === 'veridian' && resolveExploreSite(ctx, id, 0));
   assert.ok(genVeridian, 'a generated Veridian system with a survey site exists');
@@ -150,11 +152,14 @@ check('A2 generated Veridian dock quotes 180 x 1.15 = 207 UU (down from 483)', (
   tick(10, 'generated veridian board');
   const job = exploreLive(genVeridian)[0];
   assert.ok(job, 'survey offer posted at ' + genVeridian);
-  const quote = expectedOriginPay(ctx, genVeridian);
-  assert.equal(quote, 207, 'generated Veridian survey quote is 207 UU');
-  assert.equal(apiOffers()[0].reward, 207);
-  assert.equal(cardReward(job).pay, 207);
-  assert.equal(ctx.stationDesk.peekJobReward(job), 207);
+  const band = SYSTEMS[genVeridian].band ?? 0;
+  const bandBase = Math.round(EXPLORE_REWARD_BASE * BANDS[band].explorePayMult);
+  const expected = Math.round(bandBase * FACTION_SERVICES.veridian.jobPayMult);
+  const quote = expectedOriginPay(ctx, genVeridian, exploreSurveyBasePay(ctx, genVeridian, job.slot));
+  assert.equal(quote, expected, `generated Veridian Band ${band} survey quote is ${expected} UU`);
+  assert.equal(apiOffers()[0].reward, expected);
+  assert.equal(cardReward(job).pay, expected);
+  assert.equal(ctx.stationDesk.peekJobReward(job), expected);
 });
 
 // B1. Dedicated EXPLORE_DEADLINE = 240 s on offer and re-stamped on accept.

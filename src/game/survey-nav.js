@@ -1,6 +1,7 @@
-import { SYSTEMS } from './state.js';
+import { SYSTEMS, BANDS, EXPLORE_REWARD_BASE, EXPLORE_CROSS_HOP_STEP } from './state.js';
 import { LANDMARK_RADIUS } from './mystery.js';
 import { localDir, vec3 } from './agent-schema.js';
+import { routeHops } from './job-distance.js';
 
 // Station cards, HUD marks and API guidance share the ordinary landmark
 // resolver. Clues/gated mystery sites never enter it; no save state is written.
@@ -31,6 +32,57 @@ export function resolveExploreSite(ctx, origin, slot, out = {}) {
   out.siteSystem = system;
   out.landmark = landmark;
   return out;
+}
+
+/** Prototype-safe system depth band lookup for explore survey scaling (Issue #475). */
+export function exploreBandFor(sysId) {
+  if (typeof sysId !== 'string' || !Object.hasOwn(SYSTEMS, sysId)) return 0;
+  const raw = SYSTEMS[sysId]?.band;
+  return Number.isInteger(raw) && Object.hasOwn(BANDS, raw) ? raw : 0;
+}
+
+/** Band pay multiplier from BANDS[band].explorePayMult (falls back safely to 1). */
+export function exploreBandPayMult(band) {
+  const b = Number.isInteger(band) && Object.hasOwn(BANDS, band) ? band : 0;
+  const mult = BANDS[b]?.explorePayMult;
+  return Number.isFinite(mult) && mult > 0 ? mult : 1;
+}
+
+/**
+ * Jump distance between the issuing dock and the resolved survey site.
+ * Returns 0 for in-system landmarks and >= 1 for cross-system fallback sites
+ * (e.g. `veil` -> `hush`), or 0 when unresolvable.
+ */
+export function exploreSiteHops(ctx, origin, slot) {
+  if (typeof origin !== 'string' || !Object.hasOwn(SYSTEMS, origin)) return 0;
+  const site = (slot === 0 || slot === 1) ? resolveExploreSite(ctx, origin, slot) : null;
+  if (!site || !site.siteSystem || site.siteSystem === origin) return 0;
+  const hops = routeHops(origin, site.siteSystem);
+  return Number.isInteger(hops) && hops >= 1 ? hops : 1;
+}
+
+/**
+ * Derived band- and fallback-hop-scaled base payout for an explore survey
+ * before origin epic / faction-service multipliers (`jobPayFor`).
+ * Never persisted separately; `acceptJob` stamps the quoted agreement into
+ * `job.payQuoted` so offer cards, API rows, HUD tracker, and settlement match.
+ */
+export function exploreSurveyBasePay(ctx, origin, slot) {
+  const originBand = exploreBandFor(origin);
+  const site = (typeof origin === 'string' && Object.hasOwn(SYSTEMS, origin) && (slot === 0 || slot === 1))
+    ? resolveExploreSite(ctx, origin, slot)
+    : null;
+  const siteBand = site?.siteSystem ? exploreBandFor(site.siteSystem) : originBand;
+  const band = Math.max(originBand, siteBand);
+  const bandMult = exploreBandPayMult(band);
+  const hops = site && site.siteSystem && site.siteSystem !== origin
+    ? (() => {
+      const h = routeHops(origin, site.siteSystem);
+      return Number.isInteger(h) && h >= 1 ? h : 1;
+    })()
+    : 0;
+  const hopMult = hops > 0 ? 1 + EXPLORE_CROSS_HOP_STEP * hops : 1;
+  return Math.round(EXPLORE_REWARD_BASE * bandMult * hopMult);
 }
 
 function acceptedSite(ctx, job, out) {

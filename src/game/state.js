@@ -1252,14 +1252,22 @@ export const FACTIONS = {
   unknowables: { name: 'Unknowables', color: 0xe8e8ff, doctrine: 0.0 },
 };
 
-// §15 bands: pacing multipliers moving rimward — farther out, longer silences
+// §15 bands: pacing and explore-survey pay multipliers moving rimward —
+// farther out, longer silences and higher survey payouts (Issue #475).
 export const BANDS = {
-  0: { eventGapMult: 1.0, chatterMult: 1.0, songGapMult: 1.0 },
-  1: { eventGapMult: 1.4, chatterMult: 0.6, songGapMult: 1.5 },
-  2: { eventGapMult: 2.2, chatterMult: 0.25, songGapMult: 2.5 },
-  3: { eventGapMult: 3.5, chatterMult: 0.1, songGapMult: 4.0 }, // the Hush: near-total silence
-  4: { eventGapMult: 5.0, chatterMult: 0.05, songGapMult: 6.0 }, // the Verge: past silence — events almost never come
+  0: { eventGapMult: 1.0, chatterMult: 1.0, songGapMult: 1.0, explorePayMult: 1.0 },
+  1: { eventGapMult: 1.4, chatterMult: 0.6, songGapMult: 1.5, explorePayMult: 1.25 },
+  2: { eventGapMult: 2.2, chatterMult: 0.25, songGapMult: 2.5, explorePayMult: 2.25 },
+  3: { eventGapMult: 3.5, chatterMult: 0.1, songGapMult: 4.0, explorePayMult: 3.5 }, // the Hush: near-total silence
+  4: { eventGapMult: 5.0, chatterMult: 0.05, songGapMult: 6.0, explorePayMult: 5.0 }, // the Verge: past silence — events almost never come
 };
+
+// Issue #377 / #475: explorer-tuned Band 0 survey pay baseline and cross-system
+// fallback hop step (e.g. veil -> hush). Derived at quote time via
+// BANDS[band].explorePayMult; never persisted separately (payQuoted stamps the
+// accepted agreement).
+export const EXPLORE_REWARD_BASE = 180;
+export const EXPLORE_CROSS_HOP_STEP = 0.25;
 
 // Wave 9: hermit economy (§15 band 4). SYSTEMS[id].hermit opts a station in.
 // station.js prices trades with these multipliers, market.js slows the random

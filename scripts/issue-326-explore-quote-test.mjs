@@ -16,8 +16,9 @@
  */
 import assert from 'node:assert/strict';
 import { seedBootRandom, installDomStubs, bootGameSystems, makeTick } from './lib/boot-harness.mjs';
-import { SYSTEMS, FACTION_SERVICES } from '../src/game/state.js';
+import { SYSTEMS, BANDS, FACTION_SERVICES, EXPLORE_REWARD_BASE } from '../src/game/state.js';
 import { AUTHORED_SYSTEMS } from '../src/game/authored-systems.js';
+import { exploreSurveyBasePay } from '../src/game/survey-nav.js';
 import { epicEffects } from '../src/game/epics.js';
 import { snapshot } from '../src/game/save.js';
 
@@ -240,6 +241,32 @@ check('filing pays payQuoted exactly once', () => {
   assert.equal(ctx.world.credits, afterPay, 'later ticks pay nothing');
   assert.equal(exploreLive('freehold').length, 0, 'the witnessed slot is retired');
   assert.equal(apiOffers().length, 0, 'the API offers block agrees');
+});
+
+// H. Band-scaled rim quote parity (Issue #475): deep-rim docks quote their
+// BANDS[band].explorePayMult scale across card, API offer, payQuoted, and filing.
+check('Band 3/4 rim docks keep card === API offer === payQuoted === settled credit', () => {
+  for (const [sysId, wantBand, wantPay] of [['lastbeacon', 3, 630], ['verge', 4, 900]]) {
+    assert.equal(SYSTEMS[sysId].band, wantBand);
+    assert.equal(Math.round(EXPLORE_REWARD_BASE * BANDS[wantBand].explorePayMult), wantPay);
+    dock(sysId);
+    openBoard();
+    tick(20, `${sysId} rim board`);
+    const job = exploreLive(sysId)[0];
+    assert.ok(job, `rim survey offer at ${sysId}`);
+    const base = exploreSurveyBasePay(ctx, sysId, job.slot);
+    assert.equal(base, wantPay);
+    const quote = expectedOriginPay(ctx, sysId, base);
+    assert.equal(quote, wantPay);
+    assert.equal(apiOffers()[0].reward, quote);
+    assert.equal(cardReward(job).pay, quote);
+    assert.equal(ctx.stationDesk.peekJobReward(job), quote);
+    const r = act('acceptJob', { id: job.id });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(job.payQuoted, quote);
+    assert.equal(apiActive().find((a) => a.id === job.id).reward, quote);
+    assert.equal(cardReward(job).pay, quote);
+  }
 });
 
 assert.equal(updateErrors, 0, 'no system update errors');
