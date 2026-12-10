@@ -1,3 +1,14 @@
+## Agent API `completeJob` `jobState` event-ring `pay` receipts — #471
+
+Implemented on `fix/issue-471-completejob-pay-receipt`. Completing any contract settled through `completeJob` (`recovery`, `patrol`, pirate & ace `bounty`, `ferry`, `haul`, and `chain` step 3) now publishes the actual credited `pay` on the public Agent API `jobState` event-ring receipt, matching `explore`, `passenger`, `trade`, `mining`, `espionage`, `war`, and `hunt`:
+
+- `src/systems/station.js`:
+  - Added pure, prototype-safe, zero-RNG helper `resolveCompleteJobPay(job, historyMeta)` that extracts a finite non-negative rounded `pay` from `historyMeta.pay` (or omitted-meta fallback `job.payQuoted` / `job.reward`), returning `undefined` on missing, prototype-inherited, negative, or non-numeric values so `noteJobOutcome`'s guard cleanly omits malformed `pay` while preserving valid `0` zero-pay rows.
+  - Wired `settledPay` from `completeJob` into `noteJobOutcome(ctx, job, 'done', settledPay)` while keeping contract payouts, `'done'` outcome vocabulary, Agent API `VERSION = 2`, and `save.js WORLD_FIELDS` unchanged.
+- `scripts/run-boot-tests.mjs` & `package.json`:
+  - Moved `test:boot`'s 95-suite chain out of the single-line `package.json` shell command (which crossed Windows `cmd.exe`'s 8,191-character limit upon adding the 95th suite) into a fail-fast Node runner preserving exact 94+1 suite parity.
+- `scripts/issue-471-completejob-pay-receipt-test.mjs` (`npm run test:completejob-pay-receipt`, wired into `test:boot`) and `scripts/issue-471-completejob-pay-receipt-live-probe.mjs` (`npm run test:completejob-pay-receipt-live`) verify `resolveCompleteJobPay` edge cases, all `completeJob` contract families (including epic-scaled `431 UU` recovery and zero-pay/non-numeric fallbacks), `test:agent-schema` / `test:agent-hardening` / `test:agent-playtest-fixes`, full `test:boot` (95/95 suites), and live Chromium WebGL recovery pickup + dock settlement (`375 UU`, `jobState.pay === 375`) with 0 console/page/network errors.
+
 ## High-margin core livingRock/wakeglass/emberglass arbitrage balance — #476
 
 Implemented on `fix/issue-476-economy-arbitrage-balance`. Tightened adjacent core/near-core `priceBase` spreads and added per-commodity thin-market supply elasticity so a 52-hold scout hull cannot print `100,000+ UU/hr` on 1–2 hop `veridian <-> freehold` or `hush <-> redmarch` flips, while keeping `#55` liquidity, `#56` bulk trading, `#218` supply pricing, `#220` staple freighter trading, and multi-hop rim-to-core exotic hauling intact:

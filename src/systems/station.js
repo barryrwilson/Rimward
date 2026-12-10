@@ -6170,6 +6170,23 @@ function noteJobOutcome(ctx, job, outcome, pay) {
   }
 }
 
+export function resolveCompleteJobPay(job, historyMeta = null) {
+  const hasMeta = !!(historyMeta && typeof historyMeta === 'object' && !Array.isArray(historyMeta));
+  if (hasMeta) {
+    if (!Object.hasOwn(historyMeta, 'pay')) return undefined;
+    const raw = historyMeta.pay;
+    return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : undefined;
+  }
+  if (!job || typeof job !== 'object') return undefined;
+  if (Object.hasOwn(job, 'payQuoted') && typeof job.payQuoted === 'number' && Number.isFinite(job.payQuoted) && job.payQuoted >= 0) {
+    return Math.round(job.payQuoted);
+  }
+  if (Object.hasOwn(job, 'reward') && typeof job.reward === 'number' && Number.isFinite(job.reward) && job.reward >= 0) {
+    return Math.round(job.reward);
+  }
+  return undefined;
+}
+
 function completeJob(ctx, job, notice, historyMeta = null) {
   const list = ctx.world.jobs;
   if (job && typeof job.id === 'string' && uniqueFourId(job.id)) {
@@ -6185,12 +6202,14 @@ function completeJob(ctx, job, notice, historyMeta = null) {
       }
     }
   }
-  recordJobHistory(ctx, job, historyMeta || {
+  const hasMeta = !!(historyMeta && typeof historyMeta === 'object' && !Array.isArray(historyMeta));
+  const settledPay = resolveCompleteJobPay(job, hasMeta ? historyMeta : null);
+  recordJobHistory(ctx, job, hasMeta ? historyMeta : {
     title: job?.title,
-    pay: Number.isFinite(job?.payQuoted) ? job.payQuoted : (Number.isFinite(job?.reward) ? job.reward : 0),
+    pay: settledPay ?? 0,
     outcome: 'done',
   });
-  noteJobOutcome(ctx, job, 'done');
+  noteJobOutcome(ctx, job, 'done', settledPay);
   rewardJobContacts(ctx, job);
   if (notice) ctx.emit('commLine', { text: notice });
 }
