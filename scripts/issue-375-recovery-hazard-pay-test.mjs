@@ -164,8 +164,8 @@ check('freehold cast 4 quotes 375: card === peekJobReward === payQuoted === sett
   assert.equal(saved.payQuoted, quote, 'the stamped agreement persists');
   // Settlement: model the scoop the flight would produce, then dock at origin.
   job.collected = true;
-  dock('freehold');
   const credits = ctx.world.credits;
+  dock('freehold');
   step(90);
   assert.equal(ctx.world.credits, credits + quote, 'settlement credits exactly the stamped quote');
   assert.equal(job.state, 'done', 'the paid contract is closed, not re-payable');
@@ -221,8 +221,8 @@ check('legacy accepted row without payQuoted settles at the old 300 fallback', (
   tick(3, 'legacy card re-render'); // the jobs pane is already open; redraw it
   assert.equal(ctx.stationDesk.peekJobReward(row), 300, 'the fallback derives the old 300');
   assert.match(cardPay(row).text, /pays 300 UU/, 'the accepted card prints the fallback too');
-  dock('freehold');
   const credits = ctx.world.credits;
+  dock('freehold');
   step(90);
   assert.equal(ctx.world.credits, credits + 300, 'the legacy row settles at the old value');
   assert.equal(row.state, 'done', 'the legacy contract is closed, not re-payable');

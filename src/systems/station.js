@@ -6305,6 +6305,20 @@ function keepUniqueJobRows(list) {
   }
 }
 
+function syncJobHandles(ctx) {
+  if (!Array.isArray(ctx.world.jobs)) return;
+  keepUniqueJobRows(ctx.world.jobs);
+  const live = new Set(ctx.world.jobs);
+  for (const [id, set] of JOB_HANDLES) {
+    if (uniqueFourId(id)) continue;
+    for (const row of set) {
+      if (!live.has(row)) set.delete(row);
+    }
+    if (set.size === 0) JOB_HANDLES.delete(id);
+  }
+  for (let ji = 0; ji < ctx.world.jobs.length; ji++) trackJobHandle(ctx.world.jobs[ji]);
+}
+
 /**
  * Agent API v2 outcome ring: record a terminal contract transition
  * (session-only; the save.js `recovered` precedent). Never blocks the board.
@@ -7194,8 +7208,8 @@ function tickDeliveryJobs(ctx, ui, render) {
   // this cannot turn into a per-frame render.
   else if (arrivalNoticePending && ui?.open && typeof render === 'function') render();
   arrivalNoticePending = false;
-  // Arrival saved before this throttled pass. Persist only after all payout,
-  // cargo, reputation, contact and replacement-row mutations are complete.
+  // Persist after all payout, cargo, reputation, contact and replacement-row
+  // mutations are complete (both on synchronous dock arrival and throttled ticks).
   if (settled && ctx.flags.docked) requestAutosave(ctx);
 }
 
@@ -11043,7 +11057,10 @@ export function initStation(ctx) {
     ui.uniqueHaulPaid = false;
     ui.arrivalNotices = new Set(); // issue 182: one arrival line per row per berth
     ui.justDocked = true;
-    // leftover throttle must not deliver during dock settle
+    // Issue #480: settle eligible contracts synchronously inside dock() and
+    // reset the 0.5 s throttle so fast dock->undock cycles and immediate desk
+    // opens (Market/Outfitting/Shipyard) always observe post-settlement credits,
+    // cargo, standing, and autosave state without mid-transaction jumps.
     jobTick = 0;
     setShipyardPane(ui, SHIPYARD_PANE_HANGAR);
     ui.jobsTab = JOBS_TAB_BOARD;
@@ -11055,6 +11072,15 @@ export function initStation(ctx) {
     resetDrydockState(ui);
     ui.renamePendingId = null;
     overlay.style.display = 'flex';
+    // Issue #393: a finished patrol contract re-offers on the next dock visit
+    // so a multi-hour mercenary career can keep patrolling the lanes.
+    syncJobHandles(ctx);
+    const donePatrol = persistJobById(ctx.world.jobs, 'patrol-lane');
+    if (donePatrol && donePatrol.state === 'done') {
+      reofferPatrolHandles(ctx.world.jobs);
+    }
+    ctx.emit('docked');
+    tickDeliveryJobs(ctx, ui, null);
     // Issue #159: a claimed hull settles only by the player's choice. The
     // berth opens the shipyard desk on the Claimed hulls pane so the ledger
     // is in front of the pilot; nothing on it moves until a verb is confirmed.
@@ -11068,13 +11094,6 @@ export function initStation(ctx) {
         ui.notice = claimedDockNotice(claimed);
       }
     } catch { /* the berth never fails on the ledger */ }
-    // Issue #393: a finished patrol contract re-offers on the next dock visit
-    // so a multi-hour mercenary career can keep patrolling the lanes.
-    const donePatrol = persistJobById(ctx.world.jobs, 'patrol-lane');
-    if (donePatrol && donePatrol.state === 'done') {
-      reofferPatrolHandles(ctx.world.jobs);
-    }
-    ctx.emit('docked');
     render();
   }
 
@@ -12221,18 +12240,7 @@ export function initStation(ctx) {
       // Job tracking runs docked or not. Unique four keep the persist row
       // already in world.jobs (sanitize clones copy onto tracked handles).
       // Unique-four handles stay so prune cannot drop a pre-accept ref.
-      if (Array.isArray(ctx.world.jobs)) {
-        keepUniqueJobRows(ctx.world.jobs);
-        const live = new Set(ctx.world.jobs);
-        for (const [id, set] of JOB_HANDLES) {
-          if (uniqueFourId(id)) continue;
-          for (const row of set) {
-            if (!live.has(row)) set.delete(row);
-          }
-          if (set.size === 0) JOB_HANDLES.delete(id);
-        }
-        for (let ji = 0; ji < ctx.world.jobs.length; ji++) trackJob(ctx.world.jobs[ji]);
-      }
+      syncJobHandles(ctx);
       tickPatrolJob(ctx);
       tickFenceMarker(ctx);
       if (tickRecovery(ctx)) requestAutosave(ctx);

@@ -359,18 +359,24 @@ check('D3 ten arrived units fund exactly two agreements, not three', () => {
 //    run even if an identical unit is bought straight back.
 // ---------------------------------------------------------------------------
 check('E1 selling the arrived cargo and rebuying it does not restore the run', () => {
-  arrive([['provisions', HAUL_UNITS]], DEST, 0);
-  assert.equal(stateOf(HAUL), 'accepted', 'read before the first delivery pass runs');
-  sell('provisions', HAUL_UNITS);
+  // Issue #480: dock() settles eligible contracts synchronously, so PARTY pays
+  // immediately on arrival while arriving 1 unit short of HAUL_UNITS leaves
+  // arrived units in the hold to be sold and replaced with local dock stock.
+  const beforeArrive = ctx.world.credits;
+  arrive([['provisions', HAUL_UNITS - 1]], DEST, 0);
+  assert.equal(settledHere(PARTY), true, 'the party rode in and settled synchronously on dock');
+  assert.equal(ctx.world.credits - beforeArrive, lockedPay(PARTY),
+    'only the party was paid on arrival — short cargo rows stay open');
+  assert.equal(stateOf(HAUL), 'accepted', 'short haul stayed open on dock');
+  sell('provisions', HAUL_UNITS - 1);
   assert.equal(holdOf('provisions'), 0, 'the arrived cargo left the hold');
   buy('provisions', HAUL_UNITS);
   const afterRebuy = ctx.world.credits;
   step(240);
   assert.equal(stateOf(HAUL), 'accepted', 'the rebought units are not the run');
   assert.equal(stateOf(TRADE_A), 'accepted', 'and cannot fill a trade row either');
-  // The party rode in and disembarks here (issue 181); no CARGO row was paid.
-  assert.equal(ctx.world.credits - afterRebuy, lockedPay(PARTY),
-    'only the party was paid — no delivery margin on rebought stock');
+  assert.equal(ctx.world.credits, afterRebuy,
+    'no delivery margin paid on rebought stock');
   assert.equal(holdOf('provisions'), HAUL_UNITS, 'and no cargo was taken');
   assert.ok(ARRIVAL_LINE.test(deskNotice()), 'the desk names the reason');
 });
@@ -466,13 +472,17 @@ if (bootPin) {
     && stateOf(TRADE_A) === 'accepted' && stateOf(TRADE_B) === 'accepted';
 
   // 4. Sell the arrived cargo and buy it straight back: the run is still gone.
-  arrive([['provisions', HAUL_UNITS]], DEST, 0);
-  ctx.stationDesk.trade({ commodity: 'provisions', qty: HAUL_UNITS, side: 'sell' });
+  // Issue #480: PARTY settles synchronously on dock; arrive 1 unit short of
+  // HAUL_UNITS so arrived cargo sits in the hold ready to be sold and rebought.
+  const beforeResold = ctx.world.credits;
+  arrive([['provisions', HAUL_UNITS - 1]], DEST, 0);
+  const partyPaidOnDock = ctx.world.credits - beforeResold === lockedPay(PARTY) && settledHere(PARTY);
+  ctx.stationDesk.trade({ commodity: 'provisions', qty: HAUL_UNITS - 1, side: 'sell' });
   ctx.stationDesk.trade({ commodity: 'provisions', qty: HAUL_UNITS, side: 'buy' });
   const afterRebuy = ctx.world.credits;
   step(240);
   const resold = {
-    resoldNotPaid: ctx.world.credits - afterRebuy === lockedPay(PARTY)
+    resoldNotPaid: partyPaidOnDock && ctx.world.credits === afterRebuy
       && stateOf(HAUL) === 'accepted' && stateOf(TRADE_A) === 'accepted',
     resoldCargoKept: holdOf('provisions') === HAUL_UNITS,
   };

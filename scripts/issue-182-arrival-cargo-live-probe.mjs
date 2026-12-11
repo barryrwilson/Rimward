@@ -85,11 +85,16 @@ await runLive('arrival-cargo', async ({ c, result, act, observe, wait, checkpoin
   // --- leg 1: dock EMPTY at the destination and buy the dock's own stock ----
   await setHold([]);
   await placeAtBerth(dest);
+  const beforeEmptyDock = (await observe()).world.credits;
   await sleep(250);
   await act('dock');
   await wait((s) => s.flags.docked, 15, 'dock at the destination');
   await act('openService', { id: 'market' });
   const emptyCredits = (await observe()).world.credits;
+  const partyQuote = result.lockedQuotes.find((r) => r.id === partyIds[0]).payQuoted;
+  // Issue #480: the party rode in and settled synchronously on dock, before Market opened.
+  assert.equal(emptyCredits - beforeEmptyDock, partyQuote,
+    'the party settled synchronously on dock before opening Market');
   const bought = await act('trade', { commodity: 'provisions', qty: 15, side: 'buy' });
   assert.equal(bought.ok, true, 'the market sold the stock: ' + JSON.stringify(bought));
   const afterBuy = (await observe()).world.credits;
@@ -109,10 +114,9 @@ await runLive('arrival-cargo', async ({ c, result, act, observe, wait, checkpoin
   // the hull and disembarks in this very berth.
   assert.notEqual(result.statesAfterBuy[3], 'accepted',
     'the party still disembarked in the same berth');
-  result.paidForParty = result.paidForDocksideStock;
-  assert.equal(result.paidForDocksideStock,
-    result.lockedQuotes.find((r) => r.id === partyIds[0]).payQuoted,
-    'the berth paid the party and not one UU of delivery margin');
+  result.paidForParty = emptyCredits - beforeEmptyDock;
+  assert.equal(result.paidForDocksideStock, 0,
+    'not one UU of delivery margin was paid for dockside stock');
 
   // The desk says, in plain words, what is wrong.
   result.deskNotice = await deskNotice();
@@ -155,4 +159,4 @@ await runLive('arrival-cargo', async ({ c, result, act, observe, wait, checkpoin
   assert.equal(await holdOf('provisions'), 0, 'the arrived units were spent');
 
   await save();
-});
+}, { serve: process.env.ISSUE74_SERVE || 'dev' });

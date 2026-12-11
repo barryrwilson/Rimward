@@ -5987,11 +5987,17 @@ dispatchKey('Escape'); // market → services
 undockStation();
 if (laneD26) travelTo(laneD26, 'wave26 delivery leg');
 const creditsBeforeDelivery26 = ctx.world.credits;
-dockAtCurrentStation(`dock ${laneD26} (wave26 delivery)`);
 const payLines26 = [];
-for (let i = 0; i < 90; i++) {
-  tick(1, 'wave26 delivery tick');
-  for (const e of ctx.lastEvents) if (e.type === 'commLine') payLines26.push(e.text);
+const origEmit26 = ctx.emit;
+ctx.emit = (type, payload) => {
+  if (type === 'commLine' && payload?.text) payLines26.push(payload.text);
+  return origEmit26(type, payload);
+};
+try {
+  dockAtCurrentStation(`dock ${laneD26} (wave26 delivery)`);
+  for (let i = 0; i < 90; i++) tick(1, 'wave26 delivery tick');
+} finally {
+  ctx.emit = origEmit26;
 }
 const ferryPaidLine26 = payLines26.find((t) => t.startsWith('Consignment landed intact')) ?? null;
 const haulPaidLine26 = payLines26.find((t) => t.startsWith('Provisions delivered')) ?? null;
@@ -8569,11 +8575,17 @@ if (!Object.values(w35aLoadChecks).every(Boolean)) { console.log('WAVE35 HAUL GA
 // paid; under wave 35 the job must ride on, untouched.
 undockStation();
 travelTo(w35aThird, 'wave35a overshoot leg');
-dockAtCurrentStation(`dock ${w35aThird} (wave35a overshoot)`);
 const w35aThirdLines = [];
-for (let i = 0; i < 90; i++) { // the wave-26 delivery-collection window
-  tick(1, 'wave35a overshoot tick');
-  for (const e of ctx.lastEvents) if (e.type === 'commLine') w35aThirdLines.push(e.text);
+const origEmit35aThird = ctx.emit;
+ctx.emit = (type, payload) => {
+  if (type === 'commLine' && payload?.text) w35aThirdLines.push(payload.text);
+  return origEmit35aThird(type, payload);
+};
+try {
+  dockAtCurrentStation(`dock ${w35aThird} (wave35a overshoot)`);
+  for (let i = 0; i < 90; i++) tick(1, 'wave35a overshoot tick');
+} finally {
+  ctx.emit = origEmit35aThird;
 }
 const w35aThirdChecks = {
   thirdIsNeitherEnd: w35aThird !== w35aOrigin && w35aThird !== w35aDest,
@@ -8590,11 +8602,17 @@ if (!Object.values(w35aThirdChecks).every(Boolean)) { console.log('WAVE35 HAUL G
 undockStation();
 travelTo(w35aDest, 'wave35a delivery leg');
 const w35aCreditsBeforeDest = ctx.world.credits;
-dockAtCurrentStation(`dock ${w35aDest} (wave35a delivery)`);
 const w35aDestLines = [];
-for (let i = 0; i < 90; i++) {
-  tick(1, 'wave35a delivery tick');
-  for (const e of ctx.lastEvents) if (e.type === 'commLine') w35aDestLines.push(e.text);
+const origEmit35aDest = ctx.emit;
+ctx.emit = (type, payload) => {
+  if (type === 'commLine' && payload?.text) w35aDestLines.push(payload.text);
+  return origEmit35aDest(type, payload);
+};
+try {
+  dockAtCurrentStation(`dock ${w35aDest} (wave35a delivery)`);
+  for (let i = 0; i < 90; i++) tick(1, 'wave35a delivery tick');
+} finally {
+  ctx.emit = origEmit35aDest;
 }
 const w35aPaidLine = w35aDestLines.find((t) => t.startsWith('Provisions delivered')) ?? null;
 const w35aPaid = Number((w35aPaidLine?.match(/— (\d+) UU/) ?? [])[1]);
@@ -16216,8 +16234,8 @@ removeLiveShip(w42indyCtx, w42indy);
   ctx.world.currentSystem = destId76 || 'veridian';
   ctx.emit('systemLoaded', { to: destId76 || 'veridian' });
   tick(2, 'wave76 warp dest');
-  dockAtCurrentStation('wave76 dock dest');
   const credBefore76 = ctx.world.credits;
+  dockAtCurrentStation('wave76 dock dest');
   tick(40, 'wave76 deliver');
   const paid76 = payJob76 && ctx.world.credits > credBefore76;
   const replaced76 = !!(payId76 && paySlot76 != null
@@ -16842,7 +16860,6 @@ removeLiveShip(w42indyCtx, w42indy);
   ctx.world.currentSystem = destId78p || 'veridian';
   ctx.emit('systemLoaded', { to: destId78p || 'veridian' });
   tick(2, 'wave78p warp dest');
-  dockAtCurrentStation('wave78p dock dest');
   freezeSlotJobs78p(payJob78p);
   if (payJob78p) {
     payJob78p.state = 'accepted';
@@ -16852,6 +16869,7 @@ removeLiveShip(w42indyCtx, w42indy);
   }
   const cargoBeforePay = JSON.stringify(ctx.cargo ?? []);
   const credBefore78p = ctx.world.credits;
+  dockAtCurrentStation('wave78p dock dest');
   tick(40, 'wave78p deliver');
   const paid78p = !!(payJob78p && ctx.world.credits === credBefore78p + 18);
   const cargoUnchanged78p = JSON.stringify(ctx.cargo ?? []) === cargoBeforePay
@@ -17460,7 +17478,6 @@ removeLiveShip(w42indyCtx, w42indy);
   ctx.world.currentSystem = 'freehold';
   ctx.emit('systemLoaded', { to: 'freehold' });
   tick(2, 'wave78e warp origin');
-  dockAtCurrentStation('wave78e dock origin');
   freezeSlotJobs78e(payJob78e);
   if (payJob78e) {
     payJob78e.state = 'accepted';
@@ -17470,6 +17487,7 @@ removeLiveShip(w42indyCtx, w42indy);
   }
   const cargoBeforePayE = JSON.stringify(ctx.cargo ?? []);
   const credBefore78e = ctx.world.credits;
+  dockAtCurrentStation('wave78e dock origin');
   tick(60, 'wave78e file survey');
   const paid78e = !!(payJob78e && ctx.world.credits === credBefore78e + 18);
   const cargoUnchanged78e = JSON.stringify(ctx.cargo ?? []) === cargoBeforePayE
@@ -18171,7 +18189,6 @@ removeLiveShip(w42indyCtx, w42indy);
   ctx.world.currentSystem = 'freehold';
   ctx.emit('systemLoaded', { to: 'freehold' });
   tick(2, 'wave80s warp origin');
-  dockAtCurrentStation('wave80s dock origin');
   freezeSlotJobs80s(payJob80s);
   if (payJob80s) {
     payJob80s.state = 'accepted';
@@ -18185,6 +18202,7 @@ removeLiveShip(w42indyCtx, w42indy);
   const empMid80s = ctx.world.reputation.freehold ?? 0;
   const verdMid80s = ctx.world.reputation.veridian ?? 0;
   const ledgerMid80s = ctx.world.reputation.redledger ?? 0;
+  dockAtCurrentStation('wave80s dock origin');
   tick(60, 'wave80s file spy');
   const paid80s = !!(payJob80s && ctx.world.credits === credBefore80s + 18);
   const cargoUnchanged80s = JSON.stringify(ctx.cargo ?? []) === cargoBeforePayS

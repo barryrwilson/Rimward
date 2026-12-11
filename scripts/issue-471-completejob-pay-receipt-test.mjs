@@ -182,8 +182,8 @@ check('recovery settlement publishes exact hazard-scaled jobState.pay (375 UU)',
   assert.equal(wantPay, 375);
   assert.equal(ctx.stationDesk.acceptJob(job.id).ok, true);
   job.collected = true;
-  dock('freehold');
   const before = ctx.world.credits;
+  dock('freehold');
   stepStation(90);
   tick(5, 'post-recovery watcher pass');
   const credited = ctx.world.credits - before;
@@ -211,8 +211,8 @@ check('recovery settlement publishes epic-scaled jobState.pay (431 UU)', () => {
   assert.equal(wantPay, 431, 'Freehold Stage 2 1.15x scales 375 -> 431');
   assert.equal(ctx.stationDesk.acceptJob(job.id).ok, true);
   job.collected = true;
-  dock('freehold');
   const before = ctx.world.credits;
+  dock('freehold');
   stepStation(90);
   tick(5, 'post-epic-recovery watcher pass');
   const credited = ctx.world.credits - before;
@@ -236,8 +236,8 @@ check('recovery non-numeric fallback settles with pay: 0 and JSON-plain receipt'
   delete job.payQuoted;
   job.reward = 'not-a-number';
   job.collected = true;
-  dock('freehold');
   const before = ctx.world.credits;
+  dock('freehold');
   stepStation(90);
   tick(5, 'post-fallback-recovery watcher pass');
   assert.equal(ctx.world.credits, before, 'malformed fallback credits 0');

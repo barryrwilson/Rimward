@@ -1002,8 +1002,8 @@ ok('the family cap has room for one shadow assignment per system');
   assert.equal(ctx.world.credits, creditsAtWrongDock, 'another employer never settles the report');
   assert.equal(ctx.world.jobs.find((j) => j.id === offer.id)?.state, 'accepted');
   // The posting employer pays exactly once.
-  dock('freehold');
   const before = ctx.world.credits;
+  dock('freehold');
   tick(120);
   const paid = ctx.world.credits - before;
   assert.equal(paid, payQuoted, 'the employer pays the accepted quote');
