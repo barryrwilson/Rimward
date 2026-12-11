@@ -109,6 +109,7 @@ const BOOT_TESTS = [
   ['--import', CSS_STUB, 'scripts/issue-473-third-landmark-explore-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-477-dockside-bar-names-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-478-dock-traffic-clearance-test.mjs'],
+  ['--import', CSS_STUB, 'scripts/issue-479-salvager-balance-test.mjs'],
 ];
 
 for (let i = 0; i < BOOT_TESTS.length; i++) {

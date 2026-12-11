@@ -1176,21 +1176,77 @@ export function requestWarReplenish(ctx) {
   return activeWarReplenish ? activeWarReplenish(ctx) : null;
 }
 
-// Issue #370 — recovery-card supply. In the #333 2-hour salvager playtest,
-// 63 Jobs-board snapshots across 120 unpaused minutes in Freehold and Veridian
-// offered 0 recovery cards: live NPC-vs-NPC combat resolves via resolve break
-// (jettison/flee, #146) or disables at 15% hull without sustained overkill,
-// and abstract casualties only fired inside the 1/6 pirateBlockade dynamic
-// event. Inhabited pirate-lane systems (cast.traders > 0 && cast.pirates > 0)
-// now replenish unclaimed lane-wreck aftermath over time when no unexpired
+// Issue #370 / #479 — recovery-card supply & cross-system saturation pacing.
+// Inhabited pirate-lane systems (cast.traders > 0 && cast.pirates > 0)
+// replenish unclaimed lane-wreck aftermath over time when no unexpired
 // unclaimed wreck or derelict already awaits recovery in that bank's system.
-// Deterministic hash jitter (convoyHashUnit) consumes zero Math.random() draws
-// so the boot harness's seeded RNG stream is byte-identical. Session-only
-// cadence and sequence in the world closure: no new persisted field.
+// Issue #479 adds longer per-system pacing (interval 360 s) plus a rolling
+// galaxy-wide saturation window (at most globalBurst = 2 replenished wrecks
+// per globalBurst * globalCooldown = 480 s across all systems, persisted via
+// aftermath/jobHistory IDs with zero new WORLD_FIELDS) so rotating 1-hop core
+// docks cannot chain 43+ recoveries/hour indefinitely while preserving #370's
+// 45 s early-session non-drought guarantee. Deterministic hash jitter
+// (convoyHashUnit) consumes zero Math.random() draws.
 export const RECOVERY_REPLENISH = Object.freeze({
-  interval: 90, // world-seconds between aftermath replenish checks (band-scaled)
-  firstDelay: 45, // first check early in a session
+  interval: 360, // world-seconds between per-system aftermath replenish checks (band-scaled)
+  firstDelay: 45, // first check early in a session (#370 non-drought guarantee)
+  globalCooldown: 240, // galaxy-wide average spacing across all systems (#479)
+  globalBurst: 2, // max replenished lane wrecks per (globalBurst * globalCooldown) window
 });
+const REPLENISH_WRECK_RE = /^(?:recovery-)?aft-rep-(\d+)-\d+$/;
+export function parseReplenishedWreckCreatedAt(id) {
+  if (typeof id !== 'string') return NaN;
+  const m = REPLENISH_WRECK_RE.exec(id);
+  if (!m) return NaN;
+  const tenths = Number(m[1]);
+  return Number.isFinite(tenths) && tenths >= 0 ? tenths / 10 : NaN;
+}
+/**
+ * Count distinct replenished lane wrecks (`aft-rep-*`) created within the
+ * rolling `(now - windowSec, now]` window across session stamps, live
+ * `ctx.world.aftermath`, and persisted `ctx.world.jobHistory`. Real combat
+ * wrecks and derelicts are excluded (uncapped). Pure / zero Math.random().
+ */
+export function countRecentReplenishedWrecks(ctx, now, windowSec, sessionStamps = null) {
+  if (!Number.isFinite(now) || !Number.isFinite(windowSec) || windowSec <= 0) return 0;
+  const cutoff = now - windowSec;
+  const seen = new Map();
+  if (sessionStamps instanceof Map) {
+    for (const [id, t] of sessionStamps) {
+      if (!Number.isFinite(t) || t > now || t <= cutoff) {
+        sessionStamps.delete(id);
+      } else {
+        seen.set(id, t);
+      }
+    }
+  }
+  const aftermath = ctx?.world?.aftermath;
+  if (Array.isArray(aftermath)) {
+    for (let i = 0; i < aftermath.length; i++) {
+      const a = aftermath[i];
+      if (!a || typeof a.id !== 'string' || !a.id.startsWith('aft-rep-')) continue;
+      if (seen.has(a.id)) continue;
+      const t = Number.isFinite(a.createdAt) ? a.createdAt : parseReplenishedWreckCreatedAt(a.id);
+      if (Number.isFinite(t) && t <= now && t > cutoff) seen.set(a.id, t);
+    }
+  }
+  const history = ctx?.world?.jobHistory;
+  if (Array.isArray(history)) {
+    for (let i = 0; i < history.length; i++) {
+      const h = history[i];
+      if (!h || h.kind !== 'recovery' || typeof h.id !== 'string' || !h.id.startsWith('recovery-aft-rep-')) continue;
+      const wreckId = h.id.slice('recovery-'.length);
+      if (seen.has(wreckId)) continue;
+      const parsed = parseReplenishedWreckCreatedAt(wreckId);
+      const completedAt = Number.isFinite(h.completedAt) ? h.completedAt : NaN;
+      const t = Number.isFinite(parsed) && parsed <= now && (!Number.isFinite(completedAt) || parsed <= completedAt + 1)
+        ? parsed
+        : completedAt;
+      if (Number.isFinite(t) && t <= now && t > cutoff) seen.set(wreckId, t);
+    }
+  }
+  return seen.size;
+}
 const recoveryReplenishByCtx = new WeakMap();
 export function requestRecoveryReplenish(ctx, sysId) {
   const fn = ctx ? recoveryReplenishByCtx.get(ctx) : null;
@@ -2412,6 +2468,7 @@ export function initWorld(ctx) {
   let nextWarReplenishAt = WAR_REPLENISH.firstDelay; // issue #367: first war-supply pick
   let recoveryReplenishSeq = 0; // issue #370: session-only deterministic wreck counter
   const nextRecoveryAtBySystem = new Map(); // sysId -> next due world.time
+  const recentRecoveryStamps = new Map(); // wreckId -> createdAt world.time (#479 global saturation)
   let lastBlockadeKillAt = 0;
   // Issue #341 distant-traffic comms: session-only timer/counter in this
   // closure; no ctx field, no record mutation, no persisted state.
@@ -2841,6 +2898,11 @@ export function initWorld(ctx) {
     if (hasUnclaimedRecoveryWreck(ctx, sysId, now)) return null;
     const bandMult = BANDS[def.band ?? 0]?.eventGapMult || 1;
     let dueAt = nextRecoveryAtBySystem.get(sysId);
+    // Backward time jump on save restore: discard stale far-future per-system dueAt.
+    if (dueAt !== undefined && dueAt > now + RECOVERY_REPLENISH.interval * bandMult * 1.5) {
+      nextRecoveryAtBySystem.delete(sysId);
+      dueAt = undefined;
+    }
     if (dueAt === undefined) {
       // First dry board inspection in this system: arm the per-system
       // replenish timer so the firstdock visit preserves the #74 no-aftermath
@@ -2849,8 +2911,15 @@ export function initWorld(ctx) {
       return null;
     }
     if (now < dueAt) return null;
+    // Issue #479: galaxy-wide rolling saturation cap prevents hopping across
+    // 1-hop core docks to chain infinite back-to-back replenished recoveries.
+    const globalWindow = RECOVERY_REPLENISH.globalBurst * RECOVERY_REPLENISH.globalCooldown;
+    if (countRecentReplenishedWrecks(ctx, now, globalWindow, recentRecoveryStamps) >= RECOVERY_REPLENISH.globalBurst) {
+      return null;
+    }
     const entry = stageReplenishedWreck(ctx, sysId, now);
     if (!entry) return null;
+    recentRecoveryStamps.set(entry.id, now);
     const jitterMult = 0.75 + convoyHashUnit(sysId, 'recNext:' + Math.round(now) + ':' + recoveryReplenishSeq) * 0.5;
     nextRecoveryAtBySystem.set(sysId, now + RECOVERY_REPLENISH.interval * bandMult * jitterMult);
     return entry;
