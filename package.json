@@ -13,6 +13,8 @@
     "release:package": "pwsh -NoProfile -File scripts/package-release.ps1",
     "preview": "vite preview",
     "test:boot": "node scripts/run-boot-tests.mjs",
+    "test:dock-traffic-clearance": "node --import ./scripts/with-css-stub.mjs scripts/issue-478-dock-traffic-clearance-test.mjs",
+    "test:dock-traffic-clearance-live": "node scripts/issue-478-dock-traffic-clearance-live-probe.mjs",
     "test:dockside-bar-names": "node --import ./scripts/with-css-stub.mjs scripts/issue-477-dockside-bar-names-test.mjs",
     "test:dockside-bar-names-live": "node scripts/issue-477-dockside-bar-names-live-probe.mjs",
     "test:third-landmark-explore": "node --import ./scripts/with-css-stub.mjs scripts/issue-473-third-landmark-explore-test.mjs",

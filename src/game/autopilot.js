@@ -13,7 +13,20 @@ import { resolveNavGatePos, navSystemName } from '../systems/nav-guidance.js';
 import { lookupLiveNavHopKind, GATE_BORE_TRIGGER_RADIUS, pointInGateBore } from '../systems/gate.js';
 import { planApPath, throttleForPath, keepRadius, sphereChordHit, AP_KEEP_PAD } from './ap-path.js';
 import { berthHeld } from '../systems/overlay-policy.js';
-import { collectDockCruiseBodies, dockCruiseExitAim, dockCruiseKeepExitAim, dockCruiseShouldBrake, dockHoldCanAdvance, dockTrafficClears } from './dock-cruise.js';
+import {
+  collectDockCruiseBodies,
+  collectDockTransitPlanBodies,
+  dockCruiseEvadeAim,
+  dockCruiseEvadeSafe,
+  dockCruiseExitAim,
+  dockCruiseKeepExitAim,
+  dockCruiseShouldBrake,
+  dockForwardClear,
+  dockHoldCanAdvance,
+  dockTrafficClears,
+  dockTrafficExitAim,
+  pickStageTrafficDetour,
+} from './dock-cruise.js';
 import { agentPulse, agentCombatActive, agentClearFullStop, commandFullStop, markAgentHelm, agentControlStatus, registerAutopilotCancel } from '../systems/controls.js';
 import {
   queueDockAt,
@@ -132,9 +145,13 @@ const _fwd = new THREE.Vector3();
 const _apBodies = { count: 0, items: [] };
 const _dockBodies = { count: 0, items: [] };
 const _cruiseBodies = { count: 0, items: [] };
+const _cruisePlanBodies = { count: 0, items: [] };
 const _stageTrafficBodies = { count: 0, items: [] };
 const _cruiseExitAim = { x: 0, y: 0, z: 0 };
 const _cruiseKeepExitAim = { x: 0, y: 0, z: 0 };
+const _stageTrafficAim = { x: 0, y: 0, z: 0 };
+const _trafficExitAim = { x: 0, y: 0, z: 0 };
+const _cruiseEvadeAim = { x: 0, y: 0, z: 0 };
 const _playerLive = {
   role: 'player',
   id: -1,
@@ -1008,12 +1025,12 @@ function aimAtGate(ctx, ap, hop, dt) {
   void dt;
 }
 
-function copyDockBodies(skipStation) {
+function copyDockBodies(skipStation, skipShips = false) {
   let n = 0;
   const count = _apBodies.count || 0;
   for (let i = 0; i < count; i++) {
     const body = _apBodies.items[i];
-    if (!body || (skipStation && body.kind === 'station')) continue;
+    if (!body || (skipStation && body.kind === 'station') || (skipShips && body.kind === 'ship')) continue;
     _dockBodies.items[n] = body;
     n += 1;
   }
@@ -1098,9 +1115,9 @@ function aimDockShip(obj, ap, target, classKey) {
   const yawErr = Math.atan2(_local.x, -_local.z);
   const pitchErr = Math.atan2(_local.y, Math.hypot(_local.x, _local.z) || 1e-8);
   if (!Number.isFinite(yawErr) || !Number.isFinite(pitchErr)) return null;
-  // A heavy helm must use its available RCS instead of spending most of the
-  // approach at tiny steering inputs. The physical class turn cap still wins.
-  const gain = classKey === 'freighter' ? 2.7 : 1.35;
+  // Use full available RCS cleanly across every hull class instead of
+  // spending seconds in slow exponential tail decay; physical turn caps still win.
+  const gain = (classKey === 'freighter' || classKey === 'frigate') ? 8.0 : 6.0;
   ap.yaw = Math.max(-1, Math.min(1, yawErr * gain));
   ap.pitch = Math.max(-1, Math.min(1, pitchErr * gain));
   return {
@@ -1244,7 +1261,8 @@ function dockMakingProgress(ctx, ap, range, yawAbs, trafficYield = false, arcCre
   // Give verified moving traffic at most one watchdog window of waiting
   // credit per episode without distance progress. New blockers or changing
   // headings cannot refill it; a continuously blocked path still times out.
-  if (trafficYield && ap.idle && ap.phase === 'stage' && !improved) {
+  const yieldHeld = ap.idle || (ctx.ship && Number.isFinite(ctx.ship.speed) && ctx.ship.speed < 1);
+  if (trafficYield && yieldHeld && ap.phase === 'stage' && !improved) {
     const credit = Math.min(elapsed, Math.max(0, DOCK_BLOCK_SECONDS - dockTrafficWaitUsed));
     dockTrafficWaitUsed += credit;
     dockProgressAt += credit;
@@ -1430,13 +1448,19 @@ function dockTick(ctx) {
       Math.max(speed, Number.isFinite(plannedSpeed) ? plannedSpeed : speed),
       acceleration, _cruiseBodies, ctx.asteroids?.list, ctx.world?.time, stageTransit);
     if (!planningBodies) { disengage(ctx, 'stale'); return; }
+    const cruisePlanBodies = collectDockTransitPlanBodies(
+      p, points.stage, speed,
+      Number.isFinite(plannedSpeed) && plannedSpeed > 0 ? plannedSpeed : Math.max(speed, 30),
+      acceleration, planningBodies, _cruisePlanBodies, stageTransit, _fwd,
+    );
+    if (!cruisePlanBodies) { disengage(ctx, 'stale'); return; }
     const stagePlan = {
       px: p.x, py: p.y, pz: p.z,
       gx: points.stage.x, gy: points.stage.y, gz: points.stage.z,
       hx: _fwd.x, hy: _fwd.y, hz: _fwd.z,
       // Preserve the station/sun tangent; moving traffic is planned against
-      // that chosen transit segment below, never cached as a station detour.
-      bodies: stageTransit ? _apBodies : planningBodies,
+      // compact TCA intercept spheres instead of inflated isotropic balls.
+      bodies: stageTransit ? _apBodies : cruisePlanBodies,
       shipR: PHY.PLAYER_RADIUS,
       classKey,
       speed,
@@ -1486,15 +1510,15 @@ function dockTick(ctx) {
       _aim.copy(points.stage);
     }
     // A far-side detour keeps station lookahead and stays at creep so hull
-    // inertia cannot cut the tangent. Once the stage chord is direct, omit
-    // station lookahead so it does not fight the planner's already-safe line.
-    const stageBodies = detouring ? _apBodies : copyDockBodies(true);
+    // inertia cannot cut the tangent. Skip ship bodies here because cruise
+    // and stage traffic planners already own ship detours without nose feedback.
+    const stageBodies = copyDockBodies(!detouring, true);
     applyAvoidBias(_playerLive, _aim, _aim, stageBodies);
     // Avoidance is a local bias, not permission to cut the planner's safe
     // tangent through the sun (issue #172) or another blocking body.
     if (routeDetour) {
-      for (let i = 0; i < planningBodies.count; i++) {
-        const body = planningBodies.items[i];
+      for (let i = 0; i < cruisePlanBodies.count; i++) {
+        const body = cruisePlanBodies.items[i];
         const keep = keepRadius(body, PHY.PLAYER_RADIUS);
         if (!(keep > 0)) continue;
         const hit = sphereChordHit(p.x, p.y, p.z, _aim.x, _aim.y, _aim.z,
@@ -1511,6 +1535,11 @@ function dockTick(ctx) {
       const exit = dockCruiseExitAim(p, _aim, planningBodies, _cruiseExitAim);
       if (exit === 'clear') _aim.set(_cruiseExitAim.x, _cruiseExitAim.y, _cruiseExitAim.z);
       else if (exit === 'blocked') cruiseExitBlocked = true;
+      else {
+        const tExit = dockTrafficExitAim(p, _aim, cruisePlanBodies, _trafficExitAim);
+        if (tExit === 'clear') _aim.set(_trafficExitAim.x, _trafficExitAim.y, _trafficExitAim.z);
+        else if (tExit === 'blocked') cruiseExitBlocked = true;
+      }
       // Issue #339: a crowd traffic sidestep can leave the hull just inside
       // the sun's heat keep. The shared planner then hands back its inward
       // inside-tangent waypoint, so cruise rings the keep until the blocked
@@ -1527,36 +1556,33 @@ function dockTick(ctx) {
     let trafficYield = false;
     if (stageTransit) {
       let count = 0;
-      for (let i = 0; i < planningBodies.count; i++) {
-        const body = planningBodies.items[i];
+      for (let i = 0; i < cruisePlanBodies.count; i++) {
+        const body = cruisePlanBodies.items[i];
         if (body.kind === 'cruise-obstacle') _stageTrafficBodies.items[count++] = body;
       }
       _stageTrafficBodies.count = count;
-      const transit = planApPath({
-        px: p.x, py: p.y, pz: p.z, gx: _aim.x, gy: _aim.y, gz: _aim.z,
-        hx: _fwd.x, hy: _fwd.y, hz: _fwd.z,
-        bodies: _stageTrafficBodies, shipR: PHY.PLAYER_RADIUS,
-        classKey, speed, zone: DOCK_STAGE_ARRIVE, sideHint: pathSign,
-      });
-      if (!transit.ok) { disengage(ctx, 'blocked'); return; }
-      if (transit.hold === 'detour') {
+      const detour = pickStageTrafficDetour(
+        p, _aim, _fwd, _stageTrafficBodies, _apBodies,
+        classKey, speed, pathSign, _stageTrafficAim,
+      );
+      if (detour.status === 'detour' || detour.status === 'blocked') {
         trafficYield = dockTrafficClears(p, _aim, planningBodies, DOCK_BLOCK_SECONDS);
-        // A traffic sidestep must not cut the station or sun tangent. Wait
-        // for its moving obstruction if neither protected chord is clear.
-        for (let i = 0; i < _apBodies.count; i++) {
-          const body = _apBodies.items[i];
-          const keep = keepRadius(body, PHY.PLAYER_RADIUS);
-          if (!(keep > 0)) continue;
-          const hit = sphereChordHit(p.x, p.y, p.z, transit.ax, transit.ay, transit.az,
-            body.x, body.y, body.z, keep);
-          const outward = (p.x - body.x) * (transit.ax - p.x)
-            + (p.y - body.y) * (transit.ay - p.y)
-            + (p.z - body.z) * (transit.az - p.z) >= 0;
-          if (hit.hit && (!hit.inside || !outward)) { trafficBlocked = true; break; }
-        }
-        if (!trafficBlocked) {
-          _aim.set(transit.ax, transit.ay, transit.az);
+      }
+      if (detour.status === 'detour') {
+        _aim.set(_stageTrafficAim.x, _stageTrafficAim.y, _stageTrafficAim.z);
+        if (detour.sign && !stationBlocked) pathSign = detour.sign;
+        trafficDetour = true;
+      } else if (detour.status === 'blocked') {
+        trafficBlocked = true;
+      }
+      if (!trafficBlocked) {
+        const shipExit = dockTrafficExitAim(p, _aim, cruisePlanBodies, _trafficExitAim);
+        if (shipExit === 'clear') {
+          _aim.set(_trafficExitAim.x, _trafficExitAim.y, _trafficExitAim.z);
           trafficDetour = true;
+        } else if (shipExit === 'blocked') {
+          trafficYield = dockTrafficClears(p, _aim, planningBodies, DOCK_BLOCK_SECONDS);
+          trafficBlocked = true;
         }
       }
       if (!trafficBlocked) {
@@ -1581,15 +1607,14 @@ function dockTick(ctx) {
       ap.idle = true;
       return;
     }
-    const steer = aimDockShip(live.obj, ap, _aim, classKey);
+    let steer = aimDockShip(live.obj, ap, _aim, classKey);
     if (!steer) {
       disengage(ctx, 'stale');
       return;
     }
-    const braking = trafficBlocked || cruiseExitBlocked || (stageTransit
-      && dockCruiseShouldBrake(p, ctx.ship.velocity, acceleration, planningBodies)) || dockShouldBrake(
-      stageDistance, speed, acceleration, DOCK_STAGE_BRAKE_BUFFER,
-    );
+    const trafficBrake = dockCruiseShouldBrake(p, ctx.ship.velocity, acceleration, planningBodies);
+    const braking = trafficBlocked || cruiseExitBlocked || (stageTransit && trafficBrake)
+      || dockShouldBrake(stageDistance, speed, acceleration, DOCK_STAGE_BRAKE_BUFFER);
     // Cruise is the far leg of the same dock helm. Brake early enough for
     // the existing slow stage and keep nearby station tangents at safe creep.
     const cruise = ap.phase === 'cruise' && stageDistance > DOCK_CRUISE_RANGE
@@ -1597,14 +1622,37 @@ function dockTick(ctx) {
     const phase = cruise ? 'cruise' : 'stage';
     if (ap.phase !== phase) { ap.phase = phase; resetDockWatch(ctx, ap); }
     if (cruise) {
-      ap.idle = braking || steer.align < 0.97
-        || dockCruiseShouldBrake(p, ctx.ship.velocity, acceleration, planningBodies);
+      let cruiseEvading = false;
+      const damp = Number.isFinite(ctx.config.ship.damping) ? ctx.config.ship.damping : 0;
+      const creepEff = ctx.config.ship.creep * (ctx.bio?.speedFactor ?? 1);
+      if (trafficBrake && !braking
+        && dockCruiseEvadeAim(p, ctx.ship.velocity, acceleration, damp, creepEff, planningBodies, _cruiseEvadeAim)) {
+        _aim.set(_cruiseEvadeAim.x, _cruiseEvadeAim.y, _cruiseEvadeAim.z);
+        const evadeSteer = aimDockShip(live.obj, ap, _aim, classKey);
+        if (evadeSteer) {
+          steer = evadeSteer;
+          if (steer.align >= 0.25
+            && dockCruiseEvadeSafe(p, ctx.ship.velocity, _fwd, creepEff, acceleration, damp, planningBodies)) {
+            cruiseEvading = true;
+          }
+        }
+      }
+      const cruiseCanTurnMoving = steer.align >= DOCK_ALIGN_IN && !braking && !trafficBrake
+        && dockForwardClear(p, _fwd, speed, ctx.config.ship.creep, acceleration, cruisePlanBodies);
+      ap.idle = braking || (trafficBrake && !cruiseEvading) || (steer.align < 0.97 && !cruiseCanTurnMoving && !cruiseEvading);
       const escapeHold = ap.idle && !ctx.input.fullStop && dockHoldCanAdvance(p, ctx.ship.velocity, _fwd,
         acceleration, ctx.config.ship.creep * (ctx.bio?.speedFactor ?? 1), ctx.config.ship.damping, planningBodies);
       if (escapeHold) { ap.idle = false; ap.yaw = 0; ap.pitch = 0; }
-      ap.throttle = ap.idle || escapeHold ? 0 : throttleForPath(
-        planned.hold, planned.intercept, steer.align, stageDistance, planned.turnR,
-      );
+      if (ap.idle || escapeHold || cruiseEvading) {
+        ap.throttle = 0;
+      } else {
+        const baseThrottle = throttleForPath(
+          planned.hold, planned.intercept, steer.align, stageDistance, planned.turnR,
+        );
+        if (steer.align < 0.93) ap.throttle = 0;
+        else if (steer.align < 0.97) ap.throttle = baseThrottle * ((steer.align - 0.93) / 0.04);
+        else ap.throttle = baseThrottle;
+      }
       const cruiseRemaining = stationBlocked
         ? range - DOCK_CRUISE_START_RANGE : stageDistance - DOCK_CRUISE_RANGE;
       if (dockShouldBrake(cruiseRemaining, speed, acceleration,
@@ -1622,10 +1670,18 @@ function dockTick(ctx) {
     // and the 10 s blocked watch fires before it reaches +X. A clear chord
     // from live spawn must idle-turn first: spawn faces the station, and
     // thrusting off-axis dives past the pad at 30 u/s.
-    // Issue #261: except when the nose points into the station body. A
-    // traffic hold can stop the hull near the station, nose-in, and creep
-    // while turning onto the detour then carries it into the hull.
-    const needTurn = !aligned && (!detouring || trafficDetour || stageNoseHitsStation(p, _fwd));
+    // Issue #261: except when the nose points into the station body.
+    // Issue #478: on a verified clear traffic detour, allow smooth creep once
+    // aligned within DOCK_ALIGN_IN and nose-clear so traffic passes do not stutter-stop.
+    const trafficCanCreep = trafficDetour && steer.align >= DOCK_ALIGN_IN
+      && !stageNoseHitsStation(p, _fwd)
+      && dockForwardClear(p, _fwd, speed, stageSpeed, acceleration, cruisePlanBodies);
+    const clearStageCanCreep = !detouring && !trafficDetour && !dockRecovering
+      && stageDistance > 80 && steer.align >= DOCK_ALIGN_IN
+      && !stageNoseHitsStation(p, _fwd)
+      && dockForwardClear(p, _fwd, speed, stageSpeed, acceleration, cruisePlanBodies);
+    const needTurn = !aligned && !trafficCanCreep && !clearStageCanCreep
+      && (!detouring || trafficDetour || stageNoseHitsStation(p, _fwd));
     const stageOvershot = !dockRecovering
       && !detouring
       && Number.isFinite(dockBestRange)
@@ -1638,7 +1694,7 @@ function dockTick(ctx) {
       dockBestHeading = Infinity;
     }
     // Near the station retain authored creep and full-stop braking. A clear
-    // outer-stage freighter leg may use the bounded speed profile below.
+    // outer-stage leg may glide inside the braking parabola below.
     if (dockRecovering) {
       // Recovery stays on the literal stage point through arrival. Leaving
       // recovery as soon as the nose aligns re-enters planner widen at rest
@@ -1653,10 +1709,30 @@ function dockTick(ctx) {
       acceleration, ctx.config.ship.creep * (ctx.bio?.speedFactor ?? 1), ctx.config.ship.damping, planningBodies)) {
       ap.idle = false; ap.yaw = 0; ap.pitch = 0;
     }
-    if (!ap.idle && !braking && steer.align >= 0.995 && !detouring && !trafficDetour && !dockRecovering
-      && range > 200 && stageDistance > DOCK_CRUISE_RANGE && classKey === 'freighter') {
-      ap.throttle = Math.max(0, Math.min(1,
-        (stageSpeed - ctx.config.ship.creep) / (ctx.config.ship.maxSpeed - ctx.config.ship.creep)));
+    if (!ap.idle && !braking && !detouring && !trafficDetour && !dockRecovering) {
+      const span = ctx.config.ship.maxSpeed - ctx.config.ship.creep;
+      if (classKey === 'freighter') {
+        if (steer.align >= 0.995 && range > 200 && stageDistance > DOCK_CRUISE_RANGE && span > 0) {
+          ap.throttle = Math.max(0, Math.min(1, (stageSpeed - ctx.config.ship.creep) / span));
+        }
+      } else if (aligned && stageDistance > 40 && span > 0) {
+        let closeShip = false;
+        for (let i = 0; i < _stageTrafficBodies.count; i++) {
+          const b = _stageTrafficBodies.items[i];
+          if (b && b.bodyKind === 'ship'
+            && Math.hypot(b.baseX - p.x, b.baseY - p.y, b.baseZ - p.z) < 100) {
+            closeShip = true; break;
+          }
+        }
+        if (!closeShip) {
+          const cap = Math.min(ctx.config.ship.maxSpeed * 0.45, 110);
+          const safe = Math.min(cap, Math.sqrt(2 * acceleration * Math.max(0, stageDistance - DOCK_STAGE_BRAKE_BUFFER - 35)));
+          if (safe > ctx.config.ship.creep
+            && dockForwardClear(p, _fwd, safe, stageSpeed, acceleration, cruisePlanBodies)) {
+            ap.throttle = Math.max(0, Math.min(1, (safe - ctx.config.ship.creep) / span));
+          }
+        }
+      }
     }
     const arcCredit = dockStationArcCredit(p, points.stage);
     if (!dockMakingProgress(ctx, ap, stageDistance, steer.yawAbs, trafficYield, arcCredit)) return;
@@ -1695,11 +1771,19 @@ function dockTick(ctx) {
     return;
   }
 
+  const dxSt = live.station.x - p.x;
+  const dySt = live.station.y - p.y;
+  const dzSt = live.station.z - p.z;
+  const stLen = Math.hypot(dxSt, dySt, dzSt);
+  const stationAlign = stLen > 1e-4
+    ? (_fwd.x * dxSt + _fwd.y * dySt + _fwd.z * dzSt) / stLen
+    : steer.align;
+
   if (ap.phase === 'settle'
     && ctx.station.inZone === true
     && range <= DOCK_REQUEST_RANGE
     && speed <= DOCK_REQUEST_SPEED
-    && steer.align >= DOCK_ALIGN_IN) {
+    && (steer.align >= DOCK_ALIGN_IN || stationAlign >= DOCK_ALIGN_IN)) {
     const token = agentPulse(ctx, 'dock');
     if (token) {
       disengage(ctx, 'dock-refused');
@@ -1714,11 +1798,29 @@ function dockTick(ctx) {
     return;
   }
 
+  let nearCorridorShip = false;
+  if (ap.phase === 'corridor' && settleDistance > 120) {
+    for (let i = 0; i < bodies.count; i++) {
+      const b = bodies.items[i];
+      if (b && b.kind === 'ship' && Math.hypot(b.x - p.x, b.y - p.y, b.z - p.z) < 130) {
+        nearCorridorShip = true; break;
+      }
+    }
+  }
+  const canBankCorridor = ap.phase === 'corridor'
+    && classKey !== 'freighter' && classKey !== 'frigate'
+    && settleDistance > 120
+    && range > 250
+    && !nearCorridorShip
+    && _playerLive.avoidHits === 0
+    && steer.align >= 0.45
+    && dockForwardClear(p, _fwd, speed, ctx.config.ship.creep, acceleration, bodies);
+  const corridorAlignReq = canBankCorridor ? 0.45 : DOCK_CORRIDOR_ALIGN;
   let braking = dockShouldBrake(
     settleDistance, speed, acceleration, DOCK_FINAL_BRAKE_BUFFER,
-  ) || steer.align < DOCK_CORRIDOR_ALIGN;
+  ) || steer.align < corridorAlignReq;
   if (range > DOCK_REQUEST_RANGE && speed <= 1 && settleDistance > 0.5
-    && steer.align >= DOCK_CORRIDOR_ALIGN) braking = false;
+    && steer.align >= corridorAlignReq) braking = false;
   ap.idle = braking;
   ap.throttle = 0;
   if (!dockMakingProgress(ctx, ap, settleDistance, steer.yawAbs)) return;
