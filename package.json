@@ -13,6 +13,8 @@
     "release:package": "pwsh -NoProfile -File scripts/package-release.ps1",
     "preview": "vite preview",
     "test:boot": "node scripts/run-boot-tests.mjs",
+    "test:sync-dock-settlement": "node --import ./scripts/with-css-stub.mjs scripts/issue-480-sync-dock-settlement-test.mjs",
+    "test:sync-dock-settlement-live": "node scripts/issue-480-sync-dock-settlement-live-probe.mjs",
     "test:salvager-balance": "node --import ./scripts/with-css-stub.mjs scripts/issue-479-salvager-balance-test.mjs",
     "test:salvager-balance-live": "node scripts/issue-479-salvager-balance-live-probe.mjs",
     "test:dock-traffic-clearance": "node --import ./scripts/with-css-stub.mjs scripts/issue-478-dock-traffic-clearance-test.mjs",

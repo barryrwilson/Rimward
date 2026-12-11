@@ -666,10 +666,18 @@ live.deadline = savedDeadline;
 desk.undock(); ctx.flags.docked = false;
 unchanged(() => desk.chooseDossierBuyer(goodArgs()), 'undocked');
 assert.equal(desk.peekShadow(live).conflict.blockedReason, 'not-docked');
-dock(X.originSystem); desk.selectService('jobs'); tick(2);
-unchanged(() => desk.chooseDossierBuyer(goodArgs()), 'at the employer dock');
+// A third dock (neither rival buyer nor posting employer) keeps the conflict open and refuses as wrong-dock.
+const thirdDock = X.originSystem !== 'freehold' && X.destSystem !== 'freehold' ? 'freehold' : 'hollowreach';
+dock(thirdDock); desk.selectService('jobs'); tick(2);
+unchanged(() => desk.chooseDossierBuyer(goodArgs()), 'at a third dock');
 assert.equal(desk.peekShadow(live).conflict.blockedReason, 'wrong-dock');
 assert.equal(viewLabels().some((l) => l.startsWith('Sell dossier')), false, 'and no control is drawn there');
+// Issue #480: docking at the employer dock honours & settles synchronously,
+// so the rival buyer choice fails closed immediately without waiting 0.5 s.
+dock(X.originSystem); desk.selectService('jobs'); tick(2);
+unchanged(() => desk.chooseDossierBuyer(goodArgs()), 'at the employer dock after synchronous settlement');
+assert.equal(desk.peekShadow(live).conflict.blockedReason, 'not-accepted');
+assert.equal(viewLabels().some((l) => l.startsWith('Sell dossier')), false, 'and no control is drawn at the employer dock');
 pass('stale, malformed, wrong-token, wrong-dock, wrong-service, expired and dead inputs all fail closed');
 
 // ---------------------------------------------------------------------------
@@ -924,7 +932,9 @@ pass('betrayal pays C once, writes only -5/+2, records one receipt and forfeits 
 // ---------------------------------------------------------------------------
 resetToReady();
 {
-  dock(X.originSystem); desk.selectService('jobs'); tick(2);
+  // Issue #480: docking at the employer dock honours & settles synchronously,
+  // so test abandonment while the contract is still live at the buyer dock.
+  desk.selectService('jobs'); tick(2);
   const beforeRep = clone(ctx.world.reputation);
   const beforeCredits = ctx.world.credits;
   const jobId = live.id;
@@ -956,8 +966,10 @@ resetToReady();
 // Unrelated contracts survive a betrayal untouched.
 resetToReady();
 {
-  dock(X.originSystem); desk.selectService('jobs'); tick(2);
-  const others = ctx.world.jobs.filter((j) => j.id !== live.id && j.state === 'offered').slice(0, 2);
+  const otherDock = X.originSystem !== 'freehold' && X.destSystem !== 'freehold' ? 'freehold' : X.destSystem;
+  if (ctx.world.currentSystem !== otherDock) dock(otherDock);
+  desk.selectService('jobs'); tick(2);
+  const others = ctx.world.jobs.filter((j) => j.id !== live.id && j.state === 'offered' && j.originSystem === otherDock).slice(0, 2);
   for (const other of others) desk.acceptJob(other.id);
   const taken = ctx.world.jobs.filter((j) => j.id !== live.id && j.state === 'accepted');
   assert.ok(taken.length > 0, 'at least one unrelated contract is live');
@@ -1142,7 +1154,6 @@ resetToReady();
 {
   // Retire the live row, then repost with no randomUUID available.
   const jobId = live.id;
-  dock(X.originSystem); desk.selectService('jobs'); tick(2);
   const realCrypto = globalThis.crypto;
   // A context with no `randomUUID` — the plain-HTTP LAN case the contract
   // documents. The stub keeps getRandomValues so nothing else changes.
@@ -1150,10 +1161,10 @@ resetToReady();
   assert.equal(typeof stub.randomUUID, 'undefined');
   Object.defineProperty(globalThis, 'crypto', { value: stub, configurable: true });
   try {
-    // The repost happens inside the abandon's own render, so the stub must
-    // already be installed when the board next syncs.
+    // Issue #480: install the stub before docking/abandoning so the synchronous
+    // repost at X.originSystem runs under the stubbed crypto context.
     desk.abandonJob(jobId, live);
-    desk.selectService('jobs'); tick(4);
+    dock(X.originSystem); desk.selectService('jobs'); tick(4);
     const reposted = offerAt(X.originSystem);
     assert.ok(reposted, 'the employer still posts an assignment');
     assert.equal(reposted.id === jobId, false, 'a repost carries a new job id');
