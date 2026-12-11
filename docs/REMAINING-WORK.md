@@ -1,3 +1,20 @@
+## `approachDock` traffic clearance & stall elimination — #478
+
+Implemented on `fix/issue-478-dock-approach-traffic-stalls`. `approachDock` now navigates smoothly around slow/idling NPC holding-lane traffic and dense post-`#459` system traffic without repeatedly stalling dead-stopped (`< 3 u/s`) on 35–37% of ticks (median 43 s, up to 74 s), while preserving collision avoidance, `#168`/`#172`/`#221`/`#234`/`#261` safety invariants, the pad speed governor, and zero new `WORLD_FIELDS`, keys, SKUs, or gauges:
+
+- `src/game/dock-cruise.js`:
+  - Preserved all existing exports (`collectDockCruiseBodies`, `dockCruiseExitAim`, `dockCruiseKeepExitAim`, `dockCruiseShouldBrake`, `dockTrafficClears`, `dockHoldCanAdvance`) unchanged for `#168` regression parity.
+  - Added pure, deterministic, fail-closed, zero-RNG helpers:
+    - `collectDockTransitPlanBodies`: TCA-based moving-traffic projection along both the goal chord and active detour heading (`speed >= 15`), skipping non-intersecting fast passing ships instead of inflating 225–352 u isotropic spheres, keeping distant oncoming projections outside `keep + TANGENT_CLEAR + 6`, anchoring slow ahead holding-lane ships near their hull, and retaining short stage-chord blockers in `stageTransit`.
+    - `dockTrafficExitAim`: 3D outward exit (preferred lateral, opposite lateral, `+Y`, `-Y`) for both parked and slow/moving ships inside `keep + TANGENT_CLEAR`.
+    - `pickStageTrafficDetour`: multi-candidate 3D lateral detour (`+XZ`, `-XZ`, `+Y`, `-Y` via $C^0$-continuous finite tangents plus `planApPath` detours) validated against both static keep-outs and traffic and scored by path length + nose alignment.
+    - `dockForwardClear`: stopping-cone clearance check with `TANGENT_CLEAR + 1` margin to safely gate smooth turn-while-moving.
+    - `dockCruiseEvadeAim` & `dockCruiseEvadeSafe`: exact swept-clearance lateral braking evasion that activates only when pure idle braking cannot clear an imminent high-speed pop-in threat (`idleClr < 4`).
+- `src/game/autopilot.js`:
+  - Raised `aimDockShip` proportional gain to `6.0` (agile hulls) and `8.0` (`freighter`/`frigate`) so hover RCS turns cleanly without multi-second exponential dead-stop tails, and skipped `ship` bodies in `applyAvoidBias` during `cruise`/`stage` to prevent nose-feedback oscillation against traffic already owned by the planners.
+  - Wired TCA transit planning, 3D traffic exit/detours, smooth nose-clear turn-while-moving, clear-lane outer-stage glide, safe outer-corridor banking entry (`range > 250 && settleDistance > 120`, agile hulls, no nearby ships), bounded at-rest yield credit (`yieldHeld`), and station-aligned `settle` handoff (eliminating the 6.5 s 180° overshoot pirouette at variable WebGL frame rates).
+- `scripts/dock-approach-test.mjs` (updated stale `#459/#460` `dockApproachProgress` scale pin), `scripts/issue-478-dock-traffic-clearance-test.mjs` (`npm run test:dock-traffic-clearance`, wired into `scripts/run-boot-tests.mjs` / `test:boot`), and `scripts/issue-478-dock-traffic-clearance-live-probe.mjs` (`npm run test:dock-traffic-clearance-live`) verify all 14 unit pins, `0 u/s` and `7.5 u/s` stage holding-lane blockers, all 9 standalone dock suites, `#168`/`#172`/`#234` regressions, full `test:boot` (99/99 suites; headless avg `8.1%` dead-stopped, 0 hits), and live Chromium WebGL docking across `veridian` (`29.52 s` / `11.7%` dead), `redmarch` (`23.37 s` / `14.9%` dead), `fx_bastion` (`18.41 s` / `1.7%` dead), and `fh_haven` (`19.82 s` / `1.6%` dead) with `7.5%` avg dead-stopped, 10/10 live traffic, 0 contacts, and 0 console/page/network errors.
+
 ## Distinct faction & authored-hub dockside bar names — #477
 
 Implemented on `feat/issue-477-dockside-bar-names`. Every authored hub and all 12 `FACTIONS` now display distinct, lore-fitting dockside bar headings instead of reusing `"THE SODIUM LAMP"` across every station outside Veridian Reach:

@@ -181,8 +181,8 @@ pin('geometry uses station +X corridor', points.stage.x === 10 + DOCK_STAGE_RANG
 pin('geometry rejects non-finite station', dockApproachPoints({ x: NaN, y: 0, z: 0 }) === null);
 pin('brake envelope brakes at stop distance', dockShouldBrake(20, 60, 90, 1) === true);
 pin('brake envelope cruises outside stop distance', dockShouldBrake(30, 60, 90, 1) === false);
-pin('progress monotonic', dockApproachProgress(350, 220, 0.6) === 0.6
-  && dockApproachProgress(350, 150, 0.2) > 0.2);
+pin('progress monotonic', dockApproachProgress(DOCK_SETTLE_RANGE + 250, DOCK_SETTLE_RANGE + 170, 0.6) === 0.6
+  && dockApproachProgress(DOCK_SETTLE_RANGE + 250, DOCK_SETTLE_RANGE + 10, 0.2) > 0.2);
 
 const berthSide = flyFixture(400, -1);
 pin('400u berth-side fixture docks through pulse', berthSide.token === ''
