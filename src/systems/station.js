@@ -374,6 +374,10 @@ const MINING_REP = 2;
 // BANDS[band].explorePayMult, 240 s in-system deadline, +1 standing).
 const EXPLORE_DEADLINE = 240;
 const EXPLORE_REP = 1;
+// Issue #481: salvager recovery contracts award modest dock-flag standing
+// (+1, matching Explore #377) on settlement so a pure Salvager advances out
+// of Stranger across a career.
+export const RECOVERY_REP = 1;
 const SPY_EXPOSE_DELTA = -2;
 const WAR_TARGET_DELTA = -2;
 // Cite world.js WRECK_TTL (line 811). Do not import world.js.
@@ -7190,8 +7194,18 @@ function tickDeliveryJobs(ctx, ui, render) {
           ? clampJobPay(job.payQuoted)
           : jobPay(ctx, job.reward);
         ctx.world.credits += salvagePay;
+        // Issue #481: a settled recovery contract credits modest dock-flag
+        // faction standing (+RECOVERY_REP, matching Explore #377) to the
+        // issuing dock's faction.
+        const originSys = typeof job.originSystem === 'string' && Object.hasOwn(SYSTEMS, job.originSystem)
+          ? job.originSystem : ctx.world.currentSystem;
+        const recoveryFac = typeof originSys === 'string' && Object.hasOwn(SYSTEMS, originSys)
+          ? SYSTEMS[originSys].faction : null;
+        const repAwarded = writeFactionStanding(ctx, recoveryFac, RECOVERY_REP);
+        const recoveryFacName = repAwarded ? factionDisplayName(recoveryFac) : '';
+        const repLine = recoveryFacName ? ` ${recoveryFacName} standing +${RECOVERY_REP}.` : '';
         const dockName = miningStationName(job.originSystem) ?? 'the issuing dock';
-        completeJob(ctx, job, `Salvage accounted — ${salvagePay} UU from the yard.`, {
+        completeJob(ctx, job, `Salvage accounted — ${salvagePay} UU from the yard.${repLine}`, {
           title: job.title,
           summary: `Salvage accounted at ${dockName}.`,
           pay: salvagePay,
@@ -9065,7 +9079,7 @@ export function initStation(ctx) {
     // Wave 24: the faction's jobs line (same note-line precedent as the market).
     if (currentService?.jobPayMult) h('div', 'screen-note', policy, currentService.line);
     h('div', 'screen-note', policy,
-      `Mining, hunt, passenger, spy, and war credit the dock flag (+${MINING_REP}); explore surveys credit +${EXPLORE_REP}. Patrol credits ${factionDisplayName('freehold') || 'Freehold'} (+${PATROL_REP}).`);
+      `Mining, hunt, passenger, spy, and war credit the dock flag (+${MINING_REP}); explore surveys credit +${EXPLORE_REP}; recovery contracts credit +${RECOVERY_REP}. Patrol credits ${factionDisplayName('freehold') || 'Freehold'} (+${PATROL_REP}).`);
     // Issue #327: a dock whose landmarks are all witnessed has no survey work
     // left; name the reason and point the explorer at the next gate.
     if (exploreBoardExhausted(ctx, currentId)) {

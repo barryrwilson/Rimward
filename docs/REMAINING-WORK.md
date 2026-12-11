@@ -1,3 +1,15 @@
+## Recovery contract dock-flag faction standing — #481
+
+Implemented on `fix/issue-481-recovery-standing`. Completing a `recovery` contract now awards modest dock-flag faction standing (`+1` via `RECOVERY_REP`, matching Explore `#377`) to the issuing dock's faction instead of `0`, allowing a pure Salvager to climb from `0 Stranger` to `10 Known` / `25 Trusted` / `50 Sworn` and unlock faction epic stages, Shipyard standing discounts, and reputation-gated Outfitting modules while keeping `0` new `WORLD_FIELDS`, `0` new `EVENT_TYPES`, and `0` `Math.random()` draws on settlement:
+
+- `src/systems/station.js`:
+  - Exported `RECOVERY_REP = 1` alongside `EXPLORE_REP = 1`.
+  - On `job.kind === 'recovery'` settlement inside `tickDeliveryJobs`, resolved the issuing system's faction safely (`Object.hasOwn(SYSTEMS, ...)`), credited `+RECOVERY_REP` via `writeFactionStanding(ctx, recoveryFac, RECOVERY_REP)`, and appended ` ${recoveryFacName} standing +${RECOVERY_REP}.` to the `completeJob` `commLine` receipt (preserving `#375` hazard-quote parity, `#471` `jobState.pay` receipts, `#479` contracted canister turn-in, and `#480` synchronous dock settlement + immediate autosave).
+  - Updated the Jobs board standing policy `.screen-note` in `renderJobs` to state `recovery contracts credit +1` while preserving `#377`'s `explore surveys credit +1`.
+- Tests & verification:
+  - Added `scripts/issue-481-recovery-standing-test.mjs` (`npm run test:recovery-standing`, wired into `scripts/run-boot-tests.mjs` / `test:boot`) and `scripts/issue-481-recovery-standing-live-probe.mjs` (`npm run test:recovery-standing-live`).
+  - Verified `npm run build` (`3087.54 KiB` minified, `933.42 KiB` gzip; `dist/assets/index-YfaOLnSC.js`), full `npm run test:boot` (`102/102` suites including `#375`, `#377`, `#393`, `#471`, `#479`, `#480`, `#481`), `scripts/issue-74-recovery-policy-test.mjs` (`27` pins), and live headless Chromium WebGL probes against `dist/`: `#481` (Jobs board note, Freehold `+375 UU` & `0 -> 1` Freehold Compact standing + autosave + Standing desk display, Veridian `+375 UU` & `0 -> 1` Veridian Combine standing with Freehold untouched and zero double-credit across `1.5 s`) and `#480` (`10.1 ms` fast dock→undock & immediate Outfitting open), all with `0` console/page/network errors.
+
 ## Synchronous contract settlement on `dock()` — #480
 
 Implemented on `fix/issue-480-sync-dock-settlement`. Docking now settles every eligible contract (`recovery`, `passenger`, `trade`, `haul`, `ferry`, `explore`, `mining`, `espionage` / courier-shadow, `chain`) synchronously inside `dock()` before the station overlay opens or the ship can undock, eliminating both `< 0.5 s` unpaid dock→undock bounces (260/300 in `#333`) and mid-transaction credit jumps when immediately opening `Market`, `Outfitting`, or `Shipyard`, while keeping `0` new `WORLD_FIELDS`, `0` new `EVENT_TYPES`, and `0` `Math.random()` draws on non-settling docks:
