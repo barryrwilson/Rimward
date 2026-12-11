@@ -1,3 +1,12 @@
+## Distinct faction & authored-hub dockside bar names — #477
+
+Implemented on `feat/issue-477-dockside-bar-names`. Every authored hub and all 12 `FACTIONS` now display distinct, lore-fitting dockside bar headings instead of reusing `"THE SODIUM LAMP"` across every station outside Veridian Reach:
+
+- `src/systems/station.js`:
+  - Added frozen `BAR_NAMES_BY_SYSTEM` (preserving `freehold` → `THE SODIUM LAMP` and `veridian` → `THE GLASS CONCOURSE`, and naming `redmarch`, `hollowreach`, `hush`, `verge`, `veil`, `lastbeacon`, `as_census`, `as_archive`, `fx_bastion`, `gc_auction`, `blackstation`, and `stolenwomb`), frozen `BAR_NAMES_BY_FACTION` covering all 12 `FACTIONS` distinctly, and pure, deterministic, prototype-safe, zero-RNG `docksideBarName(systemId, faction)` with safe fallback `THE DOCKSIDE TAP`.
+  - Replaced the 2-way ternary in `renderBar(panel)` with `docksideBarName(currentId, currentDef?.faction)` rendered via text-safe `textContent` (`h('div', 'screen-sub', ...)`), leaving rumors, open-trade / Mara hints, and Buy-a-round untouched.
+- `scripts/issue-477-dockside-bar-names-test.mjs` (`npm run test:dockside-bar-names`, wired into `scripts/run-boot-tests.mjs` / `test:boot`) and `scripts/issue-477-dockside-bar-names-live-probe.mjs` (`npm run test:dockside-bar-names-live`) verify all 27 names are mutually distinct, prototype-safe, and zero-RNG, confirm all 101 systems resolve cleanly (only `freehold` uses `THE SODIUM LAMP`), verify `test:gilded-market-transfer`, full `test:boot` (98/98 suites), and live Chromium WebGL Bar rendering across `freehold`, `veridian`, `redmarch`, `hollowreach`, and `lastbeacon` with 0 console/page/network errors.
+
 ## 3-landmark system (`hush` / `th_veil`) Explore survey selection — #473
 
 Implemented on `fix/issue-473-hush-third-landmark-explore`. Multi-landmark systems with more than 2 landmarks (currently `hush`: `th_lanes_end`, `th_first_garden`, `th_veil` — and `veil`'s cross-system fallback to `hush`) now offer every unwitnessed landmark as an Explore survey instead of permanently skipping `landmarks[2+]`, while keeping `EXPLORE_SLOTS_PER_SYSTEM = 2` concurrent board cards, `#327` permanent retirement once all sites are witnessed, accurate `observe().jobs.active[].objective` / HUD Active Contract Tracker / 3D survey marker tracking across save/restore, and zero new `WORLD_FIELDS`:

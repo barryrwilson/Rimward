@@ -2679,6 +2679,61 @@ export function openTradeBarHint(faction) {
       return 'A quiet word from the bartender: restricted hardware moves across the open counter here, no locker needed.';
   }
 }
+
+/** Authored system & named hub dockside bar names (#477). */
+export const BAR_NAMES_BY_SYSTEM = Object.freeze({
+  freehold: 'THE SODIUM LAMP',
+  veridian: 'THE GLASS CONCOURSE',
+  redmarch: 'THE COPPER TALLY',
+  hollowreach: 'THE SHUTTERED LANTERN',
+  hush: 'THE LISTENING ROOM',
+  verge: 'THE COLD LANTERN',
+  veil: 'THE PHASE WELL',
+  lastbeacon: 'THE ARC LAMP',
+  as_census: 'THE TENTH FACET',
+  as_archive: 'THE REPORT GALLERY',
+  fx_bastion: 'THE HARD LINE',
+  gc_auction: 'THE IVORY SALON',
+  blackstation: 'THE DEAD RECKONING',
+  stolenwomb: 'THE SANCTUARY HOLLOW',
+});
+
+/** Per-faction dockside bar names for all 12 FACTIONS (#477). */
+export const BAR_NAMES_BY_FACTION = Object.freeze({
+  freehold: 'THE COMMON HEARTH',
+  veridian: 'THE SURVEY LOUNGE',
+  redledger: 'THE IRON RECEIPT',
+  hollow: 'THE DUSK WATCH',
+  independent: 'THE SECOND HAND',
+  ferrous: 'THE BRASS MESS',
+  gilded: 'THE TURQUOISE PARLOR',
+  beautiful: 'THE BREATHING GROVE',
+  congregation: 'THE AMBER NAVE',
+  assembly: 'THE BUS CANTEEN',
+  lamplighter: 'THE CABLE REEL',
+  unknowables: 'THE LATTICE EXCHANGE',
+});
+
+const DEFAULT_BAR_NAME = 'THE DOCKSIDE TAP';
+
+/**
+ * Pure, deterministic, prototype-safe dockside bar name lookup (#477).
+ * Preserves THE SODIUM LAMP at `freehold` and THE GLASS CONCOURSE at `veridian`,
+ * gives every other authored hub and all 12 FACTIONS a distinct lore-fitting
+ * name, and uses zero Math.random() draws.
+ */
+export function docksideBarName(systemId, faction) {
+  if (typeof systemId === 'string' && Object.hasOwn(BAR_NAMES_BY_SYSTEM, systemId)) {
+    return BAR_NAMES_BY_SYSTEM[systemId];
+  }
+  const resolvedFaction = (typeof faction === 'string' && Object.hasOwn(BAR_NAMES_BY_FACTION, faction))
+    ? faction
+    : (typeof systemId === 'string' && Object.hasOwn(SYSTEMS, systemId) ? SYSTEMS[systemId]?.faction : null);
+  if (typeof resolvedFaction === 'string' && Object.hasOwn(BAR_NAMES_BY_FACTION, resolvedFaction)) {
+    return BAR_NAMES_BY_FACTION[resolvedFaction];
+  }
+  return DEFAULT_BAR_NAME;
+}
 function restrictedAllowed(ctx, fenceUnlocked = false) {
   if (stationAlwaysTradesRestricted(ctx)) return true;
   if (fenceUnlocked) return true; // the fence called ahead — locker opens this session
@@ -9517,7 +9572,7 @@ export function initStation(ctx) {
   }
 
   function renderBar(panel) {
-    const barName = currentId === 'veridian' ? 'THE GLASS CONCOURSE' : 'THE SODIUM LAMP';
+    const barName = docksideBarName(currentId, currentDef?.faction);
     h('div', 'screen-sub', panel, `${barName} — dockside bar`);
     for (const line of rumorLines()) h('div', 'bar-rumor', panel, `“${line}”`);
     if (stationAlwaysTradesRestricted(ctx)) {
