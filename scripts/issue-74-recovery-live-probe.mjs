@@ -67,7 +67,7 @@ await runLive('fixture-lifecycle',async h=>{
   await savedUntil('collected',snap=>snap?.jobs?.some(j=>j.id===offer.id&&j.collected)&&snap.cargo.some(c=>c.commodity==='refinedMetals'&&c.units===2));s=await reload('08-collected-restored');job=s.jobs.active.find(j=>j.id===offer.id);
   check('collected-save-restored',job?.collected===true&&s.world.cargo.some(c=>c.commodity==='refinedMetals'&&c.units===2),job);
   const credits=s.world.credits,pay=quotedPay;await act('approachDock');s=await wait(s=>s.flags.docked&&s.world.credits===credits+pay&&!s.jobs.active.some(j=>j.id===offer.id),180,'return dock and settlement');await act('openService',{id:'jobs'});s=await checkpoint('09-disposition-paid');
-  check('quoted-pay-once',s.world.credits===credits+pay,{credits,pay,after:s.world.credits});check('cargo-retained',s.world.cargo.some(c=>c.commodity==='refinedMetals'&&c.units===2),s.world.cargo);
+  check('quoted-pay-once',s.world.credits===credits+pay,{credits,pay,after:s.world.credits});check('canister-turned-in',!s.world.cargo.some(c=>c.commodity==='refinedMetals'&&c.units>0),s.world.cargo);
   const paid=s.world.credits;await savedUntil('paid',snap=>snap?.credits===paid&&!snap.jobs.some(j=>j.id===offer.id&&j.state==='accepted'));s=await reload('10-paid-restored');if(!s.flags.docked){await act(s.station.inZone?'dock':'approachDock');s=await wait(s=>s.flags.docked,150,'redock');}await act('openService',{id:'jobs'});s=await checkpoint('11-redock-no-repeat');
   check('paid-save-no-repeat',s.world.credits===paid&&!s.jobs.active.some(j=>j.id===offer.id),{paid,after:s.world.credits,jobs:s.jobs});
   // Second event fixture exercises short remaining wreck life without waiting

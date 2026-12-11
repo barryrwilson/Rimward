@@ -6,6 +6,7 @@ import { spawnLiveShip, removeLiveShip, findHunterOf } from '../systems/npc.js';
 import { isShipAssetReady, primeShipAsset } from '../systems/ship-assets.js';
 import { spawnBlocked, pirateLiveCap, visualClassFor, closeSpawn, hullRadiusFor, SEPARATION_PAD } from './traffic-feel.js';
 import { NEAR_CAP } from './traffic-tiers.js';
+import { isRecoveryGuardRecord } from './recovery.js';
 
 /**
  * Traffic — the instantiation bubble (doc §8.6).
@@ -312,6 +313,37 @@ export function initTraffic(ctx) {
               break;
             }
           }
+          if (!retire) {
+            // Issue #479: if an unspawned recovery-site guard is within
+            // INSTANTIATE_RANGE, retire the farthest unengaged ambient hull
+            // beyond ENCOUNTER_BUBBLE so crowded stations never starve wreck patrols.
+            let guardPending = false;
+            for (let r = 0; r < records.length; r++) {
+              const rec = records[r];
+              if (!rec || rec.live || rec.state !== 'enroute') continue;
+              if (rec.system && rec.system !== curSys) continue;
+              if (!isRecoveryGuardRecord(ctx, rec)) continue;
+              recordPosition(rec, _pos);
+              if (_pos.distanceTo(pp) <= U.INSTANTIATE_RANGE && isRecordAssetReady(rec)) {
+                guardPending = true;
+                break;
+              }
+            }
+            if (guardPending) {
+              let farDist = U.ENCOUNTER_BUBBLE;
+              for (let i = ctx.ships.length - 1; i >= 0; i--) {
+                const live = ctx.ships[i];
+                if (!live || ctx.targets?.current === live) continue;
+                if (isRecoveryGuardRecord(ctx, live.record) || escapeActive(live.record)) continue;
+                if (live.ai?.target || live.ai?.intent || findHunterOf(ctx, live)) continue;
+                const d = live.object.position.distanceTo(pp);
+                if (d > farDist) {
+                  farDist = d;
+                  retire = live;
+                }
+              }
+            }
+          }
           if (!retire) break;
         }
         // Clearance and mix are measured against the proposed post-fold bubble.
@@ -384,8 +416,10 @@ export function initTraffic(ctx) {
               primeRecordAssets(rec);
               continue;
             }
+            const recGuard = isRecoveryGuardRecord(ctx, rec);
             let score = blockade && rec.role === 'pirate' ? d * BLOCKADE_PIRATE_PRIORITY : d;
-            if (!close && !(blockade && rec.role === 'pirate')) {
+            if (recGuard) score *= 0.35;
+            if (!close && !recGuard && !(blockade && rec.role === 'pirate')) {
               const rc = roleCounts[rec.role] ?? 0;
               if (rc === 0) score *= 0.55;
               else if (rc === 1) score *= 0.80;
@@ -399,8 +433,8 @@ export function initTraffic(ctx) {
           if (!best) break;
           recordPosition(best, _pos);
           const close = closeSpawn(_pos.distanceTo(pp));
-          // Sit-on authored pirates (Callow, Named Guns) must instantiate.
-          if (!close && !blockade && best.role === 'pirate' && pirateLive + 1 > pirateCap) {
+          // Sit-on authored pirates (Callow, Named Guns) and active recovery-site guards must instantiate.
+          if (!close && !blockade && !isRecoveryGuardRecord(ctx, best) && best.role === 'pirate' && pirateLive + 1 > pirateCap) {
             _skipped.push(best);
             best = null;
             continue;

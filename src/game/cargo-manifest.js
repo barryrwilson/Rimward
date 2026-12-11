@@ -641,7 +641,9 @@ export function jettisonManifestItem(ctx, spec) {
         token: 'consigned',
         removed: 0,
         pod: null,
-        notice: 'Consigned ferry cargo cannot be jettisoned.',
+        notice: commodity === 'refinedMetals'
+          ? 'Consigned recovery salvage cannot be jettisoned.'
+          : 'Consigned ferry cargo cannot be jettisoned.',
       };
     }
     const want = spec.all === true ? split.owned : sanitizeUnitInt(spec.qty);

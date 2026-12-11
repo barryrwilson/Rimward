@@ -9,8 +9,8 @@ import * as pods from '../game/pods.js';
 import { marketSupplyAt, commitMarketSupply, marketSupplyMultiplier } from '../game/market-supply.js';
 import { marketEventAt } from '../game/market.js'; // issue #179: name the event behind a transient quote
 import { tradeOrderLimit, tradeQty } from '../game/trade-order.js';
-import { cargoSplit, consignedHoldUnits, splitLabel, FERRY_UNITS } from '../game/consignment.js'; // issue #177: fronted ferry units are not the player's stock
-import { recoveryWreck, tickRecovery, recoveryObjective, RECOVERY_COLD } from '../game/recovery.js';
+import { cargoSplit, consignedHoldUnits, splitLabel, FERRY_UNITS, RECOVERY_COMMODITY, RECOVERY_UNITS, recoveryConsignedUnits } from '../game/consignment.js'; // issue #177/#479: fronted ferry & recovered salvage units are not the player's stock
+import { recoveryWreck, tickRecovery, recoveryObjective, RECOVERY_COLD, recoverySiteHazardProfile } from '../game/recovery.js';
 // Issue #294: the patrol tally constants moved to game/patrol.js so the board
 // card, the tick that advances the contract and the agent row read one source.
 import { PATROL_REWARD, PATROL_REP, PATROL_NEED, patrolObjective } from '../game/patrol.js';
@@ -1346,12 +1346,13 @@ function consignedHoldNote(ctx) {
   const n = consignedHoldUnits(ctx);
   return n > 0 ? ` · ${n} consigned` : '';
 }
-/** Issue #177: one refusal line for every sell path that meets fronted goods. */
-function consignedRefusal(name, split) {
+/** Issue #177/#479: one refusal line for every sell path that meets consigned goods. */
+function consignedRefusal(name, split, commodity = null) {
   const owned = split.owned === 0
     ? 'none of them are yours'
     : `only ${split.owned} ${split.owned === 1 ? 'is' : 'are'} yours`;
-  return `Cannot sell: ${split.consigned} ${name} ${split.consigned === 1 ? 'is' : 'are'} consigned to the factor — ${owned}.`;
+  const owner = commodity === RECOVERY_COMMODITY ? 'a recovery contract' : 'the factor';
+  return `Cannot sell: ${split.consigned} ${name} ${split.consigned === 1 ? 'is' : 'are'} consigned to ${owner} — ${owned}.`;
 }
 function cargoUsed(ctx) {
   let n = 0;
@@ -2943,12 +2944,18 @@ function syncRecoveryJob(ctx, sysId) {
     // Issue #148: a derelict (crew gone) posts through the same card; only
     // the words differ. Same on-ramp, same marker, same receipts.
     const derelict = typeof a.derelictId === 'string';
+    const hazard = derelict ? null : recoverySiteHazardProfile(sysId, a.id);
+    const wreckDetail = hazard?.tier === 'high'
+      ? 'A confirmed wreck in contested space — expect hostiles guarding the site. Accept, launch, follow the Recovery pod flight marker with 2 hold units free, then return the salvaged canister to the issuing dock for payment.'
+      : (hazard?.tier === 'moderate'
+        ? 'A confirmed wreck along a raided lane — scavengers may be patrolling the site. Accept, launch, follow the Recovery pod flight marker with 2 hold units free, then return the salvaged canister to the issuing dock for payment.'
+        : 'A confirmed wreck. Accept, launch, follow the Recovery pod flight marker with 2 hold units free, then return the salvaged canister to the issuing dock for payment. The marker expires.');
     jobs.push({
       id, kind: 'recovery', wreckId: a.id,
       title: derelict ? 'Recovery: derelict hull' : 'Recovery: wreck salvage',
       detail: derelict
-        ? 'A yielded hull, crew gone, drifting unclaimed. Accept, launch, follow the Recovery pod flight marker with 2 hold units free, then return to the issuing dock. A salvage tug may claim it first; the marker expires; recovered metals remain yours to sell.'
-        : 'A confirmed wreck. Accept, launch, follow the Recovery pod flight marker with 2 hold units free, then return to the issuing dock. The marker expires; recovered metals remain yours to sell.',
+        ? 'A yielded hull, crew gone, drifting unclaimed. Accept, launch, follow the Recovery pod flight marker with 2 hold units free, then return the salvaged canister to the issuing dock for payment. A salvage tug may claim it first; the marker expires.'
+        : wreckDetail,
       reward: RECOVERY_REWARD, state: 'offered', progress: 0, need: 1,
       originSystem: sysId, collected: false, // JSON-plain
     });
@@ -3256,10 +3263,14 @@ function uniqueHaulReserved(jobs, commodity) {
   return commodity === 'provisions' && uniqueHaulIsOpen(jobs) ? HAUL_UNITS : 0;
 }
 
-// Issue 182: units that this agreement may actually spend — aboard AND arrived
-// with the ship, less anything the unique consignment still holds (issue 181).
+// Issue 182/#479: units that this agreement may actually spend — aboard AND
+// arrived with the ship, less anything the unique consignment (issue 181) or
+// collected recovery salvage canisters (issue #479) still reserve.
+function recoveryReserved(ctx, commodity) {
+  return commodity === RECOVERY_COMMODITY ? recoveryConsignedUnits(ctx) : 0;
+}
 function deliverableUnits(ctx, jobs, commodity) {
-  return arrivedUnits(ctx, commodity) - uniqueHaulReserved(jobs, commodity);
+  return Math.max(0, arrivedUnits(ctx, commodity) - uniqueHaulReserved(jobs, commodity) - recoveryReserved(ctx, commodity));
 }
 
 /** Issue 182: the one bounded desk line for "you bought these here".
@@ -6650,7 +6661,7 @@ function tickDeliveryJobs(ctx, ui, render) {
       // Issue 182: and the units must have ARRIVED with the ship — stock bought
       // at this very market is in the hold but was never hauled anywhere.
       if (deliverableUnits(ctx, jobs, commodity) < need) {
-        if (holdUnits(ctx, commodity) - uniqueHaulReserved(jobs, commodity) >= need) {
+        if (holdUnits(ctx, commodity) - uniqueHaulReserved(jobs, commodity) - recoveryReserved(ctx, commodity) >= need) {
           noteArrivalShort(ui, job, commodity);
         }
         continue;
@@ -7152,6 +7163,13 @@ function tickDeliveryJobs(ctx, ui, render) {
       // job.collected is set per frame by tickRecoveryCollect (lastEvents is
       // single-frame; this throttled tick would miss it ~29 frames in 30).
       if (job.collected && ctx.flags.docked && ctx.world.currentSystem === job.originSystem) {
+        // Issue #479: turn in the contracted recovery canister (up to
+        // RECOVERY_UNITS = 2 refinedMetals) on settlement instead of double-
+        // dipping full market resale on top of hazard pay. Clamped to held
+        // stock so legacy saves and direct-collected fixtures never soft-lock;
+        // any separately owned ambient salvage in the hold stays untouched.
+        const turnIn = Math.min(RECOVERY_UNITS, holdUnits(ctx, RECOVERY_COMMODITY));
+        if (turnIn > 0) removeCargo(ctx, RECOVERY_COMMODITY, turnIn);
         // Issue #375: the stamped hazard-derived agreement pays when present;
         // the old derived fallback keeps pre-#375 accepted rows payable.
         const salvagePay = Number.isFinite(job.payQuoted)
@@ -7710,7 +7728,7 @@ export function initStation(ctx) {
       // player's own stock. They are not his to sell while the contract runs.
       const split = cargoSplit(ctx, key, holdUnits(ctx, key));
       if (split.held < qty) { ui.notice = `No ${com.name} in the hold.`; return false; }
-      if (split.owned < qty) { ui.notice = consignedRefusal(com.name, split); return false; }
+      if (split.owned < qty) { ui.notice = consignedRefusal(com.name, split, key); return false; }
       const payout = unit * qty;
       let fixer = null;
       if (key === 'restrictedComponents' && stationAlwaysTradesRestricted(ctx)) {

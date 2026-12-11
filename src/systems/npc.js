@@ -47,6 +47,7 @@ import {
   beginEscapeTransit, systemDisplayName, resumeEscapeRoute, emitSheltered, shadowOwnedRecord,
 } from '../game/world.js';
 import { isShadowRecordId } from '../game/courier-shadow.js';
+import { recoverySiteGuardInfo } from '../game/recovery.js';
 import { buildShipAsset, isShipAssetReady, releaseShipAsset, updateShipAsset } from './ship-assets.js';
 import { epicEffects } from '../game/epics.js';
 import { spawnPod, spawnSurvivorPod, mergePodContents, podUnits, podCommodityKey } from '../game/pods.js';
@@ -3860,6 +3861,7 @@ function updateHunt(ctx, live, dt, now, reducedMotion) {
         }
       }
     } else if (!isCivilianRole(ai.role)) {
+      const siteGuard = ai.role === 'pirate' ? recoverySiteGuardInfo(ctx, live) : null;
       if (
         pObj &&
         !ctx.flags.docked &&
@@ -3868,7 +3870,7 @@ function updateHunt(ctx, live, dt, now, reducedMotion) {
         pObj.position.distanceTo(station) >= LAW_ZONE_RADIUS &&
         live.object.position.distanceTo(station) >= LAW_ZONE_RADIUS &&
         live.object.position.distanceTo(pObj.position) < playerDetectBubble &&
-        playerInterestedIn(ctx, live)
+        (siteGuard !== null || playerInterestedIn(ctx, live))
       ) {
         setTarget(ai, 'player');
         targetPos = pObj.position;
@@ -3876,6 +3878,15 @@ function updateHunt(ctx, live, dt, now, reducedMotion) {
         // the hail and bracket already show true colors: a 'freighter' closes,
         // flips, then 'Your cargo or your hull.'
         revealQship(ctx, live);
+        // Issue #479: lead raider at a high-hazard recovery wreck contests the
+        // salvage directly instead of letting a cheap 50 UU toll hail skip combat.
+        if (siteGuard?.aggressive === true && !ai.demandSent) {
+          ai.demandSent = true;
+          ctx.emit('commLine', {
+            from: demandSpeaker(live),
+            text: 'Hands off our salvage — peel off or burn!',
+          });
+        }
       } else if (huntSlotOpen(ctx, live)) {
         // Issue #123: at most PIRACY.concurrentCap hunters work traders at
         // once; a hull the player contests or another hunter already works

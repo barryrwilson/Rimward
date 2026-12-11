@@ -1332,6 +1332,23 @@ export const RECOVERY_HAZARD_TIERS = [
   { minPirates: 0, mult: 1.0 },
 ];
 
+// Issue #479: pair #375 hazard-pay tiers with real wreck-site pirate risk.
+// High-hazard tiers (cast.pirates >= 5, 1.5x pay) post 2 patrolling raiders at
+// recovery wrecks (lead contests salvage directly without a cheap toll hail);
+// moderate-hazard tiers (3..4 pirates, 1.25x pay) post 1 patrolling raider at
+// replenished lane wrecks (`aft-rep-*`). All guard waypoints stay strictly
+// outside station LAW_ZONE_RADIUS (300 u). Zero new persisted fields.
+export const RECOVERY_HAZARD_PATROL = Object.freeze({
+  highMinPirates: 5,
+  moderateMinPirates: 3,
+  highCount: 2,
+  moderateCount: 1,
+  orbitRadius: 210,
+  minStationDist: 420,
+  lawClearance: 380,
+  guardRange: 800,
+});
+
 // Wave 25: generated-faction dockmaster voice (generated-system depth, part 3).
 // One recognition greeting + one rumor preface per faction flown by the 94
 // generated systems — contacts.js reads them behind AUTHORED_SYSTEMS by-id

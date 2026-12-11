@@ -1,20 +1,27 @@
 /**
- * Fronted-consignment accounting (issue #177).
+ * Fronted-consignment & contracted-recovery accounting (issues #177, #479).
  *
- * A ferry contract fronts its units FREE on accept (station.js acceptJob), so
- * the hold can carry goods the player does not own. Nothing new is persisted:
- * the fronted quantity is DERIVED from the live contract list, so an accept,
- * a delivery, a short landing, a save and a reload all move the split with no
- * migration and no new save field.
+ * Two contract families place cargo in the player's hold that belongs to the
+ * contract rather than the player's own tradable stock:
+ *  - `ferry`: fronts `FERRY_UNITS` (4) Provisions free on accept and reclaims
+ *    them on delivery.
+ *  - `recovery`: spawns a `RECOVERY_UNITS` (2) Refined Metals salvage canister
+ *    at the wreck; once scooped (`collected === true`), those units are held on
+ *    consignment for the issuing yard and turned in on settlement so recovery
+ *    contracts cannot double-dip full market resale on top of hazard pay (#479).
  *
- * Ownership rule: fronted units are counted first, so the units the player can
- * sell are whatever is left over. A hold that is already short of the
- * consignment reports every remaining unit as consigned and none as owned —
- * the contract still wants them back.
+ * Nothing new is persisted: consigned quantities are DERIVED from the live
+ * contract list, so accept, scoop, delivery, short landing, save, and reload
+ * all move the split with no migration and no new save field.
+ *
+ * Ownership rule: consigned units are counted first, so the units the player
+ * can sell, jettison, or spend on trade runs are whatever is left over. A hold
+ * that is already short reports every remaining unit as consigned and none as
+ * owned — the contract still wants them back.
  */
 
-// The ferry is the only contract that fronts goods, and it fronts Provisions.
 const FERRY_COMMODITY = 'provisions';
+export const RECOVERY_COMMODITY = 'refinedMetals';
 /**
  * Units a ferry contract fronts on accept and reclaims on settlement. This is
  * the canonical quantity for BOTH sides of the deal (station.js acceptJob and
@@ -23,6 +30,11 @@ const FERRY_COMMODITY = 'provisions';
  * three fronted units for sale that settlement still demands back.
  */
 export const FERRY_UNITS = 4;
+/**
+ * Units carried by a contracted recovery salvage pod (recovery.js) and turned
+ * in to the issuing dock on settlement (station.js, #479).
+ */
+export const RECOVERY_UNITS = 2;
 
 /** Units of `commodity` aboard, ignoring nothing — same sum as holdUnits(). */
 export function heldUnitsOf(cargo, commodity) {
@@ -38,8 +50,35 @@ export function heldUnitsOf(cargo, commodity) {
   return n;
 }
 
-/** Units still fronted by accepted contracts, before any hold clamp. */
+/** Units reserved by accepted+collected recovery contracts (before hold clamp). */
+export function recoveryDemand(ctx) {
+  const jobs = ctx?.world?.jobs;
+  if (!Array.isArray(jobs)) return 0;
+  let n = 0;
+  const seen = new Set();
+  for (let i = 0; i < jobs.length; i++) {
+    const job = jobs[i];
+    if (!job || typeof job !== 'object') continue;
+    if (job.kind !== 'recovery' || job.state !== 'accepted' || job.collected !== true) continue;
+    const id = typeof job.id === 'string' && job.id ? job.id : null;
+    if (id) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+    }
+    n += RECOVERY_UNITS;
+  }
+  return n;
+}
+
+/** Units of recovery salvage currently reserved on consignment aboard the ship. */
+export function recoveryConsignedUnits(ctx, held) {
+  const aboard = Number.isFinite(held) && held > 0 ? Math.floor(held) : heldUnitsOf(ctx?.cargo, RECOVERY_COMMODITY);
+  return Math.min(aboard, recoveryDemand(ctx));
+}
+
+/** Units still held on consignment by accepted contracts, before any hold clamp. */
 function frontedDemand(ctx, commodity) {
+  if (commodity === RECOVERY_COMMODITY) return recoveryDemand(ctx);
   if (commodity !== FERRY_COMMODITY) return 0;
   const jobs = ctx?.world?.jobs;
   if (!Array.isArray(jobs)) return 0;
