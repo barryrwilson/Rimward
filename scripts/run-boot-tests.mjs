@@ -111,6 +111,7 @@ const BOOT_TESTS = [
   ['--import', CSS_STUB, 'scripts/issue-478-dock-traffic-clearance-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-479-salvager-balance-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-480-sync-dock-settlement-test.mjs'],
+  ['--import', CSS_STUB, 'scripts/issue-481-recovery-standing-test.mjs'],
 ];
 
 for (let i = 0; i < BOOT_TESTS.length; i++) {
