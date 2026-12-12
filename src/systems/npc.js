@@ -2856,6 +2856,18 @@ function spillerOf(live) {
   return typeof id === 'string' && id.length > 0 ? id : null;
 }
 
+/**
+ * Issue #488: does an automatic combat capitulation raise pirate fear?
+ * Only a player-caused break on a hull NOT bound to an accepted lawful
+ * kill contract (hunt, bounty, war) raises fear — fulfilling an accepted
+ * faction kill contract is lawful work, not piracy. Deliberate extortion
+ * verbs (hail.js demandCargo / demandRansom) keep their own fear bumps.
+ */
+export function capitulationBumpsFear(ctx, live, causer) {
+  if (causer !== 'player' || !live || typeof live !== 'object') return false;
+  return !isKillContractQuarry(ctx, live.record);
+}
+
 function capitulate(ctx, live) {
   const st = live.state;
   const ai = live.ai;
@@ -2925,7 +2937,9 @@ function capitulate(ctx, live) {
   // Issue #99: fear is the player's reputation, so it is paid only for a break
   // the player caused. The receipt carries the same verdict so world.js and
   // station.js never re-derive it from a trail that has since moved on.
-  if (causer === 'player') bumpFear(ctx, ECON.fear.capitulation); // witnessed capitulation +2
+  // Issue #488: automatic combat capitulation on an accepted lawful
+  // kill-contract quarry (hunt, bounty, war) does not raise pirate fear.
+  if (capitulationBumpsFear(ctx, live, causer)) bumpFear(ctx, ECON.fear.capitulation); // witnessed capitulation +2
   const receipt = { ship: live, outcome, causer };
   if (prize && prize.choice !== 'cargo') receipt.boarding = prize.choice; // issue #147: additive
   ctx.emit('npcSurrendered', receipt);
@@ -4784,14 +4798,14 @@ function handleDestroyed(ctx, live, burst, reducedMotion) {
 
   // §7.7 fear consequences of the kill. Issue #265: a live hunt's bound
   // quarry is the contract the dock posted — finishing it is lawful work, so
-  // the surrendered kill does not also pay killedSurrendered fear (the +2
-  // witnessed capitulation on the way in still counted). Any other surrendered
-  // hull keeps the full bump; the ace reward is untouched.
+  // the surrendered kill does not also pay killedSurrendered fear (and under
+  // issue #488, automatic combat capitulation of an accepted kill-contract
+  // quarry does not raise fear either; deliberate hail extortion still pays).
+  // Any other surrendered hull keeps the full bump; the ace reward is untouched.
   // Issue #325, same #265 rationale: the bound quarry of an accepted war
-  // contract is lawful work too — the +2 witnessed capitulation still counts,
-  // and a bystander keeps every consequence. Issue #357: an accepted bounty
-  // row binds the same way (the settlement pays the witnessed kill of the
-  // row's name), so its quarry keeps the same exemption.
+  // contract is lawful work too, and a bystander keeps every consequence.
+  // Issue #357: an accepted bounty row binds the same way (the settlement pays
+  // the witnessed kill of the row's name), so its quarry keeps the same exemption.
   if (live.state.surrendered) {
     if (!isHuntQuarry(ctx, live.record) && !isKillContractQuarry(ctx, live.record)) bumpFear(ctx, ECON.fear.killedSurrendered);
   } else if (live.role === 'ace') bumpFear(ctx, ECON.fear.aceDefeated);
