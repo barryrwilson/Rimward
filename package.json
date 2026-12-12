@@ -13,6 +13,8 @@
     "release:package": "pwsh -NoProfile -File scripts/package-release.ps1",
     "preview": "vite preview",
     "test:boot": "node scripts/run-boot-tests.mjs",
+    "test:hub-selection": "node --import ./scripts/with-css-stub.mjs scripts/issue-486-hub-selection-softlock-test.mjs",
+    "test:hub-selection-live": "node scripts/issue-486-hub-selection-live-probe.mjs",
     "test:recovery-standing": "node --import ./scripts/with-css-stub.mjs scripts/issue-481-recovery-standing-test.mjs",
     "test:recovery-standing-live": "node scripts/issue-481-recovery-standing-live-probe.mjs",
     "test:sync-dock-settlement": "node --import ./scripts/with-css-stub.mjs scripts/issue-480-sync-dock-settlement-test.mjs",

@@ -810,6 +810,24 @@ function activeGateSnap(ctx, origin, quat) {
   };
 }
 
+function gateSelectRoutes(gate) {
+  if (!gate || gate.selecting !== true || (typeof gate.destination === 'string' && gate.destination)) {
+    return [];
+  }
+  const raw = Array.isArray(gate.selectRoutes) ? gate.selectRoutes : null;
+  if (!raw) return [];
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < raw.length && out.length < 16; i++) {
+    const id = raw[i];
+    if (typeof id !== 'string' || !id || reservedName(id) || !Object.hasOwn(SYSTEMS, id)) continue;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
 function navSnap(ctx, world) {
   const n = world && own(world, 'nav');
   if (!n || typeof n !== 'object') return null;
@@ -1073,6 +1091,11 @@ function availabilityBlock(ctx, phase, control) {
   const held = flags.berthHold === true;
   const docked = flags.docked === true;
   const hailOpenF = flags.hailOpen === true;
+  const gateSelecting = !!(
+    ctx.gate
+    && ctx.gate.selecting === true
+    && !(typeof ctx.gate.destination === 'string' && ctx.gate.destination)
+  );
   const helm = !!(
     (ctx.autopilot && ctx.autopilot.engaged === true)
     || (ctx.world && ctx.world.nav && ctx.world.nav.autopilot === true)
@@ -1127,6 +1150,14 @@ function availabilityBlock(ctx, phase, control) {
       else if (flags.chartOpen === true) { reason = 'overlay'; overlayDetail = 'galaxy chart open'; }
       else if (ctx.gate && ctx.gate.jumping === true) reason = 'jumping';
       else if (!lockIsShip(ctx.targets?.current)) reason = ctx.targets?.current ? 'lock-kind' : 'no-service';
+    } else if (name === 'selectGateDestination' || name === 'abortGateSelection') {
+      if (docked) reason = 'docked';
+      else if (!gateSelecting) reason = 'inactive';
+      else if (!ctx.gateApi
+        || typeof ctx.gateApi.selectDestination !== 'function'
+        || typeof ctx.gateApi.abortSelection !== 'function') {
+        reason = 'no-service';
+      }
     } else if (name === 'setWeaponGroup' || name === 'afterburner' || name === 'approachDock') {
       if (docked) reason = 'docked';
     } else if (name === 'setControl' || name === 'setCombatIntent') {
@@ -1136,6 +1167,7 @@ function availabilityBlock(ctx, phase, control) {
       // settings) so observe() agrees with the act() refusal receipt.
       if (docked) reason = 'docked';
       else if (phase !== 'playing') reason = 'phase';
+      else if (ctx.gate && ctx.gate.jumping === true) reason = 'jumping';
       else if (flags.chartOpen === true) { reason = 'overlay'; overlayDetail = 'galaxy chart open'; }
       else if (flags.berthOpen === true) { reason = 'overlay'; overlayDetail = 'berth panel open'; }
       else if (name === 'setControl' && hailOpenF) { reason = 'overlay'; overlayDetail = 'hail card open'; }
@@ -1420,6 +1452,8 @@ export function buildObservation(ctx) {
         inZone: gate.inZone === true,
         nearTo: typeof gate.nearTo === 'string' ? gate.nearTo : null,
         jumping: gate.jumping === true,
+        selecting: gate.selecting === true && !(typeof gate.destination === 'string' && gate.destination),
+        selectRoutes: gateSelectRoutes(gate),
         progress: num(gate.progress, 0),
         destination: typeof gate.destination === 'string' ? gate.destination : null,
         to: activeGate ? activeGate.to : null,
