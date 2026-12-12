@@ -244,16 +244,40 @@ await check('D1 live 3D flight starter light hull engages Carver Illyx (ace) acr
     illyxDestroyed: live.state.destroyed,
   }));
 
+  const simSec = totalTicks / 60;
   assert(counts.reposition > 60, 'duel exercised multiple reposition passes (' + counts.reposition + ' ticks)');
   assert(counts.defense > 60, 'duel exercised reactive-defense evading episodes (' + counts.defense + ' ticks)');
   assert(alignFrac < 0.45, 'fireBlocked alignment is bounded well below the 86% stall (got ' + (alignFrac * 100).toFixed(1) + '%)');
   assert(fireFrac > 0.25, 'fireHeld is active on >25% of ticks (got ' + (fireFrac * 100).toFixed(1) + '%, vs 4.6% in #336)');
-  assert(playerShots >= 100, 'starter light hull fires sustained volleys (got ' + playerShots + ' shots)');
+  // If the ace is destroyed outright before 75 s (#487), verify a strictly higher
+  // sustained fire rate (>= 1.5 shots/s vs original 100/75 = 1.33/s) and >= 40 hits.
+  assert(
+    live.state.destroyed
+      ? (terminalReason === 'target-destroyed' && playerShots / simSec >= 1.5 && hitsOnIllyx >= 40)
+      : playerShots >= 100,
+    'starter light hull fires sustained volleys (got ' + playerShots + ' shots in ' + simSec.toFixed(1) + ' s)',
+  );
   assert(hitsOnIllyx >= 20, 'starter light hull lands repeated hits on Carver Illyx across passes (got ' + hitsOnIllyx + ' hits)');
 
   // Now verify that when Carver Illyx is in the broken hull-1 standoff state
   // (#331/#336), the active engage lease finishes the kill in live 3D flight
   // inside ~15 s and terminates with 'target-destroyed'.
+  // Issue #487: with world-frame ballistics lead fixed, Phase 1 can destroy
+  // Carver Illyx outright from 100% hull inside 75 s; re-stage the live hull
+  // cleanly so Phase 2 still verifies the broken hull-1 standoff finish.
+  if (live.state.destroyed) {
+    illyxRec.state = 'enroute';
+    live.state.destroyed = false;
+    live.state.disabled = false;
+    live.state.surrendered = false;
+    if (live.ai) {
+      live.ai.deathHandled = false;
+      live.ai.surrenderDone = false;
+      live.ai.mode = 'duel';
+      live.ai.phase = 'attack';
+    }
+    if (live.object && !live.object.parent) ctx.scene.add(live.object);
+  }
   live.state.hull = 1;
   live.state.screen = 0;
   live.state.shell = 0;

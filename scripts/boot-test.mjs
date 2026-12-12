@@ -23803,7 +23803,7 @@ removeLiveShip(w42indyCtx, w42indy);
       && pirate110.route[0].z === padPt110.z
       && ace110.route[0].x === padPt110.x
       && ace110.route[0].z === padPt110.z
-      && world110.includes('route: [jitter(gate.clone(), 90), laneMid, jitter(gate.clone(), 120)]')
+      && world110.includes('route: [jitter(hauntA, 90), hauntB, jitter(hauntC, 120)]')
       && world110.includes('route: [jitter(gate.clone(), 70), jitter(planet.clone(), 100), jitter(gate.clone(), 150)]'),
     rebuildTickHeal: world110.includes("if (rec.role === 'patrol') healPadHome(rec)")
       && (world110.match(/if \(rec\.role === 'patrol'\) healPadHome\(rec\)/g) || []).length >= 2

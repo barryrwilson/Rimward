@@ -4222,9 +4222,16 @@ function updateFlee(ctx, live, dt) {
   const now = ctx.world ? ctx.world.time : 0;
   let plan = readEscape(rec);
   const engFlee = subsystemStatus(st, 'engine');
+  // Issue #487: a capitulated pirate or ace breaking from combat runs at
+  // cruise-band speed instead of infinite free 2x afterburner (420–540 u/s vs
+  // starter light 240 u/s), giving pursuing hunters a genuine intercept and
+  // interdiction window while undamaged civilians and engine-out contracts stay
+  // unchanged.
+  const brokenHostile = (live.ai.role === 'pirate' || live.ai.role === 'ace') && st.surrendered === true;
+  const fleeBase = brokenHostile ? classCruise(cls) : classBurn(cls);
   let fleeSpeed = engFlee === 'out'
     ? classCruise(cls) * 0.3
-    : (engFlee === 'dmg' ? classBurn(cls) * 0.75 : classBurn(cls));
+    : (engFlee === 'dmg' ? fleeBase * 0.75 : fleeBase);
   if (Number.isFinite(st.empStallUntil) && now < st.empStallUntil) {
     fleeSpeed *= 0.55;
   }
@@ -4367,12 +4374,20 @@ function tickEscapePhase(ctx, live, dt) {
   if (!plan || live.ai.mode !== 'flee' || !escapeRouted(rec)) return;
   if (rec.state === 'inTransit' || rec.state === 'dead' || rec.state === 'captured') return;
   const st = live.state;
+  const now = ctx.world ? ctx.world.time : 0;
+  const disruptWin = Number.isFinite(ESCAPE.chargeDisruptWindow) && ESCAPE.chargeDisruptWindow > 0
+    ? ESCAPE.chargeDisruptWindow
+    : 2.5;
+  const underFire = plan.kind === 'gate'
+    && Number.isFinite(st.lastHitAt)
+    && now - st.lastHitAt <= disruptWin;
   _aim.set(plan.dest[0], plan.dest[1], plan.dest[2]);
   const token = tickEscape(plan, {
     dist: live.object.position.distanceTo(_aim),
     dt,
-    now: ctx.world ? ctx.world.time : 0,
+    now,
     canCharge: !st.engineOut && !st.disabled,
+    chargeDisrupted: underFire,
     pressure: plan.phase === 'hold' ? escapePressed(ctx, live) : false,
   });
   applyEscapeToken(ctx, live, plan, token);
@@ -4413,6 +4428,9 @@ function fleeAwayFrom(ctx, live, dt, fleeSpeed) {
 function updateDrift(live, dt, reducedMotion) {
   // Surrendered, engines cut: drift and gentle tumble, glow dark.
   live.object.position.addScaledVector(live.ai.driftVel, dt);
+  // Issue #487: keep ai.velocity truthful to actual motion so HUD lead pip and
+  // combat convergence never aim 25-45 u ahead of a dead-stick drifting hull.
+  if (live.ai.velocity) live.ai.velocity.copy(live.ai.driftVel);
   if (!reducedMotion) {
     live.object.rotation.x += dt * 0.12;
     live.object.rotation.z += dt * 0.08;
@@ -4427,6 +4445,7 @@ function updateDisabled(live, dt, now, reducedMotion) {
     ai.driftVel.copy(_fwd).multiplyScalar(6);
   }
   live.object.position.addScaledVector(ai.driftVel, dt);
+  if (ai.velocity) ai.velocity.copy(ai.driftVel);
   if (!reducedMotion) {
     live.object.rotation.x += dt * 0.35; // slow tumble
     live.object.rotation.y += dt * 0.22;

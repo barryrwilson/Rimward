@@ -1233,6 +1233,8 @@ export const ESCAPE = {
   pressureRecent: 8, // s since the last hit that still counts as pressure
   dwellMin: 20, // s held outside the station before ordinary work may resume
   dwellSpan: 16,
+  chargeDisruptWindow: 2.5, // s after a weapon hit that active fire disrupts gate-charge spool (#487)
+  chargeDisruptDecay: 1.5, // s/s charge bleed rate while under active fire (#487)
   maxSpeed: 400, // sanity clamp for a restored/persisted speed
   maxCoord: 1e6, // sanity clamp for restored positions
 };

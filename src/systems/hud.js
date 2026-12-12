@@ -19,7 +19,7 @@ import {
 import { npcFireToast, INCOMING_FIRE_TOAST } from '../game/npc-fire-toast.js';
 import { contactsGate, contactsScanner } from '../game/contacts-gate.js';
 import { healSubsysPart } from '../game/subsys-aim.js';
-import { losCloseRate } from '../game/los-close.js';
+import { losCloseRate, worldInterceptTime } from '../game/los-close.js';
 import {
   acceptedMiningOreKeys, authoredOreName, fieldHasMatchingOre, rockMatchesOreKeys,
 } from '../game/mining-ore-keys.js';
@@ -2708,14 +2708,17 @@ export function initHud(ctx) {
             wSpeed = wKeyLead === 'mining' ? 0 : (wLead?.speed ?? 0);
             if (wKeyLead === 'psionic' && !canFirePsionic(ctx)) wSpeed = 0;
           }
-          relVel.copy(targetVel).sub(ctx.ship.velocity);
           const snsOutLead = subsystemStatus(ctx.player, 'sensors') === 'out';
           const showLead = !snsOutLead && shipTgt && wSpeed > 0;
           if (showLead) {
-            const tof = dist / wSpeed;
+            // Issue #487: bolts fly at world speed wSpeed without inheriting ship
+            // velocity, so the HUD lead pip & aimDigest.leadBearing solve the
+            // world-frame intercept from targetVel alone.
             leadWorld.copy(targetPos);
-            if (relVel.length() > LEAD_MIN_SPEED) {
-              leadWorld.addScaledVector(relVel, tof);
+            if (targetVel.length() > LEAD_MIN_SPEED) {
+              const originPos = shipObj ? shipObj.position : cam.position;
+              const tof = worldInterceptTime(originPos, targetPos, targetVel, wSpeed);
+              leadWorld.addScaledVector(targetVel, tof);
             }
             leadProj.copy(leadWorld).project(cam);
             if (leadProj.z < 1 && Math.abs(leadProj.x) <= 1 && Math.abs(leadProj.y) <= 1) {
