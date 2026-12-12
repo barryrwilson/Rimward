@@ -461,6 +461,104 @@ function ensureRouteOutsideLawZone(rec, station, minDist = 380) {
   return rec;
 }
 
+export const PIRATE_GATE_CLEARANCE = 450;
+
+/**
+ * Issue #487: deterministic pirate haunt anchor triplets (zero Math.random()
+ * draws). Distributes cast pirates and replenished reavers across mid-lane,
+ * ore-field, cross-lane flank, and outer-approach haunts rather than parking
+ * every hunt quarry on top of the gate jump bore.
+ */
+export function pirateHauntAnchors(station, gate, rawField, variant = 0) {
+  const dx = gate.x - station.x;
+  const dz = gate.z - station.z;
+  const len = Math.hypot(dx, dz);
+  const ux = len > 1e-4 ? dx / len : 0;
+  const uz = len > 1e-4 ? dz / len : -1;
+  const px = -uz;
+  const pz = ux;
+  const along = (t, lat = 0) => {
+    const v = new THREE.Vector3().lerpVectors(station, gate, t);
+    v.x += px * lat;
+    v.z += pz * lat;
+    return v;
+  };
+  const v = ((variant | 0) % 4 + 4) % 4;
+  if (v === 1 && rawField) {
+    return [
+      rawField.clone(),
+      along(0.26, -520),
+      along(0.76, -500),
+    ];
+  }
+  if (v === 1) {
+    return [along(0.30, 620), along(0.80, 560), along(0.32, 680)];
+  }
+  if (v === 2) {
+    return [along(0.30, 760), along(0.80, 680), along(0.32, 740)];
+  }
+  if (v === 3) {
+    return [along(0.80, -620), along(0.30, -680), along(0.78, -560)];
+  }
+  return [along(0.80, 520), along(0.30, 600), along(0.78, 460)];
+}
+
+/**
+ * Issue #487: push any pirate route waypoint outside `minDist` of every
+ * authored physical gate in XZ (zero Math.random() draws), recomputing legLens
+ * if adjusted so hunt quarries never spawn/patrol inside the gate jump bore.
+ */
+export function ensureRouteClearOfGates(rec, def, station, minDist = PIRATE_GATE_CLEARANCE) {
+  if (!rec || !Array.isArray(rec.route) || !def || !Array.isArray(def.gates) || def.gates.length === 0) return rec;
+  let moved = false;
+  for (let i = 0; i < rec.route.length; i++) {
+    const pt = rec.route[i];
+    if (!pt) continue;
+    for (let gIdx = 0; gIdx < def.gates.length; gIdx++) {
+      const gp = def.gates[gIdx]?.position;
+      if (!Array.isArray(gp) || gp.length < 3) continue;
+      const gx = gp[0];
+      const gz = gp[2];
+      const dx = pt.x - gx;
+      const dz = pt.z - gz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= minDist * minDist) continue;
+      const d = Math.sqrt(d2);
+      if (d > 1e-4) {
+        const s = minDist / d;
+        pt.x = Math.round(gx + dx * s);
+        pt.z = Math.round(gz + dz * s);
+      } else if (station) {
+        const sx = station.x - gx;
+        const sz = station.z - gz;
+        const sd = Math.hypot(sx, sz);
+        if (sd > 1e-4) {
+          pt.x = Math.round(gx + (sx / sd) * minDist);
+          pt.z = Math.round(gz + (sz / sd) * minDist);
+        } else {
+          pt.x = Math.round(gx + minDist);
+        }
+      } else {
+        pt.x = Math.round(gx + minDist);
+      }
+      moved = true;
+    }
+  }
+  if (moved) {
+    ensureRouteOutsideLawZone(rec, station);
+    rec.legLens = computeLegLens(rec.route);
+  }
+  return rec;
+}
+
+function rawFieldVec(def) {
+  const c = def?.field?.center;
+  if (Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]) && Number.isFinite(c[2])) {
+    return new THREE.Vector3(c[0], c[1], c[2]);
+  }
+  return null;
+}
+
 function plainRoute(waypoints) {
   // JSON-plain [{x,y,z}...]; waypoint 0 is the "home" stop (station for
   // traders, gate for patrols/pirates — only station stops count as docked).
@@ -559,21 +657,25 @@ function createRecords(ctx, sysId) {
       }),
     );
   }
+  const rawField = rawFieldVec(def);
   for (let i = 0; i < cast.pirates; i++) {
-    // Pirates haunt the gate and the lane back toward the station, outside the law zone.
-    const laneMid = new THREE.Vector3().lerpVectors(station, gate, 0.5);
-    jitter(laneMid, 90);
+    // Issue #487: vary pirate haunt corridors (mid-lane, ore field, cross-lane,
+    // outer approach) clear of both the station law zone and physical gate bores,
+    // preserving the exact 3 jitter() draws so the boot RNG stream stays unchanged.
+    const [hauntA, hauntB, hauntC] = pirateHauntAnchors(station, gate, rawField, i);
+    jitter(hauntB, 90);
     const rec = makeRecord(ctx, {
       name: poolName(PIRATE_NAMES, sysId, i, 'Reaver'),
       classKey: 'cutter',
       faction: i === 0 ? 'redledger' : 'independent',
       role: 'pirate',
-      route: [jitter(gate.clone(), 90), laneMid, jitter(gate.clone(), 120)],
+      route: [jitter(hauntA, 90), hauntB, jitter(hauntC, 120)],
       cargo: [],
-      bounty: 300 + i * 75, // posted price — station.js bounty-pirate jobs read this
+      bounty: 450 + i * 75, // posted price — station.js hunt/bounty jobs read this (#487)
       system: sysId,
     });
     ensureRouteOutsideLawZone(rec, station);
+    ensureRouteClearOfGates(rec, def, station);
     // wave 31: odd-index pirates fly as disguised Q-ships — these fields are
     // read by npc.js (spawn alias / reveal on first hostile act) and hud.js
     // (target bracket tells under the Mk II scanner). Index 0 (the redledger
@@ -1135,11 +1237,11 @@ const GATE_HOLD = [30, 50]; // s parked at dest gate before reverse
 // reaver takes a fresh generated name from the same #270 generator the cast
 // uses. The pick cadence is stretched by the system's band like event gaps,
 // so the deep rim replenishes slower than the core.
-const REAVER_REPLENISH = {
+export const REAVER_REPLENISH = Object.freeze({
   interval: 150, // world-seconds between top-up picks in the current system
   firstDelay: 90, // first pick early in a session, like migration's first pick
-  bountyBase: 375, // a drifted-in reaver's posted price before the tier roll
-};
+  bountyBase: 550, // a drifted-in reaver's posted price before the tier roll (#487: 550 standard / 1100 veteran)
+});
 // Tier roll for a replenished reaver (issue #272: danger should scale with
 // pay). A `veteran` posts a higher bounty and flies a harder resolve seed —
 // station.js reads rec.bounty for the hunt quote and npc.js derives resolve
@@ -2559,8 +2661,16 @@ export function initWorld(ctx) {
     const def = SYSTEMS[sysId];
     const gate = gatePoint(def);
     const station = stationPoint(def);
-    const laneMid = new THREE.Vector3().lerpVectors(station, gate, 0.5);
-    jitter(laneMid, 90);
+    const rawField = rawFieldVec(def);
+    const existingBank = ctx.world?.recordBanks?.[sysId];
+    let pirateCount = 0;
+    if (Array.isArray(existingBank)) {
+      for (let i = 0; i < existingBank.length; i++) {
+        if (existingBank[i]?.role === 'pirate' && existingBank[i]?.bounty > 0) pirateCount++;
+      }
+    }
+    const [hauntA, hauntB, hauntC] = pirateHauntAnchors(station, gate, rawField, pirateCount);
+    jitter(hauntB, 90);
     const role = 'Reaver';
     let name = null;
     for (let attempt = 0; attempt < 40 && !name; attempt++) {
@@ -2580,12 +2690,13 @@ export function initWorld(ctx) {
       classKey: 'cutter',
       faction: 'independent',
       role: 'pirate',
-      route: [jitter(gate.clone(), 90), laneMid, jitter(gate.clone(), 120)],
+      route: [jitter(hauntA, 90), hauntB, jitter(hauntC, 120)],
       cargo: [],
       bounty: Math.round(REAVER_REPLENISH.bountyBase * tier.bountyMult), // posted price — station.js hunt/bounty jobs read this
       system: sysId,
     });
     ensureRouteOutsideLawZone(rec, station);
+    ensureRouteClearOfGates(rec, def, station);
     if (tier.resolve != null) rec.resolve = tier.resolve;
     rec.reaverTier = tier.key;
     return rec;

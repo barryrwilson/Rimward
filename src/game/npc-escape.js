@@ -988,6 +988,14 @@ export function tickEscape(plan, opts) {
   }
   if (plan.phase !== 'charge') plan.phase = 'charge';
   if (opts && opts.canCharge === true) {
+    if (opts.chargeDisrupted === true) {
+      // Issue #487: sustained weapons fire disrupts the gate-charge spool so a
+      // fleeing quarry cannot facetank fire for 2.5 s and jump out mid-volley.
+      // Unhit runners (default false) keep the exact JUMP.chargeTime window.
+      const decay = fin(ESCAPE.chargeDisruptDecay) && ESCAPE.chargeDisruptDecay > 0 ? ESCAPE.chargeDisruptDecay : 1.5;
+      plan.charge = Math.max(0, (fin(plan.charge) ? plan.charge : 0) - dt * decay);
+      return '';
+    }
     plan.charge = (fin(plan.charge) ? plan.charge : 0) + dt;
   } else {
     plan.charge = 0; // engineOut / disabled: cancelled, not banked

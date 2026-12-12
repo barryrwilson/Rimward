@@ -19,6 +19,7 @@ import {
 } from './turret-rig.js';
 import { canFirePsionic, psionicCatalogOk } from '../game/psionic.js';
 import { preferredSubsystem } from '../game/subsys-aim.js';
+import { worldInterceptTime } from '../game/los-close.js';
 import { berthHeld } from './overlay-policy.js';
 import { scareDamageTotal, recordScareDamage } from '../game/first-scare.js';
 import { escapePublicIdentity } from '../game/npc-escape.js';
@@ -2133,11 +2134,14 @@ export function initCombat(ctx) {
         if (_tmp.dot(_fwd) > CONVERGE_DOT) {
           _lead.copy(t.object.position);
           if (w.speed > 0 && w.beam !== true) {
-            const tof = dist / w.speed;
+            // Issue #487: spawnProjectile fires at world velocity dir * w.speed
+            // (without inheriting ship velocity), so lead uses world-frame target
+            // velocity only — never subtracting ctx.ship.velocity * tof.
             const tv = t.ai?.velocity;
-            if (tv) _lead.addScaledVector(tv, tof);
-            const pv = ctx.ship?.velocity;
-            if (pv) _lead.addScaledVector(pv, -tof);
+            if (tv) {
+              const tof = worldInterceptTime(origin, t.object.position, tv, w.speed);
+              _lead.addScaledVector(tv, tof);
+            }
           }
           outDir.subVectors(_lead, origin).normalize();
         }
@@ -2861,14 +2865,12 @@ export function initCombat(ctx) {
         const tgt = canFire ? pickTurretTarget(playerObj, mod.range, m, now) : null;
         let aimPos = null;
         if (tgt) {
-          _tmp.subVectors(tgt.object.position, playerObj.position);
-          const dist = _tmp.length();
-          const tof = mod.speed > 0 ? dist / mod.speed : 0;
           _lead.copy(tgt.object.position);
           const tv = tgt.ai?.velocity;
-          if (tv) _lead.addScaledVector(tv, tof);
-          const pv = ctx.ship?.velocity;
-          if (pv) _lead.addScaledVector(pv, -tof);
+          if (tv && mod.speed > 0) {
+            const tof = worldInterceptTime(playerObj.position, tgt.object.position, tv, mod.speed);
+            _lead.addScaledVector(tv, tof);
+          }
           aimPos = _lead;
         }
         updateTurretAim(playerObj, m, aimPos, dt, reduced, slewMult);
@@ -2929,14 +2931,12 @@ export function initCombat(ctx) {
       const tgt = canFire ? pickTurretTarget(playerObj, w.range, m, now) : null;
       let aimPos = null;
       if (tgt) {
-        _tmp.subVectors(tgt.object.position, playerObj.position);
-        const dist = _tmp.length();
-        const tof = w.speed > 0 ? dist / w.speed : 0;
         _lead.copy(tgt.object.position);
         const tv = tgt.ai?.velocity;
-        if (tv) _lead.addScaledVector(tv, tof);
-        const pv = ctx.ship?.velocity;
-        if (pv) _lead.addScaledVector(pv, -tof);
+        if (tv && w.speed > 0) {
+          const tof = worldInterceptTime(playerObj.position, tgt.object.position, tv, w.speed);
+          _lead.addScaledVector(tv, tof);
+        }
         aimPos = _lead;
       }
       updateTurretAim(playerObj, m, aimPos, dt, reduced, slewMult);
@@ -3385,12 +3385,47 @@ export function initCombat(ctx) {
         _right.set(s._axisRx, s._axisRy, s._axisRz);
         _up.set(s._axisUx, s._axisUy, s._axisUz);
       }
-      _mid.addVectors(_prev, p.mesh.position).multiplyScalar(0.5); // projectile segment midpoint
-      _tmp.subVectors(_mid, s.object.position); // midpoint → ship centre
-      _proj = _tmp.dot(_axis); // scalar projection onto axis
-      _proj = Math.max(-halfLen, Math.min(halfLen, _proj)); // clamp to capsule segment
+      // Exact closest point between bolt segment [_prev, p.mesh.position] and
+      // ship capsule axis [pos - halfLen*axis, pos + halfLen*axis] (#487).
+      // Projecting only the segment midpoint fails on angled hulls at high bolt
+      // speeds (1800 u/s = 30 u/frame at 60 Hz) where the midpoint lies 12+ u
+      // ahead of impact and slides _cap off-axis beyond rr.
+      const segDx = p.mesh.position.x - _prev.x;
+      const segDy = p.mesh.position.y - _prev.y;
+      const segDz = p.mesh.position.z - _prev.z;
+      const wx = _prev.x - s.object.position.x;
+      const wy = _prev.y - s.object.position.y;
+      const wz = _prev.z - s.object.position.z;
+      const dd = segDx * segDx + segDy * segDy + segDz * segDz;
+      const da = segDx * _axis.x + segDy * _axis.y + segDz * _axis.z;
+      const dw = segDx * wx + segDy * wy + segDz * wz;
+      const aw = _axis.x * wx + _axis.y * wy + _axis.z * wz;
+      let segU = 0;
+      if (dd > 1e-8) {
+        const denom = dd - da * da;
+        if (denom > 1e-8) {
+          segU = (da * aw - dw) / denom;
+          if (segU < 0) segU = 0;
+          else if (segU > 1) segU = 1;
+        } else {
+          segU = 0.5;
+        }
+        _proj = aw + segU * da;
+        if (_proj < -halfLen || _proj > halfLen) {
+          _proj = _proj < -halfLen ? -halfLen : halfLen;
+          segU = (_proj * da - dw) / dd;
+          if (segU < 0) segU = 0;
+          else if (segU > 1) segU = 1;
+          _proj = aw + segU * da;
+          if (_proj < -halfLen) _proj = -halfLen;
+          else if (_proj > halfLen) _proj = halfLen;
+        }
+      } else {
+        _proj = Math.max(-halfLen, Math.min(halfLen, aw));
+      }
+      _mid.set(_prev.x + segDx * segU, _prev.y + segDy * segU, _prev.z + segDz * segU);
       _cap.copy(s.object.position).addScaledVector(_axis, _proj); // closest point on axis
-      _tmp.subVectors(_mid, _cap); // offset from closest axis point to projectile midpoint
+      _tmp.subVectors(_mid, _cap); // closest-approach offset from capsule axis to bolt segment
       const dx = _tmp.dot(_right); // local-X component of offset
       const dy = _tmp.dot(_up);   // local-Y component of offset
 

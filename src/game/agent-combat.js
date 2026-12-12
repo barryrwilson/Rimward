@@ -342,6 +342,12 @@ export function combatTick(ctx, lease) {
   // Build ordinary turning speed while closing the lead error; imminent
   // collision, egress and obstruction handling retain their lower setpoints.
   if (attacking && !hardPass && aimError > 0.12) lease.throttle = Math.max(lease.throttle, 0.5);
+  // Issue #487: actively pursue a receding target ahead (e.g. a fleeing hunt
+  // quarry, HUD closing > 0) instead of dropping to the 0.12 creep floor until
+  // 90% weapon reach.
+  if (attacking && !hardPass && aimError < 0.55 && a.closing > 5 && a.dist > minimum * 1.5) {
+    lease.throttle = Math.max(lease.throttle, clamp(0.35 + a.closing / 120, 0.35, 0.9));
+  }
   // Close inside the firing envelope instead of matching a receding target
   // just beyond it. This remains the existing ordinary throttle cap.
   if (attacking && !hardPass && a.dist > reach * 0.9) lease.throttle = 0.9;
