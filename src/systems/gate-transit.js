@@ -997,7 +997,7 @@ export function createGateTransitController(ctx, callbacks = {}) {
     } else {
       if (selectingUi) hideSelectPanel();
       // Capture origin BEFORE midpointSwap changes ctx.world.currentSystem.
-      if (configuredFor !== destId) {
+      if (destId && configuredFor !== destId) {
         configuredFor = destId;
         applyPalette(ctx.world?.currentSystem, destId);
       }

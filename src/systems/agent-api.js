@@ -5,7 +5,7 @@
  * manual-control lease, capability discovery, and reqId/t outcome receipts.
  */
 
-import { COMMODITIES } from '../game/state.js';
+import { COMMODITIES, SYSTEMS } from '../game/state.js';
 import { SUBSYS_PARTS, lockIsShip, cycleSubsysPart, setSubsysPart } from '../game/subsys-aim.js';
 import { tradeQty } from '../game/trade-order.js';
 import { plotRoute, clearRoute, sanitizeSystemId } from '../game/nav.js';
@@ -291,6 +291,67 @@ function afterControls(ctx, name, token, queued, detail = '') {
   return ok(ctx, name);
 }
 
+function gateSelectRoutesDetail(ctx) {
+  const raw = ctx && ctx.gate && Array.isArray(ctx.gate.selectRoutes) ? ctx.gate.selectRoutes : null;
+  const routes = [];
+  if (raw) {
+    for (let i = 0; i < raw.length && routes.length < 16; i++) {
+      const id = raw[i];
+      if (typeof id === 'string' && id && !reservedName(id) && Object.hasOwn(SYSTEMS, id) && !routes.includes(id)) {
+        routes.push(id);
+      }
+    }
+  }
+  if (!routes.length) return 'no hub destinations are offered; see observe().gate.selectRoutes';
+  return `valid destinations: ${routes.join(', ')} — see observe().gate.selectRoutes`;
+}
+
+function actSelectGateDestination(ctx, name, args) {
+  if (ctx.flags && ctx.flags.docked === true) return fail(ctx, name, 'docked');
+  const gate = ctx && ctx.gate;
+  const selecting = !!(gate && gate.selecting === true && !(typeof gate.destination === 'string' && gate.destination));
+  if (!selecting) return fail(ctx, name, 'inactive', 'No gate destination selection is active.');
+  const api = ctx && ctx.gateApi;
+  if (!api || typeof api.selectDestination !== 'function') return fail(ctx, name, 'no-service');
+  const dest = args && Object.hasOwn(args, 'dest') ? args.dest : '';
+  if (typeof dest !== 'string' || !dest || reservedName(dest)) {
+    return fail(ctx, name, 'bad-args', 'dest must be a listed system id string.', gateSelectRoutesDetail(ctx));
+  }
+  let res = null;
+  try {
+    res = api.selectDestination(dest);
+  } catch {
+    return fail(ctx, name, 'no-service');
+  }
+  if (res && res.ok === true) return ok(ctx, name);
+  const reason = res && typeof res.reason === 'string' ? res.reason : '';
+  if (reason === 'inactive') return fail(ctx, name, 'inactive', 'No gate destination selection is active.');
+  if (reason === 'refused' || (res && res.refused === true)) {
+    return fail(ctx, name, 'refused', 'No passage.', 'Destination refuses passage at current faction standing.');
+  }
+  if (reason === 'unknown' || reason === 'unlisted') {
+    return fail(ctx, name, 'unlisted', 'Destination is not offered by this hub.', gateSelectRoutesDetail(ctx));
+  }
+  return fail(ctx, name, 'no-service');
+}
+
+function actAbortGateSelection(ctx, name) {
+  if (ctx.flags && ctx.flags.docked === true) return fail(ctx, name, 'docked');
+  const gate = ctx && ctx.gate;
+  const selecting = !!(gate && gate.selecting === true && !(typeof gate.destination === 'string' && gate.destination));
+  if (!selecting) return fail(ctx, name, 'inactive', 'No gate destination selection is active.');
+  const api = ctx && ctx.gateApi;
+  if (!api || typeof api.abortSelection !== 'function') return fail(ctx, name, 'no-service');
+  let aborted = false;
+  try {
+    aborted = api.abortSelection() === true;
+  } catch {
+    return fail(ctx, name, 'no-service');
+  }
+  if (!aborted) return fail(ctx, name, 'inactive', 'No gate destination selection is active.');
+  return ok(ctx, name);
+}
+
 function actPlotRoute(ctx, name, args) {
   const dest = Object.hasOwn(args, 'dest') ? args.dest : '';
   if (typeof dest !== 'string' || !dest || reservedName(dest)) {
@@ -529,6 +590,8 @@ function dispatchLive(ctx, name, args) {
     disengage(ctx, 'cancel');
     return ok(ctx, name);
   }
+  if (name === 'selectGateDestination') return actSelectGateDestination(ctx, name, args);
+  if (name === 'abortGateSelection') return actAbortGateSelection(ctx, name);
   if (name === 'approachDock') {
     const token = tryApproachDock(ctx);
     if (!token) {

@@ -67,6 +67,8 @@ export const COMMAND_NAMES = freeze([
   'applyPreset',
   'savePreset',
   'restockAll',
+  'selectGateDestination',
+  'abortGateSelection',
 ]);
 
 const COMMAND_SET = new Set(COMMAND_NAMES);
@@ -786,10 +788,11 @@ export const ROLE_STATUS = freeze({
   pilot: role(
     [
       'plotRoute', 'clearRoute', 'engageAutopilot', 'cancelAutopilot',
+      'selectGateDestination', 'abortGateSelection',
       'approachDock', 'dock', 'undock', 'pulse', 'afterburner',
       'setControl', 'clearControl',
     ],
-    'routes/AP/gates plus a bounded expiring manual-control lease',
+    'routes/AP/gates (including multi-destination hub slipstream selection/abort) plus a bounded expiring manual-control lease',
   ),
   trader: role(
     ['openService', 'trade', 'repairAll', 'feed', 'stationAction'],
@@ -855,6 +858,16 @@ export const COMMAND_SPECS = freeze({
     note: 'Issue #456: route autopilot stays continuously engaged across every intermediate system warp until arrival at the final destination, disengaging early only on hostile fire (reason underFire), Escape, manual helm takeover, or hard blockers (docked, dead, unreachable/missing gate).',
   }),
   cancelAutopilot: cmd({}, ['pilot']),
+  selectGateDestination: freeze({
+    args: freeze({ dest: 'listed system id string from observe().gate.selectRoutes while observe().gate.selecting is true' }),
+    roles: freeze(['pilot']),
+    note: 'Issue #486: resolves an active multi-destination Lamplighter Hub slipstream selection via the same route-list and standing-refusal checks as the player picker. Fails closed when inactive, unlisted, unknown, or refused (token docked/inactive/bad-args/unlisted/refused/no-service).',
+  }),
+  abortGateSelection: freeze({
+    args: freeze({}),
+    roles: freeze(['pilot']),
+    note: 'Issue #486: exits an active multi-destination Lamplighter Hub slipstream selection without jumping (equivalent to Escape in the selector), placing the ship clear of the bore facing into the system. Fails closed when inactive (token docked/inactive/no-service).',
+  }),
   approachDock: freeze({
     args: freeze({}), roles: freeze(['pilot']),
     note: 'Fly to the current station with sun/body avoidance: autopilot mode dock. Requests beyond 1000 u from the +X stage begin in cruise, with predictive ship/asteroid clearance and braking, then brake to stage within 200 u (1000 u from a blocking station), followed by corridor/settle/docking. Nearby requests and nearby station detours keep creep. Existing named helm/station refusals apply; hostile fire during approach disengages with reason underFire. Issue #268: after a jump, observe() can read nav.status arrived while the gate fade is still charging — the whole fade window publishes nav.settling true, and helm commands stay refused (token jumping) until observe().gate.jumping reads false; wait on gate.jumping before approachDock, dock or setControl.',

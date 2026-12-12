@@ -1000,7 +1000,8 @@ export function initShip(ctx) {
       }
 
       const held = berthHeld(ctx);
-      if (!docked && !held) {
+      const gateSelecting = !!(ctx.gate && ctx.gate.selecting === true);
+      if (!docked && !held && !gateSelecting) {
         // Explicit docking owns thrust. Retire an existing raw burn here,
         // where the burner timers live, and reject queued agent burn edges.
         // Fresh physical Space already cancels the dock helm in autopilot.
@@ -1280,6 +1281,22 @@ export function initShip(ctx) {
 
         // Player roll is a real axis now. Do not add a fake visual bank.
         bankAngle += (0 - bankAngle) * (1 - Math.exp(-AUTOBANK_LERP_RATE * dt));
+      } else if (gateSelecting && !docked) {
+        // Multi-destination hub slipstream hold (#486): suspend flight integration
+        // and zero velocity inside the aperture so the ship never drifts away while
+        // waiting on destination selection or abort. Do not write input.throttle.
+        if (ship.burnerActive) {
+          ship.burnerActive = false;
+          ship.burnerReadyAt = time + shipCfg.afterburner.cooldown;
+          agentBurnerOwned = false;
+        }
+        ship.velocity.set(0, 0, 0);
+        ship.speed = 0;
+        ship.driftActive = false;
+        ctx.flags.matchSpeed = false;
+        realigning = false;
+        bankAngle += (0 - bankAngle) * (1 - Math.exp(-AUTOBANK_LERP_RATE * dt));
+        _forward.set(0, 0, -1).applyQuaternion(root.quaternion);
       } else if (held && !docked) {
         // Berth hold: skip player flight integrate. Keep velocity for RESUME.
         bankAngle += (0 - bankAngle) * (1 - Math.exp(-AUTOBANK_LERP_RATE * dt));

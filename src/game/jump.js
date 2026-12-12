@@ -229,7 +229,7 @@ export function initJump(ctx) {
   function update(dt) {
     consumeVisitReset();
     if (berthHeld(ctx)) return;
-    if (!ctx.gate.jumping || ctx.gate.selecting === true) {
+    if (!ctx.gate.jumping || ctx.gate.selecting === true || !ctx.gate.destination) {
       // Same-frame consumption of gate.js's request (including destination pick from multi-route gate).
       for (let i = 0; i < ctx.events.length; i++) {
         const e = ctx.events[i];

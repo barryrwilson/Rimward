@@ -817,6 +817,8 @@ export function initGate(ctx) {
       selectingHub.to = destId;
     }
     selectingHub = null;
+    ctx.gate.selecting = false;
+    ctx.gate.selectRoutes = null;
     ctx.emit('jumpRequested', { to: destId });
     return { ok: true };
   }
@@ -842,12 +844,21 @@ export function initGate(ctx) {
       shipObj.position.copy(abortGatePos).addScaledVector(abortTowardCenter, JUMP.arrivalOffset);
       abortLookTarget.copy(shipObj.position).sub(abortTowardCenter);
       shipObj.lookAt(abortLookTarget);
-      ctx.ship.velocity.set(0, 0, -1).applyQuaternion(shipObj.quaternion)
-        .multiplyScalar(JUMP.arrivalDrift);
+      if (ctx.ship.velocity) {
+        ctx.ship.velocity.set(0, 0, -1).applyQuaternion(shipObj.quaternion)
+          .multiplyScalar(JUMP.arrivalDrift);
+        ctx.ship.speed = ctx.ship.velocity.length();
+      }
       ctx.ship.postJumpHold = true;
     }
     return true;
   }
+
+  // Session-only control surface shared by the transit picker and Agent API v2 (#486).
+  ctx.gateApi = Object.freeze({
+    selectDestination,
+    abortSelection,
+  });
 
   // Gate transit cinematic controller (HDR slipstream pass + telemetry + multi-route selector).
   const transit = createGateTransitController(ctx, {
@@ -911,10 +922,14 @@ export function initGate(ctx) {
     if (!ctx.gate.selecting && selectingHub) {
       selectingHub = null;
     }
-    if (ctx.flags.docked && ctx.gate.selecting) {
+    if ((ctx.flags.docked || ctx.player?.destroyed === true) && ctx.gate.selecting) {
       selectingHub = null;
       ctx.gate.selecting = false;
       ctx.gate.selectRoutes = null;
+      if (!ctx.gate.destination) {
+        ctx.gate.jumping = false;
+        ctx.gate.progress = 0;
+      }
     }
 
     const jumping = ctx.gate.jumping;
@@ -1019,10 +1034,11 @@ export function initGate(ctx) {
       && near && near !== boreLatch
       && !apRouteActive && !apDockActive && !apDockPending && !postJumpHold
       && !ctx.flags.docked && !ctx.flags.paused
+      && !(ctx.player && ctx.player.destroyed === true)
       && !jumping && !berthHeld(ctx)
     );
 
-    if (inZone && !ctx.flags.docked && !jumping && !berthHeld(ctx) && apJump) {
+    if (inZone && !ctx.flags.docked && !(ctx.player && ctx.player.destroyed === true) && !jumping && !berthHeld(ctx) && apJump) {
       boreLatch = near;
       ctx.emit('jumpRequested', { to: near.to });
     } else if (manualFlyIn) {
