@@ -13,6 +13,8 @@
     "release:package": "pwsh -NoProfile -File scripts/package-release.ps1",
     "preview": "vite preview",
     "test:boot": "node scripts/run-boot-tests.mjs",
+    "test:hunt-observe-parity": "node --import ./scripts/with-css-stub.mjs scripts/issue-489-hunt-observe-lastseen-heat-test.mjs",
+    "test:hunt-observe-parity-live": "node scripts/issue-489-hunt-observe-lastseen-heat-live-probe.mjs",
     "test:lawful-capitulation-fear": "node --import ./scripts/with-css-stub.mjs scripts/issue-488-lawful-capitulation-fear-test.mjs",
     "test:lawful-capitulation-fear-live": "node scripts/issue-488-lawful-capitulation-fear-live-probe.mjs",
     "test:hunter-balance": "node --import ./scripts/with-css-stub.mjs scripts/issue-487-hunter-combat-balance-test.mjs",

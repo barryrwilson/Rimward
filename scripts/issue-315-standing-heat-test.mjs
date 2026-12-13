@@ -242,8 +242,8 @@ check('B5 a row binding no living quarry carries no heat', () => {
   assert.equal(ctx.stationDesk.peekBountyHeat(nonBounty), null, 'non-bounty rows carry no heat');
   openBoard();
   for (const row of jobRows()) {
-    if (row.kind === 'bounty') continue;
-    assert.ok(!Object.hasOwn(row, 'heat'), 'non-bounty agent row carries no heat: ' + row.id);
+    if (row.kind === 'bounty' || row.kind === 'hunt') continue;
+    assert.ok(!Object.hasOwn(row, 'heat'), 'non-bounty/non-hunt agent row carries no heat: ' + row.id);
   }
 });
 

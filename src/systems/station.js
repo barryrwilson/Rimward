@@ -3635,8 +3635,9 @@ function nextHuntId(jobs, sysId) {
  * the hull behind the tier is the record itself; nothing here rewrites it.
  */
 function huntTierOf(rec) {
-  if (rec && (rec.reaverTier === 'veteran'
-    || (Number.isFinite(rec.bounty) && rec.bounty >= HUNT_HARD_BOUNTY_AT))) return 'hard';
+  if (rec && ((Object.hasOwn(rec, 'reaverTier') && rec.reaverTier === 'veteran')
+    || (Object.hasOwn(rec, 'bounty') && typeof rec.bounty === 'number'
+      && Number.isFinite(rec.bounty) && rec.bounty >= HUNT_HARD_BOUNTY_AT))) return 'hard';
   return 'standard';
 }
 
@@ -3732,6 +3733,64 @@ function huntHauntPhrase(ctx, sysId, rec) {
     const laneMid = wps.find((w) => dist2(w, sp) > 200 * 200);
     if (laneMid) return `working the ${stationName}–gate lane`;
     return `loitering just off ${stationName}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Issue #489: resolve the living pirate record bound by an offered or
+ * accepted hunt row. Read-only, zero-RNG, prototype-safe; returns null when
+ * the row is not an offered/accepted hunt or its bound record is missing,
+ * dead, captured, derelict, or escaped out of its origin system. Shared by
+ * the Jobs card and observe().jobs so both quote one truth.
+ */
+function resolveLiveHuntQuarry(ctx, job) {
+  if (!ctx || typeof ctx !== 'object' || !ctx.world || typeof ctx.world !== 'object') return null;
+  if (!job || typeof job !== 'object') return null;
+  if (!Object.hasOwn(job, 'kind') || job.kind !== 'hunt') return null;
+  if (!Object.hasOwn(job, 'state') || (job.state !== 'offered' && job.state !== 'accepted')) return null;
+  if (!Object.hasOwn(job, 'id') || !Object.hasOwn(job, 'originSystem') || !Object.hasOwn(job, 'recordId')) return null;
+  const rec = resolveHuntRecord(ctx, job);
+  if (!rec) return null;
+  if (rec.state === 'dead' || rec.state === 'captured' || rec.state === 'derelict') return null;
+  if (rec.escapedFrom === job.originSystem) return null;
+  return rec;
+}
+
+/**
+ * Issue #489: the static haunt phrase for a live offered or accepted hunt
+ * row (#271 vocabulary via huntHauntPhrase). Derived from the living bound
+ * record's authored route against its origin system — zero live coordinates,
+ * zero live handles, zero RNG, zero persisted fields. Returns null when the
+ * row binds no living quarry or carries no valid route geometry.
+ */
+export function huntLastSeenPhrase(ctx, job) {
+  try {
+    const rec = resolveLiveHuntQuarry(ctx, job);
+    if (!rec) return null;
+    const phrase = huntHauntPhrase(ctx, job.originSystem, rec);
+    return typeof phrase === 'string' && phrase ? phrase : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Issue #489: the hunt heat read a Jobs card or observe().jobs row quotes —
+ * the posted price on the living bound quarry plus #272's danger tier
+ * (`standard` | `hard`), matching #315's bounty heat shape `{ bounty, tier }`.
+ * Read-only, zero-RNG, prototype-safe; returns null when the row binds no
+ * living quarry or lacks a finite positive bounty.
+ */
+export function huntHeatOf(ctx, job) {
+  try {
+    const rec = resolveLiveHuntQuarry(ctx, job);
+    if (!rec || !Object.hasOwn(rec, 'bounty')
+      || typeof rec.bounty !== 'number' || !Number.isFinite(rec.bounty) || !(rec.bounty > 0)) {
+      return null;
+    }
+    return { bounty: Math.round(rec.bounty), tier: huntTierOf(rec) };
   } catch {
     return null;
   }
@@ -9130,11 +9189,11 @@ export function initStation(ctx) {
         const originId = Object.hasOwn(SYSTEMS, job.originSystem) ? job.originSystem : currentId;
         const stationName = miningStationName(originId) ?? 'the dock';
         title = `Hunt ${name}`;
-        // Issue #271: the live card re-derives the haunt phrase so an accepted
-        // card and its offered sibling always read the same lane truth.
-        const rec = resolveHuntRecord(ctx, job);
-        const haunt = huntHauntPhrase(ctx, originId, rec);
-        const base = huntTierBase(name, stationName, huntTierOf(rec));
+        // Issue #271 / #489: the live card and observe().jobs share the same
+        // read-only desk evaluators so both quote identical lane truth and tier.
+        const haunt = huntLastSeenPhrase(ctx, job);
+        const heat = huntHeatOf(ctx, job);
+        const base = huntTierBase(name, stationName, heat ? heat.tier : 'standard');
         // Issue #265/#285: the board states the cost of mercy up front — the
         // contracted kill is lawful work, not an atrocity. Shared constant
         // with makeHuntJob, so the card and the persisted copy stay identical.
@@ -9259,15 +9318,13 @@ export function initStation(ctx) {
       } else if (job.kind === 'hunt') {
         const name = huntCardName(ctx, job);
         const originId = Object.hasOwn(SYSTEMS, job.originSystem) ? job.originSystem : currentId;
-        const rec = resolveHuntRecord(ctx, job);
-        const base = rec && rec.bounty > 0 && Number.isFinite(rec.bounty)
-          ? Math.round(rec.bounty)
-          : (Number.isFinite(job.reward) ? job.reward : 0);
+        const heat = huntHeatOf(ctx, job);
+        const base = heat ? heat.bounty : (Number.isFinite(job.reward) ? job.reward : 0);
         const est = job.state === 'accepted'
           ? (Number.isFinite(job.payQuoted) ? clampJobPay(job.payQuoted) : 0)
           : jobPayFor(ctx, originId, base);
         rewardLine = `Hunt ${name} in this system — pays ${est} UU`;
-        huntTierNote = huntTierOf(rec) === 'hard' ? 'HARDENED QUARRY — a veteran crew. They hit back; repair before you dock.' : null;
+        huntTierNote = heat?.tier === 'hard' ? 'HARDENED QUARRY — a veteran crew. They hit back; repair before you dock.' : null;
       } else if (job.kind === 'passenger') {
         // Issue #472: one source of truth with the API row (peekJobReward) —
         // offered cards quote the live origin fare, accepted cards keep payQuoted.
@@ -12109,6 +12166,8 @@ export function initStation(ctx) {
     peekJobReturn,
     bountyLastSeenPhrase: (job) => bountyLastSeenPhrase(ctx, job),
     peekBountyHeat: (job) => bountyHeatOf(ctx, job),
+    huntLastSeenPhrase: (job) => huntLastSeenPhrase(ctx, job),
+    peekHuntHeat: (job) => huntHeatOf(ctx, job),
     peekPirateLanePhrase: (sysId = currentId) => pirateLanePhrase(ctx, sysId),
     peekShadow,
     peekShadowStatus,

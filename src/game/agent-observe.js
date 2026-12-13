@@ -557,24 +557,31 @@ function jobRow(ctx, j) {
   // Issue #294: same objective convention for the accepted patrol row — the
   // counting rule restated from the constants the board card prints.
   if (row.kind === 'patrol' && row.state === 'accepted') row.objective = patrolObjective(ctx, j);
-  // Issue #301: the agent row quotes the same last-seen read the Jobs card
-  // derives (#292 accepted, #301 offered) — one source of truth, no second
-  // rule set, and absent means the desk had no lane evidence to print.
+  // Issue #301 / #489: the agent row quotes the same last-seen read the Jobs
+  // card derives (#292/#301 pirate bounties, #271/#489 hunts) — one source of
+  // truth, no second rule set, and absent means no living quarry/lane evidence.
   if (row.kind === 'bounty' && row.state !== 'done'
     && typeof row.id === 'string' && row.id.startsWith('bounty-pirate-')) {
     const phrase = ctx.stationDesk?.bountyLastSeenPhrase?.(j);
     if (typeof phrase === 'string' && phrase) row.lastSeen = phrase;
+  } else if (row.kind === 'hunt' && (row.state === 'offered' || row.state === 'accepted')) {
+    const phrase = ctx.stationDesk?.huntLastSeenPhrase?.(j);
+    if (typeof phrase === 'string' && phrase) row.lastSeen = phrase;
   }
-  // Issue #315: the bounty heat the row binds — the posted price on the living
-  // quarry plus #272's danger tier — so a standing change is measurable, not
-  // just visible. Same desk evaluator the card reads; absent means the desk
-  // found no living quarry behind the row.
-  if (row.kind === 'bounty' && row.state !== 'done') {
-    const heat = ctx.stationDesk?.peekBountyHeat?.(j);
-    if (heat && typeof heat === 'object'
-      && typeof heat.bounty === 'number' && Number.isFinite(heat.bounty)
-      && typeof heat.tier === 'string' && heat.tier) {
-      row.heat = { bounty: Math.round(heat.bounty), tier: heat.tier };
+  // Issue #315 / #489: the quarry heat the row binds — the posted price on the
+  // living quarry plus #272's danger tier — on both bounty and hunt rows. Same
+  // desk evaluator the card reads; absent means no living quarry behind the row.
+  if ((row.kind === 'bounty' && row.state !== 'done')
+    || (row.kind === 'hunt' && (row.state === 'offered' || row.state === 'accepted'))) {
+    const heat = row.kind === 'hunt'
+      ? ctx.stationDesk?.peekHuntHeat?.(j)
+      : ctx.stationDesk?.peekBountyHeat?.(j);
+    const hb = heat && typeof heat === 'object' ? own(heat, 'bounty') : undefined;
+    const ht = heat && typeof heat === 'object' ? own(heat, 'tier') : undefined;
+    if (typeof hb === 'number' && Number.isFinite(hb)
+      && (row.kind !== 'hunt' || hb > 0)
+      && (ht === 'standard' || ht === 'hard')) {
+      row.heat = { bounty: Math.round(hb), tier: ht };
     }
   }
   if (typeof title === 'string' && title) row.title = title;
