@@ -28,7 +28,7 @@ import { agentOwnsShip, neutralizeReticle } from './controls.js';
 import { hasSurveyMarker } from '../game/survey-nav.js';
 import { isHuntQuarry } from '../game/prize.js'; // issue #271: a bound quarry reads CONTRACT on the bracket
 import { recoveryPod } from '../game/recovery.js';
-import { plotRoute } from '../game/nav.js';
+import { plotRoute, isNavStandingBlocked } from '../game/nav.js';
 import { resolveActiveContracts } from '../game/job-tracker.js';
 import { getModule } from '../game/modules.js';
 import {
@@ -1075,6 +1075,8 @@ function toastForEvent(e, ctx, mem) {
         const dockFailure = line === DOCK_APPROACH_LINES.blocked
           || line === DOCK_APPROACH_LINES.impact;
         const warnLine = line === AP_LINES.underFire
+          || line === AP_LINES.jumpRefused
+          || line === AP_LINES.routeRefused
           || line === DOCK_APPROACH_LINES.underFire
           || line === AM_LINES.underFire;
         return { text: line, cls: dockFailure ? 'comm rw-toast-dock-failure' : warnLine ? 'warn' : 'comm' };
@@ -3693,7 +3695,7 @@ export function initHud(ctx) {
         const destText = navReadoutOn ? (navInfo.destName || '—') : '';
         const jumpsText = jumpsOn ? String(navInfo.remaining) : '';
         let statusText = '';
-        if (navInfo.kind === 'blocked') statusText = 'NO ROUTE';
+        if (navInfo.kind === 'blocked') statusText = isNavStandingBlocked(ctx) ? 'NO PASSAGE' : 'NO ROUTE';
         else if (navInfo.kind === 'arrived' && navReadoutOn) statusText = 'ARRIVED';
         const sig = nextText + '|' + destText + '|' + jumpsText;
         if (navReroute) {

@@ -18,6 +18,13 @@ export const JUMP_REFUSE_SKIP = new Set(['unknowables', 'hollow', 'independent']
 
 const refusedDestThisVisit = new Set();
 
+let onJumpRefused = () => {};
+
+/** Registered by autopilot.js so a standing-refused hop disengages route autopilot without an import cycle. */
+export function registerJumpRefusedHandler(fn) {
+  onJumpRefused = typeof fn === 'function' ? fn : () => {};
+}
+
 export function resetJumpRefuseVisit() {
   refusedDestThisVisit.clear();
 }
@@ -114,6 +121,11 @@ export function initJump(ctx) {
         if (typeof ctx.emit === 'function') {
           ctx.emit('commLine', { text: JUMP_REFUSE_LINE });
         }
+      }
+      try {
+        onJumpRefused(ctx, to);
+      } catch {
+        /* never throw */
       }
       return;
     }

@@ -1,6 +1,7 @@
 import { SYSTEMS } from './state.js';
 import { SAFE_ID, ID_MAX, stripControlChars } from './save.js';
 import { clearQueuedDock } from './dock-queue.js';
+import { destJumpRefused, JUMP_REFUSE_STANDING } from './jump.js';
 
 /**
  * Galaxy route persist + BFS. Owns world.nav. No chart UI. No state.js write.
@@ -143,17 +144,33 @@ function pathEdgesOk(path) {
   return true;
 }
 
-export function findRoutePath(from, dest) {
+/**
+ * True when any outbound hop along `path` (indices 1..N-1) refuses inbound
+ * jumps under `reputation`. `path[0]` (the current system) is never checked.
+ */
+export function pathJumpRefused(path, reputation) {
+  if (!Array.isArray(path) || path.length < 2) return false;
+  if (!reputation || typeof reputation !== 'object' || Array.isArray(reputation)) return false;
+  for (let i = 1; i < path.length; i++) {
+    if (!Object.hasOwn(path, i)) continue;
+    if (destJumpRefused(path[i], reputation)) return true;
+  }
+  return false;
+}
+
+export function findRoutePath(from, dest, reputation = null) {
   const start = sanitizeSystemId(from);
   const end = sanitizeSystemId(dest);
   if (!start || !end) return null;
   if (start === end) return [start];
-  return bfsPath(start, end);
+  return bfsPath(start, end, reputation);
 }
 
-function bfsPath(from, dest) {
+function bfsPath(from, dest, reputation = null) {
   const cap = systemCount();
   if (!from || !dest || from === dest) return null;
+  const checkRep = !!(reputation && typeof reputation === 'object' && !Array.isArray(reputation));
+  if (checkRep && destJumpRefused(dest, reputation)) return null;
   const prev = new Map();
   prev.set(from, null);
   const q = [from];
@@ -165,6 +182,7 @@ function bfsPath(from, dest) {
     for (let i = 0; i < ns.length; i++) {
       const n = ns[i];
       if (prev.has(n)) continue;
+      if (checkRep && destJumpRefused(n, reputation)) continue;
       prev.set(n, cur);
       q.push(n);
     }
@@ -181,6 +199,57 @@ function bfsPath(from, dest) {
   if (rev.length < 2 || rev.length > cap) return null;
   if (rev[0] !== from || rev[rev.length - 1] !== dest) return null;
   return rev;
+}
+
+/**
+ * Classify why a route from `from` to `dest` has no standing-legal path under `reputation`.
+ * Returns 'destRefused' | 'hopRefused' | '' ('' means legal or topologically disconnected).
+ */
+export function routeStandingBlockKind(from, dest, reputation) {
+  const start = sanitizeSystemId(from);
+  const end = sanitizeSystemId(dest);
+  if (!start || !end || start === end) return '';
+  if (!reputation || typeof reputation !== 'object' || Array.isArray(reputation)) return '';
+  if (destJumpRefused(end, reputation)) return bfsPath(start, end) ? 'destRefused' : '';
+  if (bfsPath(start, end, reputation)) return '';
+  return bfsPath(start, end) ? 'hopRefused' : '';
+}
+
+export function blockedRouteLine(dest, blockKind) {
+  const name = systemName(dest);
+  if (blockKind === 'destRefused') {
+    return `No passage — ${name} refuses inbound jumps (standing below ${JUMP_REFUSE_STANDING}).`;
+  }
+  if (blockKind === 'hopRefused') {
+    return `No passage — all routes to ${name} cross standing-refused gates.`;
+  }
+  return `No route to ${name} from here.`;
+}
+
+/** True when `world.nav` is currently 'blocked' specifically due to inbound standing refusal. */
+export function isNavStandingBlocked(ctx) {
+  const world = ctx && ctx.world;
+  if (!world || typeof world !== 'object') return false;
+  const bag = world.nav;
+  if (!bag || typeof bag !== 'object' || Array.isArray(bag)) return false;
+  if (own(bag, 'status') !== 'blocked') return false;
+  const dest = sanitizeSystemId(own(bag, 'dest'));
+  const here = sanitizeSystemId(world.currentSystem);
+  if (!dest || !here || dest === here) return false;
+  return routeStandingBlockKind(here, dest, world.reputation) !== '';
+}
+
+export function navStandingBlockedLine(ctx) {
+  const world = ctx && ctx.world;
+  if (!world || typeof world !== 'object') return '';
+  const bag = world.nav;
+  if (!bag || typeof bag !== 'object' || Array.isArray(bag)) return '';
+  if (own(bag, 'status') !== 'blocked') return '';
+  const dest = sanitizeSystemId(own(bag, 'dest'));
+  const here = sanitizeSystemId(world.currentSystem);
+  if (!dest || !here || dest === here) return '';
+  const kind = routeStandingBlockKind(here, dest, world.reputation);
+  return kind ? blockedRouteLine(dest, kind) : '';
 }
 
 function sanitizePath(rawPath) {
@@ -275,8 +344,8 @@ export function sanitizeNav(ctx) {
     dropNav(world);
     return;
   }
-  if (!pathEdgesOk(sliced)) {
-    const fresh = bfsPath(here, dest);
+  if (!pathEdgesOk(sliced) || pathJumpRefused(sliced, world.reputation)) {
+    const fresh = bfsPath(here, dest, world.reputation);
     if (!fresh) {
       writeNav(world, dest, [], 0, 'blocked');
       return;
@@ -313,11 +382,12 @@ export function plotRoute(ctx, dest) {
   // behind it — even when the destination is the same one. Only the automatic
   // per-jump recalcOnLoad update leaves a live intent alone.
   clearQueuedDock();
-  const path = bfsPath(here, id);
+  const rep = ctx.world.reputation;
+  const path = bfsPath(here, id, rep);
   if (!path) {
     writeNav(ctx.world, id, [], 0, 'blocked');
     emitNavRoute(ctx, id, 0, 'blocked');
-    emitComm(ctx, `No route to ${systemName(id)} from here.`);
+    emitComm(ctx, blockedRouteLine(id, routeStandingBlockKind(here, id, rep)));
     return;
   }
   writeNav(ctx.world, id, path, path.length - 1, 'plotted');
@@ -364,12 +434,13 @@ export function recalcOnLoad(ctx, event) {
     emitComm(ctx, `Arrived at ${systemName(dest)}.`);
     return;
   }
-  const path = bfsPath(here, dest);
+  const rep = ctx.world.reputation;
+  const path = bfsPath(here, dest, rep);
   if (!path) {
     // A blocked route has nothing to fly; the helm comes off as before.
     writeNav(ctx.world, dest, [], 0, 'blocked');
     emitNavRoute(ctx, dest, 0, 'blocked');
-    emitComm(ctx, `No route to ${systemName(dest)} from here.`);
+    emitComm(ctx, blockedRouteLine(dest, routeStandingBlockKind(here, dest, rep)));
     return;
   }
   writeNav(ctx.world, dest, path, path.length - 1, 'plotted', keepLease);
@@ -386,12 +457,13 @@ function recalcIfNeeded(ctx) {
   const here = sanitizeSystemId(ctx.world.currentSystem);
   const status = own(bag, 'status');
   if (status === 'plotted' && Array.isArray(bag.path) && here && bag.path[0] === here
-      && bag.path[bag.path.length - 1] === dest) {
+      && bag.path[bag.path.length - 1] === dest
+      && !pathJumpRefused(bag.path, ctx.world.reputation)) {
     return;
   }
   if (status === 'arrived' && here === dest) return;
   if (status === 'blocked' && here && here !== dest) {
-    const path = bfsPath(here, dest);
+    const path = bfsPath(here, dest, ctx.world.reputation);
     if (!path) return;
   }
   recalcOnLoad(ctx, { to: here });

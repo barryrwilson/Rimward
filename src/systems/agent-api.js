@@ -8,7 +8,8 @@
 import { COMMODITIES, SYSTEMS } from '../game/state.js';
 import { SUBSYS_PARTS, lockIsShip, cycleSubsysPart, setSubsysPart } from '../game/subsys-aim.js';
 import { tradeQty } from '../game/trade-order.js';
-import { plotRoute, clearRoute, sanitizeSystemId } from '../game/nav.js';
+import { plotRoute, clearRoute, sanitizeSystemId, isNavStandingBlocked, navStandingBlockedLine } from '../game/nav.js';
+import { JUMP_REFUSE_LINE } from '../game/jump.js';
 import { clearQueuedDock } from '../game/dock-queue.js';
 import { originChoices } from '../game/origins.js';
 import {
@@ -367,6 +368,9 @@ function actPlotRoute(ctx, name, args) {
   const status = Object.hasOwn(nav, 'status') ? nav.status : '';
   if (nav.dest !== id || (status !== 'plotted' && status !== 'blocked')) {
     return fail(ctx, name, 'noDest', apLine('noDest'));
+  }
+  if (status === 'blocked' && isNavStandingBlocked(ctx)) {
+    return fail(ctx, name, 'jumpRefused', navStandingBlockedLine(ctx) || JUMP_REFUSE_LINE);
   }
   return ok(ctx, name);
 }
