@@ -259,7 +259,7 @@ const result = await runLive('issue-495-gilded-self-lock', async ({ c, result, a
       hasRefusalNote: notes.includes('The desk will not take them.'),
     };
   })()`);
-  assert.equal(afterTransfer.credits, 1480, 'Veridian transfer credited +480 UU');
+  assert.equal(afterTransfer.credits, 2300, 'Veridian transfer credited +1300 UU');
   assert.equal(afterTransfer.gildedRep, 4, 'Gilded standing +4 from Veridian transfer');
   assert.equal(afterTransfer.veridianRep, -16, 'Veridian standing -16');
   assert.equal(afterTransfer.offerCount, 0, 'zero Offer buttons remain for Gilded playerKill crew');
@@ -283,7 +283,7 @@ const result = await runLive('issue-495-gilded-self-lock', async ({ c, result, a
       cargoLen: x.cargo.length,
     };
   })()`);
-  assert.equal(afterReturn.credits, 1480, 'Return survivors leaves credits unchanged');
+  assert.equal(afterReturn.credits, 2300, 'Return survivors leaves credits unchanged');
   assert.equal(afterReturn.gildedRep, 6, 'Gilded standing +6 after returning own crew (never -6 self-lock)');
   assert.equal(afterReturn.cargoLen, 0, 'hold cleared cleanly');
   await checkpoint('gc-auction-after-return');

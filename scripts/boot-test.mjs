@@ -5098,7 +5098,8 @@ undockStation();
 travelTo('freehold', 'wave24 freehold control leg');
 dockAtCurrentStation('dock freehold (wave24 control)');
 w24Damage();
-const freeholdEpicMult24 = epicEffects(ctx, 'freehold').repairMult ?? 1; // epic applies at authored stations
+const { lawfulFearRepairMult: lawfulFearRepairMult496 } = await import('../src/game/piracy-balance.js');
+const freeholdEpicMult24 = (epicEffects(ctx, 'freehold').repairMult ?? 1) * lawfulFearRepairMult496(ctx, 'freehold'); // epic + high-fear lawful watch (#496)
 const expectedFreeholdRepair24 = w24RepairExpected(freeholdEpicMult24);
 const creditsBeforeRepair24a = ctx.world.credits;
 const screen24a = w24RepairScreen('wave24 freehold');
@@ -5123,7 +5124,9 @@ travelTo('fx_liron', 'wave24 ferrous leg');
 dockAtCurrentStation('dock fx_liron (wave24 repair)');
 w24Damage();
 const ferrousFx24 = epicEffects(ctx, 'ferrous'); // no EPICS entry — neutral
-const expectedFerrousRepair24 = w24RepairExpected((ferrousFx24.repairMult ?? 1) * FACTION_SERVICES.ferrous.repairMult);
+const expectedFerrousRepair24 = w24RepairExpected(
+  (ferrousFx24.repairMult ?? 1) * FACTION_SERVICES.ferrous.repairMult * lawfulFearRepairMult496(ctx, 'ferrous'),
+);
 const creditsBeforeRepair24b = ctx.world.credits;
 const screen24b = w24RepairScreen('wave24 fx_liron');
 screen24b.btn?.click();
@@ -14486,9 +14489,9 @@ removeLiveShip(w42indyCtx, w42indy);
     tick(1, 'wave66 mixed confirm');
     const freeholdGone = !ctx.cargo.some((r) => r.faction === 'freehold' && r.commodity === 'survivor');
     const pkLeft = ctx.cargo.filter((r) => r.commodity === 'survivor' && r.faction === 'veridian' && r.source === 'playerKill');
-    mixedConfirmOne = !!confirm0 && freeholdGone && ctx.world.credits === credits0 + 320;
+    mixedConfirmOne = !!confirm0 && freeholdGone && ctx.world.credits === credits0 + 800;
     mixedOtherRemains = pkLeft.length === 1 && pkLeft[0].units === 1;
-    mixedOtherUu = overlayHas('240 UU') && overlayButtonCount('Offer to the Chain') === 1;
+    mixedOtherUu = overlayHas('650 UU') && overlayButtonCount('Offer to the Chain') === 1;
     oversizeRowKept = ctx.cargo.some((r) => r.commodity === 'survivor' && r.units === 99);
     milestoneOnce = Array.isArray(ctx.world.milestones)
       && ctx.world.milestones.filter((id) => id === 'peopleTrafficked').length === 1
@@ -14507,7 +14510,7 @@ removeLiveShip(w42indyCtx, w42indy);
     const confirm2 = findOverlayButton('Confirm transfer');
     if (confirm2) confirm2.click();
     tick(1, 'wave66 double second');
-    doubleNoSecondPay = afterFirst === credits1 + 240
+    doubleNoSecondPay = afterFirst === credits1 + 650
       && ctx.world.credits === afterFirst
       && !ctx.cargo.some((r) => r.commodity === 'survivor' && r.faction === 'veridian')
       && ctx.world.milestones.filter((id) => id === 'peopleTrafficked').length === 1;
@@ -17815,7 +17818,7 @@ removeLiveShip(w42indyCtx, w42indy);
     && w80KillDelta === -5;
 
   const bioPodStay = w80Rescue.otherRep === 4 && w80Rescue.playerKillRep === 1
-    && w80ListUu.other === 160 && w80ListUu.playerKill === 240
+    && w80ListUu.other === 400 && w80ListUu.playerKill === 650
     && /freehold \+= PATROL_REP/.test(station80);
 
   const w80 = {

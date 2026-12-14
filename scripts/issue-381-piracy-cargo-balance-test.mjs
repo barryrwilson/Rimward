@@ -13,14 +13,15 @@
  *       refinedMetals, rawOre, livingRock); no exotic ore or contraband spawns;
  *     - no freighter manifest contains duplicate commodity keys;
  *     - mundane bulk staples (provisions, refinedMetals, rawOre) make up ~95%
- *       of freighter cargo slots (3–12 units/slot), while livingRock is rare
- *       (~5% of slots, matching Band 0–2 asteroid field weight in state.js);
- *     - when a freighter carries livingRock, its lot is 1–2 specimen units
+ *       of freighter cargo slots (1–3 units/slot post-#496), while livingRock
+ *       is rare (~5% of slots, matching Band 0–2 asteroid field weight in state.js);
+ *     - when a freighter carries livingRock, its lot is 1 specimen unit
  *       (never a 3–12 unit bulk windfall pod worth up to 8,940 UU at Veridian).
  *  3. Expected freighter manifest value & piracy cargo revenue share:
- *     - mean freighter manifest book value drops from ~3,042 UU to ~1,716 UU;
- *     - livingRock share of total freighter cargo value drops from ~56.1%
- *       (73.3% of realized piracy cargo sales in #335) to < 5%.
+ *     - mean freighter manifest book value stays trimmed to ~477 UU (#496,
+ *       down from ~1,716 UU post-#381 and ~3,042 UU pre-#381);
+ *     - livingRock share of total freighter cargo value stays < 12%
+ *       (down from ~56.1% / 73.3% of realized piracy cargo sales pre-#381).
  *
  * Run: node --import ./scripts/with-css-stub.mjs scripts/issue-381-piracy-cargo-balance-test.mjs
  */
@@ -116,12 +117,12 @@ await check('ensureBank across all 101 systems preserves exact 5,892 Math.random
         seenKeys.add(item.commodity);
 
         if (item.commodity === 'livingRock') {
-          assert.ok(Number.isInteger(item.units) && item.units >= 1 && item.units <= 2,
-            `${sysId}/${rec.id}: livingRock units ${item.units} must be in 1..2`);
+          assert.ok(Number.isInteger(item.units) && item.units === 1,
+            `${sysId}/${rec.id}: livingRock units ${item.units} must be 1 (#496)`);
           hasLR = true;
         } else {
-          assert.ok(Number.isInteger(item.units) && item.units >= 3 && item.units <= 12,
-            `${sysId}/${rec.id}: staple ${item.commodity} units ${item.units} must be in 3..12`);
+          assert.ok(Number.isInteger(item.units) && item.units >= 1 && item.units <= 3,
+            `${sysId}/${rec.id}: staple ${item.commodity} units ${item.units} must be in 1..3 (#496)`);
         }
 
         totalSlots++;
@@ -151,12 +152,12 @@ await check('ensureBank across all 101 systems preserves exact 5,892 Math.random
   // Freighters carrying any livingRock is ~7.5% (band [5%, 10%]), down from 37.88%
   assert.ok(lrShipShare >= 0.05 && lrShipShare <= 0.10,
     `freighters carrying livingRock ${(lrShipShare * 100).toFixed(2)}% within [5%, 10%]`);
-  // livingRock share of total freighter cargo value is < 6%, down from 56.14%
-  assert.ok(lrValueShare < 0.06,
-    `livingRock value share ${(lrValueShare * 100).toFixed(2)}% < 6%`);
-  // Mean freighter manifest book value is ~1,715.5 UU (band [1,550, 1,900]), down from 3,041.5 UU
-  assert.ok(meanShipValueUU >= 1550 && meanShipValueUU <= 1900,
-    `mean freighter manifest book value ${meanShipValueUU.toFixed(1)} UU within [1550, 1900]`);
+  // livingRock share of total freighter cargo value stays < 12% (#381/#496), down from 56.14%
+  assert.ok(lrValueShare < 0.12,
+    `livingRock value share ${(lrValueShare * 100).toFixed(2)}% < 12%`);
+  // Mean freighter manifest book value is ~477 UU (band [420, 560]), down from 1,715.5 UU (#381) and 3,041.5 UU
+  assert.ok(meanShipValueUU >= 420 && meanShipValueUU <= 560,
+    `mean freighter manifest book value ${meanShipValueUU.toFixed(1)} UU within [420, 560]`);
 
   console.log('issue-381 galaxy freighter cargo audit:', JSON.stringify({
     totalFreighters,

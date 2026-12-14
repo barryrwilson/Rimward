@@ -6,7 +6,10 @@ import { prisonerHandoverRates } from './prisoners.js';
  * sale mutator. Wave 66 PR2. No DOM. Station UI is PR3.
  */
 
-export const TRAFFIC_LIST_UU = Object.freeze({ other: 160, playerKill: 240 });
+// Issue #496: lifted hostage transfer list payouts so trafficking pays
+// meaningfully for its -8 victim standing and Gilded delivery risk relative
+// to loose cargo spilling, while keeping playerKill above other.
+export const TRAFFIC_LIST_UU = Object.freeze({ other: 400, playerKill: 650 });
 export const TRAFFIC_REP = Object.freeze({
   victimOther: 0,
   victimPlayerKill: -8,

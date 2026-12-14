@@ -13,6 +13,8 @@
     "release:package": "pwsh -NoProfile -File scripts/package-release.ps1",
     "preview": "vite preview",
     "test:boot": "node scripts/run-boot-tests.mjs",
+    "test:piracy-balance": "node --import ./scripts/with-css-stub.mjs scripts/issue-496-piracy-balance-test.mjs",
+    "test:piracy-balance-live": "node scripts/issue-496-piracy-balance-live-probe.mjs",
     "test:gilded-self-lock": "node --import ./scripts/with-css-stub.mjs scripts/issue-495-gilded-self-lock-test.mjs",
     "test:gilded-self-lock-live": "node scripts/issue-495-gilded-self-lock-live-probe.mjs",
     "test:plotroute-jump-refused": "node --import ./scripts/with-css-stub.mjs scripts/issue-494-plotroute-autopilot-jump-refused-test.mjs",

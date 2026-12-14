@@ -10,6 +10,7 @@ import {
 } from './hangar.js';
 import { hullPrizeValue, rollHullRate } from './prize.js';
 import { buildStockFit } from './hull-sockets.js';
+import { lawfulFearYardRefused } from './piracy-balance.js';
 
 /**
  * Authored yard catalog. Prices and min-rep live here, not on the save blob.
@@ -226,7 +227,9 @@ function purchaseYardHullUnlocked(ctx, classKey) {
   if (!canAcceptPurchase(ctx)) return { ok: false, reason: 'full' };
 
   const rep = dockReputation(ctx, faction);
-  if (rep < 0 || rep < minRepFor(classKey)) return { ok: false, reason: 'reputation' };
+  if (rep < 0 || rep < minRepFor(classKey) || lawfulFearYardRefused(ctx, faction)) {
+    return { ok: false, reason: 'reputation' };
+  }
 
   const price = yardPrice(classKey, rep);
   if (price == null || !Number.isInteger(price) || price < 0) {
