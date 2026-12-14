@@ -1,5 +1,5 @@
 import { SYSTEMS, FACTIONS, RANK_LADDER, rankFor } from '../game/state.js';
-import { clearRoute, plotRoute, sanitizeSystemId } from '../game/nav.js';
+import { clearRoute, plotRoute, sanitizeSystemId, pathJumpRefused, isNavStandingBlocked } from '../game/nav.js';
 import { rememberedPrices } from '../game/price-memory.js';
 import { COMMODITIES } from '../game/state.js';
 import { hoverModel } from '../game/chart-hover.js';
@@ -741,7 +741,7 @@ export function initGalaxyChart(ctx) {
       return;
     }
     const bag = navBag();
-    if (!bag || bag.status !== 'plotted' || bag.dest !== sid) {
+    if (!bag || bag.status !== 'plotted' || bag.dest !== sid || pathJumpRefused(bag.path, ctx.world?.reputation)) {
       plotRoute(ctx, sid);
       retargetPlot(true);
     }
@@ -1405,7 +1405,8 @@ export function initGalaxyChart(ctx) {
     const st = typeof bag.status === 'string' ? bag.status : '';
     const path = Array.isArray(bag.path) ? bag.path.join(',') : '';
     const rem = typeof bag.remaining === 'number' ? bag.remaining : '';
-    return `${here || ''}|${st}|${dest}|${path}|${rem}`;
+    const refused = st === 'blocked' && isNavStandingBlocked(ctx) ? '|refused' : '';
+    return `${here || ''}|${st}|${dest}|${path}|${rem}${refused}`;
   }
 
   function setStatusText(text) {
@@ -1502,7 +1503,7 @@ export function initGalaxyChart(ctx) {
           }));
         }
       }
-      setStatusText('No route from here.');
+      setStatusText(isNavStandingBlocked(ctx) ? 'No passage (standing refused).' : 'No route from here.');
       try { paintItinerary(); applyFilters(); } catch { /* keep flying */ }
       return;
     }
@@ -1551,7 +1552,9 @@ export function initGalaxyChart(ctx) {
       apBtn.disabled = true;
       apBtn.removeAttribute('aria-disabled');
       apBtn.classList.remove('is-dim');
-      apBtn.setAttribute('aria-label', 'Autopilot unavailable — plot a destination first.');
+      apBtn.setAttribute('aria-label', isNavStandingBlocked(ctx)
+        ? 'Autopilot unavailable — gate passage refused.'
+        : 'Autopilot unavailable — plot a destination first.');
       return;
     }
     apBtn.disabled = false;

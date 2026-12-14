@@ -76,7 +76,7 @@ import {
   hopsLabel,
 } from '../game/job-distance.js';
 import { destJumpRefused } from '../game/jump.js';
-import { plotRoute } from '../game/nav.js';
+import { plotRoute, isNavStandingBlocked } from '../game/nav.js';
 import { formatStationSystem, resolveJobObjective } from '../game/job-tracker.js';
 import { writeMountedGear, applyAbominationStanding, restockChaff, applyFlightEnvelope } from '../game/hangar.js';
 import { resolveMountedFit, effectiveTargetRange } from '../game/ship-fit.js';
@@ -9566,6 +9566,8 @@ export function initStation(ctx) {
               if (ctx.world.nav?.status === 'plotted' && ctx.world.nav.dest === trackedObj.targetSystemId) {
                 const chartKey = shortLabel(codeOf(ctx, 'chart') || 'KeyM') || 'M';
                 ui.notice = `Route plotted to ${trackedObj.destinationLabel} (${hopsLabel(ctx.world.nav.remaining)}) — launch and follow the cyan gate marker, or open Galaxy Chart (${chartKey}) → Autopilot.`;
+              } else if (isNavStandingBlocked(ctx)) {
+                ui.notice = `No passage to ${trackedObj.destinationLabel} — gate standing refused.`;
               } else {
                 ui.notice = `No route to ${trackedObj.destinationLabel} from here.`;
               }

@@ -851,11 +851,15 @@ export const COMMAND_SPECS = freeze({
   startGame: cmd({}, ['session']),
   chooseOrigin: cmd({ id: 'origin id string; read the live ids from observe().session.origins[].id while session.phase is "origin"' }, ['session']),
   recover: cmd({}, ['session']),
-  plotRoute: cmd({ dest: 'system id string' }, ['pilot', 'explorer']),
+  plotRoute: freeze({
+    args: freeze({ dest: 'system id string' }),
+    roles: freeze(['pilot', 'explorer']),
+    note: 'Issue #494: avoids standing-refused hops (standing < -25 on lockable factions) when an alternate legal path exists; when no unrefused path exists, writes nav.status blocked and returns token jumpRefused.',
+  }),
   clearRoute: cmd({}, ['pilot']),
   engageAutopilot: freeze({
     args: freeze({}), roles: freeze(['pilot']),
-    note: 'Issue #456: route autopilot stays continuously engaged across every intermediate system warp until arrival at the final destination, disengaging early only on hostile fire (reason underFire), Escape, manual helm takeover, or hard blockers (docked, dead, unreachable/missing gate).',
+    note: 'Issue #456 / #494: route autopilot stays continuously engaged across every intermediate system warp until arrival at the final destination, refuses standing-blocked routes (token routeRefused), and disengages early only on hostile fire (underFire), standing-refused gate passage (jumpRefused), Escape, manual helm takeover, or hard blockers (docked, dead, unreachable/missing gate).',
   }),
   cancelAutopilot: cmd({}, ['pilot']),
   selectGateDestination: freeze({

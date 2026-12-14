@@ -7,7 +7,8 @@
 import * as THREE from 'three';
 import { PHY } from './physics.js';
 import { collectBodies } from './collision.js';
-import { JUMP, U } from './state.js';
+import { JUMP, U, SYSTEMS } from './state.js';
+import { destJumpRefused, registerJumpRefusedHandler } from './jump.js';
 import { applyAvoidBias, appendSunBody } from '../systems/npc.js';
 import { resolveNavGatePos, navSystemName } from '../systems/nav-guidance.js';
 import { lookupLiveNavHopKind, GATE_BORE_TRIGGER_RADIUS, pointInGateBore } from '../systems/gate.js';
@@ -94,6 +95,8 @@ export const AP_LINES = Object.freeze({
   arrive: 'Arrived — autopilot off.',
   underFire: 'Autopilot disengaged — taking fire.',
   dockApproach: 'Autopilot refused — dock approach is on.',
+  routeRefused: 'Autopilot refused — gate passage refused.',
+  jumpRefused: 'Autopilot disengaged — gate passage refused.',
 });
 
 export const DOCK_APPROACH_LINES = Object.freeze({
@@ -135,6 +138,7 @@ const BREAK_LINE = Object.freeze({
   missingGate: AP_LINES.missingGate,
   arrive: AP_LINES.arrive,
   underFire: AP_LINES.underFire,
+  jumpRefused: AP_LINES.jumpRefused,
 });
 
 const _aim = new THREE.Vector3();
@@ -430,12 +434,88 @@ function inputBreak(ctx) {
   return '';
 }
 
+function pathHasRefusedHop(path, reputation) {
+  if (!Array.isArray(path) || path.length < 2) return false;
+  if (!reputation || typeof reputation !== 'object' || Array.isArray(reputation)) return false;
+  for (let i = 1; i < path.length; i++) {
+    if (!Object.hasOwn(path, i)) continue;
+    if (destJumpRefused(path[i], reputation)) return true;
+  }
+  return false;
+}
+
+function apNeighborsOf(id) {
+  const out = [];
+  if (typeof id !== 'string' || !id || !Object.hasOwn(SYSTEMS, id)) return out;
+  const def = SYSTEMS[id];
+  if (!def || typeof def !== 'object') return out;
+  const seen = new Set();
+  if (Array.isArray(def.gates)) {
+    for (let i = 0; i < def.gates.length; i++) {
+      if (!Object.hasOwn(def.gates, i)) continue;
+      const g = def.gates[i];
+      const to = g && typeof g === 'object' && Object.hasOwn(g, 'to') ? g.to : '';
+      if (typeof to === 'string' && to && Object.hasOwn(SYSTEMS, to) && !seen.has(to)) {
+        seen.add(to);
+        out.push(to);
+      }
+    }
+  }
+  const routes = def.hub && typeof def.hub === 'object' && Object.hasOwn(def.hub, 'routes') ? def.hub.routes : null;
+  if (Array.isArray(routes)) {
+    for (let i = 0; i < routes.length; i++) {
+      if (!Object.hasOwn(routes, i)) continue;
+      const to = routes[i];
+      if (typeof to === 'string' && to && Object.hasOwn(SYSTEMS, to) && !seen.has(to)) {
+        seen.add(to);
+        out.push(to);
+      }
+    }
+  }
+  return out;
+}
+
+function apCanReach(from, dest, reputation) {
+  if (typeof from !== 'string' || typeof dest !== 'string' || !from || !dest || from === dest) return false;
+  if (!Object.hasOwn(SYSTEMS, from) || !Object.hasOwn(SYSTEMS, dest)) return false;
+  const checkRep = !!(reputation && typeof reputation === 'object' && !Array.isArray(reputation));
+  if (checkRep && destJumpRefused(dest, reputation)) return false;
+  const seen = new Set([from]);
+  const q = [from];
+  for (let i = 0; i < q.length; i++) {
+    const cur = q[i];
+    if (cur === dest) return true;
+    const ns = apNeighborsOf(cur);
+    for (let j = 0; j < ns.length; j++) {
+      const n = ns[j];
+      if (seen.has(n)) continue;
+      if (checkRep && destJumpRefused(n, reputation)) continue;
+      seen.add(n);
+      q.push(n);
+    }
+  }
+  return false;
+}
+
+function standingBlocksNav(ctx, nav) {
+  const here = ctx && ctx.world && ctx.world.currentSystem;
+  const dest = destIdOf(nav);
+  const rep = ctx && ctx.world && ctx.world.reputation;
+  if (!here || !dest || here === dest) return false;
+  if (!rep || typeof rep !== 'object' || Array.isArray(rep)) return false;
+  if (destJumpRefused(dest, rep)) return apCanReach(here, dest, null);
+  return !apCanReach(here, dest, rep) && apCanReach(here, dest, null);
+}
+
 export function apRefuseToken(ctx) {
   const nav = navBag(ctx);
   const dest = destIdOf(nav);
   const here = ctx.world && ctx.world.currentSystem;
   if (ctx.autopilot && ctx.autopilot.engaged === true && ctx.autopilot.mode === 'dock') {
     return 'dockApproach';
+  }
+  if (nav && dest && nav.status === 'blocked' && standingBlocksNav(ctx, nav)) {
+    return 'routeRefused';
   }
   if (!nav || !dest || !Array.isArray(nav.path) || nav.path.length < 1) return 'noDest';
   if (dest === here) return 'here';
@@ -445,6 +525,9 @@ export function apRefuseToken(ctx) {
   if (ctx.flags && ctx.flags.matchSpeed) return 'match';
   const hop = nextHopId(nav);
   if (dest !== here && !hop) return 'missingHop';
+  if (dest !== here && (destJumpRefused(hop, ctx.world?.reputation) || pathHasRefusedHop(nav.path, ctx.world?.reputation))) {
+    return 'routeRefused';
+  }
   if (dest !== here && !resolveNavGatePos(ctx, hop)) return 'missingLookup';
   return '';
 }
@@ -479,9 +562,11 @@ export function disengage(ctx, reason) {
   resetApproach();
   resetDockScratch();
   if (!activeWas) return;
-  // Releasing an idle dock channel otherwise restores the manual 30 u/s
-  // creep floor (or an old throttle setpoint). Preserve higher helm owners.
-  if (modeWas === 'dock' && ['impact', 'blocked', 'stale'].includes(reason)
+  // Releasing an idle dock channel or a standing-refused route otherwise
+  // restores the manual 30 u/s creep floor (or an old throttle setpoint),
+  // carrying the ship into the station or gate bore. Preserve higher helm owners.
+  if (((modeWas === 'dock' && ['impact', 'blocked', 'stale'].includes(reason))
+    || (routeWas && reason === 'jumpRefused'))
     && ctx.flags?.hailOpen !== true && !agentCombatActive(ctx) && ctx.input) {
     commandFullStop(ctx);
   }
@@ -1879,8 +1964,19 @@ function flyTick(ctx, dt) {
     else disengage(ctx, 'missingGate');
     return;
   }
+  if (destJumpRefused(hop, ctx.world?.reputation)) {
+    disengage(ctx, 'jumpRefused');
+    return;
+  }
 
   aimAtGate(ctx, ap, hop, dt);
+}
+
+function handleJumpRefused(live) {
+  if (!live) return;
+  if (flyingFlag(live) || (live.autopilot && live.autopilot.engaged === true && live.autopilot.mode === 'route')) {
+    disengage(live, 'jumpRefused');
+  }
 }
 
 export function initAutopilot(ctx) {
@@ -1891,6 +1987,7 @@ export function initAutopilot(ctx) {
   registerAutopilotCancel((live, reason) => {
     if (autopilotEngaged(live) || pendingDockDest()) disengage(live, reason);
   });
+  registerJumpRefusedHandler(handleJumpRefused);
   return {
     update(_dt, next) {
       const c = next || ctx;
@@ -1899,8 +1996,13 @@ export function initAutopilot(ctx) {
       else if (flyingFlag(c)) flyTick(c, _dt);
       else {
         const ch = c.autopilot;
-        ch.engaged = false;
-        zeroCmd(ch);
+        const nav = navBag(c);
+        if (ch.engaged === true && ch.mode === 'route' && nav && nav.status === 'blocked') {
+          disengage(c, standingBlocksNav(c, nav) ? 'jumpRefused' : 'missingGate');
+        } else {
+          ch.engaged = false;
+          zeroCmd(ch);
+        }
         // Issue #183: an armed handoff waits here, with no helm engaged.
         queuedDockTick(c);
       }
