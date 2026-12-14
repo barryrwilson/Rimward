@@ -336,17 +336,39 @@ check('Gilded Chain dock surfaces passive People note when empty and badge + Doc
   assert.equal(ctx.cargo.some((r) => r.faction === 'freehold'), false, 'Freehold lot transferred');
   assert.equal(ctx.cargo.some((r) => r.faction === 'veridian'), true, 'Veridian lot remains');
 
-  // C. Gilded-faction survivors at gc_auction: Return · Transfer badge + Return AND Offer in People
+  // C. Gilded-faction survivors at gc_auction (#495): Return only (no self-trafficking);
+  //    mixed Gilded + non-Gilded survivors still show Return · Transfer badge + both buttons.
   dockAt('gc_auction');
   resetFixture({ cargo: [{ commodity: 'survivor', units: 2, faction: 'gilded', source: 'other' }] });
   ctx.stationDesk.undock();
   dockAt('gc_auction');
   const gildedSelfBtn = buttons().find((b) => b.textContent === '7 — People');
-  assert.equal(gildedSelfBtn.getAttribute('data-badge'), 'Return · Transfer (2)');
-  assert.ok(byClass('people-note').some((n) => n.textContent === "The Chain's transfer desk is under People (7)."));
+  assert.equal(gildedSelfBtn.getAttribute('data-badge'), 'Return · 2 aboard');
+  assert.equal(
+    byClass('people-note').some((n) => /transfer desk/i.test(n.textContent)),
+    false,
+    'Gilded-only Dock Home does not advertise transfer desk'
+  );
   ctx.stationDesk.selectService('people');
   assert.ok(buttons().some((b) => b.textContent === 'Return survivors'), 'Return preserved at Gilded');
-  assert.ok(buttons().some((b) => b.textContent === 'Offer to the Chain'), 'Offer available alongside Return');
+  assert.equal(buttons().some((b) => b.textContent === 'Offer to the Chain'), false, 'Chain refuses self-trafficking');
+  assert.ok(byClass('people-note').some((n) => n.textContent === 'The desk will not take them.'));
+
+  dockAt('gc_auction');
+  resetFixture({
+    cargo: [
+      { commodity: 'survivor', units: 2, faction: 'gilded', source: 'other' },
+      { commodity: 'survivor', units: 1, faction: 'veridian', source: 'playerKill' },
+    ],
+  });
+  ctx.stationDesk.undock();
+  dockAt('gc_auction');
+  const gildedMixedBtn = buttons().find((b) => b.textContent === '7 — People');
+  assert.equal(gildedMixedBtn.getAttribute('data-badge'), 'Return · Transfer (1)');
+  assert.ok(byClass('people-note').some((n) => n.textContent.includes("the Chain's transfer desk is under People (7).")));
+  ctx.stationDesk.selectService('people');
+  assert.ok(buttons().some((b) => b.textContent === 'Return survivors'), 'Return preserved on mixed Gilded hold');
+  assert.equal(buttons().filter((b) => b.textContent === 'Offer to the Chain').length, 1, 'Offer rendered for Veridian lot only');
 
   // D. Unknowables-only at gc_auction: no false badge, no Market pointer, refusal in People
   dockAt('gc_auction');
