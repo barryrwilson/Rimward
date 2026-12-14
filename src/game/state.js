@@ -656,7 +656,7 @@ export const ECON = {
   counterSellPercent: 95, // issue #175: sell cap as a percent of the rounded buy fill
   destroyedCargoYield: [0.1, 0.4], // fraction of manifest recoverable from a kill
   fenceRate: [0.55, 0.7], // fenced cargo return vs book
-  ransomRate: [0.08, 0.15], // of target book value
+  ransomRate: [0.20, 0.32], // of target book value (lifted #496 so ransoms compete with looted cargo)
   tributeRate: 0.02, // of route cargo value per pass
   hotHullFence: [0.3, 0.5], // claimed hull after laundering
   fear: { capitulation: 2, ransom: 3, aceDefeated: 5, killedSurrendered: 8, decayPerWeek: 1, tributeOpensAt: 40, lawfulClosesAt: 50 },
@@ -734,8 +734,8 @@ export const PRIZE = Object.freeze({
   boardSeconds: 18, // s the boarding party needs
   heaveSeconds: 120, // s a heaved-to trader waits for its boarder before it runs
   captiveRansom: 90, // UU per head the pirate gets for a captive at a non-Chain station
-  hullValueMult: 6, // hullPrizeValue = (hull + shield + engine) × mult + cargo × cargoMult
-  hullCargoMult: 10,
+  hullValueMult: 15, // hullPrizeValue = (hull + shield + engine) × mult + cargo × cargoMult (#496)
+  hullCargoMult: 18,
 });
 // Issue #147 follow-up: a crewless hull is claimable by ANY passing ship, the
 // player included. A hail (H) on a locked derelict offers `claimHull`: the

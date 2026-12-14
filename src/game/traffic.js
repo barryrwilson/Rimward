@@ -7,6 +7,7 @@ import { isShipAssetReady, primeShipAsset } from '../systems/ship-assets.js';
 import { spawnBlocked, pirateLiveCap, visualClassFor, closeSpawn, hullRadiusFor, SEPARATION_PAD } from './traffic-feel.js';
 import { NEAR_CAP } from './traffic-tiers.js';
 import { isRecoveryGuardRecord } from './recovery.js';
+import { lawfulPatrolSpawnBoost } from './piracy-balance.js';
 
 /**
  * Traffic — the instantiation bubble (doc §8.6).
@@ -256,6 +257,7 @@ export function initTraffic(ctx) {
 
       const curSys = ctx.world.currentSystem;
       const records = ctx.world.records;
+      const patrolBoost = lawfulPatrolSpawnBoost(ctx, curSys);
       if (primedSystemId !== curSys && Array.isArray(records) && records.length > 0 && (!records[0].system || records[0].system === curSys)) {
         primedSystemId = curSys;
         for (let i = 0; i < records.length; i++) {
@@ -342,6 +344,41 @@ export function initTraffic(ctx) {
                   retire = live;
                 }
               }
+            } else if (patrolBoost.active) {
+              // Issue #496: in lawful space at fear >= 50, prevent ambient crowd
+              // traders from starving the local patrol response bubble.
+              let livePatrols = 0;
+              for (let i = 0; i < ctx.ships.length; i++) {
+                if (ctx.ships[i]?.role === 'patrol') livePatrols++;
+              }
+              if (livePatrols < patrolBoost.minLivePatrols) {
+                const patrolRange = U.INSTANTIATE_RANGE * patrolBoost.rangeMult;
+                let patrolPending = false;
+                for (let r = 0; r < records.length; r++) {
+                  const rec = records[r];
+                  if (!rec || rec.live || rec.state !== 'enroute' || rec.role !== 'patrol') continue;
+                  if (rec.system && rec.system !== curSys) continue;
+                  recordPosition(rec, _pos);
+                  if (_pos.distanceTo(pp) <= patrolRange && isRecordAssetReady(rec)) {
+                    patrolPending = true;
+                    break;
+                  }
+                }
+                if (patrolPending) {
+                  let farDist = U.ENCOUNTER_BUBBLE;
+                  for (let i = ctx.ships.length - 1; i >= 0; i--) {
+                    const live = ctx.ships[i];
+                    if (!live || ctx.targets?.current === live) continue;
+                    if (live.role === 'patrol' || isRecoveryGuardRecord(ctx, live.record) || escapeActive(live.record)) continue;
+                    if (live.ai?.target || live.ai?.intent || findHunterOf(ctx, live)) continue;
+                    const d = live.object.position.distanceTo(pp);
+                    if (d > farDist) {
+                      farDist = d;
+                      retire = live;
+                    }
+                  }
+                }
+              }
             }
           }
           if (!retire) break;
@@ -383,6 +420,7 @@ export function initTraffic(ctx) {
             const d = _pos.distanceTo(pp);
             let range = U.INSTANTIATE_RANGE;
             if (blockade && rec.role === 'pirate') range *= BLOCKADE_PIRATE_RANGE_MULT;
+            else if (patrolBoost.active && rec.role === 'patrol') range *= patrolBoost.rangeMult;
             if (d > range) continue;
             // Avoid arrival-gate clumping during warp emergence and arrival
             // staging (exempt only active escapees and authored sit-on pirates/aces).
@@ -418,6 +456,7 @@ export function initTraffic(ctx) {
             }
             const recGuard = isRecoveryGuardRecord(ctx, rec);
             let score = blockade && rec.role === 'pirate' ? d * BLOCKADE_PIRATE_PRIORITY : d;
+            if (patrolBoost.active && rec.role === 'patrol') score *= patrolBoost.scoreMult;
             if (recGuard) score *= 0.35;
             if (!close && !recGuard && !(blockade && rec.role === 'pirate')) {
               const rc = roleCounts[rec.role] ?? 0;

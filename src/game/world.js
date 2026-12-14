@@ -310,14 +310,13 @@ function crowdJitter(v, amount, sysId, role, slot, salt) {
   return v;
 }
 
-// Issue #381: weight freighter bulk cargo so mundane staples (provisions,
-// refinedMetals, rawOre) make up ~95% of freighter commodity slots and rare
-// livingRock makes up ~5% (matching Band 0–2 asteroid field weight in state.js)
-// in 1–2 unit specimen lots rather than 3–12 unit bulk loads. Quartiles 0..2
-// of the [0, 1) draw stay on the three mundane staples; quartile 3 [0.75, 1.0)
-// splits into provisions [0.75, 0.85), rawOre [0.85, 0.95), and livingRock
-// [0.95, 1.0), preserving the exact 4-quartile collision loop and Math.random
-// draw count of traderCargo().
+// Issue #381 / #496: weight freighter bulk cargo so mundane staples
+// (provisions, refinedMetals, rawOre) make up ~95% of freighter commodity
+// slots in compact 1–3 unit lots and rare livingRock makes up ~5% in 1-unit
+// specimen lots. Quartiles 0..2 of the [0, 1) draw stay on the three mundane
+// staples; quartile 3 [0.75, 1.0) splits into provisions [0.75, 0.85), rawOre
+// [0.85, 0.95), and livingRock [0.95, 1.0), preserving the exact 4-quartile
+// collision loop and Math.random draw count of traderCargo().
 const STAPLE_BULK_KEYS = ['provisions', 'refinedMetals', 'rawOre'];
 
 function freighterCommodityFromRoll(r) {
@@ -342,8 +341,8 @@ function resolveFreighterCommodity(r, usedKeys) {
 
 function freighterUnitsFromRoll(key, uRoll) {
   return key === 'livingRock'
-    ? 1 + ((uRoll * 2) | 0)
-    : 3 + ((uRoll * 10) | 0);
+    ? 1
+    : 1 + ((uRoll * 3) | 0);
 }
 
 /** Deterministic 1-2 commodity manifest, mirroring traderCargo without draws. */

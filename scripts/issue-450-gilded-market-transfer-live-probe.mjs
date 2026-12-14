@@ -215,10 +215,10 @@ await runLive('issue-450-gilded-market-transfer', async ({ c, result, act, obser
     survivorsLeft: window.__ctx.cargo.filter(c=>c.commodity==='survivor').length,
     notice: document.querySelector('.station-notice')?.textContent||'',
   })`);
-  assert.equal(afterTransfer.credits, 1000 + 13 * 240, '13 brig captives paid 3120 UU');
+  assert.equal(afterTransfer.credits, 1000 + 13 * 650, '13 brig captives paid 8450 UU');
   assert.equal(afterTransfer.gildedRep, 26, '+26 Gilded standing');
   assert.equal(afterTransfer.survivorsLeft, 0, 'all 13 brig captives transferred');
-  assert.match(afterTransfer.notice, /The Chain takes them\. 13 transferred\. 3120 UU\./);
+  assert.match(afterTransfer.notice, /The Chain takes them\. 13 transferred\. 8450 UU\./);
   await checkpoint('450-live-gc-auction-people-transferred');
 
   // ---- 3. Red Ledger (redmarch), Independent (blackstation), and Freehold ----

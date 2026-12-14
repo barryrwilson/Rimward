@@ -77,6 +77,13 @@ import { berthHeld, canShowHail } from './overlay-policy.js';
 import { takeScareDamage, awardFirstScare } from '../game/first-scare.js';
 import { hailEncounterState } from '../game/hail-offer.js'; // issue #291: the yielded read the classifier already publishes
 import { resolveMountedFit } from '../game/ship-fit.js';
+import {
+  isLawfulPatrolFaction,
+  destroyedCargoSurvivingUnits,
+  patrolEscalationProfile,
+} from '../game/piracy-balance.js';
+
+export { isLawfulPatrolFaction };
 
 let _npcNow = 0;
 
@@ -560,6 +567,30 @@ export function spawnLiveShip(ctx, record, position) {
     ai: null,
   };
   live.ai = makeAi(ctx, record, position);
+  // Issue #496: reinforced interceptor plating/shields for escalated patrols
+  // hunting Heavy/Ace/Frigate outlaws (session-only; never mutates record or
+  // heals an escaping hull).
+  if (
+    live.role === 'patrol'
+    && !escapeRestored
+    && record.state !== 'derelict'
+    && !state.disabled
+  ) {
+    const esc = patrolEscalationProfile(ctx, live, {
+      huntingPlayer: mayHuntPlayer(ctx, live),
+      warQuarry: isKillContractQuarry(ctx, record),
+    });
+    if (esc.hullMult > 1) {
+      state.hullMax = Math.round(state.hullMax * esc.hullMult);
+      state.hull = state.hullMax;
+    }
+    if (esc.shieldMult > 1) {
+      state.screenMax = Math.round(state.screenMax * esc.shieldMult);
+      state.screen = state.screenMax;
+      state.shellMax = Math.round(state.shellMax * esc.shieldMult);
+      state.shell = state.shellMax;
+    }
+  }
   // Peace/hail continuity rides the same snapshot: a hull that already
   // yielded, paid or bluffed its way clear does not wake up mid-parley or
   // freshly hostile toward the same pursuer. The condition itself went on
@@ -2338,17 +2369,8 @@ function foreignLaw(ctx, fac) {
   return local !== null && fac != null && fac !== local;
 }
 
-// Issue #495: the Gilded Chain runs the galaxy's sole hostage transfer desk
-// and is the Marked pirate starting enclave; treat it as an outlaw-tolerant
-// transactional faction under lawfulClosesAt rather than lawful police.
-const LAWFUL_PATROL_SKIP = new Set(['redledger', 'hollow', 'independent', 'unknowables', 'gilded']);
-
-export function isLawfulPatrolFaction(fac) {
-  return typeof fac === 'string'
-    && fac.length > 0
-    && Object.hasOwn(FACTIONS, fac)
-    && !LAWFUL_PATROL_SKIP.has(fac);
-}
+// Issue #495 / #496: isLawfulPatrolFaction lives in src/game/piracy-balance.js
+// and is re-exported above for backward compatibility.
 
 export function mayHuntPlayer(ctx, live) {
   const role = live?.ai?.role ?? live?.role ?? live?.record?.role;
@@ -2365,13 +2387,25 @@ export function mayHuntPlayer(ctx, live) {
   return role === 'pirate' || role === 'ace';
 }
 
-/** One dart after telegraph vs the player. Fail closed: pirate/ace, not Unknowable. */
-function canNpcDart(live) {
-  if (!live?.ai || live.ai.dartSpent) return false;
-  const role = live.ai.role;
-  if (role !== 'pirate' && role !== 'ace') return false;
+/** One dart after telegraph vs the player (or escalated patrol intercept darts #496). Fail closed: not Unknowable. */
+function canNpcDart(ctx, live, now) {
+  if (!live?.ai) return false;
   if (isUnknowable(live.state?.faction)) return false;
-  return true;
+  const role = live.ai.role;
+  if (role === 'pirate' || role === 'ace') {
+    return !live.ai.dartSpent;
+  }
+  if (role === 'patrol') {
+    const esc = patrolEscalationProfile(ctx, live, {
+      huntingPlayer: live.ai.target === 'player' && mayHuntPlayer(ctx, live),
+      warQuarry: isKillContractQuarry(ctx, live.record),
+    });
+    if (esc.maxDarts <= 0) return false;
+    const fired = live.ai.dartsFired ?? 0;
+    if (fired >= esc.maxDarts) return false;
+    return now >= (live.ai.nextDartAt ?? 0);
+  }
+  return false;
 }
 
 /**
@@ -2405,8 +2439,15 @@ function tryNpcTurret(ctx, live, now, dist, targetPos) {
   if (mountIndex < 0) return;
   const tgt = ai.target;
   if (tgt === 'player') {
-    ai.turretFireAt = now + NPC_TURRET_INTERVAL;
-    if (wpnStatus === 'dmg') ai.turretFireAt += NPC_TURRET_INTERVAL * 0.25;
+    const esc = ai.role === 'patrol'
+      ? patrolEscalationProfile(ctx, live, {
+        huntingPlayer: true,
+        warQuarry: isKillContractQuarry(ctx, live.record),
+      })
+      : null;
+    const tInterval = NPC_TURRET_INTERVAL * (esc ? esc.turretRofMult : 1);
+    ai.turretFireAt = now + tInterval;
+    if (wpnStatus === 'dmg') ai.turretFireAt += tInterval * 0.25;
     ctx.emit('npcFire', { ship: live, weapon: 'turret', target: 'player', mountIndex });
     return;
   }
@@ -2809,17 +2850,22 @@ export function shipHasCargo(st) {
  * Spill a live ship's remaining manifest as scoopable pods. Empty holds
  * spawn nothing (no fake loot). Returns the number of cargo pods created.
  * Salvage hail and destroy share this so a dump cannot pay twice.
+ *
+ * Issue #496: optional `yieldFraction` (default 1 = intact surrender/salvage)
+ * lets `handleDestroyed` apply `ECON.destroyedCargoYield` ([0.1, 0.4]) to
+ * commodity cargo while keeping captive survivor pods intact.
  */
-export function spillShipCargo(ctx, live) {
+export function spillShipCargo(ctx, live, yieldFraction = 1) {
   const st = live && live.state;
   const cargo = st && st.cargo;
   const pos = live && live.object && live.object.position;
   if (!cargo || !pos) return 0;
   const spiller = spillerOf(live); // issue #151: read once, before the trail moves
+  const reducedYield = typeof yieldFraction === 'number' && Number.isFinite(yieldFraction) && yieldFraction < 1;
   let n = 0;
   for (const entry of cargo) {
-    const units = entry && (entry.units | 0);
-    if (units <= 0 || !entry.commodity) continue;
+    const rawUnits = entry && (entry.units | 0);
+    if (rawUnits <= 0 || !entry.commodity) continue;
     // Flattening would drop source/originFaction; data pods are a separate roll.
     if (isDataCommodity(entry.commodity)) continue;
     _v1.set(pos.x + (Math.random() - 0.5) * 8, pos.y + (Math.random() - 0.5) * 8, pos.z + (Math.random() - 0.5) * 8);
@@ -2833,6 +2879,8 @@ export function spillShipCargo(ctx, live) {
       if (sp) n++;
       continue;
     }
+    const units = reducedYield ? destroyedCargoSurvivingUnits(rawUnits, yieldFraction) : rawUnits;
+    if (units <= 0) continue;
     const pod = spawnPod(ctx, [{ commodity: entry.commodity, units }], _v1);
     if (pod && spiller) pod.spilledBy = spiller;
     n++;
@@ -3265,6 +3313,8 @@ function engageTarget(ctx, live, dt, now, targetPos, reducedMotion) {
     ai.phaseStart = now;
     ai.commSent = false;
     ai.dartSpent = false;
+    ai.dartsFired = 0;
+    ai.nextDartAt = 0;
   }
   ai.intent = ai.target === 'player';
   const dist = live.object.position.distanceTo(targetPos);
@@ -3346,14 +3396,29 @@ function engageTarget(ctx, live, dt, now, targetPos, reducedMotion) {
   if (ai.band === 'bargaining' || ai.demanding) return; // no fire while talking
   const wpnStatus = subsystemStatus(live.state, 'weapons');
   if (wpnStatus === 'out') return; // Phase 4 (#444): weapons offline halts NPC fire & turrets
-  const baseInterval = ai.acePhase === 3 && ai.mode === 'duel' ? ACE_FURY_INTERVAL : shaken ? NPC_FIRE_INTERVAL * 1.5 : NPC_FIRE_INTERVAL;
+  const esc = ai.role === 'patrol' && ai.target === 'player'
+    ? patrolEscalationProfile(ctx, live, {
+      huntingPlayer: mayHuntPlayer(ctx, live),
+      warQuarry: isKillContractQuarry(ctx, live.record),
+    })
+    : null;
+  const patrolBase = esc && esc.tier > 0 ? NPC_FIRE_INTERVAL * esc.rofMult : NPC_FIRE_INTERVAL;
+  const baseInterval = ai.acePhase === 3 && ai.mode === 'duel'
+    ? ACE_FURY_INTERVAL
+    : shaken ? patrolBase * 1.5 : patrolBase;
   const interval = wpnStatus === 'dmg' ? baseInterval * 1.35 : baseInterval;
   const fireAligned = facingDot(live.object, targetPos) > FIRE_FACE_DOT
     || (ai.target !== 'player' && facingDot(live.object, _aim) > FIRE_FACE_DOT);
   if (now >= ai.fireAt && dist < WEAPONS.cannon.range && fireAligned) {
     ai.fireAt = now + interval;
-    if (ai.target === 'player' && canNpcDart(live)) {
-      ai.dartSpent = true;
+    if (ai.target === 'player' && canNpcDart(ctx, live, now)) {
+      if (ai.role === 'patrol' && esc && esc.maxDarts > 0) {
+        ai.dartsFired = (ai.dartsFired ?? 0) + 1;
+        ai.nextDartAt = now + esc.dartCooldown;
+        ai.dartSpent = ai.dartsFired >= esc.maxDarts;
+      } else {
+        ai.dartSpent = true;
+      }
       ctx.emit('npcFire', { ship: live, weapon: 'missile', target: 'player' });
     } else {
       ctx.emit('npcFire', { ship: live, weapon: 'cannon', target: ai.target });
@@ -4081,6 +4146,8 @@ function updateDuel(ctx, live, dt, now, reducedMotion) {
     ai.phaseStart = now;
     ai.commSent = false;
     ai.dartSpent = false;
+    ai.dartsFired = 0;
+    ai.nextDartAt = 0;
   }
   ai.intent = true;
   const glow = live.object.userData.glow;
@@ -4182,7 +4249,7 @@ function updateDuel(ctx, live, dt, now, reducedMotion) {
   const interval = wpnDuel === 'dmg' ? baseDuelInterval * 1.35 : baseDuelInterval;
   if (now >= ai.fireAt && dist < WEAPONS.cannon.range && facingDot(live.object, playerPos) > FIRE_FACE_DOT) {
     ai.fireAt = now + interval;
-    if (canNpcDart(live)) {
+    if (canNpcDart(ctx, live, now)) {
       ai.dartSpent = true;
       ctx.emit('npcFire', { ship: live, weapon: 'missile', target: 'player' });
     } else {
@@ -4813,11 +4880,14 @@ function handleDestroyed(ctx, live, burst, reducedMotion) {
     if (!isHuntQuarry(ctx, live.record) && !isKillContractQuarry(ctx, live.record)) bumpFear(ctx, ECON.fear.killedSurrendered);
   } else if (live.role === 'ace') bumpFear(ctx, ECON.fear.aceDefeated);
 
-  // Remaining manifest becomes scoopable pods. Salvage already emptied
-  // the hold, so this is a no-op after a dump (no double loot). Empty
-  // cargo still yields no fake pods. Crew leave as one survivor pod
-  // unless capitulate already dumped them (ai.survivorsSpawned).
-  spillShipCargo(ctx, live);
+  // Remaining manifest becomes scoopable pods — reduced by ECON.destroyedCargoYield
+  // ([0.1, 0.4], issue #496) when the hull explodes instead of yielding intact
+  // via surrender/salvage. Salvage already emptied the hold, so this is a no-op
+  // after a dump (no double loot). Empty cargo still yields no fake pods. Crew
+  // leave as one survivor pod unless capitulate already dumped them.
+  const [yieldLo, yieldHi] = ECON.destroyedCargoYield;
+  const killYield = yieldLo + Math.random() * (yieldHi - yieldLo);
+  spillShipCargo(ctx, live, killYield);
   spawnShipSurvivor(ctx, live);
   if (lastAttackerOf(live) === 'player') maybeGrantPirateSeed(ctx, live);
 

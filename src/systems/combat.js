@@ -20,6 +20,8 @@ import {
 import { canFirePsionic, psionicCatalogOk } from '../game/psionic.js';
 import { preferredSubsystem } from '../game/subsys-aim.js';
 import { worldInterceptTime } from '../game/los-close.js';
+import { patrolEscalationProfile } from '../game/piracy-balance.js';
+import { isKillContractQuarry } from '../game/prize.js';
 import { berthHeld } from './overlay-policy.js';
 import { scareDamageTotal, recordScareDamage } from '../game/first-scare.js';
 import { escapePublicIdentity } from '../game/npc-escape.js';
@@ -214,6 +216,7 @@ const _fanUp = new THREE.Vector3();
 const _fanDir = new THREE.Vector3();
 const _pullVec = new THREE.Vector3();
 const _flakDiff = new THREE.Vector3();
+const _npcLeadTarget = new THREE.Vector3();
 // Shared lock wrapper for NPC darts vs the player (event-time write, no alloc).
 const _npcPlayerLock = { object: null, state: null };
 
@@ -2270,6 +2273,16 @@ export function initCombat(ctx) {
     if (!dart) return null;
     dart.shooter = ship;
     dart.vsPlayer = true;
+    // Issue #496: escalated patrol intercept darts scale modestly against Heavy/Ace/Frigate hulls.
+    if (ship.ai?.role === 'patrol' && ship.ai?.target === 'player') {
+      const esc = patrolEscalationProfile(ctx, ship, {
+        huntingPlayer: true,
+        warQuarry: isKillContractQuarry(ctx, ship.record),
+      });
+      if (esc.damageMult > 1) {
+        dart.damage = Math.round(dart.damage * Math.min(1.5, esc.damageMult));
+      }
+    }
     // Star-Snare T4 sensor flash or sensorsOut: pursuer launches unguided
     const blinded = !!(
       ship.state
@@ -3003,7 +3016,24 @@ export function initCombat(ctx) {
     }
     if (ship.state && subsystemStatus(ship.state, 'weapons') === 'out') return;
     if (ship.state && Number.isFinite(ship.state.empStallUntil) && ctx.world.time < ship.state.empStallUntil) return;
-    _dir.subVectors(aimObj.position, _nose);
+    // Issue #496: escalated patrols hunting a high-fear or Heavy/Ace/Frigate
+    // player apply partial world-frame target lead and heavier patrol ordnance
+    // (zero per-frame allocations; Tier 0 baseline stays untouched).
+    const vsPlayerAim = aimObj === ctx.ship?.object && ship.ai?.role === 'patrol';
+    const esc = vsPlayerAim
+      ? patrolEscalationProfile(ctx, ship, {
+        huntingPlayer: ship.ai?.target === 'player',
+        warQuarry: isKillContractQuarry(ctx, ship.record),
+      })
+      : null;
+    const leadPos = aimObj.position;
+    if (esc && esc.leadFrac > 0 && ctx.ship?.velocity && w.speed > 0) {
+      const tof = worldInterceptTime(_nose, leadPos, ctx.ship.velocity, w.speed) * esc.leadFrac;
+      _npcLeadTarget.copy(leadPos).addScaledVector(ctx.ship.velocity, tof);
+      _dir.subVectors(_npcLeadTarget, _nose);
+    } else {
+      _dir.subVectors(leadPos, _nose);
+    }
     const dist = _dir.length();
     if (dist < 1) return;
     _dir.divideScalar(dist);
@@ -3016,13 +3046,17 @@ export function initCombat(ctx) {
         || snsStatus === 'out'
       )
     );
-    const err = blinded ? AIM_ERROR * 4.5 : (snsStatus === 'dmg' ? AIM_ERROR * 2.0 : AIM_ERROR);
+    const baseErr = esc ? AIM_ERROR * esc.aimSpreadMult : AIM_ERROR;
+    const err = blinded ? AIM_ERROR * 4.5 : (snsStatus === 'dmg' ? baseErr * 2.0 : baseErr);
     _dir.x += (Math.random() * 2 - 1) * err;
     _dir.y += (Math.random() * 2 - 1) * err;
     _dir.z += (Math.random() * 2 - 1) * err;
     _dir.normalize();
     const bolt = spawnProjectile(false, wkey, w, _nose, _dir, ship.object.position);
     if (bolt) {
+      if (esc && esc.damageMult > 1) {
+        bolt.damage = Math.round(bolt.damage * esc.damageMult);
+      }
       bolt.shooter = ship;
       spawnMuzzle(_nose, wkey === 'turret' ? 'turret' : w.family);
       if (useMount >= 0) kickTurretRecoil(ship.object, useMount, ctx.settings?.reducedMotion === true);

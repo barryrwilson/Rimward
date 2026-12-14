@@ -64,6 +64,13 @@ import { flushDisconnectedPreviews } from './yard-preview.js';
 import { syncPlayerHardware } from './ship.js';
 import { decodeKeyCode } from './key-code.js';
 import {
+  LAWFUL_FEAR_SELL_MULT,
+  LAWFUL_FEAR_REPAIR_MULT,
+  isLawfulHighFear,
+  lawfulFearSellMult,
+  lawfulFearRepairMult,
+} from '../game/piracy-balance.js';
+import {
   LONG_RUN_MIN_HOPS,
   chartedSystem,
   nearRunDests,
@@ -1521,7 +1528,7 @@ export function standingLiveNotes() {
   const skipJoin = skipNames.join(', ');
   return [
     'Patrols hunt at standing -10 or below.',
-    `Lawful patrols hunt at fear ${fearClose} or more.`,
+    `Lawful patrols hunt at fear ${fearClose} or more (escalating vs Heavy/Ace/Frigate hulls); lawful docks fence market sales at ${Math.round(LAWFUL_FEAR_SELL_MULT * 100)}%, add +${Math.round((LAWFUL_FEAR_REPAIR_MULT - 1) * 100)}% to repairs, and refuse yard hull sales.`,
     `Hostile band standing below 0 and above -10, ${POLICE_LEAVE_RADIUS} u: ${POLICE_LEAVE_LINE}`,
     'Yards refuse a sale when standing is below 0.',
     `Ace hulls need ${known} 10. Frigate hulls need ${trusted} 25.`,
@@ -7741,8 +7748,13 @@ export function initStation(ctx) {
     // Anchor bids to the neutral ask: draining stock must not pump resale value.
     const neutralBuy = tradeBuyUnit(key, { units: stock.capacity, capacity: stock.capacity });
     const sellCap = Math.floor(neutralBuy * ECON.counterSellPercent / 100);
+    // Issue #496: at lawful docks under fear >= 50 (lawfulClosesAt), open-floor
+    // buyers turn high-fear outlaws away — sales clear through back-channel
+    // brokers at LAWFUL_FEAR_SELL_MULT (55%). Outlaw/Gilded/Hollow/Independent
+    // docks stay exempt (#495).
     return Math.floor(Math.min(tradeSellUnitRaw(key), sellCap)
-      * marketSupplyMultiplier(stock, false, key));
+      * marketSupplyMultiplier(stock, false, key)
+      * lawfulFearSellMult(ctx, currentDef?.faction));
   }
   function lockerAllowed() {
     if (ui.fenceUnlocked) return true;
@@ -8411,6 +8423,14 @@ export function initStation(ctx) {
       } else if (!lockerAllowed()) {
         h('div', 'screen-note', panel,
           `The dockmaster keeps the restricted locker closed — ${restrictedGateClause()}.`);
+      }
+      if (isLawfulHighFear(ctx, currentDef?.faction)) {
+        h(
+          'div',
+          'screen-note market-fear-customs-note',
+          panel,
+          `High-fear customs watch (fear ≥ ${ECON.fear.lawfulClosesAt}): lawful buyers turn you away — back-channel brokers pay ${Math.round(LAWFUL_FEAR_SELL_MULT * 100)}% on sales.`,
+        );
       }
       // Wave 24: the faction's market line, surfaced the way keeper-comp notes
       // are — one note line, not a new service.
@@ -9729,7 +9749,8 @@ export function initStation(ctx) {
     // multiplier (epic first, faction second); a keeper comp still zeroes the
     // itemized total below, and the authored six hold no faction entry.
     const repairMult = (epicEffects(ctx, currentDef.faction).repairMult ?? 1) // wave-6 epic standing
-      * (currentService?.repairMult ?? 1);
+      * (currentService?.repairMult ?? 1)
+      * lawfulFearRepairMult(ctx, currentDef?.faction);
     const parts = [];
     let missing = 0;
     let cost = 0;
@@ -9769,6 +9790,14 @@ export function initStation(ctx) {
     h('div', 'screen-sub', panel, 'REPAIR BAYS — hull & systems');
     // Wave 24: the faction's yard line (the 'Comped by the keepers' precedent).
     if (currentService?.repairMult) h('div', 'screen-note', panel, currentService.line);
+    if (isLawfulHighFear(ctx, currentDef?.faction)) {
+      h(
+        'div',
+        'screen-note repair-fear-watch-note',
+        panel,
+        `High-fear watch (fear ≥ ${ECON.fear.lawfulClosesAt}): lawful repair bays apply a +${Math.round((LAWFUL_FEAR_REPAIR_MULT - 1) * 100)}% outlaw surcharge.`,
+      );
+    }
     const { missing, cost, parts, corrupt, comped } = repairCost();
     if (missing < 1 && !corrupt) {
       h('div', 'screen-note', panel, 'She reads whole on every channel. Nothing to fix.');

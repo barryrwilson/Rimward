@@ -15,7 +15,8 @@ import {
   hullResaleRefusal,
   sellHangarHull,
 } from '../game/shipyard.js';
-import { FACTIONS, SHIP_CLASSES, cargoHoldFor, cargoHoldMax } from '../game/state.js';
+import { FACTIONS, SHIP_CLASSES, ECON, cargoHoldFor, cargoHoldMax } from '../game/state.js';
+import { lawfulFearYardRefused } from '../game/piracy-balance.js';
 import { requestAutosave, stripControlChars, NAME_MAX } from '../game/save.js';
 import { claimedHullsOf, claimedHullOptions, claimSalePrice, claimSaleRate, settleClaimedHull } from '../game/derelict.js';
 import { formatHullSocketSummary, getFactionAffinity } from '../game/hull-sockets.js';
@@ -642,8 +643,16 @@ function renderBuyPane(h, btn, panel, ctx, ui, redraw) {
     return;
   }
 
-  if (rep < 0) {
-    h('div', 'screen-note shipyard-empty', yard, 'No sale.');
+  const fearRefused = lawfulFearYardRefused(ctx, faction);
+  if (rep < 0 || fearRefused) {
+    h(
+      'div',
+      'screen-note shipyard-empty',
+      yard,
+      fearRefused
+        ? `High-fear watch (fear ≥ ${ECON.fear.lawfulClosesAt}): lawful yards refuse hull sales. No sale.`
+        : 'No sale.',
+    );
   }
 
   offers.forEach((offer, i) => {
