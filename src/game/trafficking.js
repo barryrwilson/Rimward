@@ -94,7 +94,9 @@ export function isTrafficEligible(row, cap) {
   const faction = row.faction;
   if (typeof faction !== 'string' || !isFactionKey(faction)) return false;
   if (!Object.hasOwn(FACTIONS, faction)) return false;
-  if (faction === 'unknowables') return false;
+  // Issue #495: refuse Unknowables and self-trafficking of Chain citizens
+  // (Gilded survivors return via People -> Return survivors instead).
+  if (faction === 'unknowables' || faction === BUYER) return false;
   return survivorUnitCount(row, cap) >= 1;
 }
 
@@ -156,6 +158,7 @@ function removeLotRows(ctx, faction, source) {
 
 function applySurvivorSaleUnlocked(ctx, faction, source, dockFaction) {
   if (dockFaction !== BUYER) return null;
+  if (faction === BUYER) return null;
   const lot = findLot(ctx, faction, source);
   if (!lot || lot.units === 0) return null;
   const world = ctx.world;

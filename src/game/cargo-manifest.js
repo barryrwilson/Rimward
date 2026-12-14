@@ -195,6 +195,7 @@ function describeCommodityLegality(key, com, dockInfo) {
 
 function describeSurvivorGuidance(faction, factionName, source, dockInfo, isEmployerDock) {
   const isUnknowables = faction === 'unknowables';
+  const isGilded = faction === 'gilded';
   const isHomeDock = dockInfo.docked && dockInfo.dockFaction === faction && faction !== '';
   const isGildedDock = dockInfo.docked && dockInfo.dockFaction === 'gilded';
 
@@ -206,6 +207,36 @@ function describeSurvivorGuidance(faction, factionName, source, dockInfo, isEmpl
       guidance: isHomeDock
         ? 'Return at this dock under People (7) for standing. The Gilded Chain transfer desk does not accept Unknowables.'
         : 'Return to an Unknowables dock under People (7) for standing. The Gilded Chain transfer desk does not accept Unknowables.',
+      isHomeDock,
+      isEmployerDock: false,
+      isGildedDock,
+    };
+  }
+
+  if (isGilded) {
+    if (source === 'playerKill') {
+      const parts = [];
+      if (isEmployerDock) {
+        parts.push('Hand over as hunt prisoners at this dock under People (7) for UU and standing.');
+      }
+      if (isHomeDock) {
+        parts.push(`Return at this dock under People (7) for +1 standing with ${factionName}. The transfer desk does not accept Chain citizens.`);
+      } else {
+        parts.push(`Return to a ${factionName} dock (7 — People) for +1 standing. The transfer desk does not accept Chain citizens.`);
+      }
+      return {
+        description: 'Captured Chain crew recovered from your kill — eligible for Chain return or hunt prisoner handover (not accepted at the transfer desk).',
+        guidance: parts.join(' '),
+        isHomeDock,
+        isEmployerDock,
+        isGildedDock,
+      };
+    }
+    return {
+      description: 'Recovered Gilded Chain survivor awaiting safe berth.',
+      guidance: isHomeDock
+        ? `Return at this dock under People (7) for +4 standing with ${factionName}. The transfer desk does not accept Chain citizens.`
+        : `Return to a ${factionName} dock (7 — People) for +4 standing. The transfer desk does not accept Chain citizens.`,
       isHomeDock,
       isEmployerDock: false,
       isGildedDock,

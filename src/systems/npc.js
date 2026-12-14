@@ -2338,9 +2338,12 @@ function foreignLaw(ctx, fac) {
   return local !== null && fac != null && fac !== local;
 }
 
-const LAWFUL_PATROL_SKIP = new Set(['redledger', 'hollow', 'independent', 'unknowables']);
+// Issue #495: the Gilded Chain runs the galaxy's sole hostage transfer desk
+// and is the Marked pirate starting enclave; treat it as an outlaw-tolerant
+// transactional faction under lawfulClosesAt rather than lawful police.
+const LAWFUL_PATROL_SKIP = new Set(['redledger', 'hollow', 'independent', 'unknowables', 'gilded']);
 
-function isLawfulPatrolFaction(fac) {
+export function isLawfulPatrolFaction(fac) {
   return typeof fac === 'string'
     && fac.length > 0
     && Object.hasOwn(FACTIONS, fac)
