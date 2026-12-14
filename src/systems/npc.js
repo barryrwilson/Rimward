@@ -52,7 +52,7 @@ import { buildShipAsset, isShipAssetReady, releaseShipAsset, updateShipAsset } f
 import { epicEffects } from '../game/epics.js';
 import { spawnPod, spawnSurvivorPod, mergePodContents, podUnits, podCommodityKey } from '../game/pods.js';
 import { holdFree, holdHeavy } from '../game/pirate-haul.js';
-import { rollPrizeChoice, prizeEligible, captivesRowFor, takePrizeHull, owesPrizeFence, fencePrize, tasteOf, isHuntQuarry, isKillContractQuarry } from '../game/prize.js'; // issue #265/#325: a contract kill is lawful work
+import { rollPrizeChoice, prizeEligible, captivesRowFor, takePrizeHull, owesPrizeFence, fencePrize, tasteOf, isHuntQuarry, isWarQuarry, isKillContractQuarry } from '../game/prize.js'; // issue #265/#325/#500: a contract kill is lawful work
 import { cargoValueSafe, isDataCommodity, maybeSpawnDataFromWreck } from '../game/data-trade.js';
 import { applyPlayerKillStanding } from '../game/kill-standing.js';
 import { maybeGrantPirateSeed } from '../game/bio-seed.js';
@@ -4299,6 +4299,25 @@ function threatPos(ctx, live) {
  * (phase 'evade'), retried on the ESCAPE.revalidate cadence. Range culling is
  * never an escape, and nothing here invents a transit or a teleport.
  */
+/**
+ * Issue #487 / #500: true when a fleeing NPC hull must obey the cruise-band
+ * flee cap (`classCruise`) instead of uncapped 2x `classBurn`. Covers
+ * surrendered combatant roles ('pirate', 'ace', 'patrol') and any patrol
+ * fleeing an accepted player war contract, leaving undamaged civilians
+ * ('trader', 'miner') and non-surrendered non-quarry patrols unchanged.
+ * Pure, fail-closed, zero-RNG.
+ */
+export function isCruiseCappedFlee(ctx, live) {
+  if (!live || typeof live !== 'object') return false;
+  const st = live.state;
+  const ai = live.ai;
+  const role = ai?.role ?? live.role ?? live.record?.role;
+  const combatRole = role === 'pirate' || role === 'ace' || role === 'patrol';
+  if (combatRole && st?.surrendered === true) return true;
+  if (role === 'patrol' && isWarQuarry(ctx, live.record)) return true;
+  return false;
+}
+
 function updateFlee(ctx, live, dt) {
   const st = live.state;
   const cls = shipClassOf(live);
@@ -4306,13 +4325,12 @@ function updateFlee(ctx, live, dt) {
   const now = ctx.world ? ctx.world.time : 0;
   let plan = readEscape(rec);
   const engFlee = subsystemStatus(st, 'engine');
-  // Issue #487: a capitulated pirate or ace breaking from combat runs at
-  // cruise-band speed instead of infinite free 2x afterburner (420–540 u/s vs
-  // starter light 240 u/s), giving pursuing hunters a genuine intercept and
-  // interdiction window while undamaged civilians and engine-out contracts stay
-  // unchanged.
-  const brokenHostile = (live.ai.role === 'pirate' || live.ai.role === 'ace') && st.surrendered === true;
-  const fleeBase = brokenHostile ? classCruise(cls) : classBurn(cls);
+  // Issue #487 / #500: capitulated combatant roles ('pirate', 'ace', 'patrol')
+  // and fleeing active war-contract patrols run at cruise-band speed instead of
+  // infinite free 2x afterburner, giving pursuing pilots a genuine intercept
+  // and interdiction window while undamaged civilians and engine-out contracts
+  // stay unchanged.
+  const fleeBase = isCruiseCappedFlee(ctx, live) ? classCruise(cls) : classBurn(cls);
   let fleeSpeed = engFlee === 'out'
     ? classCruise(cls) * 0.3
     : (engFlee === 'dmg' ? fleeBase * 0.75 : fleeBase);

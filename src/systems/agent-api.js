@@ -23,7 +23,7 @@ import {
 import { tryEngageAutomine, disengageAutomine, amLine } from '../game/automine.js';
 import { disengageFlee } from '../game/agent-flee.js';
 import { hailDigitsAllowed } from './overlay-policy.js';
-import { agentPulse, agentSelectTarget, agentSelectTargetDetail, agentSetWeaponGroup, agentClearFullStop, agentControlSet, agentControlClear, agentCombatSet, agentCombatActive, agentControlStatus, agentRefusalDetail, markAgentHelm, registerAgentHelmRelease } from './controls.js';
+import { agentPulse, agentSelectTarget, agentSelectTargetDetail, agentSetWeaponGroup, agentClearFullStop, agentControlSet, agentControlClear, agentClearInterruptedPursuit, agentCombatSet, agentCombatActive, agentControlStatus, agentRefusalDetail, markAgentHelm, registerAgentHelmRelease } from './controls.js';
 import { buildObservation } from '../game/agent-observe.js';
 import {
   VERSION,
@@ -43,6 +43,8 @@ import {
 
 const FEED_KINDS = new Set(['biomass', 'rock', 'tend']);
 const PULSE_EDGES = new Set(['dock', 'hail', 'target', 'reticleLock']);
+// Issue #500: hail resolution intents that explicitly keep hostilities open.
+const FIGHT_HAIL_INTENTS = new Set(['keepFiring', 'refuseFight']);
 const DESK_NEED = Object.freeze({
   acceptJob: 'jobs',
   abandonJob: 'jobs',
@@ -457,11 +459,22 @@ function actHailResolve(ctx, name, args) {
   if (!expected.bound && (!intent || !onCard)) return fail(ctx, name, 'no-service');
   // hail.js re-checks the token against the live card immediately before any
   // effect, so a card replaced between the peek above and this call refuses.
+  const speakerId = typeof peek?.speaker?.id === 'string' ? peek.speaker.id : '';
+  const curTargetId = typeof ctx.targets?.current?.id === 'string' ? ctx.targets.current.id : '';
+  const standDownOnTarget = !FIGHT_HAIL_INTENTS.has(intent) && (!speakerId || speakerId === curTargetId);
   const token = expected.bound ? api.resolve(intent, expected.id) : api.resolve(intent);
   if (typeof token === 'string' && token) return fail(ctx, name, token);
   // The synchronous resolver validates the current card/binding first.
   // Failed or stale requests must not mutate an existing combat grant.
-  if (agentCombatActive(ctx)) agentControlClear(ctx, 'hail');
+  // Issue #500: keepFiring / refuseFight (or a bystander hail) preserves
+  // bounded pursuit continuity on the still-locked hull while still handing
+  // the combat lease back with reason 'hail' (#61 contract). Stand-down verbs
+  // on the locked target itself clear pursuit continuity.
+  if (agentCombatActive(ctx)) {
+    agentControlClear(ctx, 'hail', { preservePursuit: !standDownOnTarget });
+  } else if (standDownOnTarget) {
+    agentClearInterruptedPursuit();
+  }
   return ok(ctx, name);
 }
 

@@ -31,7 +31,7 @@ import {
 } from './haptics.js';
 import { registerBerthInput } from '../game/launch-clearance.js';
 import { defenseApplied } from '../game/agent-defense.js';
-import { combatWeapon, combatSample, createCombat, combatTick, combatView } from '../game/agent-combat.js';
+import { combatWeapon, combatSample, pursuitDigest, createCombat, combatTick, combatView } from '../game/agent-combat.js';
 import { isKillContractQuarry } from '../game/prize.js';
 import { effectiveTargetRange, activeGroupHasMining } from '../game/ship-fit.js';
 
@@ -300,10 +300,19 @@ const LEASE_KEYS = new Set([
   'throttle', 'fireHeld', 'driftHeld',
 ]);
 
+const PURSUIT_RESUME_REASONS = new Set(['hail', 'paused']);
+const PURSUIT_RESUME_WINDOW = 15; // sim seconds (issue #500)
+
 let lease = null; // { seq, expiresAt, steerX, steerY, strafeX, strafeY, roll, throttle, fire, drift }
 let leaseSeq = 0; // last accepted sequence; stale arrivals refused
 let leaseNote = { state: 'idle', seq: 0, reason: '', t: 0, input: '' }; // last terminal transition
 let combatNote = null;
+// Issue #500: bounded session-only continuity across a non-terminal
+// interruption ('hail' or 'paused') of an active attack lease on the
+// still-locked hull so immediate re-engage does not refuse no-sample past the
+// targeting ceiling. Never persisted; cleared on lock loss/switch, explicit
+// clearControl, stand-down hail resolution, manual lease, or window expiry.
+let interruptedPursuit = null;
 // Issue #163: agent helm ownership, keyed by ctx. The bridge marks a helm path
 // it engaged; the mark is inert once no helm is engaged or Agent Play is off,
 // and the owning update() tidies it away. A pure read from another reader
@@ -446,11 +455,78 @@ export function registerAutopilotCancel(fn) {
   autopilotCancel = typeof fn === 'function' ? fn : () => {};
 }
 
+/** Clear interrupted-pursuit continuity if the lock, system, or time window broke. */
+function clearInterruptedPursuitIfInvalid(ctx) {
+  if (!interruptedPursuit) return;
+  const p = interruptedPursuit;
+  const cur = ctx?.targets?.current;
+  const sys = ctx?.world?.currentSystem;
+  const now = simNow(ctx);
+  if (
+    !cur
+    || cur !== p.target
+    || cur.record !== p.record
+    || cur.id !== p.targetId
+    || sys !== p.system
+    || ctx?.flags?.docked === true
+    || ctx?.player?.destroyed === true
+    || ctx?.agent?.optIn !== true
+    || !Array.isArray(ctx?.ships)
+    || !ctx.ships.includes(p.target)
+    || p.target.state?.destroyed === true
+    || !(now >= p.at && now - p.at <= PURSUIT_RESUME_WINDOW)
+  ) {
+    interruptedPursuit = null;
+  }
+}
+
+/** True when a freshly re-issued attack lease resumes an immediately prior interrupted pursuit. */
+function canResumeInterruptedPursuit(ctx, target, spec, stance) {
+  clearInterruptedPursuitIfInvalid(ctx);
+  const p = interruptedPursuit;
+  if (!p) return false;
+  if (spec.intent !== 'engage' && spec.intent !== 'disable') return false;
+  return (
+    p.target === target
+    && p.record === target.record
+    && p.targetId === spec.targetId
+    && p.system === ctx.world.currentSystem
+    && p.intent === spec.intent
+    && p.weaponGroup === ctx.input.weaponGroup
+    && p.stance === stance
+  );
+}
+
+/** Explicit clear of interrupted-pursuit continuity (e.g. stand-down hail on the locked target). */
+export function agentClearInterruptedPursuit() {
+  interruptedPursuit = null;
+}
+
 /** Idempotent. Returns true when a live lease was dropped. */
-function dropLease(ctx, reason) {
+function dropLease(ctx, reason, preservePursuit = true) {
   if (!lease) return false;
   const seq = lease.seq;
   if (lease.combat) {
+    if (
+      preservePursuit !== false
+      && PURSUIT_RESUME_REASONS.has(reason)
+      && (lease.combat.intent === 'engage' || lease.combat.intent === 'disable')
+      && !lease.combat.defense?.withdrawal
+    ) {
+      interruptedPursuit = {
+        target: lease.combat.target,
+        record: lease.combat.record,
+        targetId: lease.combat.targetId,
+        system: lease.combat.system,
+        intent: lease.combat.intent,
+        weaponGroup: lease.combat.weaponGroup,
+        stance: lease.combat.defense.stance,
+        reason,
+        at: simNow(ctx),
+      };
+    } else {
+      interruptedPursuit = null;
+    }
     lease.combat.completedAt = simNow(ctx);
     lease.combat.defense.phase = 'completed';
     lease.combat.defense.maneuver = 'stopped';
@@ -461,6 +537,8 @@ function dropLease(ctx, reason) {
     combatNote = combatView(lease.combat);
     combatNeutral(ctx);
     combatRelease();
+  } else {
+    interruptedPursuit = null;
   }
   lease = null;
   noteLease(ctx, reason === 'expired' || reason === 'suspended' ? 'expired' : 'cleared', seq, reason || 'cleared',
@@ -602,6 +680,7 @@ export function agentControlSet(ctx, spec) {
     if (lease?.combat) return 'helm';
     leaseSeq = seq;
     combatNote = null;
+    interruptedPursuit = null;
     lease = {
       seq,
       expiresAt: simNow(ctx) + ttl,
@@ -678,11 +757,17 @@ export function agentCombatSet(ctx, spec) {
       && same;
     // Issue #299: a LIVE pursuit of the same hull may be renewed beyond the
     // targeting ceiling — the lease is already authorized on this target and
-    // the HUD digest keeps publishing it. A fresh acquisition (no live lease,
-    // a changed target/intent/stance) still refuses no-sample with the same
-    // detail, exactly as before; the pursuit read never authorizes fire.
+    // the HUD digest keeps publishing it. Issue #500: an active attack lease
+    // interrupted by a non-terminal hail resolution (keepFiring / refuseFight /
+    // bystander hail) or pause while the same hull stays continuously locked
+    // may resume pursuit on the same fresh public HUD digest. A cold
+    // acquisition, explicit clearControl, lock change, stand-down hail, or
+    // stale digest still refuses no-sample with the same detail, and pursuit
+    // beyond weapon reach never authorizes fire.
     const renewingPursuit = keep && prior.phase === 'pursuit';
-    if (!renewingPursuit && !combatSample(ctx, target)) return refuse('no-sample', sampleGap(ctx, target));
+    const resumingPursuit = !keep && canResumeInterruptedPursuit(ctx, target, spec, stance);
+    const digest = renewingPursuit ? null : (resumingPursuit ? pursuitDigest(ctx, target) : combatSample(ctx, target));
+    if (!renewingPursuit && !digest) return refuse('no-sample', sampleGap(ctx, target));
     if (target.state.destroyed) return 'target-destroyed';
     // Issue #325: an engage on the bound quarry of an ACCEPTED war contract is
     // accepted even when the hull is already disabled or surrendered — the
@@ -698,6 +783,10 @@ export function agentCombatSet(ctx, spec) {
       if (!combatWeapon(ctx)) return 'weapon';
     }
     const combat = keep ? prior : createCombat(ctx, target, spec.intent, stance, burner);
+    if (!keep && resumingPursuit && digest && digest.dist > effectiveTargetRange(ctx)) {
+      combat.phase = 'pursuit';
+    }
+    interruptedPursuit = null;
     // The permission is not maneuver identity: a renewal may grant or revoke
     // it without losing separation memory. Revoking releases an owned burn
     // on the next applied tick through the ordinary cutoff and cooldown.
@@ -725,10 +814,14 @@ export function agentCombatSet(ctx, spec) {
 export function agentCombatActive(ctx) { expireCombat(ctx); return !!lease?.combat; }
 
 /** Explicit clear. Idempotent; safe to call for any session state. */
-export function agentControlClear(ctx, reason = 'explicit') {
+export function agentControlClear(ctx, reason = 'explicit', opts = null) {
   try {
     expireCombat(ctx);
-    if (!dropLease(ctx, reason) && !combatNote) noteLease(ctx, 'cleared', leaseSeq, reason);
+    const preservePursuit = !(opts && typeof opts === 'object' && opts.preservePursuit === false);
+    if (!dropLease(ctx, reason, preservePursuit) && !combatNote) noteLease(ctx, 'cleared', leaseSeq, reason);
+    if (!PURSUIT_RESUME_REASONS.has(reason) || !preservePursuit) {
+      interruptedPursuit = null;
+    }
     if (reason !== 'explicit') {
       pendingAgentAfterburner = false;
       if (ctx?.input?.agentAfterburnerPressed) ctx.input.afterburnerPressed = false;
@@ -922,6 +1015,7 @@ function cycleTarget(ctx) {
     const cands = collectCycleCands(ctx);
     if (!cands.length) {
       if (ctx && ctx.targets) ctx.targets.current = null;
+      interruptedPursuit = null;
       return;
     }
     let gated = false;
@@ -944,7 +1038,10 @@ function cycleTarget(ctx) {
     const cur = ctx && ctx.targets ? ctx.targets.current : null;
     const idx = cands.findIndex((c) => c.ref === cur);
     const nextRef = cands[(idx + 1) % cands.length].ref;
-    if (nextRef !== cur) ctx.targets.part = null;
+    if (nextRef !== cur) {
+      ctx.targets.part = null;
+      if (interruptedPursuit && interruptedPursuit.target !== nextRef) interruptedPursuit = null;
+    }
     ctx.targets.current = nextRef;
   } catch {
     /* never throw */
@@ -1160,7 +1257,10 @@ export function agentSelectTarget(ctx, id) {
     if (typeof id === 'number' && !Number.isFinite(id)) return 'no-service';
     const hit = matchCycleCand(ctx, collectCycleCands(ctx), id);
     if (hit) {
-      if (ctx.targets.current !== hit) ctx.targets.part = null;
+      if (ctx.targets.current !== hit) {
+        ctx.targets.part = null;
+        if (interruptedPursuit && interruptedPursuit.target !== hit) interruptedPursuit = null;
+      }
       ctx.targets.current = hit;
       return '';
     }
@@ -1312,7 +1412,10 @@ function tryReticleLock(ctx) {
     missReticleLock(ctx);
     return;
   }
-  if (ctx.targets.current !== hit) ctx.targets.part = null;
+  if (ctx.targets.current !== hit) {
+    ctx.targets.part = null;
+    if (interruptedPursuit && interruptedPursuit.target !== hit) interruptedPursuit = null;
+  }
   ctx.targets.current = hit;
   ctx.emit('reticleLock', { hit: true });
 }
@@ -1325,6 +1428,7 @@ export function initControls(ctx) {
   lease = null;
   leaseSeq = 0;
   combatNote = null;
+  interruptedPursuit = null;
   pendingAgentAfterburner = false;
   input.agentAfterburnerPressed = false;
   helmMarks.delete(ctx);
@@ -2248,6 +2352,7 @@ export function initControls(ctx) {
 
       // --- Agent control lease (v2). Re-gated every tick; any unsafe
       // transition drops it before the value write, so fire can never stick.
+      clearInterruptedPursuitIfInvalid(ctx);
       if (lease) {
         expireCombat(ctx);
       }
