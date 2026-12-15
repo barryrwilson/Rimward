@@ -124,6 +124,33 @@ function fallbackFarSystem(originId) {
   return null;
 }
 
+function warQuarryInCurrentSystem(ctx, job, curSys) {
+  if (!curSys || !job || job.state !== 'accepted') return false;
+  const recId = typeof job.recordId === 'string' ? job.recordId : '';
+  if (!recId) return false;
+  const dest = validSystemId(job.destSystem);
+  const targetFac = dest && Object.hasOwn(SYSTEMS, dest) ? SYSTEMS[dest].faction : null;
+  const lists = [];
+  if (Array.isArray(ctx?.world?.records)) lists.push(ctx.world.records);
+  const rb = ctx?.world?.recordBanks;
+  if (rb && typeof rb === 'object' && !Array.isArray(rb) && Object.hasOwn(rb, curSys) && Array.isArray(rb[curSys])) {
+    if (rb[curSys] !== ctx?.world?.records) lists.push(rb[curSys]);
+  }
+  for (let b = 0; b < lists.length; b++) {
+    const list = lists[b];
+    for (let i = 0; i < list.length; i++) {
+      const rec = list[i];
+      if (!rec || typeof rec !== 'object' || rec.id !== recId) continue;
+      if (rec.role !== 'patrol' || rec.role === 'ace' || rec.classKey === 'ace') continue;
+      if (rec.state === 'dead' || rec.state === 'captured' || rec.state === 'inTransit') continue;
+      if (rec.system !== curSys) continue;
+      if (typeof targetFac === 'string' && rec.faction !== targetFac) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 function resolveAceSystem(ctx, job) {
   const target = typeof job?.target === 'string' ? job.target : '';
   const banks = [];
@@ -268,7 +295,9 @@ export function resolveJobObjective(ctx, job, opts = {}) {
       targetSystemId = validSystemId(job.destSystem) || originId;
     }
   } else if (kind === 'war') {
-    targetSystemId = validSystemId(job.destSystem) || fallbackFarSystem(originId) || originId;
+    targetSystemId = warQuarryInCurrentSystem(ctx, job, curSys)
+      ? curSys
+      : (validSystemId(job.destSystem) || fallbackFarSystem(originId) || originId);
   } else if (kind === 'hunt') {
     targetSystemId = originId;
   } else if (kind === 'bounty') {

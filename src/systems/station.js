@@ -5672,19 +5672,54 @@ function isEligibleWarQuarry(rec, origin, dest, boundIds) {
   return true;
 }
 
-function resolveWarRecord(ctx, job) {
+function warRecordValid(rec, bankSysId, origin, dest, allowAnySystem) {
+  if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return false;
+  if (rec.role !== 'patrol' || rec.role === 'ace' || rec.classKey === 'ace') return false;
+  if (rec.faction !== SYSTEMS[dest].faction) return false;
+  if (allowAnySystem) {
+    if (typeof rec.system !== 'string' || !Object.hasOwn(SYSTEMS, rec.system)) return false;
+    if (bankSysId && rec.system !== bankSysId) return false;
+    return true;
+  }
+  return rec.system === origin || rec.system === dest;
+}
+
+export function resolveWarRecord(ctx, job) {
+  if (!ctx || !ctx.world || !job || typeof job !== 'object') return null;
   const origin = warIdOrigin(job);
   if (!origin || job.originSystem !== origin) return null;
   const dest = warDestId(origin);
   if (!dest) return null;
   if (typeof job.recordId !== 'string' || !HUNT_RECORD_ID.test(job.recordId)) return null;
-  const rec = warRecordInBank(warBank(ctx, origin), job.recordId)
-    || warRecordInBank(warBank(ctx, dest), job.recordId);
-  if (!rec) return null;
-  if (rec.role !== 'patrol' || rec.role === 'ace' || rec.classKey === 'ace') return null;
-  if (rec.system !== origin && rec.system !== dest) return null;
-  if (rec.faction !== SYSTEMS[dest].faction) return null;
-  return rec;
+  const originHit = warRecordInBank(warBank(ctx, origin), job.recordId);
+  if (originHit) return warRecordValid(originHit, null, origin, dest, false) ? originHit : null;
+  const destHit = warRecordInBank(warBank(ctx, dest), job.recordId);
+  if (destHit) return warRecordValid(destHit, null, origin, dest, false) ? destHit : null;
+  if (job.state !== 'accepted') return null;
+  // Issue #501: an accepted war contract remains trackable and completable
+  // when its bound patrol escapes into a 3rd (or further) system or transits
+  // out of it, instead of silently closing on arrival.
+  const banks = ctx.world.recordBanks;
+  if (banks && typeof banks === 'object' && !Array.isArray(banks)) {
+    const keys = Object.keys(banks);
+    for (let i = 0; i < keys.length; i++) {
+      const sysId = keys[i];
+      if (sysId === origin || sysId === dest) continue;
+      if (!Object.hasOwn(SYSTEMS, sysId)) continue;
+      const bank = Object.hasOwn(banks, sysId) ? banks[sysId] : null;
+      if (!Array.isArray(bank)) continue;
+      const hit = warRecordInBank(bank, job.recordId);
+      if (hit) return warRecordValid(hit, sysId, origin, dest, true) ? hit : null;
+    }
+  }
+  const curSys = ctx.world.currentSystem;
+  if (typeof curSys === 'string' && Object.hasOwn(SYSTEMS, curSys)
+    && curSys !== origin && curSys !== dest
+    && Array.isArray(ctx.world.records)) {
+    const curHit = warRecordInBank(ctx.world.records, job.recordId);
+    if (curHit) return warRecordValid(curHit, curSys, origin, dest, true) ? curHit : null;
+  }
+  return null;
 }
 
 function warCardName(ctx, job) {
@@ -7021,9 +7056,9 @@ function tickDeliveryJobs(ctx, ui, render) {
       const live = job.state === 'offered' || job.state === 'accepted';
       if (live && Number.isFinite(job.deadline) && ctx.world.time >= job.deadline) {
         const wasAccepted = job.state === 'accepted';
+        const name = warCardName(ctx, job);
         job.state = 'failed';
         if (wasAccepted) noteJobOutcome(ctx, job, 'lapsed');
-        const name = warCardName(ctx, job);
         ctx.emit('commLine', {
           text: wasAccepted
             ? `War contract lapsed — the window on ${name} closed.`
