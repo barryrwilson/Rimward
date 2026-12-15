@@ -113,14 +113,25 @@ test('bursts have stable side, simultaneous hit priority and coherent first/late
   for(let n=0;n<250;n++) f.tick();assert.equal(f.status().combat.defense.phase,'reengaging');
 });
 test('each critical fraction and explicit defensive stance latch withdrawal without changing intent',()=>{
-  for(const [reason,modify] of [['hull',p=>p.hull=p.hullMax*.4],['engine',p=>p.engine=p.engineMax*.3],
-    ['engine',p=>p.engineOut=true],['defenses',p=>{p.screen=0;p.shell=(p.screenMax+p.shellMax)*.1;}],
+  // Issue #502: defenses withdrawal requires wounded hull (<= 60%), and
+  // engineOut / engine <= 30% on engage+evade keeps bounded evade-and-fire
+  // instead of latching an unwinnable 30%-crawl break-off.
+  for(const [reason,modify] of [['hull',p=>p.hull=p.hullMax*.4],
+    ['defenses',p=>{p.hull=p.hullMax*.6;p.screen=0;p.shell=(p.screenMax+p.shellMax)*.1;}],
     ['hull',p=>p.hullMax=0],['hull',p=>p.hull=NaN],['stance',()=>{}]]) {
     const f=fixture();modify(f.ctx.player);f.start({defense:reason==='stance'?'break-off':'evade'});cue(f);f.tick();
     assert.equal(f.status().combat.intent,'engage');assert.equal(f.status().combat.phase,'break-off');
     assert.equal(f.status().combat.defense.reason,reason);assert.equal(f.ctx.input.fireHeld,false);
     f.ctx.player=createShipState('light');for(let n=0;n<250;n++){cue(f);f.tick();}
     assert.equal(f.status().combat.phase,'break-off');assert.equal(f.ctx.input.fireHeld,false);
+  }
+  for(const modify of [p=>p.engine=p.engineMax*.3,p=>p.engineOut=true,p=>{p.screen=0;p.shell=0;}]) {
+    const f=fixture();modify(f.ctx.player);f.start({defense:'evade'});cue(f);f.tick();
+    assert.equal(f.status().combat.defense.phase,'evading');
+    assert.notEqual(f.status().combat.phase,'break-off');
+    for(let n=0;n<200;n++) f.tick();
+    assert.equal(f.status().combat.defense.phase,'reengaging');
+    assert.equal(f.ctx.input.fireHeld,true);
   }
 });
 test('heat suppresses fire with hysteresis but does not latch permanent withdrawal',()=>{

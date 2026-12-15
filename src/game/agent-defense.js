@@ -10,7 +10,8 @@ export function createDefense(ctx, stance) {
   return { stance, phase: 'idle', trigger: null, attackerId: null, direction: null,
     triggeredAt: null, reactedAt: null, cueWallMs: null, appliedWallMs: null,
     reason: '', baseReason: '', maneuver: 'idle', modeBlocked: '', grantedAt: ctx.world.time, completedAt: null, latestCue: null, side: 1, since: 0, lastCue: 0, resumeAt: 0,
-    withdrawal: false, hot: false, nearby: false, toast: {}, burnAt: null,
+    withdrawal: false, withdrawalSince: null, withdrawalBlockedUntil: 0,
+    hot: false, nearby: false, toast: {}, burnAt: null,
     driftRequested: false, burnerRequested: false,
     seen: new WeakSet([...(ctx.lastEvents || []), ...(ctx.events || [])].filter(e => e && typeof e === 'object')) };
 }
@@ -21,13 +22,49 @@ export function defenseView(d) {
     cueWallMs, appliedWallMs, reason, completedAt, maneuver, modeBlocked, latestCue: d.latestCue ? { ...d.latestCue } : null };
 }
 const fraction = (n, max) => Number.isFinite(n) && Number.isFinite(max) && max > 0 ? n / max : 0;
-function critical(p) {
-  if (fraction(p.hull, p.hullMax) <= T.hull) return 'hull';
-  if (p.engineOut || fraction(p.engine, p.engineMax) <= T.engine) return 'engine';
-  if (fraction(p.screen + p.shell, p.screenMax + p.shellMax) <= T.defenses) return 'defenses';
+/**
+ * Issue #502: matches ship.js's offline engine thrust cap (<=30% or engineOut).
+ * When engines are offline, forward speed drops to 30% limp thrust with no
+ * afterburner or drift, making break-off slower than any pursuing combatant.
+ */
+export function isEngineDisabled(p) {
+  if (!p || typeof p !== 'object') return false;
+  if (p.engineOut === true) return true;
+  return Number.isFinite(p.engineMax) && p.engineMax > 0
+    && (!Number.isFinite(p.engine) || p.engine / p.engineMax <= T.engine);
+}
+export function criticalDefenseReason(p) {
+  if (!p || typeof p !== 'object') return 'hull';
+  const hull = fraction(p.hull, p.hullMax);
+  if (hull <= T.hull) return 'hull';
+  if (isEngineDisabled(p)) return 'engine';
+  if (hull <= T.defensesHull && fraction(p.screen + p.shell, p.screenMax + p.shellMax) <= T.defenses) return 'defenses';
   return '';
 }
-export function defenseSense(ctx, c) {
+/**
+ * Issue #502: release an evade-stance attack break-off back to fighting when
+ * separation is physically impossible (engineOut with no clear separation in
+ * progress) or stalled past maxBreakOff without pulling away from the pursuer.
+ * Explicit defense 'break-off' and explicit 'retreat'/'break-off' intents stay
+ * locked to withdrawal.
+ */
+export function shouldReleaseWithdrawal(ctx, c, a = null) {
+  const d = c?.defense;
+  if (!d || !d.withdrawal) return false;
+  if (d.stance !== 'evade') return false;
+  if (c.intent !== 'engage' && c.intent !== 'disable') return false;
+  if (c.clearSince !== null) return false;
+  if (isEngineDisabled(ctx?.player)) return true;
+  const now = ctx?.world?.time;
+  if (!Number.isFinite(now) || !Number.isFinite(d.withdrawalSince)) return false;
+  const elapsed = now - d.withdrawalSince;
+  if (elapsed >= T.maxBreakOff * 2) return true;
+  if (elapsed >= T.maxBreakOff && !(Number.isFinite(a?.closing) && a.closing > T.breakOffSepSpeed)) {
+    return true;
+  }
+  return false;
+}
+export function defenseSense(ctx, c, a = null) {
   const d = c.defense, now = ctx.world.time;
   if (d.stance === 'off') return;
   let cue = null;
@@ -54,14 +91,23 @@ export function defenseSense(ctx, c) {
   d.nearby = !!ctx.flags.combat;
   if (ctx.player.overheated || ctx.player.heat >= HEAT.max * T.heatHigh) d.hot = true;
   else if (ctx.player.heat < HEAT.max * T.heatLow) d.hot = false;
+  const attackEvade = (c.intent === 'engage' || c.intent === 'disable') && d.stance === 'evade';
+  const engineOut = isEngineDisabled(ctx.player);
   if (cue) {
     d.latestCue = { trigger: cue.trigger, direction: cue.direction, attackerId: cue.id,
       t: cue.t, cueWallMs: cue.wall, appliedWallMs: null };
     const remember = () => { d.trigger = cue.trigger; d.direction = cue.direction; d.attackerId = cue.id; };
     d.lastCue = now;
-    const reason = critical(ctx.player);
-    if (!d.withdrawal && (d.stance === 'break-off' || reason)) {
-      remember(); d.withdrawal = true; d.phase = 'break-off'; d.reason = d.baseReason = reason || 'stance';
+    const reason = criticalDefenseReason(ctx.player);
+    // Issue #502: on an attack lease with default defense 'evade', do not latch
+    // unwinnable withdrawal while engineOut/engine<=30% caps thrust to a crawl,
+    // or during the cooldown after a stalled break-off. Explicit defense
+    // 'break-off' and explicit 'retreat'/'break-off' intents retain their latch.
+    const mayLatchWithdrawal = d.stance === 'break-off'
+      || (!!reason && (!attackEvade || (!engineOut && now >= d.withdrawalBlockedUntil)));
+    if (!d.withdrawal && mayLatchWithdrawal) {
+      remember(); d.withdrawal = true; d.withdrawalSince = now;
+      d.phase = 'break-off'; d.reason = d.baseReason = reason || 'stance';
       d.triggeredAt = cue.t; d.cueWallMs = cue.wall; d.reactedAt = d.appliedWallMs = null;
     // Issue #267: a fresh hit re-enters evade through the same resumeAt gate
     // as every other cue. The old `cue.trigger === 'hit'` bypass let any
@@ -76,6 +122,21 @@ export function defenseSense(ctx, c) {
       d.side = c.side; d.triggeredAt = cue.t; d.cueWallMs = cue.wall;
       d.reactedAt = d.appliedWallMs = d.completedAt = null;
       d.burnAt = null; d.driftRequested = d.burnerRequested = false;
+    }
+  }
+  if (shouldReleaseWithdrawal(ctx, c, a)) {
+    d.withdrawal = false;
+    d.withdrawalSince = null;
+    d.phase = 'reengaging';
+    d.completedAt = now;
+    d.resumeAt = now + T.reengage;
+    d.burnAt = null;
+    c.clearSince = null;
+    if (engineOut) {
+      d.reason = d.baseReason = 'engine';
+    } else {
+      d.withdrawalBlockedUntil = now + T.withdrawalRetry;
+      d.reason = d.baseReason = d.hot ? 'heat' : 'threat';
     }
   }
   if (d.phase === 'evading' && (now - d.since >= T.maxEpisode
@@ -133,7 +194,8 @@ export function defenseMove(ctx, lease, a, blocked) {
   const c = lease.combat, d = c.defense, now = ctx.world.time;
   if (d.stance === 'off') return;
   d.reason = d.baseReason; d.maneuver = d.withdrawal ? 'withdrawal' : d.phase; d.modeBlocked = '';
-  if (ctx.player.engineOut) { d.modeBlocked = 'engine'; c.movementBlocked = 'engine'; }
+  const engineOut = isEngineDisabled(ctx.player);
+  if (engineOut) { d.modeBlocked = 'engine'; c.movementBlocked = 'engine'; }
   if (blocked) { if (d.phase === 'evading' || d.withdrawal) d.reason = 'obstructed';
     d.modeBlocked = 'obstructed'; d.maneuver = 'clearance'; return; }
   const cfg = ctx.config.ship, v = ctx.ship.velocity, speed = ctx.ship.speed;
@@ -145,7 +207,7 @@ export function defenseMove(ctx, lease, a, blocked) {
     lease.strafeX = d.side; lease.strafeY = 0.35; lease.throttle = 0.8;
     c.fireBlocked = 'defense';
     const duration = T.driftTime + (cfg?.drift?.realign || 0.8);
-    d.modeBlocked = ctx.player.engineOut ? 'engine' : now-d.since >= T.driftTime ? 'duration'
+    d.modeBlocked = engineOut ? 'engine' : now-d.since >= T.driftTime ? 'duration'
       : speed < (cfg?.creep || 40) ? 'speed' : !separating ? 'alignment'
       : remaining <= duration ? 'authorization' : ctx.ship.burnerActive ? 'burner'
       : !(ctx.ship.driftActive || now >= ctx.ship.driftReadyAt) ? 'cooldown'
@@ -158,7 +220,7 @@ export function defenseMove(ctx, lease, a, blocked) {
   const localVelocity = v?.clone().applyQuaternion(ctx.ship.object.quaternion.clone().invert());
   const aligned = localVelocity && -localVelocity.z > speed * 0.95;
   if (d.withdrawal) {
-    d.modeBlocked = ctx.player.engineOut ? 'engine' : d.hot ? 'heat'
+    d.modeBlocked = engineOut ? 'engine' : d.hot ? 'heat'
       : ctx.player.power < POWER.afterburnerMin ? 'power'
       : !(ctx.ship.burnerActive || now >= ctx.ship.burnerReadyAt) ? 'cooldown'
       : ctx.ship.driftActive || lease.drift ? 'drift'
