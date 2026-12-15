@@ -1,9 +1,11 @@
 import { FACTIONS } from './state.js';
 import { standingRead } from './data-trade.js';
 import { applyAbominationStanding } from './hangar.js';
+import { WAR_KILL_STANDING_DELTA, isSanctionedWarPatrolKill } from './war-balance.js';
 
 /** Owner kill standing integer. Not persisted. */
 export const KILL_STANDING_DELTA = -5;
+export { WAR_KILL_STANDING_DELTA };
 
 /** Non-lethal piracy extortion standing integer (demandRansom / demandCargo). Not persisted. */
 export const EXTORTION_STANDING_DELTA = -3;
@@ -167,14 +169,17 @@ export function applyPlayerKillStanding(ctx, ship) {
   if (!canWriteRep(bag, faction)) {
     return { ok: false, reason: 'skip' };
   }
+  const delta = role === 'patrol' && isSanctionedWarPatrolKill(ctx, ship, faction)
+    ? WAR_KILL_STANDING_DELTA
+    : KILL_STANDING_DELTA;
   const cur = standingRead(bag, faction);
-  bag[faction] = cur + KILL_STANDING_DELTA;
+  bag[faction] = cur + delta;
   if (victimGrafted(ship)) {
     applyBeautifulAbominationBonus(bag, faction);
   }
   applyAbominationStanding(ctx);
   emitStandingLine(ctx, faction);
-  return { ok: true, faction };
+  return { ok: true, faction, delta };
 }
 
 /**

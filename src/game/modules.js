@@ -11,6 +11,14 @@ import { getHullSlot, sizeFits, isSizeSmaller, AFFINITY_FACTION_KEYS } from './h
 
 export const MODULE_ID_MAX = 64;
 export const MODULE_RESALE_RATE = 0.60;
+/**
+ * Issue #506: basic universal T1–T2 outfitting remains accessible at mildly
+ * negative standing down to `-15` with a `+20%` hostile-dock surcharge so
+ * two-sided war pilots are not locked out of basic refits at standing `-1`.
+ * Faction-exclusive T3 (`10`/`25`) and T4 (`50`) gear keep their rank gates.
+ */
+export const BASIC_REFIT_MIN_REP = -15;
+export const HOSTILE_REFIT_SURCHARGE = 0.20;
 
 export const SIZE_COST_SCALE = Object.freeze({ S: 1.0, M: 2.2, L: 4.8 });
 export const SIZE_POWER_MASS_SCALE = Object.freeze({ S: 1.0, M: 1.7, L: 2.8 });
@@ -41,7 +49,7 @@ function clamp(n, lo, hi) {
 }
 
 function tierMinRep(tier, size) {
-  if (tier <= 2) return 0;
+  if (tier <= 2) return BASIC_REFIT_MIN_REP;
   if (tier === 3) return size === 'L' ? 25 : 10;
   return 50;
 }
@@ -826,19 +834,32 @@ export function minRepForModule(id) {
 }
 
 /**
- * Authored standing-discounted buy price for a module (same 5/10/15% rank ladder
- * as shipyard.js yardPrice). Returns null for unknown module ids.
+ * Standing multiplier for yard module purchases:
+ * - Sworn (tier >= 3): 0.85 (-15%)
+ * - Trusted (tier >= 2): 0.90 (-10%)
+ * - Known (tier >= 1): 0.95 (-5%)
+ * - Neutral Stranger (0..9): 1.00
+ * - Mildly negative / hostile (< 0): 1.20 (+20% surcharge; basic T1–T2 refits
+ *   stay open down to BASIC_REFIT_MIN_REP = -15, Issue #506).
+ */
+export function moduleStandingMult(rep = 0) {
+  const r = typeof rep === 'number' && Number.isFinite(rep) ? rep : 0;
+  if (r < 0) return 1 + HOSTILE_REFIT_SURCHARGE;
+  const rank = rankFor(r);
+  if (rank.tier >= 3) return 0.85;
+  if (rank.tier >= 2) return 0.90;
+  if (rank.tier >= 1) return 0.95;
+  return 1;
+}
+
+/**
+ * Authored standing-adjusted buy price for a module (5/10/15% positive rank
+ * discounts, +20% surcharge below standing 0). Returns null for unknown ids.
  */
 export function modulePrice(id, rep = 0) {
   const mod = getModule(id);
   if (!mod || !Number.isFinite(mod.cost) || mod.cost < 0) return null;
-  const r = typeof rep === 'number' && Number.isFinite(rep) ? rep : 0;
-  const rank = rankFor(r);
-  let disc = 0;
-  if (rank.tier >= 3) disc = 0.15;
-  else if (rank.tier >= 2) disc = 0.10;
-  else if (rank.tier >= 1) disc = 0.05;
-  return Math.round(mod.cost * (1 - disc));
+  return Math.round(mod.cost * moduleStandingMult(rep));
 }
 
 /**

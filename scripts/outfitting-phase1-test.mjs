@@ -27,6 +27,7 @@ import {
   formatHullSocketSummary,
 } from '../src/game/hull-sockets.js';
 import {
+  BASIC_REFIT_MIN_REP,
   MODULE_CATALOG,
   MODULE_IDS,
   MODULE_RESALE_RATE,
@@ -262,8 +263,9 @@ pin('size down-fitting law (S <= M <= L)',
     families.add(m.familyKey);
     const buySworn = modulePrice(id, 50);
     const buyStranger = modulePrice(id, 0);
+    const buyHostile = modulePrice(id, -10);
     const resale = moduleResalePrice(id);
-    const expectedMinRep = m.tier <= 2 ? 0 : (m.tier === 3 ? (m.size === 'L' ? 25 : 10) : 50);
+    const expectedMinRep = m.tier <= 2 ? BASIC_REFIT_MIN_REP : (m.tier === 3 ? (m.size === 'L' ? 25 : 10) : 50);
 
     if (!Object.isFrozen(m)
       || id.length > 64 || !/^[a-z0-9_]+$/.test(id)
@@ -275,7 +277,7 @@ pin('size down-fitting law (S <= M <= L)',
       || m.minRep !== expectedMinRep
       || minRepForModule(id) !== expectedMinRep
       || resale !== Math.floor(m.cost * MODULE_RESALE_RATE)
-      || !(resale < buySworn && buySworn <= buyStranger)) {
+      || !(resale < buySworn && buySworn <= buyStranger && buyStranger < buyHostile)) {
       allValid = false;
       badDetail = { id, m, buySworn, resale };
       break;
