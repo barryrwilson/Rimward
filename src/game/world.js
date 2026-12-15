@@ -1273,8 +1273,8 @@ const WAR_REPLENISH = {
 // beside tickReaverReplenish, sharing this module's boot state). Installed by
 // initWorld; null before boot and fail-closed on any stray early request.
 let activeWarReplenish = null;
-export function requestWarReplenish(ctx) {
-  return activeWarReplenish ? activeWarReplenish(ctx) : null;
+export function requestWarReplenish(ctx, preferredDest) {
+  return activeWarReplenish ? activeWarReplenish(ctx, preferredDest) : null;
 }
 
 // Issue #370 / #479 — recovery-card supply & cross-system saturation pacing.
@@ -2869,35 +2869,55 @@ export function initWorld(ctx) {
   }
 
   /**
-   * Top up ONE war-linked bank per pick: whichever linked system is furthest
-   * below its authored patrol cast, current system first on a tie — the
-   * player watches the board refill where they fly. A system without an
+   * Top up ONE war-linked bank per pick: when `preferredDest` is supplied
+   * (issue #503, from station.js replaceWarJob), target ONLY that war-linked
+   * system's existing bank (failing closed without spawning elsewhere if it is
+   * invalid, unlinked, unvisited, has 0 patrol cast, or is already at cap).
+   * When omitted (background world tick), pick whichever linked system is
+   * furthest below its authored patrol cast, current system first on a tie —
+   * the player watches the board refill where they fly. A system without an
    * EXISTING bank is never generated; its dock posts nothing until the
    * player first visits. One hull per pick: arrivals read as drift, not a
    * wave. Emits a plain commLine only when the pick lands in the current
    * system, like the reaver line.
    */
-  function tickWarReplenish(ctx) {
-    const banks = ctx.world.recordBanks;
-    if (!banks || typeof banks !== 'object') return;
+  function tickWarReplenish(ctx, preferredDest) {
+    const banks = ctx?.world?.recordBanks;
+    if (!banks || typeof banks !== 'object' || Array.isArray(banks)) return null;
     const cur = ctx.world.currentSystem;
     const linkIds = warLinkedSystemIds();
-    if (linkIds.length === 0) return;
-    const open = [];
-    for (const sysId of linkIds) {
-      const bank = banks[sysId];
-      if (!Array.isArray(bank)) continue; // never generate a bank
-      const cast = SYSTEMS[sysId]?.cast;
+    if (linkIds.length === 0) return null;
+    let pick = null;
+    const hasPreferred = preferredDest !== undefined && preferredDest !== null;
+    if (hasPreferred) {
+      if (typeof preferredDest !== 'string' || !Object.hasOwn(SYSTEMS, preferredDest)) return null;
+      if (!linkIds.includes(preferredDest)) return null;
+      const bank = Object.hasOwn(banks, preferredDest) ? banks[preferredDest] : null;
+      if (!Array.isArray(bank)) return null; // never generate a bank
+      const cast = SYSTEMS[preferredDest]?.cast;
       const want = cast && Number.isFinite(cast.patrols) ? cast.patrols : 0;
-      if (want <= 0) continue;
-      const faction = SYSTEMS[sysId].faction;
+      if (want <= 0) return null;
+      const faction = SYSTEMS[preferredDest].faction;
       const living = livingWarQuarries(bank, faction);
-      if (living >= want) continue;
-      open.push({ sysId, bank, room: want - living, cur: sysId === cur });
+      if (living >= want) return null;
+      pick = { sysId: preferredDest, bank, room: want - living, cur: preferredDest === cur };
+    } else {
+      const open = [];
+      for (const sysId of linkIds) {
+        const bank = Object.hasOwn(banks, sysId) ? banks[sysId] : null;
+        if (!Array.isArray(bank)) continue; // never generate a bank
+        const cast = SYSTEMS[sysId]?.cast;
+        const want = cast && Number.isFinite(cast.patrols) ? cast.patrols : 0;
+        if (want <= 0) continue;
+        const faction = SYSTEMS[sysId].faction;
+        const living = livingWarQuarries(bank, faction);
+        if (living >= want) continue;
+        open.push({ sysId, bank, room: want - living, cur: sysId === cur });
+      }
+      if (open.length === 0) return null;
+      open.sort((a, b) => (b.room - a.room) || ((b.cur ? 1 : 0) - (a.cur ? 1 : 0)));
+      pick = open[0];
     }
-    if (open.length === 0) return;
-    open.sort((a, b) => (b.room - a.room) || ((b.cur ? 1 : 0) - (a.cur ? 1 : 0)));
-    const pick = open[0];
     const rec = makeWarPatrolRecord(ctx, pick.sysId);
     if (!rec) return null;
     pick.bank.push(rec);
@@ -2908,9 +2928,9 @@ export function initWorld(ctx) {
     return rec;
   }
 
-  // Issue #367: expose this closure's replenish pick to station.js's
+  // Issue #367 / #503: expose this closure's replenish pick to station.js's
   // replaceWarJob slot refill (module forwarder above).
-  activeWarReplenish = (c) => tickWarReplenish(c);
+  activeWarReplenish = (c, preferredDest) => tickWarReplenish(c, preferredDest);
 
   // ---------- Issue #370: recovery-card supply — lane wrecks ----------
 
