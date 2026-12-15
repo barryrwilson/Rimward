@@ -26,8 +26,9 @@ import {
 import { codeOf, shortLabel, helpLines } from './bindings.js';
 import { agentOwnsShip, neutralizeReticle } from './controls.js';
 import { hasSurveyMarker } from '../game/survey-nav.js';
-import { isHuntQuarry } from '../game/prize.js'; // issue #271: a bound quarry reads CONTRACT on the bracket
+import { isActiveContractTargetRecord, isContractTargetRecord } from '../game/prize.js'; // issue #271/#505: bound quarries read CONTRACT on the bracket
 import { recoveryPod } from '../game/recovery.js';
+import { collectWarQuarryMarkers } from '../game/war-target.js'; // issue #505: directional war quarry flight markers
 import { plotRoute, isNavStandingBlocked } from '../game/nav.js';
 import { resolveActiveContracts } from '../game/job-tracker.js';
 import { getModule } from '../game/modules.js';
@@ -1668,7 +1669,7 @@ export function initHud(ctx) {
     chartSlots.push({
       box, arrow, label, lmId: '', lmName: '', dist: 0, shown: null, x: -1, y: -1,
       textId: '', textBucket: -1, yield: false,
-      isRecovery: false, offScreen: false, edgeRight: false, arrowAng: NaN, deadline: NaN, timeSec: -1, nearRange: false,
+      isRecovery: false, isWarTarget: false, offScreen: false, edgeRight: false, arrowAng: NaN, deadline: NaN, timeSec: -1, nearRange: false,
     });
   }
 
@@ -1754,7 +1755,7 @@ export function initHud(ctx) {
   }
   const contactCand = [];
   for (let i = 0; i < CONTACT_CANDIDATES; i++) {
-    contactCand.push({ ship: null, dist: 0, hostile: false, isLock: false });
+    contactCand.push({ ship: null, dist: 0, hostile: false, isLock: false, isContract: false });
   }
   const seenHostiles = new Set();
   const stillHostiles = new Set();
@@ -2881,6 +2882,7 @@ export function initHud(ctx) {
               row.dist = dist;
               row.hostile = !!(live.ai && live.ai.intent);
               row.isLock = !!(lockObj && obj === lockObj);
+              row.isContract = !!(live.record && isActiveContractTargetRecord(ctx, live.record));
             }
           }
           for (let a = 1; a < nCand; a++) {
@@ -2889,6 +2891,7 @@ export function initHud(ctx) {
             while (b > 0) {
               const prev = contactCand[b - 1];
               const worse = row.isLock !== prev.isLock ? !row.isLock
+                : row.isContract !== prev.isContract ? !row.isContract
                 : row.hostile !== prev.hostile ? !row.hostile
                 : row.dist >= prev.dist;
               if (worse) break;
@@ -2931,7 +2934,7 @@ export function initHud(ctx) {
             }
             slot.pip.style.transform = 'translate3d(' + _arcPt.x + 'px,' + _arcPt.y + 'px,0)';
             const aft = Math.abs(yaw) > Math.PI * 0.5;
-            const far = !!(ctx.flags.combat && !row.hostile && !row.isLock && row.dist > range * 0.45);
+            const far = !!(ctx.flags.combat && !row.hostile && !row.isLock && !row.isContract && row.dist > range * 0.45);
             if (slot.kind !== kind) {
               slot.kind = kind;
               slot.aft = aft;
@@ -3016,7 +3019,75 @@ export function initHud(ctx) {
       const unvisited = mystery?.visited ?? EMPTY_LIST;
       const curLandmarks = SYSTEMS[ctx.world.currentSystem]?.landmarks ?? EMPTY_LIST;
       const recoveryJobs = ctx.world.jobs ?? EMPTY_LIST;
+      const warTargets = !ctx.flags.docked && !jumping ? collectWarQuarryMarkers(ctx) : EMPTY_LIST;
+      const lockedRecId = isShipLock && target && target.record && typeof target.record.id === 'string'
+        ? target.record.id : '';
       let cmSlot = 0;
+      const placeChartSlot = (s, isRecovery, isWarTarget) => {
+        s.dist = fromPos.distanceTo(chartProj);
+        chartProj.project(cam);
+        let mdx = chartProj.x, mdy = chartProj.y;
+        const behind = chartProj.z > 1;
+        if (behind) { mdx = -mdx; mdy = -mdy; }
+        const onGlass = !behind && mdx >= -0.92 && mdx <= 0.92 && mdy >= -0.88 && mdy <= 0.88;
+        let mpx;
+        let mpy;
+        let ang = 0;
+        if (onGlass) {
+          mpx = (mdx * 0.5 + 0.5) * vw;
+          mpy = (-mdy * 0.5 + 0.5) * vh;
+          if (mpx < EDGE_MARGIN) mpx = EDGE_MARGIN; else if (mpx > vw - EDGE_MARGIN) mpx = vw - EDGE_MARGIN;
+          if (mpy < EDGE_MARGIN) mpy = EDGE_MARGIN; else if (mpy > vh - EDGE_MARGIN) mpy = vh - EDGE_MARGIN;
+        } else {
+          let dirX = mdx * cx;
+          let dirY = -mdy * cy;
+          if (Math.hypot(dirX, dirY) < 1e-4) {
+            dirX = 0;
+            dirY = -1;
+          }
+          const ax = Math.abs(dirX), ay = Math.abs(dirY);
+          let scale = Infinity;
+          if (ax > 1e-4) scale = (cx - EDGE_MARGIN) / ax;
+          if (ay > 1e-4) scale = Math.min(scale, (cy - EDGE_MARGIN) / ay);
+          if (!Number.isFinite(scale)) scale = 1;
+          mpx = cx + dirX * scale;
+          mpy = cy + dirY * scale;
+          ang = Math.atan2(dirY, dirX) + Math.PI / 2;
+        }
+        const mrx = Math.round(mpx), mry = Math.round(mpy);
+        if (mrx !== s.x || mry !== s.y) {
+          s.x = mrx; s.y = mry;
+          s.box.style.transform = 'translate3d(' + mrx + 'px,' + mry + 'px,0)';
+        }
+        const offScreen = !onGlass;
+        const edgeRight = (isRecovery || isWarTarget) && mrx > vw * 0.62;
+        if (s.isRecovery !== isRecovery) {
+          s.isRecovery = isRecovery;
+          s.box.classList.toggle('is-recovery', isRecovery);
+        }
+        if (s.isWarTarget !== isWarTarget) {
+          s.isWarTarget = isWarTarget;
+          s.box.classList.toggle('is-war-target', isWarTarget);
+        }
+        if (s.offScreen !== offScreen) {
+          s.offScreen = offScreen;
+          s.box.classList.toggle('is-offscreen', offScreen);
+        }
+        if (s.edgeRight !== edgeRight) {
+          s.edgeRight = edgeRight;
+          s.box.classList.toggle('is-edge-right', edgeRight);
+        }
+        const showArrow = (isRecovery || isWarTarget) && offScreen;
+        s.arrow.classList.toggle('is-hidden', !showArrow);
+        if (showArrow) {
+          const qAng = Math.round(ang * 1000) / 1000;
+          if (qAng !== s.arrowAng) {
+            s.arrowAng = qAng;
+            s.arrow.style.transform = 'rotate(' + qAng + 'rad)';
+          }
+        }
+        if (s.shown !== true) { s.shown = true; s.box.classList.remove('is-hidden'); }
+      };
       if (!ctx.flags.docked) {
         for (let i = 0; i < curLandmarks.length + recoveryJobs.length && cmSlot < CHARTMARK_SLOTS; i++) {
           const lm = curLandmarks[i];
@@ -3033,71 +3104,27 @@ export function initHud(ctx) {
           s.deadline = isRecovery && Number.isFinite(job.deadline) ? job.deadline : NaN;
           if (lm) chartProj.fromArray(lm.position);
           else chartProj.copy(pod.mesh.position);
-          s.dist = fromPos.distanceTo(chartProj);
-          chartProj.project(cam);
-          let mdx = chartProj.x, mdy = chartProj.y;
-          const behind = chartProj.z > 1;
-          if (behind) { mdx = -mdx; mdy = -mdy; }
-          const onGlass = !behind && mdx >= -0.92 && mdx <= 0.92 && mdy >= -0.88 && mdy <= 0.88;
-          let mpx;
-          let mpy;
-          let ang = 0;
-          if (onGlass) {
-            mpx = (mdx * 0.5 + 0.5) * vw;
-            mpy = (-mdy * 0.5 + 0.5) * vh;
-            if (mpx < EDGE_MARGIN) mpx = EDGE_MARGIN; else if (mpx > vw - EDGE_MARGIN) mpx = vw - EDGE_MARGIN;
-            if (mpy < EDGE_MARGIN) mpy = EDGE_MARGIN; else if (mpy > vh - EDGE_MARGIN) mpy = vh - EDGE_MARGIN;
-          } else {
-            let dirX = mdx * cx;
-            let dirY = -mdy * cy;
-            if (Math.hypot(dirX, dirY) < 1e-4) {
-              dirX = 0;
-              dirY = -1;
-            }
-            const ax = Math.abs(dirX), ay = Math.abs(dirY);
-            let scale = Infinity;
-            if (ax > 1e-4) scale = (cx - EDGE_MARGIN) / ax;
-            if (ay > 1e-4) scale = Math.min(scale, (cy - EDGE_MARGIN) / ay);
-            if (!Number.isFinite(scale)) scale = 1;
-            mpx = cx + dirX * scale;
-            mpy = cy + dirY * scale;
-            ang = Math.atan2(dirY, dirX) + Math.PI / 2;
-          }
-          const mrx = Math.round(mpx), mry = Math.round(mpy);
-          if (mrx !== s.x || mry !== s.y) {
-            s.x = mrx; s.y = mry;
-            s.box.style.transform = 'translate3d(' + mrx + 'px,' + mry + 'px,0)';
-          }
-          const offScreen = !onGlass;
-          const edgeRight = isRecovery && mrx > vw * 0.62;
-          if (s.isRecovery !== isRecovery) {
-            s.isRecovery = isRecovery;
-            s.box.classList.toggle('is-recovery', isRecovery);
-          }
-          if (s.offScreen !== offScreen) {
-            s.offScreen = offScreen;
-            s.box.classList.toggle('is-offscreen', offScreen);
-          }
-          if (s.edgeRight !== edgeRight) {
-            s.edgeRight = edgeRight;
-            s.box.classList.toggle('is-edge-right', edgeRight);
-          }
-          const showArrow = isRecovery && offScreen;
-          s.arrow.classList.toggle('is-hidden', !showArrow);
-          if (showArrow) {
-            const qAng = Math.round(ang * 1000) / 1000;
-            if (qAng !== s.arrowAng) {
-              s.arrowAng = qAng;
-              s.arrow.style.transform = 'rotate(' + qAng + 'rad)';
-            }
-          }
-          if (s.shown !== true) { s.shown = true; s.box.classList.remove('is-hidden'); }
+          placeChartSlot(s, isRecovery, false);
+        }
+        // Issue #505: accepted war-contract quarries in the current system get
+        // a persistent flight marker (on-screen diamond + off-screen directional
+        // arrow) whenever not already locked by the target bracket.
+        for (let i = 0; i < warTargets.length && cmSlot < CHARTMARK_SLOTS; i++) {
+          const wm = warTargets[i];
+          if (!wm || (lockedRecId && wm.recordId === lockedRecId)) continue;
+          const s = chartSlots[cmSlot++];
+          s.lmId = 'war:' + wm.recordId;
+          s.lmName = 'TARGET · ' + stripHudText(wm.name);
+          s.deadline = Number.isFinite(wm.deadline) ? wm.deadline : NaN;
+          chartProj.set(wm.x, wm.y, wm.z);
+          placeChartSlot(s, false, true);
         }
       }
       for (let i = cmSlot; i < CHARTMARK_SLOTS; i++) {
         const s = chartSlots[i];
         if (s.shown !== false) { s.shown = false; s.box.classList.add('is-hidden'); }
         if (s.isRecovery) { s.isRecovery = false; s.box.classList.remove('is-recovery'); }
+        if (s.isWarTarget) { s.isWarTarget = false; s.box.classList.remove('is-war-target'); }
         if (s.offScreen) { s.offScreen = false; s.box.classList.remove('is-offscreen'); }
         if (s.edgeRight) { s.edgeRight = false; s.box.classList.remove('is-edge-right'); }
         s.arrow.classList.add('is-hidden');
@@ -3376,7 +3403,7 @@ export function initHud(ctx) {
 
           for (let ci = 0; ci < CHARTMARK_SLOTS; ci++) {
             const s = chartSlots[ci];
-            if (s.isRecovery) {
+            if (s.isRecovery || s.isWarTarget) {
               applyChartYield(s, false);
               continue;
             }
@@ -3749,12 +3776,12 @@ export function initHud(ctx) {
           }
           meta = (FACTIONS[key]?.name ?? key) + ' · ' + dist + 'u';
           if (pierced) meta += ' · CONCEALED MOUNTS';
-          // Issue #271: one of MY live hunt contracts binds this hull — the
-          // bracket says CONTRACT on the existing meta line. A word, not a
-          // gauge, and never a colour-only cue; it reads the hull the player
-          // contracted against, so a masked quarry's cover shows it too (the
-          // mark never unmasks what the scanner has not).
-          if (rec && isHuntQuarry(ctx, rec)) meta += ' · CONTRACT';
+          // Issue #271 / #505: one of MY bound kill contracts (hunt, accepted
+          // war, or accepted bounty) names this hull — the bracket says CONTRACT
+          // on the existing meta line. A word, not a gauge, and never a
+          // colour-only cue; a masked quarry's cover shows it too (the mark
+          // never unmasks what the scanner has not).
+          if (rec && isContractTargetRecord(ctx, rec)) meta += ' · CONTRACT';
           // Issue #67: the existing resolve line states the OUTCOME, not just
           // the morale band. A completed surrender reads YIELDED, a hull that
           // is merely willing reads WILLING TO YIELD, and a dead hull reads
@@ -3862,9 +3889,9 @@ export function initHud(ctx) {
         if (masked && !pierced) railName = rec.coverName ?? railName;
         railName = stripHudText(typeof railName === 'string' ? railName : '');
         if (!railName) railName = 'CONTACT';
-        // Issue #271: the rail carries the same CONTRACT word the bracket
+        // Issue #271 / #505: the rail carries the same CONTRACT word the bracket
         // prints — one name law across both surfaces.
-        if (rec && isHuntQuarry(ctx, rec)) railName += ' · CONTRACT';
+        if (rec && isContractTargetRecord(ctx, rec)) railName += ' · CONTRACT';
         if (railName !== last.railName) {
           last.railName = railName;
           tgtNameEl.textContent = railName;

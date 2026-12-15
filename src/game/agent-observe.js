@@ -22,7 +22,8 @@ import { originChoices } from './origins.js';
 import { recoveryObjective } from './recovery.js';
 import { patrolObjective } from './patrol.js'; // issue #294: the accepted patrol row self-describes
 import { escapeStatus } from './npc-escape.js';
-import { isHuntQuarry } from './prize.js'; // issue #271: a bound quarry publishes the CONTRACT word
+import { isActiveContractTargetRecord, isContractTargetRecord } from './prize.js'; // issue #271/#505: bound quarries publish CONTRACT + isContractTarget
+import { warQuarryObjective } from './war-target.js'; // issue #505: accepted war quarry bearing + patrol sector cue
 import { podUnits } from './pods.js';
 import { cargoSplit } from './consignment.js'; // issue #177: fronted units are not the player's stock
 import { PHY } from './physics.js';
@@ -247,6 +248,17 @@ function shipPublicCondition(ctx, t, row) {
   }
   row.faction = key;
   row.factionName = Object.hasOwn(FACTIONS, key) ? str(FACTIONS[key].name) : key;
+  // Issue #505: expose mask-safe role, recordId, and isContractTarget so
+  // players/agents can positively identify bound contract quarries and never
+  // confuse them with same-name civilians. Masked Q-ships keep cover role
+  // ('trader') until pierced by Mk II scanner or revealed.
+  const rawRole = (rec && typeof rec.role === 'string' && rec.role)
+    || (typeof t.role === 'string' && t.role)
+    || 'trader';
+  row.role = (masked && !pierced) ? 'trader' : rawRole;
+  const recId = (rec && typeof rec.id === 'string' && rec.id)
+    || (typeof row.id === 'string' && row.id ? row.id : '');
+  if (recId) row.recordId = recId;
   // The HUD hostile-enter cue / combat flag is the player-visible source.
   row.hostile = !!(t.ai && t.ai.intent === true);
   row.disabled = st.disabled === true;
@@ -255,11 +267,13 @@ function shipPublicCondition(ctx, t, row) {
   }
   row.surrendered = st.surrendered === true;
   row.hailState = str(hailEncounterState(ctx, t));
-  // Issue #271: the bracket prints CONTRACT for one of the pilot's live hunt
-  // binds; the observation publishes the same word on the same rows. A masked
-  // Q-ship's cover shows it too — the mark never unmasks what the scanner
-  // has not.
-  if (rec && isHuntQuarry(ctx, rec)) row.contract = true;
+  // Issue #271 / #505: the bracket prints CONTRACT for a bound hunt/war/bounty
+  // quarry; the observation publishes the same word plus isContractTarget for
+  // accepted kill contracts. A masked Q-ship's cover shows it too — the mark
+  // never unmasks what the scanner has not.
+  const activeTarget = !!(rec && isActiveContractTargetRecord(ctx, rec));
+  row.isContractTarget = activeTarget;
+  if (activeTarget || (rec && isContractTargetRecord(ctx, rec))) row.contract = true;
 }
 
 /**
@@ -557,6 +571,13 @@ function jobRow(ctx, j) {
   // Issue #294: same objective convention for the accepted patrol row — the
   // counting rule restated from the constants the board card prints.
   if (row.kind === 'patrol' && row.state === 'accepted') row.objective = patrolObjective(ctx, j);
+  // Issue #505: accepted war contracts publish a directional quarry objective
+  // (range, ship-local bearing, patrol sector cue, recordId) matching explore/recovery.
+  if (row.kind === 'war' && row.state === 'accepted') row.objective = warQuarryObjective(ctx, j);
+  if (row.kind === 'war' || row.kind === 'hunt') {
+    const recordId = own(j, 'recordId');
+    if (typeof recordId === 'string' && recordId) row.recordId = recordId;
+  }
   // Issue #301 / #489: the agent row quotes the same last-seen read the Jobs
   // card derives (#292/#301 pirate bounties, #271/#489 hunts) — one source of
   // truth, no second rule set, and absent means no living quarry/lane evidence.

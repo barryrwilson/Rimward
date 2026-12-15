@@ -718,6 +718,7 @@ body.rw-colorblind .rw-facing-end.is-dim {
 /* chart marks are non-critical instruments — fade like the manifest (§13.2) */
 #hud.in-combat .rw-chartmark { opacity: 0.14; }
 #hud.in-combat .rw-chartmark.is-recovery { opacity: 1; }
+#hud.in-combat .rw-chartmark.is-war-target { opacity: 1; }
 
 /* Active recovery flight marker: high-visibility beacon diamond + directional off-screen arrow */
 .rw-chartmark.is-recovery {
@@ -791,6 +792,51 @@ body.rw-colorblind .rw-facing-end.is-dim {
   .rw-chartmark.is-recovery .rw-chartmark-glyph {
     animation: none;
   }
+}
+
+/* Issue #505: Active war-contract quarry flight marker — distinct crimson-amber
+   target diamond + directional off-screen arrow + "TARGET ·" text label so
+   colorblind, high-contrast, and reduced-motion modes never rely on color alone. */
+.rw-chartmark.is-war-target {
+  z-index: 11;
+}
+
+.rw-chartmark.is-war-target .rw-chartmark-glyph {
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  border: 2px solid #ff7a6b;
+  background: radial-gradient(circle, rgba(255, 122, 107, 0.45) 0%, rgba(240, 184, 96, 0.18) 55%, transparent 72%);
+  box-shadow: 0 0 10px rgba(255, 122, 107, 0.8), inset 0 0 4px rgba(240, 184, 96, 0.7);
+}
+
+.rw-chartmark.is-war-target.is-offscreen .rw-chartmark-glyph {
+  display: none;
+}
+
+.rw-chartmark.is-war-target .rw-chartmark-arrow::before {
+  border-bottom-color: #ff7a6b;
+  filter: drop-shadow(0 0 6px rgba(255, 122, 107, 0.85));
+}
+
+.rw-chartmark.is-war-target .rw-chartmark-label {
+  position: relative;
+  font-size: calc(10.5px * var(--rw-text-scale, 1));
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  color: #ffe6df;
+  background: rgba(6, 12, 22, 0.92);
+  border: 1px solid #ff7a6b;
+  border-left: 3px solid #f0b860;
+  padding: 2px 7px;
+  box-shadow: 0 0 8px rgba(255, 122, 107, 0.3);
+}
+
+.rw-chartmark.is-war-target.is-edge-right .rw-chartmark-label {
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 /* HUD-06 current-system station: square pip + off-screen chevron.
@@ -3562,6 +3608,29 @@ body.rw-reduced-motion .rw-galaxy-chart * {
 
 .rw-system-recovery-label {
   fill: #ffd27a;
+  font-weight: bold;
+  paint-order: stroke;
+  stroke: rgba(4, 9, 18, 0.95);
+  stroke-width: 0.28em;
+  stroke-linejoin: round;
+}
+
+.rw-system-war-target-ring {
+  fill: rgba(255, 122, 107, 0.18);
+  stroke: #ff7a6b;
+  stroke-width: 2.2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.rw-system-war-target-core {
+  fill: #f0b860;
+  stroke: #02060d;
+  stroke-width: 1.2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.rw-system-war-target-label {
+  fill: #ff9c8f;
   font-weight: bold;
   paint-order: stroke;
   stroke: rgba(4, 9, 18, 0.95);

@@ -32,6 +32,7 @@ import { asteroidSceneryLayout } from '../game/asteroid-fields.js';
 import { recordPosition } from '../game/world.js';
 import { NEAR_RANGE, MID_RANGE } from '../game/traffic-tiers.js';
 import { regionsOf, lanesOf, lanePoints, regionAt } from '../game/regions.js';
+import { collectWarQuarryMarkers } from '../game/war-target.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const RING_RADII = Object.freeze([1000, 2000]);
@@ -160,7 +161,12 @@ export function systemChartIdentity(ctx) {
       if (j.originSystem !== sysId || !fin(j.deadline) || now >= j.deadline) continue;
       recSig += (recSig ? ',' : '') + (typeof j.id === 'string' ? j.id : '');
     }
-    return sysId + '|' + found + '|' + visited + '|' + hinted + '|' + recSig;
+    let warSig = '';
+    const warMarks = collectWarQuarryMarkers(ctx);
+    for (let i = 0; i < warMarks.length; i++) {
+      warSig += (warSig ? ',' : '') + warMarks[i].recordId;
+    }
+    return sysId + '|' + found + '|' + visited + '|' + hinted + '|' + recSig + '|' + warSig;
   } catch {
     return '';
   }
@@ -263,6 +269,7 @@ export function buildSystemChartModel(ctx) {
     clues: [],
     sites: [],
     recoveries: [],
+    warTargets: [],
     regions: [],
     lanes: [],
     currentRegion: null,
@@ -428,6 +435,21 @@ export function buildSystemChartModel(ctx) {
   for (let i = 0; i < recoveries.length; i++) {
     model.recoveries.push(recoveries[i]);
     grow(recoveries[i].x, recoveries[i].z);
+  }
+
+  // ---------- active war-contract targets (issue #505) ----------
+  const warMarks = collectWarQuarryMarkers(ctx);
+  for (let i = 0; i < warMarks.length; i++) {
+    const wm = warMarks[i];
+    model.warTargets.push({
+      id: wm.jobId,
+      recordId: wm.recordId,
+      name: wm.name,
+      x: wm.x,
+      z: wm.z,
+    });
+    const r = Math.hypot(wm.x, wm.z);
+    if (r <= SYSTEM_CHART_MAX_EXTENT) grow(wm.x, wm.z);
   }
 
   // ---------- hinted mystery sites ----------
@@ -796,6 +818,36 @@ export function renderSystemChart(host, ctx) {
   const trafficMidEl = legendItem('rw-system-legend-mid', '');
   const trafficFarEl = legendItem('rw-system-legend-far', '');
 
+  const warTargetLayer = svgEl('g', { class: 'rw-system-layer-war-targets' });
+  const paintWarTargets = (list) => {
+    clearChildren(warTargetLayer);
+    if (!Array.isArray(list)) return;
+    for (let i = 0; i < list.length; i++) {
+      const wt = list[i];
+      warTargetLayer.appendChild(svgEl('circle', {
+        class: 'rw-system-war-target-ring',
+        cx: wt.x,
+        cy: wt.z,
+        r: markerR * 1.9,
+        'data-record-id': wt.recordId,
+      }));
+      warTargetLayer.appendChild(svgEl('circle', {
+        class: 'rw-system-war-target-core',
+        cx: wt.x,
+        cy: wt.z,
+        r: markerR * 0.7,
+      }));
+      warTargetLayer.appendChild(textEl(
+        'rw-system-label rw-system-war-target-label',
+        wt.x,
+        wt.z + markerR * 1.9 + labelSize,
+        'TARGET \u00b7 ' + clipText(wt.name, 22),
+        { 'text-anchor': 'middle' },
+        labelSize,
+      ));
+    }
+  };
+
   // Abstract-traffic tier markers (near/mid/far shapes differ, not hue only).
   const paintTraffic = (list, counts) => {
     clearChildren(trafficLayer);
@@ -853,6 +905,7 @@ export function renderSystemChart(host, ctx) {
   svg.appendChild(lanesLayer);
   svg.appendChild(regionsLayer);
   svg.appendChild(trafficLayer);
+  svg.appendChild(warTargetLayer);
   svg.appendChild(playerLayer);
   svg.appendChild(scaleLayer);
   svg.appendChild(labelLayer);
@@ -877,6 +930,7 @@ export function renderSystemChart(host, ctx) {
     + 'lit transit lane to reach them fast.';
 
   paintTraffic(model.traffic, model.counts);
+  paintWarTargets(model.warTargets);
 
   section.appendChild(head);
   section.appendChild(svg);
@@ -935,6 +989,15 @@ export function renderSystemChart(host, ctx) {
       model.traffic = fresh.traffic;
       model.counts = fresh.counts;
       paintTraffic(fresh.traffic, fresh.counts);
+      const freshWar = collectWarQuarryMarkers(nextCtx).map((wm) => ({
+        id: wm.jobId,
+        recordId: wm.recordId,
+        name: wm.name,
+        x: wm.x,
+        z: wm.z,
+      }));
+      model.warTargets = freshWar;
+      paintWarTargets(freshWar);
       return true;
     } catch {
       return false;

@@ -8,6 +8,7 @@ import { spawnBlocked, pirateLiveCap, visualClassFor, closeSpawn, hullRadiusFor,
 import { NEAR_CAP } from './traffic-tiers.js';
 import { isRecoveryGuardRecord } from './recovery.js';
 import { lawfulPatrolSpawnBoost } from './piracy-balance.js';
+import { isKillContractQuarry, isJobQuarry } from './prize.js';
 
 /**
  * Traffic — the instantiation bubble (doc §8.6).
@@ -54,6 +55,10 @@ import { lawfulPatrolSpawnBoost } from './piracy-balance.js';
 const MAX_LIVE = NEAR_CAP; // issue #339: one shared source for the near full-sim cap
 const BLOCKADE_PIRATE_RANGE_MULT = 1.3;
 const BLOCKADE_PIRATE_PRIORITY = 0.5; // score multiplier: pirates spawn sooner
+// Issue #505: freshly arrived escapees (arriveInSystem) receive MAX_LIVE
+// ambient-eviction priority for this window so crowded hubs never starve a
+// quarry the player followed through a jump gate.
+export const ESCAPE_ARRIVAL_PRIORITY_WINDOW = 60;
 
 const _pos = new THREE.Vector3();
 const _skipped = [];
@@ -214,6 +219,99 @@ function shelteredYield(ctx, rec, state = readEscape(rec)?.cond?.flags) {
   return true;
 }
 
+/**
+ * Issue #505: true when `rec` recently arrived in `sysId` through a jump gate
+ * via an escape crossing (`world.js` `arriveInSystem` stamps `phase: 'done'`,
+ * `reason: 'departed'`, `from: destId`, `updatedAt: now`). Pure, zero-RNG.
+ */
+export function isRecentEscapedArrival(ctx, rec, sysId) {
+  if (!rec || typeof rec !== 'object' || rec.state !== 'enroute') return false;
+  if (typeof sysId !== 'string' || !sysId) return false;
+  if (rec.system && rec.system !== sysId) return false;
+  const plan = readEscape(rec);
+  if (!plan || plan.phase !== 'done' || plan.reason !== 'departed' || plan.from !== sysId) return false;
+  const now = ctx?.world?.time;
+  if (!Number.isFinite(now) || !Number.isFinite(plan.updatedAt)) return false;
+  const age = now - plan.updatedAt;
+  return age >= 0 && age <= ESCAPE_ARRIVAL_PRIORITY_WINDOW;
+}
+
+/**
+ * Issue #505: active kill-contract quarry (accepted war/hunt/bounty) or
+ * freshly arrived escaped hull in `sysId`. Gets ambient-eviction priority at
+ * MAX_LIVE and protection from eviction so crowded hubs never starve quarries.
+ */
+export function isPriorityTrafficRecord(ctx, rec, sysId) {
+  if (!rec || typeof rec !== 'object') return false;
+  if (rec.state !== 'enroute' && rec.state !== 'derelict') return false;
+  if (typeof sysId === 'string' && sysId && rec.system && rec.system !== sysId) return false;
+  if (isKillContractQuarry(ctx, rec)) return true;
+  return isRecentEscapedArrival(ctx, rec, sysId);
+}
+
+/**
+ * Issue #505: choose one unengaged ambient hull to fold back to its record at
+ * MAX_LIVE so a priority record (active kill-contract quarry, arrived escapee,
+ * recovery guard, or fear-escalated patrol) can materialize.
+ *
+ * Never evicts the player's selected lock, disabled hulls, recently hit hulls,
+ * active combatants/hunted hulls, Named Aces, recovery guards, active escapees,
+ * priority quarries/arrivals, or job-bound hulls.
+ *
+ * Always prefers the farthest eligible hull beyond ENCOUNTER_BUBBLE; when
+ * `allowCloseCrowd` is true (active kill-contract quarry or arrived escapee)
+ * and every eligible ambient hull sits inside ENCOUNTER_BUBBLE (crowded hub),
+ * falls back to the farthest eligible `crowd-*` hull first, then the farthest
+ * eligible ambient hull.
+ */
+export function pickAmbientEvictionTarget(ctx, curSys, opts = {}) {
+  const ships = ctx?.ships;
+  const pp = ctx?.ship?.object?.position;
+  if (!Array.isArray(ships) || !pp) return null;
+  const skipRole = typeof opts.skipRole === 'string' && opts.skipRole ? opts.skipRole : null;
+  const allowCloseCrowd = opts.allowCloseCrowd === true;
+  const now = ctx?.world?.time;
+
+  let farCandidate = null;
+  let farDist = U.ENCOUNTER_BUBBLE;
+  let closeCrowdCandidate = null;
+  let closeCrowdDist = -1;
+  let closeAnyCandidate = null;
+  let closeAnyDist = -1;
+
+  for (let i = ships.length - 1; i >= 0; i--) {
+    const live = ships[i];
+    if (!live || !live.object || !live.record) continue;
+    if (ctx.targets?.current === live) continue;
+    if (skipRole && live.role === skipRole) continue;
+    if (live.state?.disabled === true || live.state?.destroyed === true) continue;
+    if (Number.isFinite(now) && Number.isFinite(live.state?.lastHitAt)
+      && now - live.state.lastHitAt <= ESCAPE.pressureRecent) continue;
+    if (live.ai?.target || live.ai?.intent || findHunterOf(ctx, live)) continue;
+    const rec = live.record;
+    if (rec.role === 'ace' || rec.classKey === 'ace') continue;
+    if (isRecoveryGuardRecord(ctx, rec) || escapeActive(rec)) continue;
+    if (isPriorityTrafficRecord(ctx, rec, curSys) || isJobQuarry(ctx, rec)) continue;
+    const d = live.object.position.distanceTo(pp);
+    if (!Number.isFinite(d)) continue;
+    if (d > farDist) {
+      farDist = d;
+      farCandidate = live;
+    } else if (allowCloseCrowd) {
+      const isCrowd = typeof rec.id === 'string' && rec.id.startsWith('crowd-');
+      if (isCrowd && d > closeCrowdDist) {
+        closeCrowdDist = d;
+        closeCrowdCandidate = live;
+      }
+      if (d > closeAnyDist) {
+        closeAnyDist = d;
+        closeAnyCandidate = live;
+      }
+    }
+  }
+  return farCandidate || closeCrowdCandidate || closeAnyCandidate || null;
+}
+
 export function initTraffic(ctx) {
   ctx.ships = ctx.ships ?? [];
   let primedJumpDest = null;
@@ -303,6 +401,7 @@ export function initTraffic(ctx) {
 
       for (let spawned = 0; spawned < maxSpawns; spawned++) {
         let retire = null;
+        let retireFor = '';
         if (ctx.ships.length >= MAX_LIVE) {
           if (ctx.ships.length > MAX_LIVE) break;
           for (let i = ctx.ships.length - 1; i >= 0; i--) {
@@ -312,7 +411,32 @@ export function initTraffic(ctx) {
             if (ctx.targets?.current !== live && shelteredYield(ctx, live.record, live.state)
               && !recentHit && !live.ai?.target && !live.ai?.intent && !findHunterOf(ctx, live)) {
               retire = live;
+              retireFor = 'sheltered';
               break;
+            }
+          }
+          if (!retire) {
+            // Issue #505: active kill-contract quarries (war/hunt/bounty) and
+            // freshly arrived escaped hulls within INSTANTIATE_RANGE get first
+            // ambient-eviction claim at MAX_LIVE (also priming foreign assets
+            // immediately while capped so arrived quarries never stall).
+            let priorityPending = false;
+            for (let r = 0; r < records.length; r++) {
+              const rec = records[r];
+              if (!rec || rec.live || rec.assetPending) continue;
+              if (!isPriorityTrafficRecord(ctx, rec, curSys)) continue;
+              recordPosition(rec, _pos);
+              if (_pos.distanceTo(pp) > U.INSTANTIATE_RANGE) continue;
+              if (!isRecordAssetReady(rec)) {
+                primeRecordAssets(rec);
+                continue;
+              }
+              priorityPending = true;
+              break;
+            }
+            if (priorityPending) {
+              retire = pickAmbientEvictionTarget(ctx, curSys, { allowCloseCrowd: true });
+              if (retire) retireFor = 'priorityQuarry';
             }
           }
           if (!retire) {
@@ -332,18 +456,8 @@ export function initTraffic(ctx) {
               }
             }
             if (guardPending) {
-              let farDist = U.ENCOUNTER_BUBBLE;
-              for (let i = ctx.ships.length - 1; i >= 0; i--) {
-                const live = ctx.ships[i];
-                if (!live || ctx.targets?.current === live) continue;
-                if (isRecoveryGuardRecord(ctx, live.record) || escapeActive(live.record)) continue;
-                if (live.ai?.target || live.ai?.intent || findHunterOf(ctx, live)) continue;
-                const d = live.object.position.distanceTo(pp);
-                if (d > farDist) {
-                  farDist = d;
-                  retire = live;
-                }
-              }
+              retire = pickAmbientEvictionTarget(ctx, curSys);
+              if (retire) retireFor = 'recoveryGuard';
             } else if (patrolBoost.active) {
               // Issue #496: in lawful space at fear >= 50, prevent ambient crowd
               // traders from starving the local patrol response bubble.
@@ -365,18 +479,8 @@ export function initTraffic(ctx) {
                   }
                 }
                 if (patrolPending) {
-                  let farDist = U.ENCOUNTER_BUBBLE;
-                  for (let i = ctx.ships.length - 1; i >= 0; i--) {
-                    const live = ctx.ships[i];
-                    if (!live || ctx.targets?.current === live) continue;
-                    if (live.role === 'patrol' || isRecoveryGuardRecord(ctx, live.record) || escapeActive(live.record)) continue;
-                    if (live.ai?.target || live.ai?.intent || findHunterOf(ctx, live)) continue;
-                    const d = live.object.position.distanceTo(pp);
-                    if (d > farDist) {
-                      farDist = d;
-                      retire = live;
-                    }
-                  }
+                  retire = pickAmbientEvictionTarget(ctx, curSys, { skipRole: 'patrol' });
+                  if (retire) retireFor = 'patrolBoost';
                 }
               }
             }
@@ -404,6 +508,7 @@ export function initTraffic(ctx) {
           best = null;
           let bestScore = Infinity;
           let bestFinished = true;
+          let bestPriority = false;
           for (let i = 0; i < recCount; i++) {
             const rec = records[i];
             // Issue #148: a derelict record instantiates too — as the dead hull.
@@ -416,6 +521,11 @@ export function initTraffic(ctx) {
             // legacy records (wave-1 saves) pass through.
             if (rec.system && rec.system !== curSys) continue;
             if (_skipped.includes(rec)) continue;
+            const isPriority = isPriorityTrafficRecord(ctx, rec, curSys);
+            // When eviction was triggered for a priority quarry/arrival, only
+            // admit a priority quarry/arrival — never let a closer ambient hull
+            // steal the evicted slot.
+            if (retireFor === 'priorityQuarry' && !isPriority) continue;
             recordPosition(rec, _pos);
             const d = _pos.distanceTo(pp);
             let range = U.INSTANTIATE_RANGE;
@@ -423,15 +533,16 @@ export function initTraffic(ctx) {
             else if (patrolBoost.active && rec.role === 'patrol') range *= patrolBoost.rangeMult;
             if (d > range) continue;
             // Avoid arrival-gate clumping during warp emergence and arrival
-            // staging (exempt only active escapees and authored sit-on pirates/aces).
+            // staging (exempt active escapees, priority quarries/arrivals, and
+            // authored sit-on pirates/aces).
             const close = closeSpawn(d);
             const sitOnSpecial = close
               && (rec.role === 'pirate' || rec.role === 'ace')
               && !(typeof rec.id === 'string' && rec.id.startsWith('crowd-'));
-            if (arrivalHoldActive && !escapeActive(rec) && !sitOnSpecial && d < 240) continue;
+            if (arrivalHoldActive && !escapeActive(rec) && !isPriority && !sitOnSpecial && d < 240) continue;
             // Never pop an ambient hull directly into a moving player's forward flight corridor.
             const pv = ctx.ship?.velocity;
-            if (pv && !escapeActive(rec)) {
+            if (pv && !escapeActive(rec) && !isPriority) {
               const pSpdSq = pv.x * pv.x + pv.y * pv.y + pv.z * pv.z;
               if (pSpdSq > 6400) {
                 const pSpd = Math.sqrt(pSpdSq);
@@ -458,22 +569,31 @@ export function initTraffic(ctx) {
             let score = blockade && rec.role === 'pirate' ? d * BLOCKADE_PIRATE_PRIORITY : d;
             if (patrolBoost.active && rec.role === 'patrol') score *= patrolBoost.scoreMult;
             if (recGuard) score *= 0.35;
-            if (!close && !recGuard && !(blockade && rec.role === 'pirate')) {
+            if (!close && !recGuard && !isPriority && !(blockade && rec.role === 'pirate')) {
               const rc = roleCounts[rec.role] ?? 0;
               if (rc === 0) score *= 0.55;
               else if (rc === 1) score *= 0.80;
             }
-            if (!best || (bestFinished && !finished) || (bestFinished === finished && score < bestScore)) {
+            const beatsBest = !best
+              || (bestFinished && !finished)
+              || (bestFinished === finished && isPriority && !bestPriority)
+              || (bestFinished === finished && isPriority === bestPriority && score < bestScore);
+            if (beatsBest) {
               bestScore = score;
               bestFinished = finished;
+              bestPriority = isPriority;
               best = rec;
             }
           }
           if (!best) break;
           recordPosition(best, _pos);
           const close = closeSpawn(_pos.distanceTo(pp));
-          // Sit-on authored pirates (Callow, Named Guns) and active recovery-site guards must instantiate.
-          if (!close && !blockade && !isRecoveryGuardRecord(ctx, best) && best.role === 'pirate' && pirateLive + 1 > pirateCap) {
+          // Sit-on authored pirates (Callow, Named Guns), active recovery-site
+          // guards, and priority kill-contract quarries / arrived escapees must
+          // instantiate without being starved by ambient crowd pirates.
+          if (!close && !blockade && !isRecoveryGuardRecord(ctx, best)
+            && !isPriorityTrafficRecord(ctx, best, curSys)
+            && best.role === 'pirate' && pirateLive + 1 > pirateCap) {
             _skipped.push(best);
             best = null;
             continue;
