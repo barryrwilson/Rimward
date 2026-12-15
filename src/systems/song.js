@@ -77,6 +77,7 @@ const CUES = {
   bodyHit: LAYERED,
   playerFire: LAYERED,
   npcFire: LAYERED,
+  npcFireMissile: LAYERED,
   npcDisabled: [['sine', 440, 110, 0.6, 0.12, 0, 0]], // falling tone
   milestone: [ // two-note sting
     ['sine', 660, 660, 0.15, 0.1, 0, 0],
@@ -167,6 +168,7 @@ const CUE_BUS = {
   bodyHit: 'effects',
   playerFire: 'effects',
   npcFire: 'effects',
+  npcFireMissile: 'effects',
   shieldDown: 'effects',
   engineOut: 'effects',
   sunHeat: 'effects',
@@ -2268,13 +2270,14 @@ export function initSong(ctx) {
           impactCounts[iKind] = (impactCounts[iKind] || 0) + 1;
         }
 
-        const cue = CUES[typ];
+        const cueKey = (typ === 'npcFire' && ev.weapon === 'missile') ? 'npcFireMissile' : typ;
+        const cue = CUES[cueKey];
         if (cue && audioActive) {
           const needFam = FAMILY_CUES[typ];
           const famOk = !needFam || document.getElementById('hud')?.dataset.family === needFam;
           const alertOk = !HUD_ALERT_TYPES.has(typ) || ctx.settings?.hudAlerts === true;
           if (famOk && alertOk) {
-            const bus = cueBus(typ);
+            const bus = cueBus(cueKey);
             let at = t;
             if (typ === 'playerFire') {
               playWeaponSfx(resolveWeaponSfxFamily(ev), true, ev, at);
