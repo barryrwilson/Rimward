@@ -162,7 +162,7 @@ function createMockAudioContextClass() {
       this.onended = null;
       ac.bufferSources.push(this);
     }
-    start(t = 0) { this.startedAt = t; }
+    start(t = 0, offset = 0) { this.startedAt = t; this.offset = offset; }
     stop(t = 0) {
       this.stoppedAt = t;
       this.ac.scheduledStops.push(this);
@@ -446,6 +446,70 @@ try {
   ac.advance(10);
   const disconnected = ac.oscillators.slice(17).filter((o) => o.disconnected).length;
   assert.ok(disconnected > 50, `transient SFX and voice oscillators disconnected (${disconnected})`);
+
+  // The drive reuses one continuous noise source. Locate its gain by the
+  // signal path so the test does not depend on the order of gain creation.
+  const stream = ac.bufferSources.find((n) => n.loop);
+  assert.ok(stream && hasConnectionTo(stream, effectsGainNode));
+  ctx.ship.speed = 240;
+  ctx.ship.burnerActive = false;
+  ctx.player.classKey = 'light';
+  song.update(0.05);
+  const drive = ac.gains.find((g) => hasConnectionTo(stream, g)
+    && g.connections.has(effectsGainNode) && g.gain.value > 0);
+  assert.ok(drive, 'cruise produces engine pressure on effects');
+  const cruise = drive.gain.value;
+  ctx.ship.burnerActive = true;
+  song.update(0.05);
+  assert.ok(drive.gain.value > cruise, 'afterburner intensifies the drive');
+  for (const [obj, flag] of [[ctx.flags, 'docked'], [ctx.flags, 'paused'], [ctx.gate, 'jumping'],
+    [ctx.player, 'destroyed'], [ctx.player, 'engineOut'], [ctx.ship, 'driftActive']]) {
+    obj[flag] = true;
+    song.update(0.05);
+    assert.equal(drive.gain.value, 0, `no sustained drive during ${flag}`);
+    obj[flag] = false;
+    song.update(0.05);
+    assert.ok(drive.gain.value > 0);
+  }
+  ctx.settings.effectsVolume = 0;
+  ctx.songApi.syncAudioSettings();
+  assert.equal(effectsGainNode.gain.value, 0);
+  ctx.settings.effectsVolume = 1;
+  ctx.ship.speed = 30;
+  ctx.ship.burnerActive = false;
+  song.update(0.05);
+  assert.equal(drive.gain.value, 0, 'passive creep stays silent');
+  assert.equal(ac.bufferSources.filter((n) => n.loop).length, 1);
+
+  function play(events, dt) {
+    ac.advance(dt);
+    ctx.lastEvents = events;
+    song.update(dt);
+    ctx.lastEvents = [];
+    return ctx.songApi.getState().sfx.activeVoices;
+  }
+  const shot = { type: 'playerFire', family: 'energy' };
+  const burstStart = ac.bufferSources.length;
+  assert.equal(play([{ ...shot, type: 'npcFire' }, shot, shot], 1), 2,
+    'coincident NPC fire leaves one player shot audible, duplicates throttled');
+  assert.equal(play([shot], 1), 1);
+  assert.equal(play([shot], 1), 1);
+  const grains = ac.bufferSources.slice(burstStart).filter((n) => hasConnectionTo(n, effectsGainNode));
+  assert.ok(new Set(grains.map((n) => n.offset)).size >= 4, 'repeated shots vary the noise slice');
+  for (const g of grains) {
+    assert.ok(g.offset >= 0 && g.offset + g.stoppedAt - g.startedAt <= g.buffer.length / g.buffer.sampleRate);
+  }
+  assert.equal(play(Array(25).fill({ type: 'npcDestroyed' }), 1), 1, 'simultaneous blasts coalesce');
+  assert.equal(play([], 1.2), 1, 'the delayed debris still holds the voice slot');
+  assert.equal(play([], 1), 0);
+  const shell = { type: 'shieldDown', layer: 'shell' };
+  assert.equal(play(Array(24).fill(shell), 1), 1, 'simultaneous shell ruptures coalesce');
+  for (let n = 0; n < 8; n++) play([shell, { ...shell, layer: 'screen' }], 0.08);
+  assert.equal(ctx.songApi.getState().sfx.activeVoices, 14, 'NPCs leave capacity for pilot cues');
+  const volley = WEAPON_SFX_FAMILIES.map((family) => ({ type: 'playerFire', family }));
+  assert.equal(play(volley, 0.01), 18, 'bounded total voices');
+  assert.equal(play([], 3), 0, 'every voice slot released');
+  assert.ok(grains.every((n) => n.disconnected), 'transient grain sources disconnected');
 
   console.log('issue-455 weapon SFX & living voices test: PASS', {
     weaponFamilies: uniqueFps.size,

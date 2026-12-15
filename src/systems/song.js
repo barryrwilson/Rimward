@@ -1,4 +1,4 @@
-import { BANDS } from '../game/state.js';
+import { BANDS, SHIP_CLASSES, subsystemStatus } from '../game/state.js';
 import {
   FACTION_THEMES,
   bandPadScale,
@@ -49,7 +49,7 @@ const MASTER_GAIN = 0.15;
 const REVERB_SECONDS = 3.0;
 const REVERB_GAIN = 0.62;
 const PHRASE_LOOKAHEAD = 0.2; // s of schedule-ahead horizon
-const NOISE_BUFFER_SECONDS = 0.35;
+const NOISE_BUFFER_SECONDS = 2.7; // long enough for overlapping tails and varied start offsets
 
 // Per-mood voice (§19.2: pitch, interval, rhythm, intensity communicate mood).
 const MOOD_SONG = {
@@ -65,55 +65,29 @@ const MOOD_SONG = {
   feral: { base: 130, ratios: [1, 16 / 15, 15 / 16, 9 / 8], gap: [6, 10], dur: [0.8, 1.6], gain: 0.3, vibRate: 7, vibDepth: 25, fall: 1 },
 };
 
-// Cue table: [type, f0, f1, duration, gain, lowpassHz(0=none), delay]
-// Combat cues stay short and louder than UI ticks; whalesong stays the warmest long sound.
+// A layered cue has its own synth below. Remaining earcons use
+// [type, f0, f1, duration, gain, lowpassHz(0=none), delay].
+const LAYERED = Symbol('layered');
 const CUES = {
-  podCollected: [['sine', 880, 1320, 0.3, 0.12, 0, 0]], // soft chime
-  shieldDown: [ // hollow break (screen/shell collapse)
-    ['triangle', 320, 70, 0.2, 0.28, 900, 0],
-    ['sine', 95, 42, 0.26, 0.2, 280, 0.03],
-  ],
-  playerHit: [ // punchy hull thud (stronger than the old 110→55 sine)
-    ['square', 90, 36, 0.07, 0.34, 240, 0],
-    ['triangle', 140, 48, 0.2, 0.36, 360, 0],
-  ],
-  npcHit: [['triangle', 980, 640, 0.045, 0.08, 2600, 0]], // light metallic tick
-  npcDestroyed: [ // short crump / breakup (not a long explosion)
-    ['sawtooth', 150, 38, 0.16, 0.22, 480, 0],
-    ['triangle', 72, 32, 0.2, 0.16, 260, 0.03],
-  ],
-  bodyHit: [ // PHY scrape (playerHit still carries the hull punch)
-    ['square', 340, 90, 0.07, 0.1, 900, 0],
-    ['sawtooth', 58, 30, 0.1, 0.12, 150, 0],
-  ],
-  playerFire: [ // punchy gun bark
-    ['square', 300, 88, 0.06, 0.3, 1600, 0],
-    ['sawtooth', 170, 70, 0.09, 0.16, 900, 0],
-  ],
-  npcFire: [['square', 380, 200, 0.045, 0.06, 2200, 0]], // thinner than playerFire
-  npcFireMissile: [['sawtooth', 720, 240, 0.07, 0.07, 2600, 0]], // dart sting; still from npcFire
+  podCollected: LAYERED,
+  shieldDown: LAYERED,
+  playerHit: LAYERED,
+  npcHit: LAYERED,
+  npcDestroyed: LAYERED,
+  bodyHit: LAYERED,
+  playerFire: LAYERED,
+  npcFire: LAYERED,
   npcDisabled: [['sine', 440, 110, 0.6, 0.12, 0, 0]], // falling tone
   milestone: [ // two-note sting
     ['sine', 660, 660, 0.15, 0.1, 0, 0],
     ['sine', 990, 990, 0.25, 0.1, 0, 0.16],
   ],
-  docked: [ // warm confirm (major third swell)
-    ['sine', 330, 330, 0.5, 0.1, 0, 0],
-    ['sine', 415, 415, 0.5, 0.08, 0, 0],
-  ],
+  docked: LAYERED,
   hailOpened: [['square', 1200, 1200, 0.06, 0.05, 2000, 0]], // comms blip
   // — wave 6: audio replaces HUD clutter; every cue short and quiet, whalesong stays loudest.
-  jumpRequested: [ // layered gate aperture charge -> fold swell (matches 2.5s transit)
-    ['sine', 62, 148, 1.35, 0.065, 360, 0, 1],
-    ['sine', 96, 360, 1.45, 0.055, 720, 0.05, 1],
-    ['triangle', 144, 540, 1.15, 0.035, 1200, 0.32, 1],
-  ],
-  systemLoaded: [ // emergence bloom: sub release + warm harmonic fifth + high shimmer tail
-    ['sine', 165, 110, 0.9, 0.06, 420, 0, 1],
-    ['sine', 330, 495, 0.95, 0.07, 0, 0.06, 1],
-    ['sine', 990, 990, 0.7, 0.04, 0, 0.24, 1],
-  ],
-  undocked: [['triangle', 140, 70, 0.3, 0.12, 300, 0]], // departure thunk
+  jumpRequested: LAYERED,
+  systemLoaded: LAYERED,
+  undocked: LAYERED,
   hailClosed: [['square', 900, 600, 0.08, 0.04, 2000, 0]], // comms-off blip
   npcSurrendered: [['sine', 440, 220, 0.5, 0.09, 0, 0]], // stand-down tone
   worldEvent: [['sine', 70, 45, 1.6, 0.06, 200, 0]], // low rumble (phase start AND end)
@@ -136,11 +110,8 @@ const CUES = {
   ],
   originChosen: [['sine', 262, 392, 0.6, 0.07, 0, 0]], // confirm swell
   fearChanged: [['sine', 90, 70, 0.4, 0.04, 250, 0]], // low pulse
-  engineOut: [ // warning sputter — not ambience
-    ['sawtooth', 200, 50, 0.16, 0.2, 900, 0],
-    ['square', 95, 38, 0.24, 0.14, 420, 0.07],
-  ],
-  sunHeat: [['sawtooth', 70, 240, 0.45, 0.016, 650, 0]], // quiet rising hiss; combat throttles emit
+  engineOut: LAYERED,
+  sunHeat: LAYERED,
   // HUD-02 family ticks. New keys only. Gain ≤ 0.08, duration ≤ 0.35 s.
   hudMechRange: [['square', 1600, 1600, 0.04, 0.05, 3200, 0]],
   hudMechMatch: [['square', 980, 1240, 0.07, 0.055, 2800, 0]],
@@ -196,7 +167,6 @@ const CUE_BUS = {
   bodyHit: 'effects',
   playerFire: 'effects',
   npcFire: 'effects',
-  npcFireMissile: 'effects',
   shieldDown: 'effects',
   engineOut: 'effects',
   sunHeat: 'effects',
@@ -270,6 +240,7 @@ export function initSong(ctx) {
   let padDecks = null; // [deck0, deck1] dual-deck 4-voice crossfading analog pads
   let combatBed = null; // persistent adaptive combat tension bed
   let miningBed = null; // persistent continuous mining laser resonator
+  let driveBed = null;
   let humGain = null; // station ambience level (0 when undocked)
   let unlocked = false;
   let failed = false;
@@ -710,7 +681,7 @@ export function initSong(ctx) {
       convolver.connect(wet);
       wet.connect(master);
 
-      // Shared white noise buffer for combat percussion (zero per-step alloc).
+      // Shared white noise for percussion, one-shots and drive turbulence.
       const nLen = Math.max(64, Math.floor(ac.sampleRate * NOISE_BUFFER_SECONDS));
       noiseBuffer = ac.createBuffer(1, nLen, ac.sampleRate);
       const nData = noiseBuffer.getChannelData(0);
@@ -805,6 +776,29 @@ export function initSong(ctx) {
       route(humGain, 'music', false);
       humOsc.start();
 
+      // Turbulence in the hull. The low resonance follows flight, while a
+      // second, wider band opens under load. Both share one looping source.
+      const stream = ac.createBufferSource();
+      stream.buffer = noiseBuffer;
+      stream.loop = true;
+      const rumble = ac.createBiquadFilter();
+      rumble.type = 'lowpass';
+      rumble.frequency.value = 48;
+      rumble.Q.value = 12;
+      const exhaust = ac.createBiquadFilter();
+      exhaust.type = 'bandpass';
+      exhaust.frequency.value = 130;
+      exhaust.Q.value = 1.9;
+      const power = ac.createGain();
+      power.gain.value = 0;
+      stream.connect(rumble);
+      stream.connect(exhaust);
+      rumble.connect(power);
+      exhaust.connect(power);
+      route(power, 'effects', false);
+      stream.start();
+      driveBed = { rumble, exhaust, power, load: 0 };
+
       // Persistent continuous mining laser resonator (built once — zero per-frame alloc).
       const mFilter = ac.createBiquadFilter();
       mFilter.type = 'bandpass';
@@ -812,7 +806,7 @@ export function initSong(ctx) {
       mFilter.Q.value = 1.8;
       const mLfo = ac.createOscillator();
       mLfo.type = 'sine';
-      mLfo.frequency.value = 14;
+      mLfo.frequency.value = 8;
       const mLfoGain = ac.createGain();
       mLfoGain.gain.value = reducedMotionOn ? 0 : 90;
       mLfo.connect(mLfoGain);
@@ -820,13 +814,14 @@ export function initSong(ctx) {
       const mGain = ac.createGain();
       mGain.gain.value = 0;
       const mOscA = ac.createOscillator();
-      mOscA.type = 'sawtooth';
+      mOscA.type = 'triangle';
       mOscA.frequency.value = 165;
       const mOscB = ac.createOscillator();
-      mOscB.type = 'triangle';
+      mOscB.type = 'sine';
       mOscB.frequency.value = 330;
       const mGainB = ac.createGain();
-      mGainB.gain.value = 0.55;
+      mGainB.gain.value = 0.38;
+      stream.connect(mFilter);
       mOscA.connect(mFilter);
       mOscB.connect(mGainB);
       mGainB.connect(mFilter);
@@ -1638,261 +1633,349 @@ export function initSong(ctx) {
 
   // ---- Per-Weapon, Impact, Mining, & Explosion SFX Engine ('effects' bus) ----
 
-  function claimSfxVoice() {
-    if (activeSfxVoices >= MAX_SFX_VOICES) return false;
-    activeSfxVoices++;
-    return true;
+  // A separate sequence gives each discharge a new colour and noise slice
+  // without consuming the simulation's random stream on each shot.
+  let soundSeed = 0x13c7a421;
+  function scatter() {
+    soundSeed = (Math.imul(soundSeed, 1664525) + 1013904223) >>> 0;
+    return soundSeed / 4294967296;
   }
 
-  function releaseSfxVoice() {
-    if (activeSfxVoices > 0) activeSfxVoices--;
-  }
-
-  function sfxOsc(type, f0, f1, dur, gain, startAt, lpfHz, hpHz, wet, fmRatio, fmDepth, isPrimary) {
-    try {
-      const safeDur = Math.max(0.025, dur);
-      const peak = Math.max(0.0005, gain);
-      const o = ac.createOscillator();
-      o.type = type || 'sine';
-      o.frequency.setValueAtTime(safeFreq(f0), startAt);
-      if (f1 && f1 !== f0) {
-        o.frequency.exponentialRampToValueAtTime(safeFreq(f1), startAt + safeDur);
-      }
-
-      let mod = null;
-      let mg = null;
-      if (fmRatio > 0 && fmDepth > 0) {
-        mod = ac.createOscillator();
-        mod.type = 'sine';
-        mod.frequency.setValueAtTime(safeFreq(f0 * fmRatio), startAt);
-        mg = ac.createGain();
-        mg.gain.setValueAtTime(fmDepth, startAt);
-        mg.gain.exponentialRampToValueAtTime(0.01, startAt + safeDur);
-        mod.connect(mg);
-        mg.connect(o.frequency);
-      }
-
-      const g = ac.createGain();
-      g.gain.setValueAtTime(0.0001, startAt);
-      g.gain.linearRampToValueAtTime(peak, startAt + Math.min(0.012, safeDur * 0.25));
-      g.gain.exponentialRampToValueAtTime(0.0001, startAt + safeDur);
-      o.connect(g);
-
-      let out = g;
-      let f = null;
-      if (lpfHz > 0 || hpHz > 0) {
-        f = ac.createBiquadFilter();
-        f.type = hpHz > 0 ? 'highpass' : 'lowpass';
-        f.frequency.setValueAtTime(safeFreq(hpHz > 0 ? hpHz : lpfHz), startAt);
-        g.connect(f);
-        out = f;
-      }
-      route(out, 'effects', !!wet);
-      o.onended = () => {
-        if (isPrimary) releaseSfxVoice();
-        safeDisconnect(o);
-        if (mod) safeDisconnect(mod);
-        if (mg) safeDisconnect(mg);
-        safeDisconnect(g);
-        if (f) safeDisconnect(f);
-      };
-      o.start(startAt);
-      if (mod) {
-        mod.start(startAt);
-        mod.stop(startAt + safeDur + 0.03);
-      }
-      o.stop(startAt + safeDur + 0.03);
-    } catch {
-      if (isPrimary) releaseSfxVoice();
+  function updateDrive(t) {
+    const ship = ctx.ship;
+    const flying = ship && !pausedOn && !dockedOn && !ship.driftActive && !ship.postJumpHold
+      && !ctx.gate?.jumping && !ctx.player?.destroyed && subsystemStatus(ctx.player, 'engine') !== 'out';
+    let load = 0;
+    if (flying) {
+      const key = ctx.player?.classKey;
+      const hull = Object.hasOwn(SHIP_CLASSES, key) ? SHIP_CLASSES[key] : SHIP_CLASSES.light;
+      const speed = Number.isFinite(ship.speed) ? ship.speed : 0;
+      load = ship.burnerActive ? 1.6 : Math.min(1, Math.max(0, (speed - hull.creep) / (hull.cruise - hull.creep)));
     }
+    if (load === driveBed.load || (load > 0 && Math.abs(load - driveBed.load) < 0.01)) return;
+    const boost = load > 1;
+    driveBed.load = load;
+    driveBed.power.gain.setTargetAtTime(load * 0.43, t, !flying ? 0.035 : boost ? 0.06 : 0.18);
+    driveBed.rumble.frequency.setTargetAtTime(48 + load * 15, t, 0.18);
+    driveBed.exhaust.frequency.setTargetAtTime(130 + 112 * load * load, t, boost ? 0.09 : 0.25);
   }
 
-  function sfxNoise(dur, gain, startAt, filterType, f0, f1, q, wet, isPrimary) {
-    if (!noiseBuffer) {
-      if (isPrimary) releaseSfxVoice();
-      return;
-    }
-    try {
-      const safeDur = Math.max(0.025, Math.min(dur, NOISE_BUFFER_SECONDS));
-      const src = ac.createBufferSource();
-      src.buffer = noiseBuffer;
-      const f = ac.createBiquadFilter();
-      f.type = filterType || 'bandpass';
-      f.frequency.setValueAtTime(safeFreq(f0 || 1200), startAt);
-      if (f1 && f1 !== f0) {
-        f.frequency.exponentialRampToValueAtTime(safeFreq(f1), startAt + safeDur);
+  // One voice per event. Keep its slot until the last delayed layer ends.
+  // Reserve four slots for pilot feedback when the NPC mix is saturated.
+  let attackAt = -99;
+  let attackLoad = 0;
+  function beginSfx(t, level, { bus = 'effects', background = false, pitch = 1 } = {}) {
+    if (activeSfxVoices >= MAX_SFX_VOICES - (background ? 4 : 0)) return null;
+    // Several simultaneous low-frequency strikes can add in phase before
+    // the master compressor catches them. Ease in the additional layers
+    // only for the attack window, leaving spaced shots and other buses alone.
+    if (bus === 'effects') {
+      if (ac.currentTime - attackAt > 0.045) {
+        attackAt = ac.currentTime;
+        attackLoad = 0;
       }
-      f.Q.value = q || 1.2;
-
-      const g = ac.createGain();
-      g.gain.setValueAtTime(0.0001, startAt);
-      g.gain.linearRampToValueAtTime(Math.max(0.0005, gain), startAt + 0.005);
-      g.gain.exponentialRampToValueAtTime(0.0001, startAt + safeDur);
-      src.connect(f);
-      f.connect(g);
-      route(g, 'effects', !!wet);
-      src.onended = () => {
-        if (isPrimary) releaseSfxVoice();
-        safeDisconnect(src);
-        safeDisconnect(f);
-        safeDisconnect(g);
-      };
-      src.start(startAt);
-      src.stop(startAt + safeDur + 0.02);
-    } catch {
-      if (isPrimary) releaseSfxVoice();
+      const trim = 1 / (1 + attackLoad * 0.65);
+      attackLoad += level * level;
+      level *= trim;
     }
+    const tuning = pitch * (0.97 + 0.06 * scatter());
+    const stretch = 0.94 + 0.12 * scatter();
+    let layers = 0;
+
+    // Both oscillators and filtered grains have a clear attack, a sustained
+    // body, then a fast taper to silence. Keep the sub dry for definition.
+    function layer(isNoise, from, to, length, gain, {
+      delay = 0, attack = isNoise ? 0.002 : 0.005, wet = false,
+      filter = 'bandpass', q = 1, fm = 0, depth = 0, endDepth = 0.1, punch = false, pan = 0,
+    } = {}) {
+      const start = t + delay * stretch;
+      const dur = length * stretch;
+      const end = start + dur;
+      const rise = Math.min(attack, dur * 0.65);
+      const peak = gain * level;
+      let source, shape, mod, amount, env, panner;
+      function disconnect() {
+        safeDisconnect(source);
+        safeDisconnect(shape);
+        safeDisconnect(mod);
+        safeDisconnect(amount);
+        safeDisconnect(env);
+        safeDisconnect(panner);
+      }
+      try {
+        let freq;
+        if (isNoise) {
+          source = ac.createBufferSource();
+          source.buffer = noiseBuffer;
+          shape = ac.createBiquadFilter();
+          shape.type = filter;
+          shape.Q.value = q;
+          freq = shape.frequency;
+          source.connect(shape);
+        } else {
+          source = ac.createOscillator();
+          source.type = punch ? 'triangle' : 'sine';
+          freq = source.frequency;
+          if (fm > 0) {
+            mod = ac.createOscillator();
+            mod.frequency.setValueAtTime(safeFreq(from * tuning * fm), start);
+            amount = ac.createGain();
+            amount.gain.setValueAtTime(depth * tuning, start);
+            amount.gain.exponentialRampToValueAtTime(endDepth, end);
+            mod.connect(amount);
+            amount.connect(freq);
+          }
+        }
+        const f = safeFreq(from * tuning);
+        freq.setValueAtTime(punch ? f * 2.25 : f, start);
+        if (punch) freq.exponentialRampToValueAtTime(f, start + Math.min(0.036, dur * 0.28));
+        freq.exponentialRampToValueAtTime(safeFreq(to * tuning), end);
+
+        env = ac.createGain();
+        env.gain.setValueAtTime(0, start);
+        env.gain.linearRampToValueAtTime(peak, start + rise);
+        env.gain.exponentialRampToValueAtTime(peak * 0.22, start + rise + (dur - rise) * 0.48);
+        env.gain.exponentialRampToValueAtTime(0.0001, end);
+        (shape || source).connect(env);
+        if (pan) panner = makePanner(pan);
+        if (panner) env.connect(panner);
+        route(panner || env, bus, wet);
+        source.onended = () => {
+          disconnect();
+          if (--layers === 0) activeSfxVoices--;
+        };
+        if (mod) {
+          mod.start(start);
+          mod.stop(end + 0.01);
+        }
+        if (isNoise) source.start(start, scatter() * (NOISE_BUFFER_SECONDS - dur - 0.02));
+        else source.start(start);
+        source.stop(end + 0.01);
+        if (layers++ === 0) activeSfxVoices++;
+      } catch {
+        if (source) source.onended = null;
+        disconnect();
+      }
+    }
+    return {
+      ring: (from, to, dur, gain, opts) => layer(false, from, to, dur, gain, opts),
+      air: (from, to, dur, gain, opts) => layer(true, from, to, dur, gain, opts),
+      thump: (hz, dur, gain, delay = 0) => layer(false, hz, hz * 0.78, dur, gain, { punch: true, delay }),
+    };
   }
 
-  /** Distinct procedural SFX for all 18 weapon families on 'effects' bus. */
   function playWeaponSfx(family, isPlayer, ev, t) {
+    // An enemy bolt must not take the player's lockout in the same frame.
+    const key = isPlayer ? family : 'npc_' + family;
     const minGap = MIN_GAP_BY_FAMILY[family] ?? 0.055;
-    const prevAt = lastFireByFamily[family] ?? -99;
-    if (t < prevAt + minGap) return;
-    if (!claimSfxVoice()) return;
-    lastFireByFamily[family] = t;
-
-    const jit = 0.96 + Math.random() * 0.08;
-    const scale = sizeScaleForMod(ev?.modId) * jit;
-    const amp = isPlayer ? 1.0 : 0.42;
+    if (t < (lastFireByFamily[key] ?? -99) + minGap) return;
+    const fx = beginSfx(t, isPlayer ? 1 : 0.38, { pitch: sizeScaleForMod(ev?.modId), background: !isPlayer });
+    if (!fx) return;
+    lastFireByFamily[key] = t;
 
     if (family === 'energy') {
-      sfxOsc('sawtooth', 1280 * scale, 240 * scale, 0.09, 0.24 * amp, t, 2800, 0, false, 0, 0, true);
-      sfxOsc('sine', 1920 * scale, 480 * scale, 0.045, 0.16 * amp, t, 0, 0, false, 0, 0, false);
-      sfxNoise(0.035, 0.12 * amp, t, 'bandpass', 2400, 1100, 1.5, false, false);
+      // An arc strikes one coil, then its inharmonic reflection blooms
+      // across the cockpit. Leave modulation in the tail as the field fades.
+      const side = scatter() < 0.5 ? -1 : 1;
+      const arc = 2900 + scatter() * 2500;
+      fx.air(arc, 1150, 0.092, 0.55, { q: 0.64, attack: 0.001 });
+      fx.air(arc * 0.67, 490, 0.36, 0.47, { delay: 0.008, attack: 0.022, pan: side * 0.46 });
+      fx.ring(79, 58, 0.29, 0.245, { fm: 0.53, depth: 82, attack: 0.012 });
+      fx.ring(177, 138, 0.39, 0.18, { fm: 1.61 + scatter() * 0.32, depth: 1580, endDepth: 128 });
+      if (isPlayer) {
+        fx.ring(217, 184, 0.62, 0.125, { fm: 0.37 + scatter() * 0.22, depth: 530, endDepth: 58,
+          delay: 0.042 + scatter() * 0.038, attack: 0.048, wet: true, pan: -side * 0.71 });
+      }
     } else if (family === 'beam') {
-      sfxOsc('sawtooth', 310 * scale, 295 * scale, 0.22, 0.16 * amp, t, 1800, 0, false, 1.5, 95, true);
-      sfxOsc('triangle', 620 * scale, 640 * scale, 0.22, 0.12 * amp, t, 0, 0, false, 0, 0, false);
-      sfxNoise(0.18, 0.12 * amp, t, 'bandpass', 2600, 3100, 2.2, false, false);
+      fx.air(1800, 2900, 0.21, 0.27, { q: 1.8 });
+      fx.ring(143, 137, 0.34, 0.21, { fm: 3.83, depth: 810 });
+      fx.ring(421, 440, 0.32, 0.085, { wet: true, attack: 0.045 });
     } else if (family === 'plasma') {
-      sfxOsc('sine', 165 * scale, 42 * scale, 0.16, 0.34 * amp, t, 0, 0, false, 0, 0, true);
-      sfxOsc('sawtooth', 420 * scale, 92 * scale, 0.19, 0.24 * amp, t, 1600, 0, false, 0, 0, false);
-      sfxNoise(0.15, 0.2 * amp, t, 'bandpass', 1350, 420, 1.4, false, false);
+      fx.thump(63, 0.47, 0.44);
+      fx.ring(156, 117, 0.47, 0.2, { fm: 1.55, depth: 570, wet: true });
+      fx.air(1700, 160, 0.58, 0.72, { filter: 'lowpass', delay: 0.012 });
     } else if (family === 'kinetic') {
-      sfxOsc('triangle', 215 * scale, 56 * scale, 0.085, 0.34 * amp, t, 720, 0, false, 0, 0, true);
-      sfxOsc('square', 1450 * scale, 420 * scale, 0.032, 0.14 * amp, t, 2200, 0, false, 0, 0, false);
-      sfxNoise(0.05, 0.28 * amp, t, 'highpass', 1600, 750, 0.9, false, false);
+      fx.air(5200, 1250, 0.065, 0.59, { q: 0.65 });
+      fx.thump(95, 0.18, 0.43);
+      fx.ring(236, 214, 0.18, 0.14, { fm: 4.2, depth: 1450 });
+      fx.air(1120, 420, 0.13, 0.48, { delay: 0.047 });
     } else if (family === 'rail') {
-      sfxOsc('sine', 480 * scale, 1950 * scale, 0.025, 0.16 * amp, t, 0, 0, false, 0, 0, false);
-      sfxOsc('sawtooth', 2800 * scale, 175 * scale, 0.14, 0.28 * amp, t + 0.02, 3400, 0, false, 0, 0, true);
-      sfxOsc('sine', 130 * scale, 38 * scale, 0.13, 0.3 * amp, t + 0.02, 0, 0, false, 0, 0, false);
-      sfxOsc('sine', 920 * scale, 890 * scale, 0.16, 0.14 * amp, t + 0.025, 0, 0, true, 0, 0, false);
-      sfxNoise(0.06, 0.32 * amp, t + 0.02, 'bandpass', 3200, 1400, 1.2, false, false);
+      fx.ring(724, 780, 0.049, 0.12, { fm: 1.61, depth: 1700 });
+      fx.air(4900, 1100, 0.18, 0.61, { delay: 0.027, q: 0.55 });
+      fx.thump(58, 0.54, 0.5, 0.031);
+      fx.ring(282, 258, 0.72, 0.18, { delay: 0.042, wet: true, fm: 2.77, depth: 970 });
+      fx.air(940, 180, 0.67, 0.78, { delay: 0.065, filter: 'lowpass' });
     } else if (family === 'flak') {
-      sfxOsc('triangle', 150 * scale, 42 * scale, 0.12, 0.34 * amp, t, 640, 0, false, 0, 0, true);
-      sfxNoise(0.09, 0.24 * amp, t, 'lowpass', 1200, 320, 1.0, false, false);
-      sfxNoise(0.07, 0.22 * amp, t + 0.085, 'bandpass', 2400, 1600, 1.8, true, false);
-      sfxNoise(0.06, 0.18 * amp, t + 0.125, 'bandpass', 3600, 2100, 2.0, true, false);
+      fx.thump(76, 0.27, 0.4);
+      fx.air(2000, 500, 0.2, 0.68, { filter: 'lowpass' });
+      fx.air(2800, 900, 0.12, 0.41, { delay: 0.076, wet: true });
+      fx.air(4900, 1800, 0.09, 0.29, { delay: 0.12 + scatter() * 0.04 });
     } else if (family === 'disruptor') {
-      sfxOsc('sawtooth', 640 * scale, 280 * scale, 0.15, 0.24 * amp, t, 2200, 0, false, 0.08, 160, true);
-      sfxNoise(0.07, 0.14 * amp, t, 'bandpass', 3400, 1800, 2.5, false, false);
+      fx.ring(205, 195, 0.33, 0.26, { fm: 0.147, depth: 410 });
+      fx.air(3600, 1400, 0.17, 0.37);
+      fx.ring(609, 557, 0.38, 0.11, { delay: 0.04, wet: true, fm: 1.35, depth: 810 });
     } else if (family === 'emp') {
-      sfxOsc('sine', 320 * scale, 36 * scale, 0.26, 0.32 * amp, t, 0, 0, true, 0, 0, true);
-      sfxOsc('triangle', 880 * scale, 210 * scale, 0.22, 0.2 * amp, t, 2600, 0, true, 2.41, 420, false);
-      sfxNoise(0.16, 0.18 * amp, t, 'bandpass', 2100, 620, 1.8, true, false);
+      fx.thump(48, 0.68, 0.43);
+      fx.air(4100, 350, 0.48, 0.44);
+      fx.ring(189, 151, 0.67, 0.19, { wet: true, fm: 3.47, depth: 1420 });
+      fx.ring(195, 177, 0.71, 0.09, { wet: true, attack: 0.13 });
     } else if (family === 'missile') {
-      sfxOsc('sawtooth', 115 * scale, 64 * scale, 0.24, 0.22 * amp, t, 520, 0, false, 0, 0, true);
-      sfxNoise(0.26, 0.26 * amp, t, 'bandpass', 700, 2200, 1.4, false, false);
+      fx.thump(105, 0.18, 0.32);
+      fx.air(1500, 420, 0.15, 0.39);
+      fx.air(440, 2550, 0.62, 0.74, { delay: 0.036, q: 0.68, attack: 0.056, wet: true });
     } else if (family === 'torpedo') {
-      sfxOsc('sine', 95 * scale, 34 * scale, 0.18, 0.38 * amp, t, 0, 0, false, 0, 0, true);
-      sfxOsc('sawtooth', 76 * scale, 46 * scale, 0.32, 0.24 * amp, t + 0.04, 420, 0, false, 0, 0, false);
-      sfxNoise(0.32, 0.28 * amp, t + 0.04, 'bandpass', 400, 1200, 1.2, false, false);
+      fx.thump(52, 0.46, 0.46);
+      fx.ring(109, 102, 0.71, 0.16, { fm: 1.25, depth: 98, delay: 0.06 });
+      fx.air(320, 1230, 0.8, 0.92, { filter: 'lowpass', delay: 0.066, attack: 0.096, wet: true });
     } else if (family === 'swarm') {
       const salvo = Math.min(4, Math.max(2, ev?.salvoCount || 4));
       for (let s = 0; s < salvo; s++) {
-        const dtS = s * 0.036;
-        const pS = scale * (1 + s * 0.08);
-        sfxOsc('triangle', 1120 * pS, 420 * pS, 0.075, 0.18 * amp, t + dtS, 2800, 0, false, 0, 0, s === 0);
-        sfxNoise(0.05, 0.14 * amp, t + dtS, 'bandpass', 2800, 1400, 1.6, false, false);
+        const delay = s * 0.046;
+        fx.thump(134 + scatter() * 39, 0.104, 0.18, delay);
+        fx.air(740, 3200, 0.19, 0.46, { delay, attack: 0.016 });
       }
     } else if (family === 'mine') {
-      sfxOsc('triangle', 135 * scale, 52 * scale, 0.09, 0.28 * amp, t, 580, 0, false, 0, 0, true);
-      sfxOsc('sine', 880 * scale, 880 * scale, 0.07, 0.14 * amp, t + 0.09, 0, 0, false, 0, 0, false);
-      sfxOsc('sine', 1320 * scale, 1320 * scale, 0.09, 0.14 * amp, t + 0.16, 0, 0, false, 0, 0, false);
+      fx.thump(69, 0.29, 0.33);
+      fx.air(2500, 1120, 0.08, 0.28);
+      fx.ring(365, 356, 0.31, 0.12, { fm: 3.16, depth: 1800, delay: 0.13, wet: true });
     } else if (family === 'tractor') {
-      sfxOsc('triangle', 78 * scale, 76 * scale, 0.3, 0.22 * amp, t, 420, 0, false, 0.05, 14, true);
-      sfxOsc('sine', 117 * scale, 114 * scale, 0.3, 0.16 * amp, t, 0, 0, false, 0, 0, false);
+      fx.ring(74, 73, 0.48, 0.22, { fm: 0.16, depth: 30, attack: 0.052 });
+      fx.ring(153, 149, 0.51, 0.14, { wet: true, attack: 0.092 });
     } else if (family === 'turret') {
-      sfxOsc('square', 560 * scale, 185 * scale, 0.055, 0.18 * amp, t, 1900, 0, false, 0, 0, true);
-      sfxNoise(0.025, 0.1 * amp, t, 'highpass', 2000, 1200, 1.0, false, false);
+      fx.thump(126, 0.14, 0.28);
+      fx.air(2400, 880, 0.094, 0.46);
+      fx.ring(428, 390, 0.12, 0.098, { fm: 3.32, depth: 1100 });
     } else if (family === 'turret_pd') {
-      sfxOsc('triangle', 1020 * scale, 360 * scale, 0.036, 0.16 * amp, t, 2800, 0, false, 0, 0, true);
-      sfxNoise(0.025, 0.14 * amp, t, 'highpass', 3000, 1800, 1.2, false, false);
+      fx.ring(283, 247, 0.09, 0.17, { fm: 5.22, depth: 2700 });
+      fx.air(4500, 1700, 0.076, 0.4, { q: 0.76 });
     } else if (family === 'turret_kinetic') {
-      sfxOsc('sawtooth', 300 * scale, 85 * scale, 0.055, 0.22 * amp, t, 1400, 0, false, 0, 0, true);
-      sfxNoise(0.03, 0.18 * amp, t, 'highpass', 2200, 1000, 1.0, false, false);
+      fx.thump(104, 0.16, 0.32);
+      fx.air(3900, 1030, 0.085, 0.43, { q: 0.55 });
+      fx.air(1130, 750, 0.072, 0.32, { delay: 0.044 });
     } else if (family === 'psionic') {
-      sfxOsc('sine', 392 * scale, 415 * scale, 0.36, 0.2 * amp, t, 0, 0, true, 2.76, 180, true);
-      sfxOsc('sine', 587 * scale, 554 * scale, 0.32, 0.14 * amp, t + 0.02, 0, 0, true, 0, 0, false);
-      sfxOsc('triangle', 880 * scale, 840 * scale, 0.28, 0.1 * amp, t + 0.04, 0, 0, true, 0, 0, false);
+      fx.ring(181, 192, 0.74, 0.16, { fm: 2.76, depth: 540, wet: true });
+      fx.ring(185, 175, 0.8, 0.13, { wet: true, attack: 0.08 });
+      fx.ring(525, 509, 0.59, 0.069, { wet: true, delay: 0.065, attack: 0.12 });
     } else if (family === 'mining') {
-      sfxOsc('sawtooth', (240 + miningTier * 30) * scale, (220 + miningTier * 26) * scale, 0.16, 0.18 * amp, t, 1800, 0, false, 0, 0, true);
-      sfxNoise(0.14, 0.16 * amp, t, 'bandpass', 2400, 1800, 2.2, false, false);
-    } else {
-      sfxOsc('square', 360 * scale, 110 * scale, 0.08, 0.22 * amp, t, 1600, 0, false, 0, 0, true);
+      fx.ring(123 + miningTier * 15, 122, 0.26, 0.16, { fm: 3.87, depth: 460 });
+      fx.air(2440, 1780, 0.22, 0.29, { q: 1.9 });
     }
   }
 
-  /** Distinct shield-hit vs hull-hit SFX for both player and NPCs. */
+  const lastImpactAt = Object.create(null);
   function playImpactSfx(kind, ev, t) {
-    if (!claimSfxVoice()) return;
-    if (kind === 'player_shield') {
-      sfxOsc('sine', 620, 980, 0.11, 0.28, t, 0, 0, true, 1.5, 220, true);
-      sfxOsc('triangle', 980, 440, 0.18, 0.2, t + 0.04, 2400, 0, true, 0, 0, false);
-      sfxOsc('sine', 140, 65, 0.14, 0.24, t, 0, 0, false, 0, 0, false);
-    } else if (kind === 'player_hull') {
-      sfxOsc('sine', 105, 32, 0.22, 0.42, t, 0, 0, false, 0, 0, true);
-      sfxOsc('sawtooth', 180, 48, 0.18, 0.3, t, 520, 0, false, 0, 0, false);
-      sfxNoise(0.16, 0.34, t, 'bandpass', 950, 280, 1.1, false, false);
-    } else if (kind === 'npc_shield') {
-      sfxOsc('sine', 1120, 1580, 0.07, 0.14, t, 0, 0, false, 2.0, 180, true);
-      sfxOsc('triangle', 1580, 840, 0.1, 0.1, t + 0.03, 0, 0, false, 0, 0, false);
+    const local = kind === 'player_hull' || kind === 'player_shield';
+    if (t < (lastImpactAt[kind] ?? -99) + (local ? 0.045 : 0.07)) return;
+    const damage = Number.isFinite(ev.damage) ? Math.max(0, ev.damage) : 15;
+    const weight = 0.68 + Math.min(0.42, Math.sqrt(damage) * 0.07);
+    const fx = beginSfx(t, weight * (local ? 1 : 0.41), { background: !local });
+    if (!fx) return;
+    lastImpactAt[kind] = t;
+    if (kind === 'player_shield' || kind === 'npc_shield') {
+      fx.air(4900, 890, 0.15, 0.41);
+      fx.thump(74, 0.31, 0.36);
+      fx.ring(218, 204, 0.43, 0.17, { fm: 2.79, depth: 1350, wet: true });
+      if (local) fx.ring(449, 433, 0.56, 0.078, { wet: true, delay: 0.018, attack: 0.046 });
     } else {
-      sfxOsc('square', 240, 68, 0.085, 0.2, t, 980, 0, false, 0, 0, true);
-      sfxNoise(0.065, 0.18, t, 'bandpass', 1400, 520, 1.4, false, false);
+      fx.thump(56, 0.52, 0.51);
+      fx.air(3200, 160, 0.32, 0.8, { filter: 'lowpass', q: 3 });
+      fx.ring(142, 116, 0.36, 0.21, { fm: 2.7, depth: 740, delay: 0.009 });
+      if (local) fx.air(1220, 420, 0.24, 0.69, { delay: 0.06 + scatter() * 0.04, wet: true });
     }
   }
 
-  /** Distinct screen (crystalline shatter) vs shell (heavy collapse) shield break SFX. */
   function playShieldBreakSfx(ev, t) {
-    if (!claimSfxVoice()) return;
     const { layer, isPlayer } = resolveShieldBreakKind(ev);
-    const mult = isPlayer ? 1.25 : 0.85;
+    const key = (isPlayer ? 'player_' : 'npc_') + layer;
+    if (t < (lastImpactAt[key] ?? -99) + 0.075) return;
+    const fx = beginSfx(t, isPlayer ? 1 : 0.55, { background: !isPlayer });
+    if (!fx) return;
+    lastImpactAt[key] = t;
     if (layer === 'screen') {
-      sfxOsc('triangle', 1450, 260, 0.28, 0.26 * mult, t, 3200, 0, true, 2.76, 520, true);
-      sfxOsc('sine', 680, 140, 0.26, 0.22 * mult, t + 0.02, 0, 0, true, 0, 0, false);
-      sfxNoise(0.18, 0.22 * mult, t, 'highpass', 2800, 900, 1.4, true, false);
+      // Tension releases into a spray of crystalline fragments.
+      fx.thump(62, 0.46, 0.42);
+      fx.air(5600, 1360, 0.53, 0.49, { wet: true });
+      fx.ring(269, 229, 0.62, 0.18, { fm: 3.72, depth: 2450, wet: true });
+      fx.ring(838, 803, 0.72, 0.08, { delay: 0.045, fm: 1.41, depth: 1420, wet: true });
+      fx.air(3700, 2300, 0.49, 0.3, { delay: 0.112, q: 2.4 });
     } else {
-      sfxOsc('sawtooth', 440, 44, 0.34, 0.3 * mult, t, 980, 0, true, 0, 0, true);
-      sfxOsc('sine', 130, 34, 0.38, 0.32 * mult, t + 0.02, 0, 0, true, 0, 0, false);
-      sfxNoise(0.22, 0.24 * mult, t, 'bandpass', 820, 220, 1.2, true, false);
+      fx.thump(48, 0.82, 0.53);
+      fx.air(1860, 170, 0.62, 0.86, { filter: 'lowpass', q: 4 });
+      fx.ring(126, 93, 0.74, 0.22, { fm: 1.46, depth: 520, wet: true });
+      fx.thump(66, 0.49, 0.3, 0.122);
+      fx.air(710, 210, 0.72, 0.66, { delay: 0.13, wet: true });
     }
   }
 
-  /** Punchy layered ship explosion / breakup SFX. */
+  let lastBlastAt = -99;
   function playExplosionSfx(t) {
-    if (!claimSfxVoice()) return;
-    sfxOsc('sine', 125, 28, 0.42, 0.38, t, 0, 0, true, 0, 0, true);
-    sfxOsc('sawtooth', 640, 190, 0.22, 0.16, t + 0.03, 1400, 0, true, 0, 0, false);
-    sfxNoise(0.35, 0.34, t, 'lowpass', 1800, 220, 0.9, true, false);
+    // A chain reaction within one attack reads as a single rupture.
+    if (t < lastBlastAt + 0.09) return;
+    const fx = beginSfx(t, 1, { background: true });
+    if (!fx) return;
+    lastBlastAt = t;
+    // Initial rupture, pressure wave, then a staggered collapse in the distance.
+    fx.air(4400, 780, 0.19, 0.53, { q: 0.65 });
+    fx.thump(51, 1.13, 0.52, 0.014);
+    fx.ring(128, 92, 0.68, 0.23, { fm: 1.3, depth: 630, delay: 0.027 });
+    fx.air(1400, 100, 1.46, 1.05, { delay: 0.022, attack: 0.038, filter: 'lowpass', q: 5, wet: true });
+    fx.thump(63, 0.77, 0.27, 0.14 + scatter() * 0.065);
+    fx.air(2200, 390, 0.43, 0.52, { delay: 0.22 + scatter() * 0.1, wet: true });
+    fx.air(920, 280, 0.68, 0.45, { delay: 0.37 + scatter() * 0.18 });
   }
 
-  /** Modulated mineral cutting sizzle pulse or hardness-blocked deflection buzz. */
+  function playShipCue(typ, t, bus) {
+    const fx = beginSfx(t, 1, { bus });
+    if (!fx) return;
+    if (typ === 'docked' || typ === 'undocked' || typ === 'podCollected') {
+      const release = typ === 'undocked';
+      const small = typ === 'podCollected';
+      fx.air(2800, 920, release ? 0.66 : 0.19, small ? 0.13 : 0.34, { attack: release ? 0.065 : 0.003 });
+      fx.thump(small ? 128 : 79, small ? 0.14 : 0.47, small ? 0.13 : 0.38, release ? 0.01 : 0.048);
+      fx.ring(small ? 523 : 214, small ? 514 : 203, 0.37, small ? 0.051 : 0.14,
+        { delay: release ? 0 : 0.096, fm: 3.81, depth: 940, wet: true });
+    } else if (typ === 'jumpRequested') {
+      // Build through the transit and let the imbalance beat faster at the fold.
+      fx.air(260, 2450, 2.38, 0.75, { attack: 1.54, wet: true });
+      fx.ring(56, 78, 2.38, 0.34, { attack: 1.45 });
+      fx.ring(119, 185, 2.28, 0.19, { attack: 1.42, fm: 2.4, depth: 310, wet: true });
+      fx.ring(122, 208, 2.21, 0.15, { attack: 1.42, wet: true });
+    } else if (typ === 'systemLoaded') {
+      fx.thump(49, 1.36, 0.45);
+      fx.air(2200, 280, 1.43, 0.61, { filter: 'lowpass', q: 4, wet: true });
+      fx.ring(226, 213, 1.5, 0.15, { wet: true, attack: 0.14, fm: 2.93, depth: 380 });
+      fx.ring(439, 427, 1.76, 0.079, { wet: true, attack: 0.27 });
+    } else if (typ === 'engineOut') {
+      fx.thump(79, 0.39, 0.32);
+      fx.air(1250, 170, 0.48, 0.53);
+      fx.ring(384, 377, 0.22, 0.12, { fm: 1.51, depth: 670 });
+      fx.ring(384, 377, 0.34, 0.12, { delay: 0.19 });
+    } else if (typ === 'sunHeat') {
+      fx.air(760, 3400, 0.56, 0.11, { attack: 0.22 });
+    } else if (typ === 'bodyHit') {
+      fx.air(1380, 260, 0.37, 0.56);
+      fx.ring(133, 117, 0.39, 0.14, { fm: 2.37, depth: 880 });
+    }
+  }
+
   function triggerMiningCutPulse(tier, t) {
     if (t < lastMineEventAt + 0.095) return;
-    if (!claimSfxVoice()) return;
+    const fx = beginSfx(t, 1);
+    if (!fx) return;
     lastMineEventAt = t;
-    const f = 380 + (tier || 1) * 55;
-    sfxOsc('sawtooth', f, f * 1.12, 0.095, 0.14, t, 2200, 0, false, 1.5, 90, true);
-    sfxNoise(0.09, 0.18, t, 'bandpass', 2100 + (tier || 1) * 240, 1500, 2.4, false, false);
+    const f = 155 + 35 * tier + 120 * scatter();
+    fx.ring(f, f * 0.93, 0.084, 0.085, { fm: 3.71, depth: 1700 });
+    fx.air(2600 + scatter() * 1100, 950, 0.16, 0.27);
   }
 
   function triggerMiningBlockedPulse(t) {
     if (t < lastMineEventAt + 0.16) return;
-    if (!claimSfxVoice()) return;
+    const fx = beginSfx(t, 1);
+    if (!fx) return;
     lastMineEventAt = t;
-    sfxOsc('square', 260, 210, 0.12, 0.2, t, 1400, 0, false, 2.33, 240, true);
-    sfxOsc('sine', 1680, 1180, 0.11, 0.14, t + 0.01, 0, 0, false, 0, 0, false);
+    fx.thump(118, 0.21, 0.21);
+    fx.ring(465, 449, 0.2, 0.11, { fm: 1.42, depth: 1040, wet: true });
+    fx.air(1820, 1160, 0.123, 0.23);
   }
 
   function setMiningBeam(mode, tier = 1) {
@@ -1905,25 +1988,25 @@ export function initSong(ctx) {
     try {
       const active = nextMode !== 'off' && !pausedOn && !dockedOn;
       let targetGain = 0;
-      let fA = 165;
-      let fB = 330;
-      let bp = 680;
+      let fA = 132;
+      let fB = 270;
+      let bp = 260;
       let q = 1.8;
       if (active) {
         if (nextMode === 'cutting') {
-          fA = 185 + nextTier * 24;
-          fB = fA * 1.5;
-          bp = 1150 + nextTier * 180;
-          q = 2.4;
-          targetGain = 0.24;
+          fA = 132 + nextTier * 13;
+          fB = fA * 2.06;
+          bp = fB + 95;
+          q = 1.35;
+          targetGain = 0.21;
         } else if (nextMode === 'blocked') {
-          fA = 240;
-          fB = 312;
-          bp = 1500;
-          q = 3.5;
-          targetGain = 0.22;
+          fA = 108;
+          fB = 246;
+          bp = 230;
+          q = 1.6;
+          targetGain = 0.19;
         } else {
-          targetGain = 0.18;
+          targetGain = 0.13;
         }
       }
       if (Math.abs(targetGain - lastMiningGain) > 0.002) {
@@ -1934,7 +2017,7 @@ export function initSong(ctx) {
       miningBed.oscB.frequency.setTargetAtTime(safeFreq(fB), t, 0.05);
       miningBed.filter.frequency.setTargetAtTime(safeFreq(bp), t, 0.05);
       miningBed.filter.Q.setTargetAtTime(q, t, 0.05);
-      miningBed.lfoGain.gain.setTargetAtTime(reducedMotionOn ? 0 : (nextMode === 'blocked' ? 160 : 90), t, 0.05);
+      miningBed.lfoGain.gain.setTargetAtTime(reducedMotionOn ? 0 : (nextMode === 'blocked' ? 64 : 26), t, 0.05);
     } catch {
       /* ignore */
     }
@@ -2185,14 +2268,13 @@ export function initSong(ctx) {
           impactCounts[iKind] = (impactCounts[iKind] || 0) + 1;
         }
 
-        const cueKey = (typ === 'npcFire' && ev.weapon === 'missile') ? 'npcFireMissile' : typ;
-        const cue = CUES[cueKey];
+        const cue = CUES[typ];
         if (cue && audioActive) {
           const needFam = FAMILY_CUES[typ];
           const famOk = !needFam || document.getElementById('hud')?.dataset.family === needFam;
           const alertOk = !HUD_ALERT_TYPES.has(typ) || ctx.settings?.hudAlerts === true;
           if (famOk && alertOk) {
-            const bus = cueBus(cueKey);
+            const bus = cueBus(typ);
             let at = t;
             if (typ === 'playerFire') {
               playWeaponSfx(resolveWeaponSfxFamily(ev), true, ev, at);
@@ -2216,6 +2298,8 @@ export function initSong(ctx) {
               playShieldBreakSfx(ev, at);
             } else if (typ === 'npcDestroyed') {
               playExplosionSfx(at);
+            } else if (cue === LAYERED) {
+              playShipCue(typ, at, bus);
             } else {
               for (let j = 0; j < cue.length; j++) tone(cue[j], at, bus);
             }
@@ -2276,6 +2360,7 @@ export function initSong(ctx) {
       }
 
       syncAudioStateToWebAudio(t);
+      updateDrive(t);
 
       // Smooth chord progression clock on active 4-voice pad deck.
       if (!pausedOn && padDecks && padDecks[activeDeck]) {
@@ -2338,7 +2423,7 @@ export function initSong(ctx) {
         if (t >= nextMiningPulseAt) {
           if (miningMode === 'cutting') {
             triggerMiningCutPulse(miningTier, t);
-            nextMiningPulseAt = t + 0.11;
+            nextMiningPulseAt = t + 0.103 + scatter() * 0.045;
           } else {
             triggerMiningBlockedPulse(t);
             nextMiningPulseAt = t + 0.18;
