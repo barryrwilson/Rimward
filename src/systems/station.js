@@ -5582,8 +5582,8 @@ function replaceEspionageJob(ctx, job) {
   if (next) pushIntroEspionageJob(jobs, next);
 }
 
-function warDestId(origin) {
-  if (!Object.hasOwn(SYSTEMS, origin)) return null;
+export function warDestId(origin) {
+  if (typeof origin !== 'string' || !Object.hasOwn(SYSTEMS, origin)) return null;
   const employer = SYSTEMS[origin].faction;
   if (typeof employer !== 'string' || !Object.hasOwn(FACTIONS, employer)) return null;
   const gates = SYSTEMS[origin].gates;
@@ -5600,6 +5600,11 @@ function warDestId(origin) {
     if (typeof target !== 'string') continue;
     if (!Object.hasOwn(FACTIONS, target)) continue;
     if (target === employer) continue;
+    // Issue #503: skip 0-patrol neighbors (e.g. lastbeacon -> hollowreach) so
+    // hubs resolve to a neighbor that actually fields war-quarry patrols
+    // (e.g. lastbeacon -> cg_vigil) instead of permanently posting 0 war cards.
+    const patrols = far.cast && typeof far.cast === 'object' ? far.cast.patrols : 0;
+    if (!(Number.isFinite(patrols) && patrols > 0)) continue;
     return to;
   }
   return null;
@@ -5651,8 +5656,10 @@ function warRecordInBank(bank, recordId) {
   return null;
 }
 
-function isEligibleWarQuarry(rec, origin, dest, boundIds) {
-  if (!rec || !dest || rec.role !== 'patrol') return false;
+export function isEligibleWarQuarry(rec, origin, dest, boundIds) {
+  if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return false;
+  if (typeof origin !== 'string' || typeof dest !== 'string' || !dest) return false;
+  if (rec.role !== 'patrol') return false;
   if (rec.classKey === 'ace' || rec.role === 'ace') return false;
   if (!Object.hasOwn(SYSTEMS, origin) || !Object.hasOwn(SYSTEMS, dest)) return false;
   const employer = SYSTEMS[origin].faction;
@@ -5662,7 +5669,6 @@ function isEligibleWarQuarry(rec, origin, dest, boundIds) {
   if (targetFac === employer) return false;
   if (typeof rec.faction !== 'string' || rec.faction !== targetFac) return false;
   if (rec.system !== origin && rec.system !== dest) return false;
-  if (rec.system === dest && !dest) return false;
   if (rec.state === 'dead' || rec.state === 'captured') return false;
   if (typeof rec.id !== 'string' || !HUNT_RECORD_ID.test(rec.id)) return false;
   const name = warDisplayName(rec.name);
@@ -5784,6 +5790,7 @@ function makeWarJob(ctx, sysId, slot, rec) {
   if (!Object.hasOwn(SYSTEMS, sysId) || !rec) return null;
   const dest = warDestId(sysId);
   if (!dest) return null;
+  if (!isEligibleWarQuarry(rec, sysId, dest, null)) return null;
   const id = nextWarId(ctx.world.jobs, sysId);
   if (!id) return null;
   const name = warDisplayName(rec.name) || WAR_FALLBACK_NAME;
@@ -5878,16 +5885,18 @@ function replaceWarJob(ctx, job) {
   const bound = warBoundRecordIds(jobs, origin, null);
   let rec = pickWarQuarry(ctx, origin, dest, bound);
   if (!rec) {
-    // Issue #367: the banks can be genuinely dry — every authored patrol in
+    // Issue #367 / #503: the banks can be genuinely dry — every authored patrol in
     // both war systems is dead after a few strikes. Ask world.js's war
-    // replenish for ONE bounded pick (it owns the cadence, the authored
-    // patrol-cast cap, name uniqueness and the never-generate rule; it only
-    // ever ADDS, so a kill stays a kill) and bind the fresh hull immediately,
-    // so a completed strike refills its card inside the same dock cycle.
-    // Null (banks at cap, no pick) leaves the slot empty for the world tick.
-    rec = requestWarReplenish(ctx);
+    // replenish for ONE bounded pick targeted at `dest` (it owns the cadence,
+    // the authored patrol-cast cap, name uniqueness and the never-generate rule;
+    // it only ever ADDS, so a kill stays a kill) and validate eligibility before
+    // binding the fresh hull, so a completed strike refills its card with a
+    // true `dest` quarry inside the same dock cycle.
+    // Null (dest bank unvisited or at cap, no pick) leaves the slot empty for
+    // the world tick.
+    rec = requestWarReplenish(ctx, dest);
   }
-  if (!rec) return;
+  if (!rec || !isEligibleWarQuarry(rec, origin, dest, bound)) return;
   const next = makeWarJob(ctx, origin, slot, rec);
   if (next) jobs.push(next);
 }
