@@ -13,6 +13,8 @@
     "release:package": "pwsh -NoProfile -File scripts/package-release.ps1",
     "preview": "vite preview",
     "test:boot": "node scripts/run-boot-tests.mjs",
+    "test:war-third-system": "node --import ./scripts/with-css-stub.mjs scripts/issue-501-war-quarry-third-system-test.mjs",
+    "test:war-third-system-live": "node scripts/issue-501-war-quarry-third-system-live-probe.mjs",
     "test:war-patrol-flee": "node --import ./scripts/with-css-stub.mjs scripts/issue-500-war-patrol-flee-reengage-test.mjs",
     "test:war-patrol-flee-live": "node scripts/issue-500-war-patrol-flee-reengage-live-probe.mjs",
     "test:piracy-balance": "node --import ./scripts/with-css-stub.mjs scripts/issue-496-piracy-balance-test.mjs",

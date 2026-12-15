@@ -808,16 +808,32 @@ function warSanitizeBanks(ctx, origin, dest) {
   return { originBank, destBank, originExists, destExists };
 }
 
-function warRecordMatches(bank, recordId, origin, dest) {
+function warRecordMatches(bank, recordId, origin, dest, anySystemId = null) {
   if (!Array.isArray(bank) || typeof recordId !== 'string') return false;
+  const targetFac = anySystemId && Object.hasOwn(SYSTEMS, dest) ? SYSTEMS[dest].faction : null;
   for (let i = 0; i < bank.length; i++) {
     const rec = bank[i];
     if (rec == null || typeof rec !== 'object' || Array.isArray(rec)) continue;
     if (rec.id !== recordId) continue;
     if (rec.role !== 'patrol') continue;
     if (rec.role === 'ace' || rec.classKey === 'ace') continue;
-    if (rec.system !== origin && rec.system !== dest) continue;
+    if (anySystemId) {
+      if (typeof rec.system !== 'string' || !Object.hasOwn(SYSTEMS, rec.system)) continue;
+      if (rec.system !== anySystemId) continue;
+      if (typeof targetFac !== 'string' || rec.faction !== targetFac) continue;
+    } else if (rec.system !== origin && rec.system !== dest) {
+      continue;
+    }
     return true;
+  }
+  return false;
+}
+
+function bankHasRecordId(bank, recordId) {
+  if (!Array.isArray(bank) || typeof recordId !== 'string') return false;
+  for (let i = 0; i < bank.length; i++) {
+    const rec = bank[i];
+    if (rec != null && typeof rec === 'object' && !Array.isArray(rec) && rec.id === recordId) return true;
   }
   return false;
 }
@@ -829,9 +845,32 @@ function warSanitizeKeepsRecord(ctx, job) {
   const origin = job.originSystem;
   const dest = job.destSystem;
   const found = warSanitizeBanks(ctx, origin, dest);
-  if (!found.originExists && !found.destExists) return true;
+  if (job.state !== 'accepted') {
+    if (!found.originExists && !found.destExists) return true;
+    if (warRecordMatches(found.originBank, job.recordId, origin, dest)) return true;
+    if (warRecordMatches(found.destBank, job.recordId, origin, dest)) return true;
+    return false;
+  }
+  // Issue #501: an accepted war contract keeps its bound quarry across any
+  // valid system bank it escaped into (or is inTransit from), while still
+  // failing closed on non-patrol, ace, wrong-faction, or corrupt records.
   if (warRecordMatches(found.originBank, job.recordId, origin, dest)) return true;
   if (warRecordMatches(found.destBank, job.recordId, origin, dest)) return true;
+  let seenConflictingId = bankHasRecordId(found.originBank, job.recordId)
+    || bankHasRecordId(found.destBank, job.recordId);
+  const keys = Object.keys(banks);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k === origin || k === dest) continue;
+    if (reservedId(k) || k === '__proto__') continue;
+    if (!Object.hasOwn(banks, k) || !Object.hasOwn(SYSTEMS, k)) continue;
+    const bank = banks[k];
+    if (!Array.isArray(bank)) continue;
+    if (warRecordMatches(bank, job.recordId, origin, dest, k)) return true;
+    if (bankHasRecordId(bank, job.recordId)) seenConflictingId = true;
+  }
+  if (seenConflictingId) return false;
+  if (!found.originExists && !found.destExists) return true;
   return false;
 }
 
