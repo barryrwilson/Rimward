@@ -83,7 +83,7 @@ import {
   hopsLabel,
 } from '../game/job-distance.js';
 import { destJumpRefused } from '../game/jump.js';
-import { plotRoute, isNavStandingBlocked } from '../game/nav.js';
+import { plotRoute, isNavStandingBlocked, findRoutePath, recalcOnLoad } from '../game/nav.js';
 import { formatStationSystem, resolveJobObjective } from '../game/job-tracker.js';
 import { writeMountedGear, applyAbominationStanding, restockChaff, applyFlightEnvelope } from '../game/hangar.js';
 import { resolveMountedFit, effectiveTargetRange } from '../game/ship-fit.js';
@@ -200,10 +200,15 @@ import {
 } from '../game/data-trade.js';
 import {
   RESTITUTION_UU,
+  REMOTE_RESTITUTION_UU,
   offendedFaction,
   restitutionOffered,
   restitutionShort,
   applyRestitution,
+  remoteRestitutionFactions,
+  remoteRestitutionOffered,
+  remoteRestitutionShort,
+  applyRemoteRestitution,
 } from '../game/restitution.js';
 import { POLICE_LEAVE_LINE, POLICE_LEAVE_RADIUS } from '../game/police-leave.js';
 import { noteSessionEvent } from '../game/agent-schema.js';
@@ -1539,6 +1544,7 @@ export function standingLiveNotes() {
     `Graft: ${beautiful} min(current, -10) while any grafted row remains.`,
     `Mining +${MINING_REP} employer. Patrol +${PATROL_REP} ${freehold}.`,
     `Restitution ${RESTITUTION_UU} UU at this dock when standing is below 0.`,
+    `Brokered restitution ${REMOTE_RESTITUTION_UU} UU at other docks lifts inbound gate lockout (standing below ${JUMP_REFUSE_STANDING}).`,
     `Inbound jump dest standing below ${JUMP_REFUSE_STANDING} (${marked}; ${JUMP_REFUSE_STANDING} ${suspect} does not lock). Skip ${skipJoin}. Dock stays open. ${JUMP_REFUSE_LINE}`,
   ];
 }
@@ -5582,16 +5588,22 @@ function replaceEspionageJob(ctx, job) {
   if (next) pushIntroEspionageJob(jobs, next);
 }
 
-export function warDestId(origin) {
-  if (typeof origin !== 'string' || !Object.hasOwn(SYSTEMS, origin)) return null;
+/**
+ * All patrol-backed different-faction docked gate neighbors of `origin`, in
+ * deterministic gate order. Pure, prototype-safe, zero-RNG.
+ */
+export function warCandidateDests(origin) {
+  const out = [];
+  if (typeof origin !== 'string' || !Object.hasOwn(SYSTEMS, origin)) return out;
   const employer = SYSTEMS[origin].faction;
-  if (typeof employer !== 'string' || !Object.hasOwn(FACTIONS, employer)) return null;
+  if (typeof employer !== 'string' || !Object.hasOwn(FACTIONS, employer)) return out;
   const gates = SYSTEMS[origin].gates;
-  if (!Array.isArray(gates)) return null;
+  if (!Array.isArray(gates)) return out;
+  const seen = new Set();
   for (let i = 0; i < gates.length; i++) {
     const gate = Object.hasOwn(gates, i) ? gates[i] : null;
     const to = gate && typeof gate.to === 'string' ? gate.to : null;
-    if (!to) continue;
+    if (!to || seen.has(to)) continue;
     if (!Object.hasOwn(SYSTEMS, to)) continue;
     if (to === origin) continue;
     const far = SYSTEMS[to];
@@ -5605,9 +5617,43 @@ export function warDestId(origin) {
     // (e.g. lastbeacon -> cg_vigil) instead of permanently posting 0 war cards.
     const patrols = far.cast && typeof far.cast === 'object' ? far.cast.patrols : 0;
     if (!(Number.isFinite(patrols) && patrols > 0)) continue;
-    return to;
+    seen.add(to);
+    out.push(to);
+  }
+  return out;
+}
+
+/**
+ * Primary war target neighbor of `origin`. When `reputation` is omitted/null,
+ * returns the first patrol-backed rival neighbor (structural order). When
+ * `reputation` is supplied (Issue #504), skips `#494` gate-locked (`< -25`)
+ * neighbors and returns the first reachable patrol-backed neighbor, or `null`
+ * when every war neighbor is gate-locked.
+ */
+export function warDestId(origin, reputation = null) {
+  const candidates = warCandidateDests(origin);
+  if (candidates.length === 0) return null;
+  const checkRep = reputation != null && typeof reputation === 'object' && !Array.isArray(reputation);
+  if (!checkRep) return candidates[0];
+  for (let i = 0; i < candidates.length; i++) {
+    if (!destJumpRefused(candidates[i], reputation)) return candidates[i];
   }
   return null;
+}
+
+/**
+ * Patrol-backed rival neighbors of `origin` that currently refuse inbound
+ * jumps (`standing < -25`). Pure, prototype-safe, zero-RNG.
+ */
+export function warLockedDests(origin, reputation) {
+  const candidates = warCandidateDests(origin);
+  if (candidates.length === 0) return [];
+  if (!reputation || typeof reputation !== 'object' || Array.isArray(reputation)) return [];
+  const locked = [];
+  for (let i = 0; i < candidates.length; i++) {
+    if (destJumpRefused(candidates[i], reputation)) locked.push(candidates[i]);
+  }
+  return locked;
 }
 
 function warDisplayName(raw) {
@@ -5622,6 +5668,24 @@ function warIdOrigin(job) {
   const sysId = parts[1];
   if (!Object.hasOwn(SYSTEMS, sysId)) return null;
   return sysId;
+}
+
+/**
+ * Validated destination system for a specific war contract row. Accepts
+ * `job.destSystem` only when it is a real patrol-backed rival neighbor in
+ * `warCandidateDests(origin)` (supporting multi-neighbor hubs like `veridian`
+ * switching between `freehold` and `redmarch` without losing accepted jobs
+ * across lockout changes), otherwise falls back to `candidates[0]` so stuffed
+ * `destSystem` values can never retarget faction validation or standing writes.
+ */
+export function warJobDest(job) {
+  const origin = warIdOrigin(job);
+  if (!origin || job.originSystem !== origin) return null;
+  const candidates = warCandidateDests(origin);
+  if (candidates.length === 0) return null;
+  const rawDest = typeof job.destSystem === 'string' ? job.destSystem : '';
+  if (rawDest && candidates.includes(rawDest)) return rawDest;
+  return candidates[0];
 }
 
 function warBank(ctx, sysId) {
@@ -5694,7 +5758,7 @@ export function resolveWarRecord(ctx, job) {
   if (!ctx || !ctx.world || !job || typeof job !== 'object') return null;
   const origin = warIdOrigin(job);
   if (!origin || job.originSystem !== origin) return null;
-  const dest = warDestId(origin);
+  const dest = warJobDest(job);
   if (!dest) return null;
   if (typeof job.recordId !== 'string' || !HUNT_RECORD_ID.test(job.recordId)) return null;
   const originHit = warRecordInBank(warBank(ctx, origin), job.recordId);
@@ -5786,10 +5850,13 @@ function nextWarId(jobs, sysId) {
   return id;
 }
 
-function makeWarJob(ctx, sysId, slot, rec) {
+function makeWarJob(ctx, sysId, slot, rec, destOverride = null) {
   if (!Object.hasOwn(SYSTEMS, sysId) || !rec) return null;
-  const dest = warDestId(sysId);
+  const rep = ctx.world?.reputation;
+  const dest = destOverride ?? warDestId(sysId, rep);
   if (!dest) return null;
+  if (!warCandidateDests(sysId).includes(dest)) return null;
+  if (destJumpRefused(dest, rep)) return null;
   if (!isEligibleWarQuarry(rec, sysId, dest, null)) return null;
   const id = nextWarId(ctx.world.jobs, sysId);
   if (!id) return null;
@@ -5829,7 +5896,8 @@ function syncWarJobs(ctx, sysId) {
   if (!Object.hasOwn(SYSTEMS, sysId)) return;
   const jobs = ctx.world.jobs;
   if (!Array.isArray(jobs)) return;
-  const dest = warDestId(sysId);
+  const rep = ctx.world?.reputation;
+  const dest = warDestId(sysId, rep);
   if (!dest) {
     for (let i = jobs.length - 1; i >= 0; i--) {
       const j = jobs[i];
@@ -5841,6 +5909,11 @@ function syncWarJobs(ctx, sysId) {
   for (let i = jobs.length - 1; i >= 0; i--) {
     const j = jobs[i];
     if (j.kind !== 'war' || j.originSystem !== sysId || j.state !== 'offered') continue;
+    const jDest = warJobDest(j);
+    if (!jDest || jDest !== dest || destJumpRefused(jDest, rep)) {
+      jobs.splice(i, 1);
+      continue;
+    }
     const rec = resolveWarRecord(ctx, j);
     const originBankOn = warBankExists(ctx, sysId);
     const destBankOn = warBankExists(ctx, dest);
@@ -5862,7 +5935,7 @@ function syncWarJobs(ctx, sysId) {
     const rec = pickWarQuarry(ctx, sysId, dest, bound);
     if (!rec) break;
     const slot = used.has(0) ? 1 : 0;
-    const job = makeWarJob(ctx, sysId, slot, rec);
+    const job = makeWarJob(ctx, sysId, slot, rec, dest);
     if (!job) break;
     jobs.push(job);
     used.add(slot);
@@ -5880,7 +5953,7 @@ function replaceWarJob(ctx, job) {
   if (slot == null) return;
   const jobs = ctx.world.jobs;
   const origin = job.originSystem;
-  const dest = warDestId(origin);
+  const dest = warDestId(origin, ctx.world?.reputation);
   if (!dest) return;
   const bound = warBoundRecordIds(jobs, origin, null);
   let rec = pickWarQuarry(ctx, origin, dest, bound);
@@ -5897,7 +5970,7 @@ function replaceWarJob(ctx, job) {
     rec = requestWarReplenish(ctx, dest);
   }
   if (!rec || !isEligibleWarQuarry(rec, origin, dest, bound)) return;
-  const next = makeWarJob(ctx, origin, slot, rec);
+  const next = makeWarJob(ctx, origin, slot, rec, dest);
   if (next) jobs.push(next);
 }
 
@@ -6003,7 +6076,7 @@ function warPayComplete(ctx, job, rec) {
   if (typeof faction === 'string' && Object.hasOwn(FACTIONS, faction)) {
     writeFactionStanding(ctx, faction, MINING_REP);
   }
-  const destId = origin ? warDestId(origin) : null;
+  const destId = warJobDest(job);
   const destFac = destId && Object.hasOwn(SYSTEMS, destId) ? SYSTEMS[destId].faction : null;
   if (typeof destFac === 'string' && Object.hasOwn(FACTIONS, destFac) && destFac !== faction) {
     writeFactionStanding(ctx, destFac, WAR_TARGET_DELTA);
@@ -6259,6 +6332,12 @@ function boardJobs(ctx, sysId) {
       && j.state === 'offered' && j.system !== sysId) continue;
     if ((j.state === 'offered' || (j.kind === 'recovery' && j.state === 'failed')) && j.originSystem !== sysId
       && ['recovery', 'mining', 'trade', 'hunt', 'passenger', 'explore', 'espionage', 'war'].includes(j.kind)) continue;
+    // Issue #504: hide offered war cards targeting a #494 gate-locked system
+    // even before Jobs render / delivery tick prunes them.
+    if (j.kind === 'war' && j.state === 'offered') {
+      const wDest = warJobDest(j);
+      if (!wDest || destJumpRefused(wDest, ctx.world?.reputation)) continue;
+    }
     // Offered/accepted unique four stay on every dock (WAVE26 re-offer).
     if ((j.id === 'bounty-ace' || j.id === 'patrol-lane'
       || j.id === 'haul-provisions' || j.id === 'ferry-consignment')
@@ -7078,10 +7157,12 @@ function tickDeliveryJobs(ctx, ui, render) {
         continue;
       }
       const origin = warIdOrigin(job);
-      const dest = origin ? warDestId(origin) : null;
+      const dest = warJobDest(job);
       const rec = resolveWarRecord(ctx, job);
       if (job.state === 'offered') {
-        if (!origin || !dest) {
+        const rep = ctx.world?.reputation;
+        const activeDest = origin ? warDestId(origin, rep) : null;
+        if (!origin || !dest || !activeDest || dest !== activeDest || destJumpRefused(dest, rep)) {
           job.state = 'failed';
           replaceWarJob(ctx, job);
           boardDirty = true;
@@ -7475,6 +7556,8 @@ export function initStation(ctx) {
     trainPending: null,
     restitutionPending: false,
     restitutionBusy: false,
+    remoteRestitutionPending: null,
+    remoteRestitutionBusy: false,
     giftPending: false,
     giftBusy: false,
     seedPending: false,
@@ -8844,9 +8927,15 @@ export function initStation(ctx) {
         render();
         return;
       }
-      const dest = warDestId(job.originSystem);
+      const dest = warJobDest(job);
       if (!dest) {
         ui.notice = 'That posting has no far dock.';
+        render();
+        return;
+      }
+      if (destJumpRefused(dest, ctx.world?.reputation)) {
+        const destName = formatStationSystem(dest, 'the far dock');
+        ui.notice = `Gate passage to ${destName} is refused (standing below ${JUMP_REFUSE_STANDING}). Post brokered restitution under Standing (9) first.`;
         render();
         return;
       }
@@ -9213,6 +9302,24 @@ export function initStation(ctx) {
     if (!huntBoardHasWork(ctx, currentId)) {
       h('div', 'screen-note', panel, HUNT_BOARD_EMPTY_LINE);
     }
+    // Issue #504: when one or more war-border neighbors currently refuse
+    // inbound jumps (standing < -25), explain why those postings are withheld
+    // and point directly to brokered restitution on Standing (9).
+    const lockedWarDests = warLockedDests(currentId, ctx.world?.reputation);
+    if (lockedWarDests.length > 0) {
+      const facNames = [];
+      for (let k = 0; k < lockedWarDests.length; k++) {
+        const sid = lockedWarDests[k];
+        const fName = factionDisplayName(SYSTEMS[sid]?.faction) || formatStationSystem(sid, sid);
+        if (fName && !facNames.includes(fName)) facNames.push(fName);
+      }
+      const lockedLabel = facNames.join(', ');
+      const activeWarDest = warDestId(currentId, ctx.world?.reputation);
+      const warNote = activeWarDest
+        ? `WAR — postings against ${lockedLabel} are withheld while gate passage is refused (standing below ${JUMP_REFUSE_STANDING}); board targets ${formatStationSystem(activeWarDest, 'the alternate border')} instead. Post brokered restitution under Standing (9) to restore access.`
+        : `WAR — postings against ${lockedLabel} are withheld while gate passage is refused (standing below ${JUMP_REFUSE_STANDING}). Post brokered restitution under Standing (9) to restore access.`;
+      h('div', 'screen-note', panel, warNote);
+    }
     // Issue #240: the competing buyer is drawn FIRST. It is the one
     // consequential, irreversible choice on this board, and the station view
     // caps its published rows — a section appended after every ordinary card
@@ -9293,7 +9400,7 @@ export function initStation(ctx) {
         detail = `Gather at ${destName}. File at ${homeName}${employerLine}.`;
       } else if (job.kind === 'war') {
         const originId = Object.hasOwn(SYSTEMS, job.originSystem) ? job.originSystem : currentId;
-        const destId = warDestId(originId);
+        const destId = warJobDest(job) ?? warDestId(originId);
         const name = warCardName(ctx, job);
         const destName = destId ? formatStationSystem(destId, 'the far dock') : 'the far dock';
         const employerName = factionDisplayName(Object.hasOwn(SYSTEMS, originId) ? SYSTEMS[originId].faction : '');
@@ -9431,7 +9538,7 @@ export function initStation(ctx) {
       } else if (job.kind === 'war') {
         const originId = Object.hasOwn(SYSTEMS, job.originSystem) ? job.originSystem : currentId;
         const name = warCardName(ctx, job);
-        const destId = warDestId(originId);
+        const destId = warJobDest(job) ?? warDestId(originId);
         const destName = destId ? formatStationSystem(destId, 'the far dock') : 'the far dock';
         const est = job.state === 'accepted'
           ? (Number.isFinite(job.payQuoted) ? clampJobPay(job.payQuoted) : 0)
@@ -9591,12 +9698,14 @@ export function initStation(ctx) {
         } else if (job.kind === 'war') {
           const name = warCardName(ctx, job);
           const originId = Object.hasOwn(SYSTEMS, job.originSystem) ? job.originSystem : currentId;
-          const destId = (typeof job.destSystem === 'string' && Object.hasOwn(SYSTEMS, job.destSystem))
-            ? job.destSystem : warDestId(originId);
+          const destId = warJobDest(job) ?? warDestId(originId);
           const destName = destId ? formatStationSystem(destId, 'the far dock') : '';
           const left = miningTimeLeftLabel(ctx, job);
           stateLine = destName ? `ACCEPTED — strike ${name} at ${destName}` : `ACCEPTED — strike ${name}`;
           if (left) stateLine += ` · ${left}`;
+          if (destId && destId !== currentId && destJumpRefused(destId, ctx.world?.reputation)) {
+            stateLine += ` · Gate locked (standing below ${JUMP_REFUSE_STANDING}) — post brokered restitution under Standing (9).`;
+          }
         } else if (job.kind === 'chain') {
           const parsed = parseChainId(job.id);
           if (parsed && parsed.step === 2) {
@@ -10391,8 +10500,9 @@ export function initStation(ctx) {
 
   // ---- standing (faction epic progress for this dock's flag, wave 6) ----
   function cancelRestitutionPending() {
-    if (!ui.restitutionPending) return false;
+    if (!ui.restitutionPending && !ui.remoteRestitutionPending) return false;
     ui.restitutionPending = false;
+    ui.remoteRestitutionPending = null;
     ui.notice = '';
     return true;
   }
@@ -10414,6 +10524,36 @@ export function initStation(ctx) {
       }
     } finally {
       ui.restitutionBusy = false;
+    }
+    render();
+  }
+
+  function confirmRemoteRestitutionPay(targetFaction) {
+    if (ui.remoteRestitutionBusy) return;
+    ui.remoteRestitutionBusy = true;
+    try {
+      const sysId = ctx.world.currentSystem;
+      const result = applyRemoteRestitution(ctx, sysId, targetFaction);
+      ui.remoteRestitutionPending = null;
+      if (result.ok) {
+        ui.notice = result.line;
+        // Issue #504: heal a previously standing-blocked plotted route if
+        // lifting the lockout now opens a legal path, and refresh the local
+        // war board so newly unlocked border targets return cleanly.
+        const nav = ctx.world.nav;
+        if (nav && nav.status === 'blocked' && typeof nav.dest === 'string' && nav.dest
+          && findRoutePath(sysId, nav.dest, ctx.world.reputation)) {
+          recalcOnLoad(ctx, { to: sysId });
+        }
+        syncWarJobs(ctx, sysId);
+        requestAutosave(ctx);
+      } else if (result.reason === 'short') {
+        ui.notice = 'Not enough UU.';
+      } else {
+        ui.notice = 'Restitution is not on offer.';
+      }
+    } finally {
+      ui.remoteRestitutionBusy = false;
     }
     render();
   }
@@ -10449,12 +10589,43 @@ export function initStation(ctx) {
         h('div', 'screen-note', panel,
           `Pay ${RESTITUTION_UU} UU to return this dock's standing to 0.`);
         btn(panel, 'Pay restitution', () => {
+          ui.remoteRestitutionPending = null;
           ui.restitutionPending = true;
           ui.notice = '';
           render();
         });
       } else if (restitutionShort(ctx, sysId)) {
         h('div', 'screen-note', panel, `Restitution ${RESTITUTION_UU} UU. Not enough UU.`);
+      }
+    }
+    const lockedFacs = remoteRestitutionFactions(ctx, sysId);
+    if (lockedFacs.length > 0) {
+      h('div', 'screen-sub', panel, 'GATE-LOCKED RESTITUTION');
+      h('div', 'screen-note', panel,
+        `Post brokered restitution (${REMOTE_RESTITUTION_UU} UU) from this dock to lift inbound gate lockout (standing below ${JUMP_REFUSE_STANDING}).`);
+      for (let i = 0; i < lockedFacs.length; i++) {
+        const fac = lockedFacs[i];
+        const facName = factionDisplayName(fac) || fac;
+        const facRep = Math.round(standingRead(ctx.world?.reputation, fac));
+        if (ui.remoteRestitutionPending === fac) {
+          const box = h('div', 'shipyard-buy-row shipyard-confirm', panel);
+          h('div', 'shipyard-buy-name', box, `Brokered restitution — ${facName}`);
+          h('div', 'shipyard-buy-meta', box, `${REMOTE_RESTITUTION_UU} UU · Clears ${facName} (${facRep}) gate lockout`);
+          btn(box, `Confirm brokered restitution — ${facName}`, () => confirmRemoteRestitutionPay(fac), 'screen-btn screen-btn-warm');
+          btn(box, 'Esc — Cancel', () => {
+            cancelRestitutionPending();
+            render();
+          });
+        } else if (remoteRestitutionOffered(ctx, sysId, fac)) {
+          btn(panel, `Wire restitution — ${facName} (${REMOTE_RESTITUTION_UU} UU)`, () => {
+            ui.restitutionPending = false;
+            ui.remoteRestitutionPending = fac;
+            ui.notice = '';
+            render();
+          });
+        } else if (remoteRestitutionShort(ctx, sysId, fac)) {
+          h('div', 'screen-note', panel, `${facName} (${facRep}): brokered restitution ${REMOTE_RESTITUTION_UU} UU. Not enough UU.`);
+        }
       }
     }
     h('div', 'screen-sub', panel, 'HOW STANDING MOVES');
@@ -10770,6 +10941,7 @@ export function initStation(ctx) {
         ui.trainPending = null;
         ui.renamePendingId = null;
         ui.restitutionPending = false;
+        ui.remoteRestitutionPending = null;
         ui.giftPending = false;
         ui.seedPending = false;
         ui.level = 1; ui.service = null; ui.notice = ''; render();
@@ -11018,7 +11190,7 @@ export function initStation(ctx) {
         service: typeof ui.service === 'string' && ui.service ? ui.service : null,
         notice: viewText(ui.notice),
         pending: !!(
-          ui.seedPending || ui.giftPending || ui.restitutionPending
+          ui.seedPending || ui.giftPending || ui.restitutionPending || ui.remoteRestitutionPending
           || ui.outfitPending || ui.graftPending || ui.trainPending || ui.yardPending
           || ui.sellPending || ui.claimPending || ui.trafficPending || ui.dataPending || ui.launderPending
           || ui.holdPending
@@ -11061,6 +11233,7 @@ export function initStation(ctx) {
     { re: /will not take them/, token: 'unavailable' },
     { re: /hold no marker/, token: 'unavailable' },
     { re: /^Restitution is not on offer/, token: 'not-offered' },
+    { re: /^Gate passage to .+ is refused/, token: 'jumpRefused' },
     { re: /^That control is not on the panel/, token: 'not-offered' },
     { re: /^(Cannot|Can't) /, token: 'unavailable' },
     { re: /papers are already in flight/i, token: 'busy' },
@@ -11139,6 +11312,7 @@ export function initStation(ctx) {
     ui.trainPending = null;
     ui.renamePendingId = null;
     ui.restitutionPending = false;
+    ui.remoteRestitutionPending = null;
     ui.giftPending = false;
     ui.seedPending = false;
     if (key === 'market' && !ui.bulk) editBulk();
@@ -11196,6 +11370,8 @@ export function initStation(ctx) {
     ui.graftPending = null;
     ui.trainPending = null;
     ui.restitutionPending = false;
+    ui.remoteRestitutionPending = null;
+    ui.remoteRestitutionBusy = false;
     ui.giftPending = false;
     ui.giftBusy = false;
     ui.seedPending = false;
@@ -11350,6 +11526,8 @@ export function initStation(ctx) {
     ui.graftPending = null;
     ui.trainPending = null;
     ui.restitutionPending = false;
+    ui.remoteRestitutionPending = null;
+    ui.remoteRestitutionBusy = false;
     ui.giftPending = false;
     ui.giftBusy = false;
     ui.seedPending = false;
@@ -11408,6 +11586,7 @@ export function initStation(ctx) {
       ui.trainPending = null;
       ui.renamePendingId = null;
       ui.restitutionPending = false;
+      ui.remoteRestitutionPending = null;
       ui.giftPending = false;
       ui.seedPending = false;
       ui.level = 1;
@@ -11470,6 +11649,7 @@ export function initStation(ctx) {
       ui.trainPending = null;
       ui.renamePendingId = null;
       ui.restitutionPending = false;
+      ui.remoteRestitutionPending = null;
       ui.giftPending = false;
       ui.seedPending = false;
       ui.level = 1; ui.service = null; ui.notice = ''; render();
