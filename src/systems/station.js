@@ -71,6 +71,15 @@ import {
   lawfulFearRepairMult,
 } from '../game/piracy-balance.js';
 import {
+  WAR_RANK_PAY_MULT,
+  WAR_KILL_STANDING_DELTA,
+  warPayBase,
+  warRankPayMult,
+  warEmployerStanding,
+  isWarRecordAlreadyAccepted,
+} from '../game/war-balance.js';
+import { BASIC_REFIT_MIN_REP, HOSTILE_REFIT_SURCHARGE } from '../game/modules.js';
+import {
   LONG_RUN_MIN_HOPS,
   chartedSystem,
   nearRunDests,
@@ -1536,6 +1545,8 @@ export function standingLiveNotes() {
     `Lawful patrols hunt at fear ${fearClose} or more (escalating vs Heavy/Ace/Frigate hulls); lawful docks fence market sales at ${Math.round(LAWFUL_FEAR_SELL_MULT * 100)}%, add +${Math.round((LAWFUL_FEAR_REPAIR_MULT - 1) * 100)}% to repairs, and refuse yard hull sales.`,
     `Hostile band standing below 0 and above -10, ${POLICE_LEAVE_RADIUS} u: ${POLICE_LEAVE_LINE}`,
     'Yards refuse a sale when standing is below 0.',
+    `Basic T1–T2 outfitting stays open down to standing ${BASIC_REFIT_MIN_REP} (+${Math.round(HOSTILE_REFIT_SURCHARGE * 100)}% surcharge below 0); faction T3/T4 gear still requires ${known}/${trusted}/${sworn}.`,
+    `War contracts scale with employer standing (${known} +${Math.round((WAR_RANK_PAY_MULT[1] - 1) * 100)}%, ${trusted} +${Math.round((WAR_RANK_PAY_MULT[2] - 1) * 100)}%, ${sworn} +${Math.round((WAR_RANK_PAY_MULT[3] - 1) * 100)}%); sanctioned war strikes cost ${WAR_KILL_STANDING_DELTA + WAR_TARGET_DELTA} target standing.`,
     `Ace hulls need ${known} 10. Frigate hulls need ${trusted} 25.`,
     `${known} ${COVERING_STANDING_MIN}: a local patrol covers the pirate or ace you fight. ${COVERING_LINE}`,
     `Yard discount ${known}+ 5/10/15% (${known}/${trusted}/${sworn}).`,
@@ -5805,11 +5816,29 @@ function warBoundRecordIds(jobs, origin, skipJob) {
   for (let i = 0; i < jobs.length; i++) {
     const j = jobs[i];
     if (j === skipJob) continue;
-    if (j.kind !== 'war' || j.originSystem !== origin) continue;
+    if (j.kind !== 'war') continue;
     if (j.state !== 'offered' && j.state !== 'accepted') continue;
+    // Issue #506: any already-accepted war contract claims its quarry record
+    // galaxy-wide so rival hubs cannot stack duplicate contracts on the exact
+    // same patrol, while unaccepted offers stay scoped to their own origin.
+    if (j.state === 'offered' && j.originSystem !== origin) continue;
     if (typeof j.recordId === 'string' && j.recordId) bound.add(j.recordId);
   }
   return bound;
+}
+
+/**
+ * Single derived offered-quote evaluator for war contracts (Issue #506):
+ * target hull class base x employer standing rank multiplier -> origin epic &
+ * faction-service `jobPayFor`, clamped to `0..PAY_QUOTED_MAX`.
+ */
+function warOfferPay(ctx, job, fallbackOrigin = null) {
+  const origin = (job && typeof job.originSystem === 'string' && Object.hasOwn(SYSTEMS, job.originSystem))
+    ? job.originSystem
+    : (typeof fallbackOrigin === 'string' && Object.hasOwn(SYSTEMS, fallbackOrigin) ? fallbackOrigin : null);
+  if (!origin) return 0;
+  const rec = job ? resolveWarRecord(ctx, job) : null;
+  return clampJobPay(jobPayFor(ctx, origin, warPayBase(ctx, origin, rec)));
 }
 
 function pickWarQuarry(ctx, origin, dest, boundIds) {
@@ -5876,7 +5905,7 @@ function makeWarJob(ctx, sysId, slot, rec, destOverride = null) {
     target: name,
     title: `Strike ${name}`,
     detail: `${name} patrols ${destName}${flagLine}.${employerLine}`,
-    reward: PATROL_REWARD,
+    reward: warPayBase(ctx, sysId, rec),
     need: 1,
     progress: 0,
     state: 'offered',
@@ -5910,7 +5939,8 @@ function syncWarJobs(ctx, sysId) {
     const j = jobs[i];
     if (j.kind !== 'war' || j.originSystem !== sysId || j.state !== 'offered') continue;
     const jDest = warJobDest(j);
-    if (!jDest || jDest !== dest || destJumpRefused(jDest, rep)) {
+    if (!jDest || jDest !== dest || destJumpRefused(jDest, rep)
+      || isWarRecordAlreadyAccepted(jobs, j.recordId, j)) {
       jobs.splice(i, 1);
       continue;
     }
@@ -6332,11 +6362,13 @@ function boardJobs(ctx, sysId) {
       && j.state === 'offered' && j.system !== sysId) continue;
     if ((j.state === 'offered' || (j.kind === 'recovery' && j.state === 'failed')) && j.originSystem !== sysId
       && ['recovery', 'mining', 'trade', 'hunt', 'passenger', 'explore', 'espionage', 'war'].includes(j.kind)) continue;
-    // Issue #504: hide offered war cards targeting a #494 gate-locked system
-    // even before Jobs render / delivery tick prunes them.
+    // Issue #504 / #506: hide offered war cards targeting a #494 gate-locked
+    // system or a quarry already bound by an active accepted war contract even
+    // before Jobs render / delivery tick prunes them.
     if (j.kind === 'war' && j.state === 'offered') {
       const wDest = warJobDest(j);
-      if (!wDest || destJumpRefused(wDest, ctx.world?.reputation)) continue;
+      if (!wDest || destJumpRefused(wDest, ctx.world?.reputation)
+        || isWarRecordAlreadyAccepted(ctx.world.jobs, j.recordId, j)) continue;
     }
     // Offered/accepted unique four stay on every dock (WAVE26 re-offer).
     if ((j.id === 'bounty-ace' || j.id === 'patrol-lane'
@@ -6679,6 +6711,7 @@ function tickDeliveryJobs(ctx, ui, render) {
   let boardDirty = false;
   let settled = false;
   const huntPaidNames = new Set();
+  const warPaidRecords = new Set();
   arrivalNoticePending = false;
   ensureArrivalHold(ctx);
   // Issue 181: the unique consignment settles BEFORE any ordinary delivery in
@@ -7162,7 +7195,8 @@ function tickDeliveryJobs(ctx, ui, render) {
       if (job.state === 'offered') {
         const rep = ctx.world?.reputation;
         const activeDest = origin ? warDestId(origin, rep) : null;
-        if (!origin || !dest || !activeDest || dest !== activeDest || destJumpRefused(dest, rep)) {
+        if (!origin || !dest || !activeDest || dest !== activeDest || destJumpRefused(dest, rep)
+          || isWarRecordAlreadyAccepted(jobs, job.recordId, job)) {
           job.state = 'failed';
           replaceWarJob(ctx, job);
           boardDirty = true;
@@ -7195,6 +7229,18 @@ function tickDeliveryJobs(ctx, ui, render) {
         boardDirty = true;
         continue;
       }
+      // Issue #506: belt-and-braces single-claim guard even for legacy pre-#506
+      // saves carrying stacked accepted contracts on the exact same patrol record.
+      if (typeof rec.id === 'string' && rec.id && warPaidRecords.has(rec.id)) {
+        const dupName = warDisplayName(rec.name) || WAR_FALLBACK_NAME;
+        job.state = 'failed';
+        noteJobOutcome(ctx, job, 'closed');
+        ctx.emit('commLine', { text: `War claim closed — another contract already settled ${dupName}.` });
+        replaceWarJob(ctx, job);
+        boardDirty = true;
+        continue;
+      }
+      if (typeof rec.id === 'string' && rec.id) warPaidRecords.add(rec.id);
       warPayComplete(ctx, job, rec);
       settled = true;
       boardDirty = true;
@@ -8950,7 +8996,12 @@ export function initStation(ctx) {
         render();
         return;
       }
-      const pay = clampJobPay(jobPayFor(ctx, job.originSystem, PATROL_REWARD));
+      if (isWarRecordAlreadyAccepted(list, job.recordId, job)) {
+        ui.notice = 'Another war contract already binds that quarry.';
+        render();
+        return;
+      }
+      const pay = clampJobPay(jobPayFor(ctx, job.originSystem, warPayBase(ctx, job.originSystem, rec)));
       if (!Number.isFinite(pay) || pay <= 0) {
         ui.notice = 'That posting has no posted pay.';
         render();
@@ -9058,6 +9109,18 @@ export function initStation(ctx) {
           if (typeof bj.id !== 'string' || !bj.id.startsWith('bounty-pirate-')) continue;
           if (bj.target === tName) list.splice(k, 1);
         }
+      } else if (job.kind === 'war' && typeof job.recordId === 'string' && job.recordId) {
+        // Issue #506: accepting a war contract withdraws any other hub's
+        // offered war card on the exact same patrol record and refills that
+        // slot with an unbound quarry if one exists (mirroring #394).
+        for (let k = list.length - 1; k >= 0; k--) {
+          const wj = list[k];
+          if (!wj || wj === job || wj.kind !== 'war' || wj.state !== 'offered') continue;
+          if (wj.recordId === job.recordId) {
+            wj.state = 'failed';
+            replaceWarJob(ctx, wj);
+          }
+        }
       }
     }
     if (job.kind === 'recovery') tickRecovery(ctx);
@@ -9081,7 +9144,7 @@ export function initStation(ctx) {
     if ('payQuoted' in job) stamped.payQuoted = job.payQuoted;
     patchJob(job.id, stamped);
     ui.notice = `Accepted: ${job.title}`;
-    if (job.kind === 'haul' || job.kind === 'trade') ui.notice += ` — pays ${job.payQuoted} UU.`;
+    if (job.kind === 'haul' || job.kind === 'trade' || job.kind === 'war') ui.notice += ` — pays ${job.payQuoted} UU.`;
     if (job.kind === 'passenger') {
       ui.notice = `${passengerPayLine(ctx, job, peekJobReward(job))}. ${passengerTermsFor(jobHops(job))}`;
     }
@@ -9542,8 +9605,13 @@ export function initStation(ctx) {
         const destName = destId ? formatStationSystem(destId, 'the far dock') : 'the far dock';
         const est = job.state === 'accepted'
           ? (Number.isFinite(job.payQuoted) ? clampJobPay(job.payQuoted) : 0)
-          : jobPayFor(ctx, originId, PATROL_REWARD);
-        rewardLine = `Strike ${name} at ${destName} — pays ${est} UU`;
+          : warOfferPay(ctx, job, originId);
+        const empRep = warEmployerStanding(ctx, originId);
+        const rankMult = warRankPayMult(empRep);
+        const bonusTag = job.state === 'offered' && rankMult > 1
+          ? ` · ${rankFor(empRep).name} +${Math.round((rankMult - 1) * 100)}%`
+          : '';
+        rewardLine = `Strike ${name} at ${destName} — pays ${est} UU${bonusTag}`;
       } else if (job.kind === 'chain') {
         const originId = Object.hasOwn(SYSTEMS, job.originSystem) ? job.originSystem : currentId;
         const est = job.state === 'accepted'
@@ -11806,6 +11874,13 @@ export function initStation(ctx) {
     // fallback). The persisted reward stays the unmultiplied base fare.
     if (job.kind === 'passenger') {
       return passengerPayQuote(ctx, job, currentId);
+    }
+    // Issue #506: war postings quote live class + employer-standing + origin
+    // epic/service pay matching the Jobs card and acceptance stamp; accepted
+    // rows read their locked payQuoted.
+    if (job.kind === 'war') {
+      if (job.state === 'accepted' && Number.isFinite(job.payQuoted)) return clampJobPay(job.payQuoted);
+      return warOfferPay(ctx, job, currentId);
     }
     if (job.kind !== 'haul' && job.kind !== 'trade') return undefined;
     if (job.state === 'accepted' && Number.isFinite(job.payQuoted)) return clampJobPay(job.payQuoted);

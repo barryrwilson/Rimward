@@ -110,36 +110,25 @@ await runLive('issue-501-war-quarry-third-system', async ({ c, result, act, obse
   assert.ok(quarryMeta, 'resolved bound veridian patrol for gc_auction war contract');
   result.quarry = quarryMeta;
 
-  // 3. Dock at redmarch, open Jobs, and accept the paired war contract on the SAME veridian patrol.
+  // 3. Dock at redmarch, open Jobs, and verify #506 dedup (redmarch offers a distinct patrol, not gc_auction's quarry).
   await undockClean();
   await dockAt('redmarch');
   assert.equal((await act('openService', { id: 'jobs' })).ok, true, 'open jobs at redmarch');
   await sleep(400);
-  const rmPairedId = await c.eval(`((recId) => {
+  const rmDupId = await c.eval(`((recId) => {
     const x = window.__ctx;
     const j = x.world.jobs.find((r) => r && r.kind === 'war' && r.originSystem === 'redmarch'
       && r.state === 'offered' && r.recordId === recId);
     return j ? j.id : null;
   })(${JSON.stringify(quarryMeta.recId)})`);
-  assert.ok(rmPairedId, `redmarch offers paired war contract on ${quarryMeta.recId} (${quarryMeta.name})`);
-  assert.equal((await act('acceptJob', { id: rmPairedId })).ok, true, `accept ${rmPairedId}`);
-  await sleep(250);
-
-  const rmPayQuoted = await c.eval(`((jobId) => {
-    const x = window.__ctx;
-    const j = x.world.jobs.find((r) => r && r.id === jobId);
-    return j ? j.payQuoted : 0;
-  })(${JSON.stringify(rmPairedId)})`);
-  assert.ok(rmPayQuoted > 0, `redmarch contract has positive payQuoted (${rmPayQuoted})`);
+  assert.equal(rmDupId, null, `redmarch does not duplicate-offer ${quarryMeta.recId} (#506 dedup)`);
 
   // Give ample deadline headroom so real WebGL flight/reload/combat never races the timer.
-  await c.eval(`((ids) => {
+  await c.eval(`((id) => {
     const x = window.__ctx;
-    for (const id of ids) {
-      const j = x.world.jobs.find((r) => r && r.id === id);
-      if (j) j.deadline = x.world.time + 1200;
-    }
-  })(${JSON.stringify([gcChosen.id, rmPairedId])})`);
+    const j = x.world.jobs.find((r) => r && r.id === id);
+    if (j) j.deadline = x.world.time + 1200;
+  })(${JSON.stringify(gcChosen.id)})`);
 
   // 4. Fly to veridian, instantiate the bound patrol near the redmarch gate, and let live escape jump it veridian -> redmarch.
   await undockClean();
@@ -248,10 +237,9 @@ await runLive('issue-501-war-quarry-third-system', async ({ c, result, act, obse
     `quarry completed live gate escape veridian -> redmarch: ${JSON.stringify(transitInfo)}`);
   result.liveEscapeTransit = transitInfo;
 
-  // Verify BOTH contracts stay active while inTransit.
+  // Verify gc_auction contract stays active while inTransit.
   const activeTransit = (await observe()).jobs.active.map((j) => j.id);
   assert.ok(activeTransit.includes(gcChosen.id), 'gc_auction war contract active during inTransit');
-  assert.ok(activeTransit.includes(rmPairedId), 'redmarch war contract active during inTransit');
 
   // 5. Chase into redmarch (3rd system for gc_auction) and let arriveMigrants/arriveInSystem land the quarry naturally.
   await warpTo('redmarch');
@@ -280,10 +268,8 @@ await runLive('issue-501-war-quarry-third-system', async ({ c, result, act, obse
   const activeAfterArrival = obsAfterArrival.jobs.active.map((j) => j.id);
   assert.ok(activeAfterArrival.includes(gcChosen.id),
     `#501 core: gc_auction war contract stayed active in 3rd system redmarch (active=${JSON.stringify(activeAfterArrival)})`);
-  assert.ok(activeAfterArrival.includes(rmPairedId),
-    `paired redmarch war contract stayed active in redmarch (active=${JSON.stringify(activeAfterArrival)})`);
   const silentClose = (obsAfterArrival.events || []).filter(
-    (e) => e && e.type === 'jobState' && (e.id === gcChosen.id || e.id === rmPairedId),
+    (e) => e && e.type === 'jobState' && e.id === gcChosen.id,
   );
   assert.equal(silentClose.length, 0, `zero silent jobState closes on 3rd-system arrival: ${JSON.stringify(silentClose)}`);
 
@@ -319,8 +305,6 @@ await runLive('issue-501-war-quarry-third-system', async ({ c, result, act, obse
   assert.equal(obsAfterReload.world.currentSystem, 'redmarch', 'reloaded into redmarch');
   assert.ok(activeAfterReload.includes(gcChosen.id),
     `gc_auction war contract survived real browser reload in 3rd system (active=${JSON.stringify(activeAfterReload)})`);
-  assert.ok(activeAfterReload.includes(rmPairedId),
-    `redmarch war contract survived real browser reload (active=${JSON.stringify(activeAfterReload)})`);
   result.survivedBrowserReload = true;
   await checkpoint('02-both-survived-browser-reload');
 
@@ -394,7 +378,6 @@ await runLive('issue-501-war-quarry-third-system', async ({ c, result, act, obse
   assert.equal(eng.ok, true, `engage in redmarch ok: ${JSON.stringify(eng)}`);
 
   let gcPaid = null;
-  let rmPaid = null;
   let killed = false;
   const killStart = Date.now();
   while (Date.now() - killStart < 60000) {
@@ -403,7 +386,6 @@ await runLive('issue-501-war-quarry-third-system', async ({ c, result, act, obse
     for (const ev of s.events || []) {
       if (ev && ev.type === 'jobState' && ev.outcome === 'done') {
         if (ev.id === gcChosen.id) gcPaid = ev;
-        if (ev.id === rmPairedId) rmPaid = ev;
       }
     }
     const deadNow = await c.eval(`((recId) => {
@@ -411,7 +393,7 @@ await runLive('issue-501-war-quarry-third-system', async ({ c, result, act, obse
       return rec?.state === 'dead';
     })(${JSON.stringify(quarryMeta.recId)})`);
     if (deadNow) killed = true;
-    if (killed && gcPaid && rmPaid) break;
+    if (killed && gcPaid) break;
     if (!killed && s.control.state !== 'active') {
       await act('setCombatIntent', { seq: seq++, ttl: 45, targetId: liveId, intent: 'engage' }, false);
     }
@@ -419,30 +401,23 @@ await runLive('issue-501-war-quarry-third-system', async ({ c, result, act, obse
 
   assert.equal(killed, true, `destroyed escaped quarry ${quarryMeta.name} in live WebGL combat in redmarch`);
   assert.ok(gcPaid, 'gc_auction 3rd-system war contract settled done');
-  assert.ok(rmPaid, 'redmarch paired war contract settled done');
   assert.equal(gcPaid.pay, quarryMeta.payQuoted, `gc_auction exact pay receipt (${gcPaid.pay})`);
-  assert.equal(rmPaid.pay, rmPayQuoted, `redmarch exact pay receipt (${rmPaid.pay})`);
 
   const finalObs = await observe();
-  const expectedTotal = quarryMeta.payQuoted + rmPayQuoted;
+  const expectedTotal = quarryMeta.payQuoted;
   assert.equal(finalObs.world.credits - creditsBeforeKill, expectedTotal,
-    `exact dual payout credited (+${expectedTotal} UU)`);
+    `exact payout credited (+${expectedTotal} UU)`);
   const repAfterKill = await c.eval(`(() => ({
     gilded: window.__ctx.world.reputation?.gilded ?? 0,
-    redledger: window.__ctx.world.reputation?.redledger ?? 0,
     veridian: window.__ctx.world.reputation?.veridian ?? 0,
   }))()`);
   assert.equal(repAfterKill.gilded - repBeforeKill.gilded, 2, 'gilded standing +2');
-  assert.equal(repAfterKill.redledger - repBeforeKill.redledger, 2, 'redledger standing +2');
-  assert.ok(repAfterKill.veridian <= repBeforeKill.veridian - 4,
-    `veridian standing dropped by at least -4 (before=${repBeforeKill.veridian}, after=${repAfterKill.veridian})`);
+  assert.equal(repAfterKill.veridian - repBeforeKill.veridian, -3,
+    `veridian standing dropped by -3 sanctioned war strike (before=${repBeforeKill.veridian}, after=${repAfterKill.veridian})`);
 
-  result.dualPayTotal = expectedTotal;
   result.gcPay = gcPaid.pay;
-  result.rmPay = rmPaid.pay;
   result.repDelta = {
     gilded: repAfterKill.gilded - repBeforeKill.gilded,
-    redledger: repAfterKill.redledger - repBeforeKill.redledger,
     veridian: repAfterKill.veridian - repBeforeKill.veridian,
   };
   await checkpoint('03-both-paid-in-third-system');
@@ -455,12 +430,9 @@ await runLive('issue-501-war-quarry-third-system', async ({ c, result, act, obse
   console.log('ISSUE #501 LIVE PROBE SUMMARY', JSON.stringify({
     quarry: quarryMeta.name,
     gcJob: gcChosen.id,
-    rmJob: rmPairedId,
     survivedArrivalInThirdSystem: true,
     survivedBrowserReload: result.survivedBrowserReload,
     gcPay: result.gcPay,
-    rmPay: result.rmPay,
-    dualPayTotal: result.dualPayTotal,
     repDelta: result.repDelta,
     consoleErrors: result.consoleErrors.length,
     exceptions: result.exceptions.length,

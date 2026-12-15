@@ -322,13 +322,19 @@ assert.equal(accGc.ok, true, `accepted ${gcJob.id} at gc_auction: ${JSON.stringi
 assert.equal(gcJob.state, 'accepted');
 assert.equal(gcJob.destSystem, 'veridian');
 
-// Dock at redmarch and accept the paired war contract on the EXACT SAME quarry.
+// Dock at redmarch and accept a war contract on a DISTINCT veridian patrol
+// (Issue #506 closes cross-faction duplicate stacking on the exact same recordId).
 dockAt('redmarch');
 ctx.stationDesk.selectService('jobs');
 step(0.2);
-let rmJob = ctx.world.jobs.find((j) => j.kind === 'war' && j.originSystem === 'redmarch'
+const dupRm = ctx.world.jobs.find((j) => j.kind === 'war' && j.originSystem === 'redmarch'
   && j.state === 'offered' && j.recordId === boundRec.id);
-assert.ok(rmJob, `redmarch offers paired war contract on the same quarry ${boundRec.id} (${boundRec.name})`);
+assert.equal(dupRm, undefined, `redmarch does not duplicate-offer already-accepted quarry ${boundRec.id}`);
+const rmJob = ctx.world.jobs.find((j) => j.kind === 'war' && j.originSystem === 'redmarch'
+  && j.state === 'offered' && j.recordId !== boundRec.id);
+assert.ok(rmJob, `redmarch offers war contract on a distinct veridian patrol (not ${boundRec.id})`);
+const boundRec2 = veridianBank.find((r) => r && r.id === rmJob.recordId);
+assert.ok(boundRec2 && boundRec2.id !== boundRec.id, `distinct redmarch quarry ${rmJob.recordId} lives in veridian bank`);
 const accRm = window.rimward.act({ name: 'acceptJob', args: { id: rmJob.id } });
 assert.equal(accRm.ok, true, `accepted ${rmJob.id} at redmarch: ${JSON.stringify(accRm)}`);
 assert.equal(rmJob.state, 'accepted');
@@ -343,29 +349,33 @@ const gcPayQuoted = gcJob.payQuoted;
 const rmPayQuoted = rmJob.payQuoted;
 assert.ok(gcPayQuoted > 0 && rmPayQuoted > 0, `both contracts carry positive payQuoted (${gcPayQuoted}, ${rmPayQuoted})`);
 
-await check('B1 paired A/B: quarry escapes veridian -> redmarch; BOTH contracts stay active during inTransit and AFTER arrival in 3rd system', () => {
+await check('B1 paired A/B: quarries escape veridian -> redmarch; BOTH contracts stay active during inTransit and AFTER arrival in 3rd system', () => {
   // Chase begins in veridian
   loadSystem('veridian');
-  const eta = stageEscapeCrossing(boundRec, 'veridian', 'redmarch');
+  stageEscapeCrossing(boundRec, 'veridian', 'redmarch');
+  stageEscapeCrossing(boundRec2, 'veridian', 'redmarch');
 
   // Step partway through transit: both contracts remain accepted
   step(5);
-  assert.equal(boundRec.state, 'inTransit', 'quarry still inTransit');
+  assert.equal(boundRec.state, 'inTransit', 'gc quarry still inTransit');
+  assert.equal(boundRec2.state, 'inTransit', 'rm quarry still inTransit');
   assert.equal(ctx.world.jobs.find((j) => j.id === gcJobId)?.state, 'accepted', 'gc_auction contract active during inTransit');
   assert.equal(ctx.world.jobs.find((j) => j.id === rmJobId)?.state, 'accepted', 'redmarch contract active during inTransit');
 
-  // Chase quarry into redmarch before it lands
+  // Chase quarries into redmarch before they land
   loadSystem('redmarch');
   const eventsOnArrival = [];
-  // Advance just past transitEta so arriveMigrants/arriveInSystem lands boundRec in redmarch
-  const waitSec = Math.max(1, (boundRec.transitEta - ctx.world.time) + 1.5);
+  // Advance just past transitEta so arriveMigrants/arriveInSystem lands both in redmarch
+  const waitSec = Math.max(1, (Math.max(boundRec.transitEta, boundRec2.transitEta) - ctx.world.time) + 1.5);
   step(waitSec, eventsOnArrival);
 
-  assert.equal(boundRec.system, 'redmarch', 'quarry arrived in redmarch');
+  assert.equal(boundRec.system, 'redmarch', 'gc quarry arrived in redmarch');
+  assert.equal(boundRec2.system, 'redmarch', 'rm quarry arrived in redmarch');
   assert.ok(boundRec.state === 'enroute' || boundRec.state === 'docked',
-    `quarry is active in redmarch (got ${boundRec.state})`);
-  assert.ok(ctx.world.recordBanks.redmarch.includes(boundRec), 'quarry sits in recordBanks.redmarch');
-  assert.ok(!ctx.world.recordBanks.veridian.includes(boundRec), 'quarry left recordBanks.veridian');
+    `gc quarry is active in redmarch (got ${boundRec.state})`);
+  assert.ok(ctx.world.recordBanks.redmarch.includes(boundRec), 'gc quarry sits in recordBanks.redmarch');
+  assert.ok(ctx.world.recordBanks.redmarch.includes(boundRec2), 'rm quarry sits in recordBanks.redmarch');
+  assert.ok(!ctx.world.recordBanks.veridian.includes(boundRec), 'gc quarry left recordBanks.veridian');
 
   // Core #501 assertion: NEITHER contract silently closed!
   const gcAfter = ctx.world.jobs.find((j) => j.id === gcJobId);
@@ -378,7 +388,7 @@ await check('B1 paired A/B: quarry escapes veridian -> redmarch; BOTH contracts 
     'zero silent jobState closed/failed emissions on arrival',
   );
   assert.equal(resolveWarRecord(ctx, gcAfter), boundRec, 'resolveWarRecord resolves gc_auction job in redmarch');
-  assert.equal(resolveWarRecord(ctx, rmAfter), boundRec, 'resolveWarRecord resolves redmarch job in redmarch');
+  assert.equal(resolveWarRecord(ctx, rmAfter), boundRec2, 'resolveWarRecord resolves redmarch job in redmarch');
 
   // Observe API publishes both active contracts
   const activeIds = window.rimward.observe().jobs.active.map((j) => j.id);
@@ -402,19 +412,21 @@ await check('B1 paired A/B: quarry escapes veridian -> redmarch; BOTH contracts 
 // ============================================================================
 
 await check('C1 save/restore preserves accepted war contract when quarry is in 3rd system, inTransit again, and in 4th system', () => {
-  // 1) Snapshot & restore while quarry is in redmarch (3rd system for gc_auction)
+  // 1) Snapshot & restore while quarries are in redmarch (3rd system for gc_auction)
   const snapRm = JSON.parse(JSON.stringify(snapshot(ctx)));
   restore(ctx, snapRm);
   step(1);
   assert.equal(ctx.world.jobs.find((j) => j.id === gcJobId)?.state, 'accepted', 'gc_auction contract survived save/restore in redmarch');
   assert.equal(ctx.world.jobs.find((j) => j.id === rmJobId)?.state, 'accepted', 'redmarch contract survived save/restore in redmarch');
 
-  // Re-fetch live record after restore
+  // Re-fetch live records after restore
   let liveRec = ctx.world.recordBanks.redmarch.find((r) => r && r.id === boundRec.id);
-  assert.ok(liveRec, 'bound quarry restored in recordBanks.redmarch');
+  let liveRec2 = ctx.world.recordBanks.redmarch.find((r) => r && r.id === boundRec2.id);
+  assert.ok(liveRec && liveRec2, 'bound quarries restored in recordBanks.redmarch');
 
-  // 2) Quarry escapes a SECOND time: redmarch -> hollowreach (3rd system for BOTH!)
-  const eta2 = stageEscapeCrossing(liveRec, 'redmarch', 'hollowreach');
+  // 2) Both quarries escape a SECOND time: redmarch -> hollowreach (3rd/4th system for BOTH!)
+  stageEscapeCrossing(liveRec, 'redmarch', 'hollowreach');
+  stageEscapeCrossing(liveRec2, 'redmarch', 'hollowreach');
   const snapTransit2 = JSON.parse(JSON.stringify(snapshot(ctx)));
   restore(ctx, snapTransit2);
   step(1);
@@ -423,16 +435,18 @@ await check('C1 save/restore preserves accepted war contract when quarry is in 3
 
   // Chase into hollowreach and wait for arrival
   loadSystem('hollowreach');
-  step(Math.max(1, (liveRec.transitEta - ctx.world.time) + 1.5));
+  step(Math.max(1, (Math.max(liveRec.transitEta, liveRec2.transitEta) - ctx.world.time) + 1.5));
   liveRec = ctx.world.recordBanks.hollowreach.find((r) => r && r.id === boundRec.id);
-  assert.ok(liveRec, 'quarry arrived in hollowreach (3rd system for BOTH contracts)');
+  liveRec2 = ctx.world.recordBanks.hollowreach.find((r) => r && r.id === boundRec2.id);
+  assert.ok(liveRec && liveRec2, 'both quarries arrived in hollowreach (3rd/4th system for BOTH contracts)');
   assert.equal(liveRec.system, 'hollowreach');
+  assert.equal(liveRec2.system, 'hollowreach');
   assert.ok(liveRec.state === 'enroute' || liveRec.state === 'docked',
     `quarry is active in hollowreach (got ${liveRec.state})`);
   assert.equal(ctx.world.jobs.find((j) => j.id === gcJobId)?.state, 'accepted', 'gc_auction contract stayed accepted in hollowreach');
   assert.equal(ctx.world.jobs.find((j) => j.id === rmJobId)?.state, 'accepted', 'redmarch contract stayed accepted in hollowreach');
 
-  // 3) Snapshot & restore while quarry sits in hollowreach (3rd system for BOTH!)
+  // 3) Snapshot & restore while quarries sit in hollowreach (3rd/4th system for BOTH!)
   const snapHr = JSON.parse(JSON.stringify(snapshot(ctx)));
   restore(ctx, snapHr);
   step(1);
@@ -522,9 +536,10 @@ await check('C2 save restore fails closed on tampered 3rd-system war records and
 // D. Witnessed kill in 3rd system settles BOTH stacked contracts; lapse & non-player kill
 // ============================================================================
 
-await check('D1 witnessed player kill in hollowreach (3rd system for BOTH) pays both stacked war contracts and updates exact standings', () => {
+await check('D1 witnessed player kills in hollowreach (3rd/4th system for BOTH) pay both war contracts and update exact standings', () => {
   const liveRec = ctx.world.recordBanks.hollowreach.find((r) => r && r.id === boundRec.id);
-  assert.ok(liveRec, 'bound quarry lives in hollowreach');
+  const liveRec2 = ctx.world.recordBanks.hollowreach.find((r) => r && r.id === boundRec2.id);
+  assert.ok(liveRec && liveRec2, 'both bound quarries live in hollowreach');
   const creditsBefore = ctx.world.credits;
   const gildedBefore = ctx.world.reputation.gilded ?? 0;
   const redBefore = ctx.world.reputation.redledger ?? 0;
@@ -532,13 +547,23 @@ await check('D1 witnessed player kill in hollowreach (3rd system for BOTH) pays 
   const hollowBefore = ctx.world.reputation.hollow ?? 0;
 
   liveRec.state = 'dead';
-  ctx.world.incidents.push({
-    kind: 'destroyed',
-    name: liveRec.name,
-    faction: liveRec.faction,
-    role: liveRec.role,
-    causer: 'player',
-  });
+  liveRec2.state = 'dead';
+  ctx.world.incidents.push(
+    {
+      kind: 'destroyed',
+      name: liveRec.name,
+      faction: liveRec.faction,
+      role: liveRec.role,
+      causer: 'player',
+    },
+    {
+      kind: 'destroyed',
+      name: liveRec2.name,
+      faction: liveRec2.faction,
+      role: liveRec2.role,
+      causer: 'player',
+    },
+  );
 
   const evs = [];
   step(1, evs);
