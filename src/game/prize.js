@@ -170,6 +170,45 @@ export function isKillContractQuarry(ctx, rec) {
   return false;
 }
 
+/**
+ * Issue #505: is this record the bound quarry of an ACCEPTED kill contract
+ * (war by recordId, hunt by recordId, or bounty by settled pirate/ace name
+ * and system)? Unlike raw name checks, civilian traders/miners never match
+ * bounty targets even if names coincide, and offered/lapsed/failed rows
+ * return false. Pure, zero-RNG, fail-closed.
+ */
+export function isActiveContractTargetRecord(ctx, rec) {
+  if (!rec || typeof rec !== 'object') return false;
+  if (isWarQuarry(ctx, rec)) return true;
+  const jobs = ctx && ctx.world && ctx.world.jobs;
+  if (!Array.isArray(jobs)) return false;
+  const id = typeof rec.id === 'string' && rec.id.length > 0 ? rec.id : '';
+  const name = typeof rec.name === 'string' && rec.name.length > 0 ? rec.name : '';
+  const isBountyRole = rec.role === 'pirate' || rec.role === 'ace' || rec.classKey === 'ace';
+  const recSys = typeof rec.system === 'string' && rec.system.length > 0 ? rec.system : '';
+  for (let i = 0; i < jobs.length; i++) {
+    const j = jobs[i];
+    if (!j || j.state !== 'accepted') continue;
+    if (j.kind === 'hunt' && id && j.recordId === id) return true;
+    if (j.kind === 'bounty' && isBountyRole && name && j.target === name) {
+      if (typeof j.system === 'string' && j.system && recSys && j.system !== recSys) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Issue #271 / #505: should HUD bracket/rail and observe() mark this hull
+ * with the CONTRACT badge? Covers offered/accepted hunts (#271) plus
+ * accepted war and accepted bounty quarries (#505), never marking same-name
+ * civilians or offered-only war/bounty rows.
+ */
+export function isContractTargetRecord(ctx, rec) {
+  if (!rec || typeof rec !== 'object') return false;
+  return isActiveContractTargetRecord(ctx, rec) || isHuntQuarry(ctx, rec);
+}
+
 /** True when any posted or accepted job names this record as its target. */
 export function isJobQuarry(ctx, rec) {
   const jobs = ctx && ctx.world && ctx.world.jobs;

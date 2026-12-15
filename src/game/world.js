@@ -265,6 +265,26 @@ const GEN_NAME_NOUNS = [
   'Cart', 'Tithe', 'Reckoning', 'Lantern', 'Reed', 'Sparrow', 'Gale', 'Frost',
 ];
 const GEN_NAME_SPACE = GEN_NAME_ADJECTIVES.length * GEN_NAME_NOUNS.length;
+// Issue #505: disjoint martial vocabularies for featured/replenished war
+// patrols vs ambient crowd patrols so war-contract quarries can never collide
+// with civilian trader/miner/pirate/Q-ship names or crowd patrol names in any
+// system (visited or unvisited). Zero Math.random() draws at bank creation.
+const PATROL_GEN_ADJECTIVES = [
+  'Vigilant', 'Sovereign', 'Stern', 'Stark', 'Sworn', 'Vanguard', 'Firm', 'Keen',
+  'Resolute', 'Cold', 'Hard', 'High', 'True', 'Bold', 'Grim', 'Dour',
+  'Fleet', 'Stout', 'Valiant', 'Sharp', 'Clear', 'Solemn', 'Brisk', 'Brazen',
+];
+const PATROL_GEN_NOUNS = [
+  'Warden', 'Marshal', 'Bulwark', 'Aegis', 'Bastion', 'Sentinel', 'Halberd', 'Arbiter',
+  'Garrison', 'Outrider', 'Rampart', 'Picket', 'Cordon', 'Justicar', 'Banner', 'Scepter',
+  'Shield', 'Pike', 'Vigil', 'Standard',
+];
+const CROWD_PATROL_GEN_NOUNS = [
+  'Cutter', 'Escort', 'Aux', 'Watch', 'Guard', 'Sweeper',
+  'Skiff', 'Corvette', 'Barge', 'Pinnace', 'Sloop', 'Vedette',
+];
+const PATROL_GEN_SPACE = PATROL_GEN_ADJECTIVES.length * PATROL_GEN_NOUNS.length;
+const CROWD_PATROL_GEN_SPACE = PATROL_GEN_ADJECTIVES.length * CROWD_PATROL_GEN_NOUNS.length;
 const GEN_ROLE_OFFSET = {
   Freighter: 0, Reaver: 40, Patrol: 80, Miner: 120, Hauler: 240,
   // Issue #339: crowd roles use offsets beyond the legacy 0-240 range so an
@@ -283,6 +303,14 @@ function nameHash(text) {
 
 function generatedName(sysId, role, i) {
   const offset = GEN_ROLE_OFFSET[role] ?? 300;
+  if (role === 'Patrol') {
+    const k = ((nameHash(sysId) + offset + i) % PATROL_GEN_SPACE + PATROL_GEN_SPACE) % PATROL_GEN_SPACE;
+    return `${PATROL_GEN_ADJECTIVES[k % PATROL_GEN_ADJECTIVES.length]} ${PATROL_GEN_NOUNS[(k / PATROL_GEN_ADJECTIVES.length) | 0]}`;
+  }
+  if (role === 'CrowdPatrol') {
+    const k = ((nameHash(sysId) + offset + i) % CROWD_PATROL_GEN_SPACE + CROWD_PATROL_GEN_SPACE) % CROWD_PATROL_GEN_SPACE;
+    return `${PATROL_GEN_ADJECTIVES[k % PATROL_GEN_ADJECTIVES.length]} ${CROWD_PATROL_GEN_NOUNS[(k / PATROL_GEN_ADJECTIVES.length) | 0]}`;
+  }
   const k = (nameHash(sysId) + offset + i) % GEN_NAME_SPACE;
   return `${GEN_NAME_ADJECTIVES[k % GEN_NAME_ADJECTIVES.length]} ${GEN_NAME_NOUNS[(k / GEN_NAME_ADJECTIVES.length) | 0]}`;
 }
@@ -373,7 +401,10 @@ function crowdCargo(sysId, slot) {
 
 /** Deterministic crowd name, probed past any legacy/crowd collision. */
 function crowdName(sysId, role, slot, seen) {
-  for (let attempt = 0; attempt < GEN_NAME_SPACE; attempt++) {
+  const space = role === 'CrowdPatrol'
+    ? CROWD_PATROL_GEN_SPACE
+    : (role === 'Patrol' ? PATROL_GEN_SPACE : GEN_NAME_SPACE);
+  for (let attempt = 0; attempt < space; attempt++) {
     const name = generatedName(sysId, role, slot + attempt);
     if (!seen.has(name)) {
       seen.add(name);
@@ -2850,7 +2881,7 @@ export function initWorld(ctx) {
     const planet = planetPoint(def);
     let name = null;
     for (let attempt = 0; attempt < 40 && !name; attempt++) {
-      const candidate = generatedName(sysId, 'Patrol', (Math.random() * GEN_NAME_SPACE) | 0);
+      const candidate = generatedName(sysId, 'Patrol', (Math.random() * PATROL_GEN_SPACE) | 0);
       if (warNameTaken(candidate)) continue;
       if (warSanitizeName(candidate) !== candidate) continue;
       if (isWarNamedGunName(candidate)) continue;
@@ -3146,6 +3177,10 @@ export function initWorld(ctx) {
       escapePlan.vel = [0, 0, 0];
       escapePlan.speed = 0;
       escapePlan.charge = 0;
+      // Issue #505: stamp arrival world-time on the existing whitelisted
+      // PLAN_TIMES updatedAt field so traffic.js can prioritize freshly
+      // arrived escapees at MAX_LIVE without adding any persisted field.
+      if (Number.isFinite(ctx.world?.time)) escapePlan.updatedAt = ctx.world.time;
       if (rec.wakeSite) delete rec.wakeSite;
     }
     rec.escapeTransit = false;

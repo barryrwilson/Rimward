@@ -13,6 +13,8 @@
     "release:package": "pwsh -NoProfile -File scripts/package-release.ps1",
     "preview": "vite preview",
     "test:boot": "node scripts/run-boot-tests.mjs",
+    "test:war-quarry-traffic-markers": "node --import ./scripts/with-css-stub.mjs scripts/issue-505-war-quarry-traffic-markers-test.mjs",
+    "test:war-quarry-traffic-markers-live": "node scripts/issue-505-war-quarry-traffic-markers-live-probe.mjs",
     "test:war-lockout-restitution": "node --import ./scripts/with-css-stub.mjs scripts/issue-504-war-lockout-restitution-test.mjs",
     "test:war-lockout-restitution-live": "node scripts/issue-504-war-lockout-restitution-live-probe.mjs",
     "test:war-replenish-dest": "node --import ./scripts/with-css-stub.mjs scripts/issue-503-war-replenish-dest-test.mjs",

@@ -124,6 +124,7 @@ const BOOT_TESTS = [
   ['--import', CSS_STUB, 'scripts/issue-502-defense-breakoff-latch-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-503-war-replenish-dest-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-504-war-lockout-restitution-test.mjs'],
+  ['--import', CSS_STUB, 'scripts/issue-505-war-quarry-traffic-markers-test.mjs'],
 ];
 
 for (let i = 0; i < BOOT_TESTS.length; i++) {
