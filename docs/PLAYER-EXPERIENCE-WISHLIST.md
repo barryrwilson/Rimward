@@ -2561,7 +2561,9 @@ Use the full feedback stack where appropriate:
 
 ### FX-02 — Prioritized audio
 
-**Status:** First pass DONE (Wave 54).
+**Status:** First pass DONE (Wave 54). Cinematic pass adds varied discharges,
+layered shield and hull impacts, delayed breakup, speed-sensitive drive rumble
+and distinct mining, engine failure, docking and gate cues.
 
 Prioritize weapon, impact, engine, and warning audio. Do **not** prioritize
 music, radio chatter, or station ambience based on current play feedback.
