@@ -80,7 +80,7 @@ export function combatSample(ctx, target) {
  * fire still requires a fresh in-range combatSample, and the digest's loss
  * (stale, re-locked, other weapon group) still ends the lease target-lost.
  */
-function pursuitDigest(ctx, target) {
+export function pursuitDigest(ctx, target) {
   const a = ctx.targets?.aim;
   const age = ctx.world.time - a?.t;
   if (!a || a.targetId !== target.id || a.system !== ctx.world.currentSystem
@@ -348,9 +348,10 @@ export function combatTick(ctx, lease) {
   if (attacking && !hardPass && aimError < 0.55 && a.closing > 5 && a.dist > minimum * 1.5) {
     lease.throttle = Math.max(lease.throttle, clamp(0.35 + a.closing / 120, 0.35, 0.9));
   }
-  // Close inside the firing envelope instead of matching a receding target
-  // just beyond it. This remains the existing ordinary throttle cap.
-  if (attacking && !hardPass && a.dist > reach * 0.9) lease.throttle = 0.9;
+  // Close inside the firing envelope (and whenever pursuing past the targeting
+  // ceiling, #299/#500) instead of matching a receding target at mid-throttle.
+  // This remains the existing ordinary throttle cap.
+  if (attacking && !hardPass && (a.dist > reach * 0.9 || c.phase === 'pursuit')) lease.throttle = 0.9;
   // Issue #357: an alignment-blocked standoff never closes on its own — the
   // ordinary law clamps to its creep floor near reach * 0.35, and a quarry
   // holding its own standoff parks exactly there while the speed-gated turn

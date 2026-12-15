@@ -119,6 +119,7 @@ const BOOT_TESTS = [
   ['--import', CSS_STUB, 'scripts/issue-494-plotroute-autopilot-jump-refused-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-495-gilded-self-lock-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-496-piracy-balance-test.mjs'],
+  ['--import', CSS_STUB, 'scripts/issue-500-war-patrol-flee-reengage-test.mjs'],
 ];
 
 for (let i = 0; i < BOOT_TESTS.length; i++) {
