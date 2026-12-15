@@ -4,7 +4,7 @@
  * writes input, transforms, velocity, weapons or another helm's channel.
  * #62 may replace a command inside this owner; it cannot renew authorization.
  */
-import { createDefense, defenseView, defenseSense, defenseMove, defenseObstruction } from './agent-defense.js';
+import { createDefense, defenseView, defenseSense, defenseMove, defenseObstruction, isEngineDisabled } from './agent-defense.js';
 import { WEAPONS, HEAT, POWER, U } from './state.js';
 import { selectedWeaponKey } from './weapon-fit.js';
 import { canFirePsionic } from './psionic.js';
@@ -143,7 +143,7 @@ function withdrawalBurn(ctx, lease, c, a, block) {
   const remaining = Math.min(lease.expiresAt - now,
     Number.isFinite(lease.wallExpiresAt) ? lease.wallExpiresAt - performance.now() / 1000 : Infinity);
   const boost = Math.max(ctx.ship.speed, (cfg?.maxSpeed || 0) * (cfg?.afterburner?.multiplier || 2) * (ctx.bio?.speedFactor || 1));
-  b.blocked = ctx.player.engineOut ? 'engine'
+  b.blocked = isEngineDisabled(ctx.player) ? 'engine'
     : block || c.movementBlocked ? 'obstructed'
     : ship.driftActive || lease.drift ? 'drift'
     : owned ? ''
@@ -241,7 +241,7 @@ export function combatTick(ctx, lease) {
   // re-locked or weapon-mismatched digest ends the lease exactly as before.
   const a = combatSample(ctx, target) ?? (pursuing || c.phase === 'pursuit' ? pursuitDigest(ctx, target) : null);
   if (!a) return 'target-lost';
-  defenseSense(ctx, c);
+  defenseSense(ctx, c, a);
   const attacking = attack(c.intent) && !c.defense.withdrawal;
   const w = c.weapon;
   const reach = w?.range || WEAPONS.cannon.range;
@@ -400,7 +400,11 @@ export function combatTick(ctx, lease) {
   if (!attacking) {
     // Remain inside the public envelope long enough to measure separation.
     // Completion means this maneuver finished, never a global safety claim.
-    const clear = !block && !c.movementBlocked && a.dist > Math.min(U.TARGET_RANGE * 0.65, Math.max(300, reach * 0.8)) && a.closing > 1;
+    // Issue #502: movementBlocked 'engine' reports engine-out limp thrust; do
+    // not let it veto actual observed separation when no obstacle blocks clear
+    // egress (obstruction and full-stop still veto clear).
+    const clear = !block && (!c.movementBlocked || c.movementBlocked === 'engine')
+      && a.dist > Math.min(U.TARGET_RANGE * 0.65, Math.max(300, reach * 0.8)) && a.closing > 1;
     c.clearSince = clear ? (c.clearSince ?? now) : null;
     if (c.clearSince !== null && now - c.clearSince >= (c.intent === 'retreat' ? 5 : 2)) {
       return c.intent === 'retreat' ? 'retreated' : 'disengaged';

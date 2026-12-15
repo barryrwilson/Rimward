@@ -196,9 +196,14 @@ export const POWER = { max: 100, regenPerSec: 8, afterburnerPerSec: 16, afterbur
 // Issue #267: reengage 2s — the ~1.5-2s nose realignment after an evade excursion
 // must fit inside the fire window, or a shooter that lands a hit per episode starves
 // the lease of fire time even after the hit-triggered re-entry bypass was removed.
+// Issue #502: gate shield-depletion withdrawal on wounded hull (defensesHull 0.6)
+// so an initial shield break at 89% hull does not turn the stern into enemy fire,
+// and bound stalled evade-stance break-off attempts (maxBreakOff 6s without
+// brisk separation >15 u/s, 12s hard cap, 8s retry cooldown).
 export const REACTIVE_DEFENSE = Object.freeze({ hull: 0.4, engine: 0.3, defenses: 0.1,
-  heatHigh: 0.9, heatLow: 0.75, cueAge: 0.25, minEpisode: 1, maxEpisode: 3,
-  quiet: 0.75, reengage: 2, driftTime: 0.35, burnTime: 0.5 });
+  defensesHull: 0.6, heatHigh: 0.9, heatLow: 0.75, cueAge: 0.25, minEpisode: 1, maxEpisode: 3,
+  quiet: 0.75, reengage: 2, driftTime: 0.35, burnTime: 0.5,
+  maxBreakOff: 6, breakOffSepSpeed: 15, withdrawalRetry: 8 });
 
 // ---------- Defense model (§6.4/§6.5 + Phase 4 #444 grouped subsystems) ----------
 export const SUBSYSTEM_KEYS = Object.freeze(['engine', 'weapons', 'shields', 'sensors']);
