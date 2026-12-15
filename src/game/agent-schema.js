@@ -1025,7 +1025,7 @@ export const SERVICE_SPECS = freeze({
   outfitting: svc('unified Drydock Outfit & Placement + Locker (fitSlot/clearSlot/confirmRefit/sellModule/applyPreset/savePreset/restockAll) + quick hull work 1–9'),
   people: svc('rescue return, ask around, call in favor, sworn gift/Chain transfer/launder papers'),
   launch: svc('undock'),
-  epics: svc('restitution papers (arm/confirm/cancel)'),
+  epics: svc('restitution papers (arm/confirm/cancel); brokered gate-lockout clearance at other docks'),
   shipyard: svc('unified Drydock Hangar (mount/rename/sell/graft/train) & Yard hull papers + Drydock tabs'),
 });
 
