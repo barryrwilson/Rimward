@@ -18,6 +18,8 @@ import {
   formatHullSocketSummary,
 } from '../game/hull-sockets.js';
 import {
+  BASIC_REFIT_MIN_REP,
+  HOSTILE_REFIT_SURCHARGE,
   canFitModule,
   getModule,
   isValidModuleId,
@@ -138,13 +140,19 @@ const REFIT_REFUSE_TOKENS = Object.freeze({
   empty: 'unavailable',
 });
 
+function formatMinRepLabel(minRep) {
+  if (!Number.isFinite(minRep)) return 'standing 0+';
+  if (minRep < 0) return `standing ${minRep}+`;
+  const rank = rankFor(minRep)?.name || `Rep ${minRep}`;
+  return `${rank} (${minRep})`;
+}
+
 function refitReasonLine(reason, extra = null) {
   if (reason === 'power' && extra && Number.isFinite(extra.usedMW) && Number.isFinite(extra.reactorMW)) {
     return `Power overloaded (${extra.usedMW} / ${extra.reactorMW} MW) — Confirm Refit locked.`;
   }
   if (reason === 'reputation' && extra && Number.isFinite(extra.minRep)) {
-    const rank = rankFor(extra.minRep)?.name || `rep ${extra.minRep}`;
-    return `Standing too low — requires ${rank} (${extra.minRep}).`;
+    return `Standing too low — requires ${formatMinRepLabel(extra.minRep)}.`;
   }
   if (reason === 'credits' && extra && Number.isFinite(extra.cost)) {
     return `Not enough UU — need ${extra.cost} UU.`;
@@ -1691,8 +1699,7 @@ function renderOutfitWorkspace(h, btn, panel, ctx, ui, redraw, switchTab) {
           '',
           () => {
             if (locked) {
-              const rankName = rankFor(c.minRep)?.name || `Rep ${c.minRep}`;
-              ui.notice = `${mod.name} requires ${rankName} (${c.minRep}) standing.`;
+              ui.notice = `${mod.name} requires ${formatMinRepLabel(c.minRep)} standing.`;
               redraw();
               return;
             }
@@ -1726,8 +1733,7 @@ function renderOutfitWorkspace(h, btn, panel, ctx, ui, redraw, switchTab) {
           `${moduleStatSummary(mod)} · ${mod.powerMW ?? 0} MW · ${mod.mass ?? 0} t`);
 
         if (locked) {
-          const rankName = rankFor(c.minRep)?.name || `Rep ${c.minRep}`;
-          h('div', 'drydock-lock-note', itemBtn, `LOCKED · Requires ${rankName} (${c.minRep}) · Current ${Math.round(rep)}`);
+          h('div', 'drydock-lock-note', itemBtn, `LOCKED · Requires ${formatMinRepLabel(c.minRep)} · Current ${Math.round(rep)}`);
         } else if (wouldOverPower) {
           h('div', 'drydock-warn-note', itemBtn, `OVER POWER (${previewStats.usedMW}/${previewStats.reactorMW} MW)`);
         }
@@ -1759,6 +1765,13 @@ function renderOutfitWorkspace(h, btn, panel, ctx, ui, redraw, switchTab) {
       d.dirty
         ? `Draft: ${buyN} buy (${quote.totalCost} UU) · ${lockerTakeN} from Locker (0 UU) · ${displacedN} → Locker`
         : 'No uncommitted refit edits.');
+    if (rep < BASIC_REFIT_MIN_REP) {
+      h('div', 'drydock-danger-note', cartHost,
+        `Standing ${Math.round(rep)} below ${BASIC_REFIT_MIN_REP} — yard module purchases refused (owned Locker swaps remain free).`);
+    } else if (rep < 0) {
+      h('div', 'drydock-warn-note', cartHost,
+        `Hostile dock surcharge (+${Math.round(HOSTILE_REFIT_SURCHARGE * 100)}%) on basic T1–T2 modules (open down to standing ${BASIC_REFIT_MIN_REP}).`);
+    }
     if (d.dirty && !quote.valid && quote.blockDetail) {
       h('div', 'drydock-danger-note', cartHost, quote.blockDetail);
     }

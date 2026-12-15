@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { installDomStubs, bootGameSystems } from './lib/boot-harness.mjs';
-import { getModule, canFitModule, yardModulesFor } from '../src/game/modules.js';
+import { BASIC_REFIT_MIN_REP, getModule, canFitModule, yardModulesFor } from '../src/game/modules.js';
 import { HULL_SOCKETS, buildStockFit } from '../src/game/hull-sockets.js';
 import { resolveShipFit, hasAutomineInstalled, bestFittedMiningMod } from '../src/game/ship-fit.js';
 import {
@@ -56,7 +56,7 @@ assert.ok(amMod, 'int_automine exists in MODULE_CATALOG');
 assert.equal(amMod.size, 'S');
 assert.equal(amMod.layer, 'internal');
 assert.equal(amMod.tier, 1);
-assert.equal(amMod.minRep, 0);
+assert.equal(amMod.minRep, BASIC_REFIT_MIN_REP);
 assert.equal(amMod.hasAutomine, true);
 
 for (const fac of ['freehold', 'veridian', 'independent', 'hollow', 'redledger', 'gilded']) {
