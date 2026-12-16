@@ -19,8 +19,6 @@ import { GATE_VISUAL_SCALE } from '../game/gate-scale.js';
 import { getSharedKtx2Loader } from './ship-assets.js';
 
 export const GATE_GLB_FACTIONS = Object.freeze([
-  'veridian',
-  'freehold',
   'ferrous',
   'redledger',
   'gilded',

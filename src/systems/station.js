@@ -777,7 +777,7 @@ function buildPlaceholderStation(ctx, systemId, def) {
 function stationRecord(ctx, kit, ringGroup, beaconY) {
   const { group, scheme } = kit;
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 8), kit.beaconMat);
-  beacon.position.set(0, beaconY, 0);
+  beacon.position.fromArray(kit.beaconPosition ?? [0, beaconY, 0]);
   group.add(beacon);
   const glowMat = new THREE.SpriteMaterial({
     map: makeGlowTexture(scheme.glowInner, scheme.glowOuter),
@@ -792,7 +792,7 @@ function stationRecord(ctx, kit, ringGroup, beaconY) {
   });
   const beaconGlow = new THREE.Sprite(beaconGlowMat);
   beaconGlow.scale.setScalar(30);
-  beaconGlow.position.set(0, beaconY, 0);
+  beaconGlow.position.copy(beacon.position);
   group.add(beaconGlow);
   ctx.scene.add(group);
   return {
@@ -844,6 +844,20 @@ function seedForSystem(systemId) {
  */
 function buildDetailStation(ctx, systemId, def, spec) {
   const scheme = schemeFor(def);
+  if (spec.mount) {
+    return withPlaceRandom(() => {
+      const kit = spec.mount(def, scheme);
+      const record = stationRecord(ctx, { ...kit, scheme }, kit.ringGroup, DETAIL_BEACON_Y);
+      record.field = kit.field;
+      record.updateLod = kit.field.updateLod;
+      record.lightColor.set(0xffffff);
+      for (const child of record.group.children) {
+        if (child.isSprite) child.scale.setScalar(child.position.y > 1 ? 12 : 78);
+        if (child.material === kit.beaconMat) child.scale.setScalar(.57);
+      }
+      return record;
+    });
+  }
   const st = styleFor(def.faction);
 
   const hullMat = new THREE.MeshStandardMaterial({
@@ -1271,25 +1285,29 @@ export function buildStationModel(faction, systemId = faction) {
 /** Remove the station mesh and release every GPU resource it holds. */
 function teardownMesh(ctx, mesh) {
   mesh?.releaseAsset?.();
+  // Multiple meshes (including hidden LODs) may reference one local material.
+  // Resolve ownership by identity, skipping caches that outlive this station.
+  const released = new Set();
+  function release(resource) {
+    if (!resource || resource.userData?.shared || released.has(resource)) return;
+    released.add(resource);
+    resource.dispose();
+  }
+  function releasePart(obj) {
+    release(obj.geometry);
+    const mat = obj.material;
+    if (mat && !mat.userData.shared) {
+      release(mat.map);
+      release(mat);
+    }
+  }
   if (mesh?.approachFunnel) {
     ctx.scene.remove(mesh.approachFunnel);
-    mesh.approachFunnel.geometry?.dispose?.();
-    mesh.approachFunnel.material?.map?.dispose?.();
-    mesh.approachFunnel.material?.dispose?.();
+    releasePart(mesh.approachFunnel);
     mesh.approachFunnel = null;
   }
   ctx.scene.remove(mesh.group);
-  mesh.group.traverse((obj) => {
-    if (obj.geometry && !obj.geometry.userData?.shared) obj.geometry.dispose();
-    const mat = obj.material;
-    if (mat) {
-      // Wave 27: cached shared organic materials (and their maps) are
-      // never disposed — they outlive any single station build.
-      if (mat.userData.shared) return;
-      if (mat.map && !mat.map.userData.shared) mat.map.dispose();
-      mat.dispose();
-    }
-  });
+  mesh.group.traverse(releasePart);
 }
 
 // ------------------------------------------------------------- helpers ----

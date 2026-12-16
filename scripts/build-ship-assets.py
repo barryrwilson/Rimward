@@ -530,16 +530,16 @@ def export_glb(path):
     )
 
 
-def create_beautiful_sources(classes):
-    """Build the swimmers once in Node and import their uncompressed LOD0s.
+def create_sculpt_sources(faction, classes):
+    """Build the procedural sculpts in Node and import their uncompressed LOD0s.
 
-    The generator also delivers the compressed game LODs with swim attributes.
+    The generator also delivers the compressed game LODs with motion attributes.
     Never re-export them from Blender, which would discard those attributes.
     """
     keys = list(dict.fromkeys(classes))
-    destination = SOURCE_ROOT / 'beautiful'
+    destination = SOURCE_ROOT / faction
     destination.mkdir(parents=True, exist_ok=True)
-    generator = ROOT / 'scripts' / 'build-beautiful-ships.mjs'
+    generator = ROOT / 'scripts' / f'build-{faction}-ships.mjs'
     with TemporaryDirectory(dir=destination) as tmp:
         stage = Path(tmp)
         subprocess.run(
@@ -549,25 +549,25 @@ def create_beautiful_sources(classes):
         for key in keys:
             glb = stage / f'{key}.glb'
             if not glb.is_file():
-                raise FileNotFoundError(f'Missing Beautiful Ones source: {glb}')
+                raise FileNotFoundError(f'Missing {faction} source: {glb}')
             clear_scene()
             result = bpy.ops.import_scene.gltf(filepath=str(glb), import_scene_as_collection=False)
             if 'FINISHED' not in result or 'RIMWARD_SHIP_ROOT' not in bpy.data.objects:
-                raise RuntimeError(f'Invalid Beautiful Ones source: {glb}')
+                raise RuntimeError(f'Invalid {faction} source: {glb}')
             # Staging prevents Blender from rotating existing .blend1 backups.
             result = bpy.ops.wm.save_as_mainfile(
                 filepath=str(stage / f'{key}.blend'), check_existing=False, copy=True,
             )
             if 'FINISHED' not in result:
-                raise RuntimeError(f'Cannot save Beautiful Ones source: {key}')
+                raise RuntimeError(f'Cannot save {faction} source: {key}')
         for key in keys:
             (stage / f'{key}.blend').replace(destination / f'{key}.blend')
 
 
 def create_source_and_delivery(factions=None, classes=None):
     for faction in (factions or FACTIONS):
-        if faction == 'beautiful':
-            create_beautiful_sources(classes or CLASSES)
+        if faction in ('beautiful', 'freehold', 'veridian'):
+            create_sculpt_sources(faction, classes or CLASSES)
             continue
         for key in (classes or CLASSES):
             lods = ('lod0', 'lod1', 'lod2', 'lod3') if key == 'freighter' else ('lod0', 'lod1', 'lod2')

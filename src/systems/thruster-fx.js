@@ -125,12 +125,14 @@ export function thrusterFaction(faction) {
 const PLUME_VERTEX = /* glsl */ `
 varying float vFade;
 void main() {
-  vec3 n = normalize(normalMatrix * normal);
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vec3 v = normalize(-mv.xyz);
+  #include <beginnormal_vertex>
+  #include <defaultnormal_vertex>
+  #include <begin_vertex>
+  #include <project_vertex>
+  vec3 n = normalize(transformedNormal);
+  vec3 v = normalize(-mvPosition.xyz);
   float facing = max(abs(dot(n, v)), 0.001);
   vFade = color.r * pow(facing, EDGE_POWER);
-  gl_Position = projectionMatrix * mv;
 }
 `;
 const PLUME_FRAGMENT = /* glsl */ `
@@ -161,12 +163,56 @@ function plumeMaterial(color, opacity) {
   });
 }
 
+// Multi-drive hulls share the same three draws as a single nozzle. Convert
+// socket locations to the packed mesh's bind frame once per GLB template.
+export function driveSockets(primary, renderScale, meshScale) {
+  const axis = new THREE.Vector3(0, 0, 1);
+  function socket(position, scale, { joint, direction }) {
+    const q = new THREE.Quaternion();
+    if (direction) q.setFromUnitVectors(axis, new THREE.Vector3().fromArray(direction).normalize());
+    const bind = new THREE.Matrix4().compose(
+      position.divideScalar(meshScale), q, scale.divide(primary.scale),
+    );
+    return { bind, joint };
+  }
+  const sockets = [socket(primary.position.clone(), primary.scale.clone(), primary.userData)];
+  for (const extra of primary.userData.sockets) {
+    sockets.push(socket(
+      new THREE.Vector3().fromArray(extra.position).multiplyScalar(renderScale),
+      new THREE.Vector3().fromArray(extra.scale).multiplyScalar(renderScale),
+      extra,
+    ));
+  }
+  return { sockets, meshScale };
+}
+
+const _drive = new THREE.Matrix4();
+const _instance = new THREE.Matrix4();
+const _pulse = new THREE.Vector3();
+function poseDrives(root, th) {
+  const { sockets, meshScale } = th.drives;
+  const { mechanical, glow } = root.userData;
+  for (let i = 0; i < sockets.length; i++) {
+    const { joint, bind } = sockets[i];
+    _drive.multiplyMatrices(mechanical.rig.matrices[joint], bind);
+    // Restore the same class scale that the vertex shader gets from the mesh.
+    _drive.setPosition(_center.setFromMatrixPosition(_drive).multiplyScalar(meshScale));
+    for (const mesh of th.effects) {
+      if (!mesh.visible) continue;
+      _instance.makeTranslation(mesh.position.x, mesh.position.y, mesh.position.z);
+      _instance.scale(_pulse.multiplyVectors(mesh.scale, glow.scale));
+      mesh.setMatrixAt(i, _instance.premultiply(_drive));
+    }
+  }
+  for (const mesh of th.effects) if (mesh.visible) mesh.instanceMatrix.needsUpdate = true;
+}
+
 /**
  * Hang the plume behind `bead` inside `glowGroup`. Returns the thruster
  * record (also stored on root.userData.thruster) or null for an excluded
  * faction or a missing bead.
  */
-export function attachThruster(root, faction, classKey, glowGroup, bead) {
+export function attachThruster(root, faction, classKey, glowGroup, bead, drives) {
   if (!root || !glowGroup || !bead || !thrusterFaction(faction)) return null;
   const style = styleFor(faction);
   // Bead extents in its own frame (Blender bakes the ellipsoid scale into the
@@ -191,11 +237,14 @@ export function attachThruster(root, faction, classKey, glowGroup, bead) {
     : Math.max(halfWidth * 8, 1);
   // Plume width: the flare bead is a small bright point on a big hull, so the
   // cone takes the wider of the bead and a hull-proportional floor.
-  const plumeWidth = Math.max(halfWidth, hullRadius * WIDTH_FLOOR);
+  const plumeWidth = drives ? halfWidth : Math.max(halfWidth, hullRadius * WIDTH_FLOOR);
 
-  const core = new THREE.Mesh(plumeGeometry, plumeMaterial(style.glow, CORE_OPACITY));
+  const plume = opacity => drives
+    ? new THREE.InstancedMesh(plumeGeometry, plumeMaterial(style.glow, opacity), drives.sockets.length)
+    : new THREE.Mesh(plumeGeometry, plumeMaterial(style.glow, opacity));
+  const core = plume(CORE_OPACITY);
   core.name = 'RIMWARD_THRUSTER_CORE';
-  const halo = new THREE.Mesh(plumeGeometry, plumeMaterial(style.glow, HALO_OPACITY));
+  const halo = plume(HALO_OPACITY);
   halo.name = 'RIMWARD_THRUSTER_HALO';
   for (const mesh of [core, halo]) {
     // Base on the bead's aft face; the bead sits on the hull's drive end.
@@ -224,6 +273,18 @@ export function attachThruster(root, faction, classKey, glowGroup, bead) {
     lastElapsed: null,
     phase: (phaseWalk++ * 2.399963) % (Math.PI * 2),
   };
+  if (drives) {
+    // NPC signals and throttle still control scale. Apply that scale at
+    // each socket inside its instance matrix so the nozzles never drift.
+    glowGroup.matrixAutoUpdate = false;
+    thruster.drives = drives;
+    thruster.effects = [bead, core, halo];
+    for (const mesh of thruster.effects) {
+      mesh.matrixAutoUpdate = false;
+      mesh.frustumCulled = false;
+    }
+    poseDrives(root, thruster);
+  }
   root.userData.thruster = thruster;
   return thruster;
 }
@@ -271,6 +332,7 @@ export function updateThruster(root, speed, elapsed, reducedMotion = false, came
   if ((level < LEVEL_SHOW && burn <= 0.01) || fade <= 0) {
     th.core.visible = false;
     th.halo.visible = false;
+    if (th.drives) poseDrives(root, th);
     return;
   }
   const flicker = reducedMotion
@@ -292,6 +354,7 @@ export function updateThruster(root, speed, elapsed, reducedMotion = false, came
   }
   th.core.material.uniforms.uOpacity.value = CORE_OPACITY * (0.35 + 0.65 * lit + 0.65 * burn) * fade;
   th.halo.material.uniforms.uOpacity.value = HALO_OPACITY * (0.3 + 0.7 * lit + 0.45 * burn) * fade;
+  if (th.drives) poseDrives(root, th);
 }
 
 /** Dispose the instance-owned plume materials. Geometry is shared; keep it. */
@@ -300,5 +363,6 @@ export function releaseThruster(root) {
   if (!th) return;
   th.core.material.dispose();
   th.halo.material.dispose();
+  if (th.drives) for (const mesh of th.effects) mesh.dispose();
   root.userData.thruster = null;
 }

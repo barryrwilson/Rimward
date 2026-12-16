@@ -1,3 +1,15 @@
+## Veridian Combine fleet and scenery
+
+Implemented. The six ships share their animated parts across 19 detail levels in flight, Models and the shipyard. Each engine has a matching flare and plume. The station, jump gate, wreck, beacon, monument and anomaly use the same builders in flight and in Models. Authored landmarks keep their original designs and locations. Reduced motion holds the mechanisms still.
+
+Run `npm run test:veridian-ships` and `npm run test:veridian-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for the rebuild commands.
+
+## Freehold Compact fleet and scenery
+
+The six ships use 19 compressed models. Each ship keeps the same moving parts in sync as its level of detail changes. The station, jump gate and four landmark types use the same animated builders in flight and in Models. Authored landmarks such as The Shepherd retain their own designs and locations. The earlier station and gate GLBs remain available for asset tooling.
+
+Run `npm run test:freehold-ships` and `npm run test:freehold-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for the rebuild commands.
+
 ## Beautiful Ones station, gate and landmarks
 
 The six living structures use the same builders in flight and in Models. The Cradle, The Stolen Womb and Moss retain their authored monuments. The wreck, beacon and anomaly are available through Models and the procedural landmark builders. The old station and gate GLBs remain available for asset tooling. Run `npm run test:beautiful-places` to check the transit opening, station bounds, distance detail, motion, visited state and resource disposal.

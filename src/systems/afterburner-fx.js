@@ -47,6 +47,7 @@ import { withoutGlobalRandom } from '../game/random-scope.js';
  */
 
 const MECH_SPARK_COUNT = 84;
+const MAX_MECH_DRIVES = 6; // Veridian freighter
 const BIO_SPORE_COUNT = 220;
 
 const BURN_ATTACK_RATE = 9.0; // 1/s
@@ -78,7 +79,6 @@ const _c1 = new THREE.Color();
 const _c2 = new THREE.Color();
 const _localPos = new THREE.Vector3();
 const _bodyWorld = new THREE.Vector3();
-const _nozzleWorld = new THREE.Vector3();
 const _wingLeftWorld = new THREE.Vector3();
 const _wingRightWorld = new THREE.Vector3();
 const _tailWorld = new THREE.Vector3();
@@ -197,6 +197,15 @@ function makeSoftThroatTex() {
 // ============================================================================
 
 // ---- MECH Layer 1: Supersonic Inner Mach Core (turn-bending, subtle shock cells) ----
+// One instance per nozzle. Project the bent jet with its own transform,
+// including the inverse scale for the normal on long, narrow flames.
+const MECH_PROJECT = /* glsl */ `
+  #include <beginnormal_vertex>
+  #include <defaultnormal_vertex>
+  vec3 transformed = pos;
+  #include <project_vertex>
+  vFacing = max(abs(dot(normalize(transformedNormal), normalize(-mvPosition.xyz))), 0.001);
+`;
 const MECH_CORE_VERT = /* glsl */ `
 uniform vec2 uBend;
 varying float vZ;
@@ -207,11 +216,7 @@ void main() {
   vLocal = position;
   vec3 pos = position;
   pos.xy += uBend * (vZ * vZ);
-  vec3 n = normalize(normalMatrix * normal);
-  vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-  vec3 v = normalize(-mv.xyz);
-  vFacing = max(abs(dot(n, v)), 0.001);
-  gl_Position = projectionMatrix * mv;
+  ${MECH_PROJECT}
 }
 `;
 
@@ -269,11 +274,7 @@ void main() {
   float flutter = sin(vZ * 10.0 - tAnim * 32.0 + atan(position.y, position.x) * 3.0) * 0.06 * vZ;
   pos.xy *= 1.0 + flutter * (1.0 - uReduced);
   pos.xy += uBend * (vZ * vZ) * 1.15;
-  vec3 n = normalize(normalMatrix * normal);
-  vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-  vec3 v = normalize(-mv.xyz);
-  vFacing = max(abs(dot(n, v)), 0.001);
-  gl_Position = projectionMatrix * mv;
+  ${MECH_PROJECT}
 }
 `;
 
@@ -324,11 +325,7 @@ void main() {
   vAngle = atan(position.y, position.x);
   vec3 pos = position;
   pos.xy += uBend * (vZ * vZ) * 1.35;
-  vec3 n = normalize(normalMatrix * normal);
-  vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-  vec3 v = normalize(-mv.xyz);
-  vFacing = max(abs(dot(n, v)), 0.001);
-  gl_Position = projectionMatrix * mv;
+  ${MECH_PROJECT}
 }
 `;
 
@@ -747,18 +744,34 @@ function makeLivingVeilGeo() {
   return geo;
 }
 
-/** Resolve exact world-space nozzle anchor + width for a Mech hull. */
-function resolveMechNozzle(rig, root, restScale, forward, outPos) {
+/** Use the live cruise flares so the afterburner follows articulated drives. */
+function resolveMechNozzles(rig, root, restScale, forward, nozzles, result) {
   const th = rig?.plated?.userData?.thruster;
+  const primary = nozzles[0];
+  primary.rotation.copy(_q0);
+  primary.ratio = 1;
   if (th && th.core && th.bead) {
-    th.core.getWorldPosition(outPos);
+    const count = th.drives ? th.bead.count : 1;
+    if (th.drives) {
+      let firstScale;
+      for (let i = 0; i < count; i++) {
+        const nozzle = nozzles[i];
+        th.bead.getMatrixAt(i, _m0);
+        _m0.premultiply(th.bead.matrixWorld).decompose(nozzle.position, nozzle.rotation, _vScale);
+        if (!i) firstScale = _vScale.x;
+        nozzle.ratio = _vScale.x / firstScale;
+      }
+    } else th.core.getWorldPosition(primary.position);
     const wrapScale = rig.hull?.scale?.x || 1;
-    const width = Math.max(th.plumeWidth * wrapScale, 0.34 * restScale);
-    const radius = Math.max((th.hullRadius || 2.2) * wrapScale, 2.2 * restScale);
-    return { width, radius };
+    result.width = Math.max(th.plumeWidth * wrapScale, 0.34 * restScale);
+    result.radius = Math.max((th.hullRadius || 2.2) * wrapScale, 2.2 * restScale);
+    result.count = count;
+    return;
   }
-  outPos.copy(root.position).addScaledVector(forward, -2.1 * restScale);
-  return { width: 0.44 * restScale, radius: 2.6 * restScale };
+  primary.position.copy(root.position).addScaledVector(forward, -2.1 * restScale);
+  result.width = 0.44 * restScale;
+  result.radius = 2.6 * restScale;
+  result.count = 1;
 }
 
 /** Resolve live world-space left wingtip, right wingtip, and tail for a Living hull. */
@@ -932,17 +945,17 @@ export function createAfterburnerFx(scene) {
     });
     mechBellMat.userData.shared = true;
 
-    const mechCoreMesh = new THREE.Mesh(mechCoreGeo, mechCoreMat);
+    const mechCoreMesh = new THREE.InstancedMesh(mechCoreGeo, mechCoreMat, MAX_MECH_DRIVES);
     mechCoreMesh.name = 'mech-mach-core';
     mechCoreMesh.frustumCulled = false;
     mechCoreMesh.renderOrder = 3;
 
-    const mechPlumeMesh = new THREE.Mesh(mechPlumeGeo, mechPlumeMat);
+    const mechPlumeMesh = new THREE.InstancedMesh(mechPlumeGeo, mechPlumeMat, MAX_MECH_DRIVES);
     mechPlumeMesh.name = 'mech-fbm-plume';
     mechPlumeMesh.frustumCulled = false;
     mechPlumeMesh.renderOrder = 2;
 
-    const mechBellMesh = new THREE.Mesh(mechBellGeo, mechBellMat);
+    const mechBellMesh = new THREE.InstancedMesh(mechBellGeo, mechBellMat, MAX_MECH_DRIVES);
     mechBellMesh.name = 'mech-vacuum-bell';
     mechBellMesh.frustumCulled = false;
     mechBellMesh.renderOrder = 1;
@@ -956,15 +969,30 @@ export function createAfterburnerFx(scene) {
       depthWrite: false,
     });
     mechThroatMat.userData.shared = true;
-    const mechThroatSprite = new THREE.Sprite(mechThroatMat);
-    mechThroatSprite.name = 'mech-nozzle-throat';
-    mechThroatSprite.renderOrder = 4;
+    const driveSize = { width: 0, radius: 0, count: 0 };
+    const nozzles = Array.from({ length: MAX_MECH_DRIVES }, () => {
+      const throat = new THREE.Sprite(mechThroatMat);
+      throat.name = 'mech-nozzle-throat';
+      throat.renderOrder = 4;
+      mechJetRig.add(throat);
+      return { throat, position: new THREE.Vector3(), rotation: new THREE.Quaternion(), ratio: 1 };
+    });
+
+    function poseJets(mesh, count, radius, length) {
+      mesh.count = count;
+      for (let i = 0; i < count; i++) {
+        const { throat, rotation, ratio } = nozzles[i];
+        _vScale.set(radius, radius, Math.max(0.01, length)).multiplyScalar(ratio);
+        mesh.setMatrixAt(i, _m0.compose(throat.position, rotation, _vScale));
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
 
     const mechEngineLight = new THREE.PointLight(0xffb454, 0, 26);
     mechEngineLight.name = 'mech-afterburner-light';
     mechEngineLight.position.set(0, 0, 1.0);
 
-    mechJetRig.add(mechBellMesh, mechPlumeMesh, mechCoreMesh, mechThroatSprite, mechEngineLight);
+    mechJetRig.add(mechBellMesh, mechPlumeMesh, mechCoreMesh, mechEngineLight);
     mechGroup.add(mechJetRig);
 
     // Mech fine velocity-aligned 3D micro-spark needles (short kinetic glints)
@@ -1313,13 +1341,23 @@ export function createAfterburnerFx(scene) {
         _c1.setHex(st.glow);
         _c2.setHex(st.accent);
 
-        const { width: nozzleW, radius: hullR } = resolveMechNozzle(rig, root, scale, _fwd, _nozzleWorld);
+        if (burning || burnLevel > 0.01) resolveMechNozzles(rig, root, scale, _fwd, nozzles, driveSize);
+        const { width: nozzleW, radius: hullR, count } = driveSize;
 
         // 1. Nozzle-anchored 3-layer volumetric FBM plasma jet + stern armor light
         if (burnLevel > 0.01 && !isFirst) {
           mechJetRig.visible = true;
-          mechJetRig.position.copy(_nozzleWorld);
-          mechJetRig.quaternion.copy(_q0);
+          mechJetRig.position.copy(nozzles[0].position);
+          const throatScale = nozzleW * (2.1 + 1.6 * ignitionFlash) * burnLevel;
+          mechEngineLight.position.set(0, 0, 0);
+          for (let i = 0; i < nozzles.length; i++) {
+            const { throat, position, ratio } = nozzles[i];
+            throat.visible = i < count;
+            if (!throat.visible) continue;
+            throat.position.subVectors(position, mechJetRig.position);
+            throat.scale.set(throatScale * ratio, throatScale * ratio, 1);
+            mechEngineLight.position.add(throat.position);
+          }
 
           const flicker = reducedMotion
             ? 1
@@ -1329,9 +1367,9 @@ export function createAfterburnerFx(scene) {
           const plumeRad = nozzleW * (1.48 + 0.32 * ignitionFlash) * (0.74 + 0.26 * burnLevel);
           const bellRad = nozzleW * (2.65 + 0.42 * ignitionFlash) * (0.72 + 0.28 * burnLevel);
 
-          mechCoreMesh.scale.set(coreRad, coreRad, Math.max(0.01, jetLen * 0.82));
-          mechPlumeMesh.scale.set(plumeRad, plumeRad, Math.max(0.01, jetLen * 1.18));
-          mechBellMesh.scale.set(bellRad, bellRad, Math.max(0.01, jetLen * 1.42));
+          poseJets(mechCoreMesh, count, coreRad, jetLen * 0.82);
+          poseJets(mechPlumeMesh, count, plumeRad, jetLen * 1.18);
+          poseJets(mechBellMesh, count, bellRad, jetLen * 1.42);
 
           mechCoreMat.uniforms.uBeacon.value.copy(_c0);
           mechCoreMat.uniforms.uGlow.value.copy(_c1);
@@ -1354,13 +1392,11 @@ export function createAfterburnerFx(scene) {
           mechBellMat.uniforms.uBurn.value = burnLevel;
           mechBellMat.uniforms.uReduced.value = reducedFloat;
 
-          const throatScale = nozzleW * (2.1 + 1.6 * ignitionFlash) * burnLevel;
-          mechThroatSprite.scale.set(throatScale, throatScale, 1);
           mechThroatMat.color.copy(_c0).lerp(_c1, 0.35);
           mechThroatMat.opacity = clamp((0.55 + 0.32 * ignitionFlash) * burnLevel, 0, 0.90);
 
           mechEngineLight.color.copy(_c1);
-          mechEngineLight.position.set(0, 0, Math.max(0.65 * scale, nozzleW * 1.5));
+          mechEngineLight.position.divideScalar(count).addScaledVector(_fwd, -Math.max(0.65 * scale, nozzleW * 1.5));
           mechEngineLight.distance = 26 * scale;
           mechEngineLight.intensity = (20 + 16 * ignitionFlash) * burnLevel;
         } else {
@@ -1376,7 +1412,9 @@ export function createAfterburnerFx(scene) {
           const emitN = justIgnited ? 16 : 4;
           const exhaustSpd = 46 + Math.min(speed || 0, 260) * 0.14;
           for (let n = 0; n < emitN; n++) {
-            emitMechSpark(_nozzleWorld, _fwd, _right, _up, nozzleW, exhaustSpd, scale, frameDist * (n / emitN));
+            const nozzle = nozzles[sparkHead % count];
+            _v0.set(0, 0, -1).applyQuaternion(nozzle.rotation);
+            emitMechSpark(nozzle.position, _v0, _right, _up, nozzleW * nozzle.ratio, exhaustSpd, scale, frameDist * (n / emitN));
           }
         }
         let sparksAlive = 0;
