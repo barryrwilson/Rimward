@@ -11,6 +11,8 @@
  */
 
 import * as THREE from 'three';
+import { withoutGlobalRandom } from '../game/random-scope.js';
+import { LAMPLIGHTER } from './lamplighter-paint.js';
 import {
   rng,
   weather,
@@ -176,9 +178,32 @@ export function shutterRings(b, ch, hex, {
 let _hubShared = null;
 export function hubLanternShared() {
   if (_hubShared) return _hubShared;
-  const hexBarGeo = new THREE.BoxGeometry(HEX_RADIUS, HEX_BAR_THICK, HEX_BAR_THICK);
+  // A striped hex rail and a protective hoop around each route light.
+  // Bake decoration privately, retaining two shared buffers, the original
+  // draw count and the seeded UUID stride of the two plain beams.
+  const b = detailBuilder();
+  const { yellow, carbon, ivory, steel } = LAMPLIGHTER;
+  const length = HEX_RADIUS - RING_RADIUS;
+  const lampX = length/2 - 1;
+  withoutGlobalRandom(() => {
+    box(b, 'rail', yellow, HEX_RADIUS, HEX_BAR_THICK, HEX_BAR_THICK);
+    for (const s of [-1, 1]) {
+      const x = s * HEX_RADIUS * .32;
+      for (let i=-2; i<=2; i++) {
+        box(b, 'rail', carbon, 4, HEX_BAR_THICK, HEX_BAR_THICK+.4, { x:x+8*i, rz:-.4 });
+      }
+      box(b, 'rail', ivory, 9, HEX_BAR_THICK+.8, HEX_BAR_THICK+.8, { x:s*14 });
+    }
+    box(b, 'arm', steel, length-9, ARM_THICK, ARM_THICK, { x:-4.5 });
+    box(b, 'arm', yellow, 10, 9, 9, { x:lampX-12 });
+    torus(b, 'arm', carbon, 10, 2.6, 6, 16, undefined, { x:lampX });
+    for (const s of [-1, 1]) {
+      torus(b, 'arm', yellow, 10, 1.8, 6, 16, undefined, { x:lampX, z:s*3 });
+      box(b, 'arm', ivory, 5, 4, 10, { x:lampX, y:s*10 });
+    }
+  });
+  const { rail: hexBarGeo, arm: armGeo } = b.build();
   hexBarGeo.userData.shared = true;
-  const armGeo = new THREE.BoxGeometry(HEX_RADIUS - RING_RADIUS, ARM_THICK, ARM_THICK);
   armGeo.userData.shared = true;
   _hubShared = { hexBarGeo, armGeo };
   return _hubShared;
@@ -192,9 +217,9 @@ export function hubLanternShared() {
 export function attachHubLantern(a, routes, shared) {
   const sh = shared ?? hubLanternShared();
   const hexMat = new THREE.MeshStandardMaterial({
-    color: GUILD.brassDark,
-    emissive: GUILD.amber,
-    emissiveIntensity: 0.35,
+    vertexColors: true,
+    emissive: 0x402600,
+    emissiveIntensity: 0.44,
     roughness: 0.5,
     metalness: 0.7,
   });
