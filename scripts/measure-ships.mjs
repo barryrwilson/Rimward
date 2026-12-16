@@ -23,7 +23,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
-  P, proportionFor, scaleFor, CLASS_ORDER, FACTION_REBUILD_ORDER,
+  P, proportionFor, scaleFor, CLASS_ORDER, CLASS_RENDER_SCALE, FACTION_REBUILD_ORDER,
 } from '../src/game/ship-scale.js';
 import { measure, proxyCover, proxyFit } from './ship-metrics.mjs';
 
@@ -131,6 +131,9 @@ for (const faction of targets) {
       continue;
     }
 
+    // The charter describes in-world spans. Apply the same multiplier as
+    // loadTemplate before measuring the geometry and its collision envelope.
+    gltf.scene.scale.multiplyScalar(CLASS_RENDER_SCALE[ck] ?? 1);
     const hull = collectHullGeometry(gltf.scene);
     if (!hull) {
       console.log(`${faction} ${ck}: no hull geometry in LOD0`);
