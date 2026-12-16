@@ -153,6 +153,8 @@
     "test:veridian-places": "node --import ./scripts/with-css-stub.mjs scripts/veridian-places-test.mjs",
     "test:redledger-ships": "node --import ./scripts/with-css-stub.mjs scripts/redledger-ships-test.mjs",
     "test:redledger-places": "node --import ./scripts/with-css-stub.mjs scripts/redledger-places-test.mjs",
+    "test:ferrous-ships": "node --import ./scripts/with-css-stub.mjs scripts/ferrous-ships-test.mjs",
+    "test:ferrous-places": "node --import ./scripts/with-css-stub.mjs scripts/ferrous-places-test.mjs",
     "test:unknowable-ships": "node scripts/unknowable-ships-test.mjs",
     "test:beautiful-places": "node --import ./scripts/with-css-stub.mjs scripts/beautiful-places-test.mjs",
     "test:unknowable-places": "node --import ./scripts/with-css-stub.mjs scripts/unknowable-places-test.mjs",

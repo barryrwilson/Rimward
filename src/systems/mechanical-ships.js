@@ -6,11 +6,19 @@ import { withoutGlobalRandom } from '../game/random-scope.js';
 import { freeholdPaintMap } from './freehold-paint.js';
 import { veridianPaintMap, veridianOpticMap } from './veridian-paint.js';
 import { redledgerPaintMap } from './redledger-paint.js';
+import { ferrousPaintMap } from './ferrous-paint.js';
+
+// Ferrous uses the shared packed finishes and drive sockets. Everything
+// including the nozzles is bolted to slot zero, the identity transform.
+function fixedFrame() {
+  return { matrices: [new THREE.Matrix4()] };
+}
 
 const builders = {
   freehold: [createFreeholdRig, freeholdPaintMap],
   veridian: [createVeridianRig, veridianPaintMap],
   redledger: [createRedLedgerRig, redledgerPaintMap],
+  ferrous: [fixedFrame, ferrousPaintMap],
 };
 export function hasMechanicalRig(faction) {
   return Object.hasOwn(builders, faction);
@@ -94,7 +102,7 @@ export function createMechanicalShip(spec, faction, role) {
   return {
     rig, materials,
     update(elapsed, reducedMotion) {
-      if (!Number.isFinite(elapsed)) return;
+      if (!rig.update || !Number.isFinite(elapsed)) return;
       if (!reducedMotion && elapsed > (last ?? 0)) {
         time += elapsed - (last ?? 0);
         rig.update(time);

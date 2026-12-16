@@ -566,7 +566,7 @@ def create_sculpt_sources(faction, classes):
 
 def create_source_and_delivery(factions=None, classes=None):
     for faction in (factions or FACTIONS):
-        if faction in ('beautiful', 'freehold', 'veridian', 'redledger'):
+        if faction in ('beautiful', 'freehold', 'veridian', 'redledger', 'ferrous'):
             create_sculpt_sources(faction, classes or CLASSES)
             continue
         for key in (classes or CLASSES):

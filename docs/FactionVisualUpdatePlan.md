@@ -17,6 +17,15 @@ while respecting two existing in-game identities worth keeping: Veridian's
 §18.2 white/cyan corporate look and the Beautiful Ones' established mint/nacre
 organic kit. Both are flagged as decisions below.
 
+## Designing for orbit
+
+Pilots can approach a station, gate or landmark from any direction. Avoid
+flat bases, plinths and feet that suggest a ground plane. Carry the structure
+around and underneath the object with features that serve its purpose, such
+as a recessed berth, a sensor mast or a second face on a memorial. Keep motion
+selective. A scanning array can turn while the hull around it stays rigid.
+Inspect each model from below and edge-on in **Models** and during a flyby.
+
 ---
 
 ## 1. Current architecture (the three dispatch seams)

@@ -1,5 +1,9 @@
 # RIMWARD Player-Experience Wishlist
 
+## Ferrous Hegemony ships and objects
+
+Implemented. Search **Ferrous Hegemony** in **Models** to inspect all six ships, the station, jump gate, wreck, beacon, monument and anomaly. Compare the Frigate’s stepped command tower with the Freighter’s rows of cargo blocks. The ships hold their shape in flight. At Bastion Foundry, watch the station’s tracking array sweep the approaches and the jump gate’s inner ring turn.
+
 ## Red Ledger ships and objects
 
 Implemented. Search **Red Ledger** in **Models** to inspect the six ships, station, jump gate, wreck, beacon, monument and anomaly. Try the Cutter to see its jaws open around a rotating transfer lock. Watch the Freighter move cargo along its spine and the monument weigh two ransom vaults. Select **Pirate livery** to compare ship finishes. Reduced motion holds the mechanisms still.

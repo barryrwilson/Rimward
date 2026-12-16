@@ -186,11 +186,12 @@ function gateShared() {
     let t = factionTintCache[faction];
     if (!t) {
       const st = styleFor(faction);
+      const transit = GATE_BUILDERS[faction]?.transitTint ?? st;
       const factionGlowMap = makeGlowTexture(
-        _hexRgba(st.beacon, 0.85),
-        _hexRgba(st.glow, 0.34),
-        _hexRgba(st.glow, 0.08),
-        _hexRgba(st.glow, 0),
+        _hexRgba(transit.beacon, 0.85),
+        _hexRgba(transit.glow, 0.34),
+        _hexRgba(transit.glow, 0.08),
+        _hexRgba(transit.glow, 0),
       );
       factionGlowMap.userData.shared = true;
       const factionBeaconMap = makeGlowTexture(
@@ -203,7 +204,7 @@ function gateShared() {
       t = {
         glowMap: factionGlowMap,
         beaconMap: factionBeaconMap,
-        tunnelColor: st.glow,
+        tunnelColor: transit.glow,
       };
       factionTintCache[faction] = t;
     }
