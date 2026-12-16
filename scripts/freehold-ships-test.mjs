@@ -93,8 +93,8 @@ for (const key of NPC_CLASSES) {
   for (const material of privateMaterials) {
     const source = { vertexShader: standard.vertexShader, fragmentShader: standard.fragmentShader, uniforms: {} };
     material.onBeforeCompile(source);
-    assert.equal(source.uniforms.uFreeholdJoints.value, rig.matrices);
-    assert.match(source.vertexShader, /uFreeholdJoints\[joint\]/);
+    assert.equal(source.uniforms.uShipJoints.value, rig.matrices);
+    assert.match(source.vertexShader, /uShipJoints\[joint\]/);
     assert.match(source.fragmentShader, /totalEmissiveRadiance = diffuseColor.rgb/);
   }
   const rest = pose(ship);

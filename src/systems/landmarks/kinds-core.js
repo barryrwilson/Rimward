@@ -1,3 +1,4 @@
+import { buildVeridianPlace } from '../veridian-places.js';
 import { buildFreeholdPlace } from '../freehold-places.js';
 import * as THREE from 'three';
 import {
@@ -201,15 +202,15 @@ function finishLandmark(def, kind, h, as, pal, opts = {}) {
 }
 
 // ===========================================================================
-// 1. FREEHOLD — local motion and lighting, with both tiers owned by the visit.
+// 1–2. FREEHOLD & VERIDIAN — local motion and lighting, with both tiers owned by the visit.
 // ===========================================================================
 
-function freeholdLandmark(kind) {
+function animatedLandmark(kind, build, scale, direction) {
   return (def, h) => {
-    const place = buildFreeholdPlace(kind);
+    const place = build(kind);
     const { group } = place;
-    group.scale.setScalar({ wreck: 1, beacon: 1.22, monument: 1.4, anomaly: 1.18 }[kind]);
-    group.userData.previewDirection = kind === 'anomaly' ? [-.45, .92, 1] : [-.45, .24, 1];
+    group.scale.setScalar(scale);
+    group.userData.previewDirection = direction;
     group.traverse((part) => {
       tagPiece(part, def, kind);
       if (part.geometry) h.ownGeo(part.geometry);
@@ -222,354 +223,6 @@ function freeholdLandmark(kind) {
     h.addLod(place.updateLod);
     return group;
   };
-}
-
-// ===========================================================================
-// 2. VERIDIAN — Graphite, pale alloy, crisp chamfered hex industrial, emerald
-// ===========================================================================
-
-function veridianWreck(def, h) {
-  const pal = factionPalette('veridian');
-  const rand = poiRand(def.id);
-  const as = makeAssembler();
-
-  const graphite = 0x2d3535;
-  const darkSlate = 0x232d2d;
-  const paleAlloy = 0x8a948c;
-  const sage = 0x55625a;
-  const emerald = 0x58c49a;
-
-  const tilt = (rand() - 0.5) * 0.22;
-
-  // Two canted chamfered octagonal/hexagonal hull halves split mid-ship (~54 u)
-  as.add('hull', cyl(6.4, 6.8, 22.0, 6), graphite, {
-    x: -14.2, y: 1.1, z: -0.4, rz: Math.PI * 0.5 + 0.10 + tilt, ry: 0.08,
-  });
-  as.add('hull', cyl(6.0, 6.6, 20.5, 6), darkSlate, {
-    x: 13.8, y: -1.4, z: 1.2, rz: Math.PI * 0.5 - 0.16 - tilt, ry: -0.14,
-  });
-  // Chamfered prow assay bay & stern drive shroud
-  addChamferBox(as, 'hull', 5.8, 7.6, 8.8, paleAlloy, {
-    x: -25.2, y: 2.3, z: -0.5, rz: 0.10 + tilt,
-  });
-  addRibbedRing(as, 'trim', 5.2, 0.42, 6, paleAlloy, {
-    x: 24.0, y: -2.8, z: 2.2, rz: Math.PI * 0.5 - 0.16,
-  });
-
-  // Exposed hexagonal structural girders spanning the mid-ship split
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU;
-    const r = 4.6;
-    const ay = 0.8 + Math.cos(a) * r;
-    const az = -0.3 + Math.sin(a) * r;
-    const snapped = i === 1 || i === 4;
-    addStrut(
-      as, 'trim', -4.2, ay, az,
-      snapped ? 0.6 : 4.4, ay - (snapped ? 1.8 : 2.1), az + (snapped ? 1.6 : 1.3),
-      0.34, paleAlloy, 6,
-    );
-  }
-
-  // Cracked hexagonal ore silos flanking both hull halves
-  const siloPos = [
-    [-16.5, 0.6, 7.2, 0.12],
-    [-11.0, 0.9, -7.2, -0.08],
-    [11.5, -1.6, 7.6, -0.25],
-    [16.2, -1.9, -6.2, 0.32],
-  ];
-  for (let i = 0; i < siloPos.length; i++) {
-    const [sx, sy, sz, srz] = siloPos[i];
-    as.add('hull', cyl(2.6, 2.8, 9.4, 6), i % 2 === 0 ? sage : paleAlloy, {
-      x: sx, y: sy, z: sz, rz: Math.PI * 0.5 + srz,
-    });
-    addRibbedRing(as, 'trim', 2.95, 0.24, 6, graphite, {
-      x: sx, y: sy, z: sz, rz: Math.PI * 0.5 + srz,
-    });
-  }
-
-  // Snapped corporate sensor fins on dorsal & ventral ridges
-  addChamferBox(as, 'trim', 7.2, 7.8, 0.72, paleAlloy, {
-    x: -14.5, y: 8.2, z: -0.4, rz: 0.24 + tilt,
-  });
-  addChamferBox(as, 'trim', 5.8, 6.2, 0.68, sage, {
-    x: 11.2, y: 5.8, z: 1.5, rz: -0.58, rx: 0.28,
-  });
-  addChamferBox(as, 'trim', 6.0, 5.2, 0.65, paleAlloy, {
-    x: -10.2, y: -6.8, z: -0.2, rz: -0.18 + tilt,
-  });
-
-  // Debris cloud concentrated around the central hull fracture
-  addDebrisCloud(as, 'hull', 18, [16, 7.5, 11], graphite, paleAlloy, rand, {
-    x: 0, y: -0.8, z: 0.4,
-  });
-
-  // Flickering dead emerald telemetry strip along hull spine
-  for (let i = 0; i < 6; i++) {
-    const fwd = i < 3;
-    const tx = fwd ? (-21 + i * 4.8) : (7.8 + (i - 3) * 4.5);
-    addChamferBox(as, 'emit', 3.4, 0.48, 0.35, emerald, {
-      x: tx, y: fwd ? 4.2 : 1.4, z: fwd ? 4.8 : 5.4, rz: fwd ? 0.10 + tilt : -0.16 - tilt,
-    });
-  }
-
-  return finishLandmark(def, 'wreck', h, as, pal, {
-    hullRough: 0.58,
-    trimRough: 0.44,
-    emitHex: emerald,
-    emitIntensity: 0.9,
-    pulseSpeed: 2.3,
-    pulsePhase: rand() * TAU,
-    halo: {
-      tex: glowTextures().mint,
-      scale: 13,
-      pos: [0.5, 0.4, 0.6],
-      color: 0x6ef0be,
-      opacity: 0.42,
-    },
-  });
-}
-
-function veridianBeacon(def, h) {
-  const pal = factionPalette('veridian');
-  const rand = poiRand(def.id);
-  const as = makeAssembler();
-
-  const graphite = 0x2d3535;
-  const darkSlate = 0x232d2d;
-  const paleAlloy = 0x8a948c;
-  const sage = 0x55625a;
-  const emerald = 0x58c49a;
-
-  const towerH = 38 + rand() * 3.5;
-  const dishAz = rand() * TAU;
-  const sweepSpeed = 0.30 * (rand() > 0.5 ? 1 : -1);
-
-  // Terraced hexagonal pedestal
-  as.add('hull', cyl(8.2, 9.4, 3.2, 6), darkSlate, { y: 1.6 });
-  as.add('hull', cyl(6.4, 7.4, 3.4, 6), graphite, { y: 4.8 });
-  as.add('trim', cyl(5.0, 5.8, 2.4, 6), paleAlloy, { y: 7.5 });
-  addRibbedRing(as, 'trim', 6.8, 0.34, 6, sage, { y: 6.4 });
-
-  // Clean modular hexagonal core shaft
-  as.add('hull', cyl(2.6, 3.6, towerH, 6), graphite, { y: 8.5 + towerH * 0.5 });
-
-  // Six crisp swept corporate sensor fins
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU;
-    addChamferBox(as, 'trim', 4.6, towerH * 0.62, 0.58, i % 2 === 0 ? paleAlloy : sage, {
-      x: Math.cos(a) * 4.4, y: 10.5 + towerH * 0.31, z: Math.sin(a) * 4.4, ry: -a,
-    });
-  }
-
-  // Modular hexagonal collar rings
-  addRibbedRing(as, 'trim', 4.4, 0.32, 6, paleAlloy, { y: 8.5 + towerH * 0.32 });
-  addRibbedRing(as, 'trim', 4.0, 0.30, 6, sage, { y: 8.5 + towerH * 0.66 });
-
-  // Twin precision parabolic dishes on symmetrical booms
-  const dishY = 8.5 + towerH * 0.72;
-  for (let k = 0; k < 2; k++) {
-    const az = dishAz + k * Math.PI;
-    const ox = Math.cos(az) * 5.2;
-    const oz = -Math.sin(az) * 5.2;
-    addStrut(as, 'trim', 0, dishY, 0, ox, dishY, oz, 0.28, paleAlloy, 6);
-    addParabolicDish(as, 'hull', 3.6, 1.4, paleAlloy, {
-      x: ox, y: dishY, z: oz, rz: -(Math.PI * 0.5 - 0.18), ry: az, hornHex: emerald,
-    });
-  }
-
-  // Emerald optical aperture chamber at crown
-  const topY = 8.5 + towerH;
-  addRibbedRing(as, 'trim', 3.8, 0.34, 6, paleAlloy, { y: topY - 1.2 });
-  addRibbedRing(as, 'trim', 3.4, 0.32, 6, paleAlloy, { y: topY + 3.6 });
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU;
-    addChamferBox(as, 'hull', 0.48, 5.2, 0.72, darkSlate, {
-      x: Math.cos(a) * 3.4, y: topY + 1.2, z: Math.sin(a) * 3.4, ry: -a,
-    });
-  }
-  as.add('hull', cone(3.2, 3.8, 6), graphite, { y: topY + 5.6 });
-
-  // Emerald core emitter + vertical telemetry strips
-  const lampY = topY + 1.2;
-  as.add('emit', cyl(1.85, 1.85, 3.8, 6), 0xd8fff0, { y: lampY });
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * TAU + Math.PI / 6;
-    addChamferBox(as, 'emit', 0.35, towerH * 0.45, 0.35, emerald, {
-      x: Math.cos(a) * 3.55, y: 12 + towerH * 0.28, z: Math.sin(a) * 3.55, ry: -a,
-    });
-  }
-
-  return finishLandmark(def, 'beacon', h, as, pal, {
-    hullRough: 0.48,
-    trimRough: 0.38,
-    emitHex: emerald,
-    emitIntensity: 1.35,
-    pulseSpeed: 2.1,
-    pulsePhase: rand() * TAU,
-    halo: {
-      tex: glowTextures().mint,
-      scale: 15,
-      pos: [0, lampY, 0],
-      color: 0x70f8c4,
-      opacity: 0.65,
-    },
-    beam: {
-      color: 0x58c49a,
-      length: 26,
-      radiusTop: 0.7,
-      radiusBottom: 7.6,
-      opacity: 0.38,
-      sweepSpeed,
-      pos: [0, lampY, 0],
-      tilt: 0.22,
-      startYaw: dishAz,
-    },
-  });
-}
-
-function veridianMonument(def, h) {
-  const pal = factionPalette('veridian');
-  const rand = poiRand(def.id);
-  const as = makeAssembler();
-
-  const graphite = 0x2d3535;
-  const darkSlate = 0x232d2d;
-  const paleAlloy = 0x8a948c;
-  const sage = 0x55625a;
-  const emerald = 0x58c49a;
-
-  const spireH = 40 + rand() * 3.5;
-  const azOff = rand() * TAU;
-
-  // Crisp geometric hexagonal base plinth
-  as.add('stone', cyl(9.6, 10.8, 2.8, 6), darkSlate, { y: 1.4 });
-  as.add('stone', cyl(7.6, 8.6, 2.6, 6), graphite, { y: 4.0 });
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU;
-    addChamferBox(as, 'hull', 2.4, 3.8, 2.4, paleAlloy, {
-      x: Math.cos(a) * 8.6, y: 2.4, z: Math.sin(a) * 8.6, ry: -a,
-    });
-  }
-
-  // Sharp faceted basalt-and-alloy cornerstone monolith
-  addCarvedMonolith(as, 'stone', 6.4, spireH, 6.4, graphite, paleAlloy, { y: 5.0 });
-
-  // Flanking precision alloy corner blades
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * TAU + Math.PI * 0.25;
-    addChamferBox(as, 'hull', 1.4, spireH * 0.72, 2.6, i % 2 === 0 ? paleAlloy : sage, {
-      x: Math.cos(a) * 4.4, y: 5.0 + spireH * 0.36, z: Math.sin(a) * 4.4, ry: -a,
-    });
-  }
-
-  // Cantilevered assay calibration arms (3-fold corporate symmetry)
-  for (let i = 0; i < 3; i++) {
-    const a = azOff + (i / 3) * TAU;
-    const armY = 23 + (i % 2) * 5.5;
-    const tipX = Math.cos(a) * 10.6;
-    const tipZ = Math.sin(a) * 10.6;
-    addChamferBox(as, 'trim', 9.2, 0.9, 1.1, paleAlloy, {
-      x: Math.cos(a) * 6.0, y: armY, z: Math.sin(a) * 6.0, ry: -a,
-    });
-    // Vertical sighting probe at arm tip
-    addChamferBox(as, 'trim', 0.65, 5.4, 0.65, sage, { x: tipX, y: armY + 1.4, z: tipZ, ry: -a });
-    as.add('emit', octa(0.75), emerald, { x: tipX, y: armY + 4.4, z: tipZ });
-  }
-
-  // Inlaid emerald charter bands wrapping the monolith
-  for (let i = 0; i < 3; i++) {
-    const by = 14 + i * 9.5;
-    const bw = 6.2 - i * 0.85;
-    addChamferBox(as, 'emit', bw, 0.45, bw, emerald, { y: by });
-  }
-  const crownY = 5.0 + spireH + 0.8;
-  as.add('emit', octa(1.6), 0xd8fff0, { y: crownY });
-
-  return finishLandmark(def, 'monument', h, as, pal, {
-    stoneRough: 0.76,
-    hullRough: 0.48,
-    trimRough: 0.38,
-    emitHex: emerald,
-    emitIntensity: 1.25,
-    pulseSpeed: 1.35,
-    pulsePhase: rand() * TAU,
-    halo: {
-      tex: glowTextures().mint,
-      scale: 13,
-      pos: [0, crownY, 0],
-      color: 0x6af0be,
-      opacity: 0.55,
-    },
-  });
-}
-
-function veridianAnomaly(def, h) {
-  const pal = factionPalette('veridian');
-  const rand = poiRand(def.id);
-  const as = makeAssembler();
-
-  const graphite = 0x2d3535;
-  const darkSlate = 0x232d2d;
-  const paleAlloy = 0x8a948c;
-  const sage = 0x55625a;
-  const emerald = 0x58c49a;
-
-  const yaw = rand() * TAU;
-
-  // Rigid hexagonal alloy stabilization frame (two orthogonal ribbed rings)
-  addRibbedRing(as, 'hull', 17.5, 0.68, 6, graphite, { ry: yaw, ribHex: paleAlloy });
-  addRibbedRing(as, 'trim', 15.8, 0.52, 6, paleAlloy, { rx: Math.PI * 0.5, ry: yaw + Math.PI / 6, ribHex: sage });
-
-  // Three heavy structural anchor pylons spaced at 120 deg
-  for (let i = 0; i < 3; i++) {
-    const a = yaw + (i / 3) * TAU;
-    const cx = Math.cos(a) * 19.2;
-    const cz = Math.sin(a) * 19.2;
-    addChamferBox(as, 'hull', 3.4, 10.5, 3.8, darkSlate, {
-      x: cx, y: 0, z: cz, ry: -a,
-    });
-    // Truss collar linking outer pylon to inner emitter head
-    addTrussTower(as, 'trim', 6.8, 2.2, 1.3, 3, paleAlloy, {
-      x: Math.cos(a) * 18.2, y: 0, z: Math.sin(a) * 18.2, rz: Math.PI * 0.5, ry: -a,
-    });
-    // Inward-pointing emerald containment lens
-    addChamferBox(as, 'emit', 1.2, 2.8, 1.4, emerald, {
-      x: Math.cos(a) * 12.6, y: 0, z: Math.sin(a) * 12.6, ry: -a,
-    });
-  }
-
-  // Central faceted emerald crystal refraction core (makeCrystalMat)
-  const crystalMat = makeCrystalMat(h, {
-    color: 0x3ba882,
-    rimColor: 0x9effd8,
-    intensity: 1.3,
-    roughness: 0.14,
-    metalness: 0.20,
-    opacity: 0.90,
-  });
-  const crystalMesh = new THREE.Mesh(h.ownGeo(octa(5.4)), crystalMat);
-  crystalMesh.scale.set(0.88, 1.35, 0.88);
-  tagPiece(crystalMesh, def, 'anomaly');
-  h.addSpin(crystalMesh, 'y', 0.18 * (rand() > 0.5 ? 1 : -1));
-
-  return finishLandmark(def, 'anomaly', h, as, pal, {
-    hullRough: 0.48,
-    trimRough: 0.38,
-    emitHex: emerald,
-    emitIntensity: 1.25,
-    pulseSpeed: 1.5,
-    pulsePhase: rand() * TAU,
-    extras: [crystalMesh],
-    extraMats: [crystalMat],
-    extraEmitMats: [{ mat: crystalMat, base: 1.3 * 0.45, speed: 1.2, phase: rand() * TAU }],
-    anomaly: {
-      coreColor: 0x2e9472,
-      rimColor: 0x8effd2,
-      radius: 10.8,
-      opacity: 0.56,
-      speed: 0.95,
-    },
-  });
 }
 
 // ===========================================================================
@@ -1864,16 +1517,16 @@ function lamplighterAnomaly(def, h) {
 
 const BUILDERS = {
   freehold: {
-    wreck: freeholdLandmark('wreck'),
-    beacon: freeholdLandmark('beacon'),
-    monument: freeholdLandmark('monument'),
-    anomaly: freeholdLandmark('anomaly'),
+    wreck: animatedLandmark('wreck', buildFreeholdPlace, 1, [-.45, .24, 1]),
+    beacon: animatedLandmark('beacon', buildFreeholdPlace, 1.22, [-.45, .24, 1]),
+    monument: animatedLandmark('monument', buildFreeholdPlace, 1.4, [-.45, .24, 1]),
+    anomaly: animatedLandmark('anomaly', buildFreeholdPlace, 1.18, [-.45, .92, 1]),
   },
   veridian: {
-    wreck: veridianWreck,
-    beacon: veridianBeacon,
-    monument: veridianMonument,
-    anomaly: veridianAnomaly,
+    wreck: animatedLandmark('wreck', buildVeridianPlace, 2.9, [.55, .3, -1]),
+    beacon: animatedLandmark('beacon', buildVeridianPlace, 3.8, [.47, .22, -1]),
+    monument: animatedLandmark('monument', buildVeridianPlace, 4.2, [.48, .26, .87]),
+    anomaly: animatedLandmark('anomaly', buildVeridianPlace, 3.25, [.45, .92, -1]),
   },
   ferrous: {
     wreck: ferrousWreck,

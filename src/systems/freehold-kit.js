@@ -120,7 +120,7 @@ export function mark(p, txt, pos, w, h, rot, color = white) {
 
 // Each channel is written once, with a single index buffer. Avoid expanding
 // indexed spheres, toruses or glazing into repeated vertices during merging.
-function batch(parts) {
+export function batch(parts) {
   let count = 0,
     indexCount = 0;
   for (const { geometry: g } of parts) {

@@ -9018,10 +9018,15 @@ const w45merged = (parent) => (parent ? parent.children.filter((c) => c.isMesh
 // The Common Yard keeps two indexed detail levels. Each has a fixed hub
 // and a moving farm ring. Inspect direct children so a missing hub batch
 // cannot be substituted by a matching batch on the ring.
-const w45yardFrames = (station) => ['near', 'far'].flatMap((tier) => {
-  const layer = station?.getObjectByName('freehold-station-' + tier);
-  return [layer, layer?.children.find((c) => c.name === 'farm-ring')];
-});
+function w45yardFrames(station, faction) {
+  if (faction !== 'freehold' && faction !== 'veridian') return null;
+  const moving = faction === 'freehold' ? 'farm-ring' : 'mechanisms';
+  return ['near', 'far'].flatMap((tier) => {
+    const layer = station?.getObjectByName(faction + '-station-' + tier);
+    return [layer, layer?.children.find((c) => c.name === moving)];
+  });
+}
+const w45channels = (f) => f === 'veridian' ? ['paint', 'light'] : ['paint', 'light', 'glass'];
 const w45yardChannel = (frame, name) => frame?.children.find((c) => c.isMesh && c.name === 'station-' + name);
 const w45census = [];
 for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
@@ -9039,15 +9044,16 @@ for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
   const ringGroup = g.children.find((c) => c.isGroup) ?? null;
   const isGlb = g.userData?.glbStation === true;
   let directMeshes, ringMeshes, allMeshes, glowMesh;
-  const yard = f === 'freehold' ? w45yardFrames(g) : null;
+  const yard = w45yardFrames(g, f);
   if (yard) {
     directMeshes = w45merged(yard[0]);
     ringMeshes = w45merged(yard[1]);
     allMeshes = yard.flatMap(w45merged);
-    w38stationChecks.freeholdMergedChunks = yard[0]?.visible && yard[2]?.visible === false
-      && yard.every((frame) => w45merged(frame).length === 3
-        && ['paint', 'light', 'glass'].every((channel) => w45yardChannel(frame, channel)));
-    w38stationChecks.freeholdVertexColoured = allMeshes.length === 12 && allMeshes.every((mesh) => {
+    const channels = w45channels(f);
+    w38stationChecks[`${f}MergedChunks`] = yard[0]?.visible && yard[2]?.visible === false
+      && yard.every((frame) => w45merged(frame).length === channels.length
+        && channels.every((channel) => w45yardChannel(frame, channel)));
+    w38stationChecks[`${f}VertexColoured`] = allMeshes.length === 4 * channels.length && allMeshes.every((mesh) => {
       const { attributes, index } = mesh.geometry;
       return mesh.material.vertexColors && attributes.color.itemSize === 3
         && attributes.color.count === attributes.position.count
@@ -9098,7 +9104,8 @@ for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
     // render budget. Count detail on the near tier alone.
     const visible = new Set();
     g.traverseVisible((o) => { if (o.geometry) visible.add(o.geometry); });
-    w38stationChecks.freeholdMergeDiscipline = visible.size <= 8 && w45geos.size <= 14 && w45mats.size <= 8;
+    w38stationChecks[`${f}MergeDiscipline`] = visible.size <= 8 && w45geos.size <= (f === 'veridian' ? 10 : 14)
+      && w45mats.size <= 8;
     w45verts = [...directMeshes, ...ringMeshes].reduce((n, mesh) => n + mesh.geometry.attributes.position.count, 0);
   } else {
     w38stationChecks[`${f}MergeDiscipline`] = w45geos.size <= 8 && w45mats.size <= 8;
@@ -9211,15 +9218,17 @@ if (w38gBefore) {
   }
 }
 ctx38R.lastEvents = [{ type: 'systemLoaded', to: 'vd_survey' }];
+ctx38R.elapsed = 1 / 60;
 st38R.update(1 / 60); // the real consume: rebuild() then one frame of mesh life
 const w38gAfter = w38stationGroupOf(ctx38R);
-const w38ringAfter = w38gAfter ? (w38gAfter.children.find((c) => c.isGroup) ?? null) : null;
+const w38ringAfter = w38gAfter?.getObjectByName('OreIndexer');
 const w38rebuildChecks = {
   assetsTracked: w38tracked > 0,
   everyAssetDisposed: w38disposedRes.size === w38tracked && w38sharedDisposed === 0,
   oldGroupRemoved: !!w38gBefore && w38gBefore.parent === null,
   rebuiltNamed: !!w38gAfter && w38gAfter.name === 'veridian-station' && w38gAfter !== w38gBefore,
-  newRingGroupSpun: !!w38ringAfter && w38ringAfter.rotation.y > 0,
+  newRingGroupSpun: w38ringAfter?.isBone === true
+    && Math.abs(w38ringAfter.rotation.y + ctx38R.elapsed * Math.PI / 12) < 1e-8,
 };
 console.log('wave38 station rebuild:', JSON.stringify(w38rebuildChecks), `disposed=${w38disposedRes.size}/${w38tracked}`);
 if (!Object.values(w38rebuildChecks).every(Boolean)) { console.log('WAVE38 STATION REBUILD FAIL'); errors++; }
@@ -10365,15 +10374,15 @@ removeLiveShip(w42indyCtx, w42indy);
       root?.traverse((o) => { if (!found && o.isMesh && o.name === name) found = o; });
       return found;
     };
-    const yard = f === 'freehold' ? w45yardFrames(gA) : null;
+    const yard = w45yardFrames(gA, f);
     const hullA = yard ? w45yardChannel(yard[0], 'paint') : isGlb45 ? findNamed(gA, 'RIMWARD_HULL') : w45hullOf(gA);
     const hullB = isGlb45 ? findNamed(gB, 'RIMWARD_HULL') : w45hullOf(gB);
     const sameBatch = (a, b) => !!a && !!b
       && w45attrEq(a.geometry.attributes.position.array, b.geometry.attributes.position.array)
       && w45attrEq(a.geometry.attributes.color.array, b.geometry.attributes.color.array);
     if (yard) {
-      const second = w45yardFrames(gB);
-      w45checks.freeholdDeterminism = yard.every((frame, i) => ['paint', 'light', 'glass'].every((channel) => {
+      const second = w45yardFrames(gB, f);
+      w45checks[`${f}Determinism`] = yard.every((frame, i) => w45channels(f).every((channel) => {
         const a = w45yardChannel(frame, channel), b = w45yardChannel(second[i], channel);
         return sameBatch(a, b) && w45attrEq(a.geometry.index.array, b.geometry.index.array);
       }));
@@ -10392,7 +10401,18 @@ removeLiveShip(w42indyCtx, w42indy);
       for (let i = 0; i < attr?.count; i++) colors.add(probe.fromBufferAttribute(attr, i).getHex());
       return colors;
     };
-    if (yard) {
+    if (f === 'veridian') {
+      const paints = new Set([0x293438, 0x889697, 0x485254, 0x101a1f, 0x92958d, 0x397d72, 0x556562,
+        0xc59b55, 0xefeeda, 0xefece0, 0xbdbeb6, 0xe0a433, 0x205547]);
+      paletteOk = yard.every((frame, i) => {
+        const hull = w45yardChannel(frame, 'paint');
+        const colors = yardPalette(hull);
+        const required = [0x293438, 0x889697, 0x485254, 0x397d72, i % 2 ? 0x205547 : 0xc59b55];
+        const stray = [...colors].find((color) => !paints.has(color));
+        if (stray !== undefined) paletteStray = '#' + stray.toString(16);
+        return hull?.material.isMeshStandardMaterial && stray === undefined && required.every(hex => colors.has(hex));
+      });
+    } else if (yard) {
       // The approved paint and crop colours are baked in linear RGB. Test
       // the independent sRGB swatches across both tiers and both frames.
       const paints = new Set([0xa94131, 0x812c25, 0xe3cda8, 0xfff1d5, 0x517897, 0x8a9394, 0x36414c,
@@ -10446,7 +10466,19 @@ removeLiveShip(w42indyCtx, w42indy);
     // dark. Both the group's glow chunk and the ring's ringGlow carry the rule.
     let glowOk;
     let glowWorst = 'none';
-    if (yard) {
+    if (f === 'veridian') {
+      const lights = new Set([0x74bda4, 0xeafff0, 0xffb352, 0xc3d7b6, 0x72ffc2, 0x13f28a, 0x52ffcc]);
+      glowOk = yard.every((frame, i) => {
+        const lamp = w45yardChannel(frame, 'light');
+        const colors = yardPalette(lamp);
+        return lamp?.material.isMeshBasicMaterial && lamp.material.color.getHex() === 0xffffff
+          && colors.has(0x72ffc2) && colors.has(0x74bda4) && colors.has(i % 2 ? 0x52ffcc : 0xc3d7b6)
+          && [...colors].every(hex => lights.has(hex))
+          && (i !== 0 || (colors.has(0xeafff0) && colors.has(0xffb352)))
+          && (i !== 1 || colors.has(0x13f28a));
+      });
+      glowWorst = 'white multiplier, assay and navigation lamps';
+    } else if (yard) {
       // Colour now lives on the windows. The material multiplier must
       // remain neutral so the warm lamps and signal colours survive.
       const lights = new Set([0xffac48, 0xffedc9, 0xff3217, 0x56e4ff, 0xffca54, 0xff7f24]);
@@ -10563,7 +10595,35 @@ removeLiveShip(w42indyCtx, w42indy);
         single: grid.size > 0 && largest >= grid.size * 0.97,
       };
     }
-    const masses = yard ? yard.map((frame, i) => massCheck(w45yardChannel(frame, 'paint'), i >= 2)) : [massCheck(hullA)];
+    // Each of the two receiver heads, the ore wheel and the pilot tender
+    // is one rigid mass. Measure each independently, in physical units.
+    const spireParts = (frame, channel) => {
+      const mesh = w45yardChannel(frame, channel);
+      const { attributes, index } = mesh.geometry;
+      const position = attributes.position.clone().applyMatrix4(new THREE.Matrix4().makeScale(2.5, 2.5, 2.5));
+      if (!mesh.isSkinnedMesh) return [{ geometry: { attributes: { position }, index } }];
+      return mesh.skeleton.bones.map((_, bone) => {
+        const indices = [];
+        const vertices = [];
+        const remap = new Map();
+        for (const j of index.array) {
+          if (attributes.skinIndex.getX(j) !== bone) continue;
+          if (!remap.has(j)) {
+            remap.set(j, vertices.length / 3);
+            vertices.push(position.getX(j), position.getY(j), position.getZ(j));
+          }
+          indices.push(remap.get(j));
+        }
+        return { geometry: { attributes: { position: new THREE.Float32BufferAttribute(vertices, 3) },
+          index: new THREE.Uint32BufferAttribute(indices, 1) } };
+      });
+    };
+    const spire = f === 'veridian' ? yard.flatMap((frame) => {
+      const lights = spireParts(frame, 'light');
+      return spireParts(frame, 'paint').map((hull, i) => ({ hull, light: lights[i] }));
+    }) : null;
+    const masses = spire ? spire.map(({ hull }) => massCheck(hull, true)) :
+      yard ? yard.map((frame, i) => massCheck(w45yardChannel(frame, 'paint'), i >= 2)) : [massCheck(hullA)];
     const connectedNote = masses.map(m => m.note).join(' / ');
     w45checks[`${f}Connectedness`] = masses.every(m => m.connected);
     w45checks[`${f}SingleMass`] = masses.every(m => m.single);
@@ -10608,7 +10668,8 @@ removeLiveShip(w42indyCtx, w42indy);
     const w45basicOf = (root, hex) => (root ? root.children.find((c) => c.isMesh
       && c.material?.isMeshBasicMaterial && c.material.vertexColors === true
       && c.material.color.getHex() === hex) ?? null : null);
-    const seated = yard ? yard.flatMap(frame => ['light', 'glass'].map(channel =>
+    const seated = spire ? spire.map(({ hull, light }) => w45orphanPct(hull, light)) :
+      yard ? yard.flatMap(frame => ['light', 'glass'].map(channel =>
       w45orphanPct(w45yardChannel(frame, 'paint'), w45yardChannel(frame, channel)))) : isGlb45
       ? [
         w45orphanPct(hullA, findNamed(gA, 'RIMWARD_EMISSIVE')),

@@ -49,6 +49,26 @@ a re-authoring round while every gate stayed green.
 
 ## 1. What builds a ship now
 
+The Veridian Combine sculpts live under
+`scripts/ship_builders/veridian/sculpts/`. Run `node scripts/build-veridian-ships.mjs`
+to generate the 19 compressed GLBs. Append `--check` to verify them without
+writing. The Blender command in §2 with `veridian` refreshes the editable
+rest poses. Edit the survey and cargo mechanisms in `src/game/veridian-motion.js`.
+Rebuild the GLBs if the bind pose changes.
+
+Veridian and Freehold share the packing code in `scripts/build-rigged-ships.mjs`
+and the shader in `src/systems/mechanical-ships.js`. Veridian uses the emission
+channel in the glass batch to distinguish coated lenses from transparent
+canopies. The engine node stores the first nozzle and its extra sockets.
+The cruise flares, plumes and player afterburner follow each socket's joint
+and direction, including both pivoting drives on the Ace.
+
+The station, gate and four Veridian landmark types are built in the game from
+`src/systems/veridian-sculpts.js`. Their animation lives in
+`src/systems/veridian-places.js`. Fleet and scenery share the brushed finish
+from `src/systems/veridian-paint.js`. Run `npm run test:veridian-ships` and
+`npm run test:veridian-places` to check both paths.
+
 The Freehold Compact hulls come from the JavaScript sculpts under
 `scripts/ship_builders/freehold/sculpts/`. Run `node scripts/build-freehold-ships.mjs`
 to rebuild the 19 compressed GLBs or append `--check` to verify them without
@@ -128,7 +148,7 @@ look like a toy.
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b \
   -P scripts/build-ship-assets.py -- freehold --class=heavy,frigate
 
-# 2. compress the paths you rebuilt (Freehold and Beautiful are already compressed
+# 2. compress the paths you rebuilt (Freehold, Veridian and Beautiful are already compressed
 #    by their own generators and the compressor skips them)
 node scripts/compress-ship-assets.mjs freehold/heavy freehold/frigate
 

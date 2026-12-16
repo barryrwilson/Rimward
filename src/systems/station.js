@@ -777,7 +777,7 @@ function buildPlaceholderStation(ctx, systemId, def) {
 function stationRecord(ctx, kit, ringGroup, beaconY) {
   const { group, scheme } = kit;
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 8), kit.beaconMat);
-  beacon.position.set(0, beaconY, 0);
+  beacon.position.fromArray(kit.beaconPosition ?? [0, beaconY, 0]);
   group.add(beacon);
   const glowMat = new THREE.SpriteMaterial({
     map: makeGlowTexture(scheme.glowInner, scheme.glowOuter),
@@ -792,7 +792,7 @@ function stationRecord(ctx, kit, ringGroup, beaconY) {
   });
   const beaconGlow = new THREE.Sprite(beaconGlowMat);
   beaconGlow.scale.setScalar(30);
-  beaconGlow.position.set(0, beaconY, 0);
+  beaconGlow.position.copy(beacon.position);
   group.add(beaconGlow);
   ctx.scene.add(group);
   return {
