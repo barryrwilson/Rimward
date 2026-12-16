@@ -9,8 +9,8 @@
  * demand and caches its resolved model. Builders are thin wrappers around the
  * systems they pull from (npc.js for ships, station.js, gate.js, and others).
  *
- * NPC ship entries load the shared GLB asset templates. Beautiful and
- * Unknowables use the same asset and material path as every other faction.
+ * NPC ship entries share the live asset builder, including animated GLB
+ * sculpts and the Unknowables' shader-driven fields.
  */
 
 import * as THREE from 'three';

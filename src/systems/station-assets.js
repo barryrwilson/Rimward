@@ -25,8 +25,6 @@ export const STATION_GLB_FACTIONS = Object.freeze([
   'assembly',
   'congregation',
   'lamplighter',
-  'beautiful',
-  'unknowables',
   'independent',
   'hollow',
 ]);

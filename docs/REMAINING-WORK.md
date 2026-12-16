@@ -1,3 +1,15 @@
+## Beautiful Ones station, gate and landmarks
+
+The six living structures use the same builders in flight and in Models. The Cradle, The Stolen Womb and Moss retain their authored monuments. The wreck, beacon and anomaly are available through Models and the procedural landmark builders. The old station and gate GLBs remain available for asset tooling. Run `npm run test:beautiful-places` to check the transit opening, station bounds, distance detail, motion, visited state and resource disposal.
+
+## Unknowables station, gate and landmarks
+
+Implemented the faction's six scenery models with the fleet's field materials. The Quiet and the Hush-bound gate use the same builders in flight and in Models. The Veil has no authored landmark placements. Its four faction landmark designs are available through the catalog and procedural builders. Existing docking, gate and discovery rules are unchanged. Run `npm run test:unknowable-places` to check bounds, animation, detail levels, visited state and disposal.
+
+## The Unknowables fleet
+
+Implemented the six approved animated fields in the shared ship builder for player hulls, NPCs and previews. The game loads their geometry and shaders on demand. The old GLBs remain on disk for asset tooling. `npm run ships:measure` checks the live fields against class sizes and collision bounds. `npm run test:unknowable-ships` covers detail levels, livery, motion and resource release.
+
 ## Faction War economy, standing cycle, cross-stacking & negative-standing Outfitting balance — #506
 
 Implemented on `fix/issue-506-war-economy-balance`. Single-employer Faction War is now genuinely profitable after Restitution (`+3,960 UU` net per 8-strike Stranger→Known cycle vs `0 UU` before; `~11,970 UU/hr` net over a 2-hour career funding mid-tier Shipyard hulls cleanly), cross-faction duplicate-bounty stacking on the exact same patrol record is closed across boards, accepts, and legacy-save settlement, sanctioned war kills drop target standing by `-3` total (`-1` sanctioned kill + `-2` war settlement, giving 8 strikes before `< -25` gate lockout instead of 3 while keeping uncontracted/civilian kills at `-5`), and basic universal T1–T2 Outfitting stays open down to standing `-15` with a `+20%` hostile-dock surcharge so two-sided war pilots are not hard-locked out of basic refits at `-1` — while preserving Wave 80/80w/83/111 contracts, `PATROL_REWARD = 300`, `KILL_STANDING_DELTA = -5`, `WAR_TARGET_DELTA = -2`, `RESTITUTION_UU = 1200` / `REMOTE_RESTITUTION_UU = 1500`, T3/T4 rank gates, Shipyard `< 0` hull refusal, `0` new `WORLD_FIELDS`, `0` new `EVENT_TYPES`, `0` new keys/digits/SKUs/gauges, exact boot RNG parity (`72,386` boot draws), and Agent API `VERSION = 2`:

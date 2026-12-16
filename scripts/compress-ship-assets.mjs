@@ -32,9 +32,14 @@ const paths = wanted.length === 0
     const key = relative(assetsRoot, path).replaceAll('\\', '/');
     return wanted.some((prefix) => key === prefix || key.startsWith(`${prefix}/`));
   });
+let compressed = 0;
 for (const path of paths) {
+  // Beautiful assets are already compressed by build-beautiful-ships.mjs.
+  // Requantizing each surface independently breaks its shared stroke frame.
+  if (relative(assetsRoot, path).replaceAll('\\', '/').startsWith('beautiful/')) continue;
   const document = await io.read(path);
   await document.transform(meshopt({ encoder: MeshoptEncoder, level: 'high' }));
   await io.write(path, document);
+  compressed++;
 }
-console.log(`Meshopt-compressed ${paths.length} ship LOD files.`);
+console.log(`Meshopt-compressed ${compressed} ship LOD files.`);

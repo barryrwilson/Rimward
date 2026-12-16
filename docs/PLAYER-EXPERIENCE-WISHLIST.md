@@ -1,4 +1,17 @@
 # RIMWARD Player-Experience Wishlist
+
+## Beautiful Ones structures
+
+Implemented. The Cradle opens its layered crown over five living berths. The jump gate frames the stars with curled shells and gold and turquoise pearls. In **Models**, search for **Beautiful Ones** to see the station, gate, broken rib cage, beacon, suspended pearl monument and spiral anomaly alongside the fleet.
+
+## The Quiet and the Unknowables gate
+
+Implemented. In The Veil, two streams of cells travel around The Quiet. A braided rim frames the jump to the Hush. In **Models**, search for **Unknowables** to inspect both structures and the wreck, beacon, monument and anomaly. Zoom in to watch the currents independently of the turntable.
+
+## The Unknowables fleet
+
+Implemented. Open **Models** and search for **Unknowables** to inspect all six classes. Follow the currents between the Frigate’s branches or watch the cells stream along the Freighter. Pirates have warmer highlights. Reduced motion holds the currents and cells still.
+
 ## A deliberate double-agent choice — #240
 
 Implemented and verified on candidate `c0a20d32`: a new exclusive Red Ledger

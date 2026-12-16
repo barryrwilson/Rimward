@@ -801,9 +801,15 @@ export function initModelsBrowser(ctx) {
       showBuildError(entry, new Error('Model loader returned no object'));
       return;
     }
+    // The animation loop looks up the mounted entry by id. Synchronous
+    // sculpts need the same update and LOD callbacks as loaded assets.
+    if (!entry.load) builtModels.set(entry.id, built);
     currentObject = built.object;
     modelGroup.add(currentObject);
-    const stats = computeStats(currentObject);
+    // Fields arrive with every distance tier already attached. Report the
+    // detailed sculpt once, including its individually instanced cells.
+    const stats = computeStats(currentObject.userData.field
+      ? currentObject.userData.lod.levels[0].object : currentObject);
     const { center, radius, size } = measureModel(currentObject);
     // A livery swap is the same sculpt in a different material set, so
     // re-framing it would read as a bug. Only a new model re-frames.
@@ -851,15 +857,14 @@ export function initModelsBrowser(ctx) {
     let triangleCount = 0;
 
     object.traverse((child) => {
+      if (child.parent?.userData.fieldTier > 0) return;
       if (child.isMesh) {
         meshCount++;
         const geom = child.geometry;
         if (geom) {
-          if (geom.index) {
-            triangleCount += geom.index.count / 3;
-          } else if (geom.attributes.position) {
-            triangleCount += geom.attributes.position.count / 3;
-          }
+          const vertices = geom.index?.count ?? geom.attributes.position?.count ?? 0;
+          const instances = child.isInstancedMesh ? child.count : geom.instanceCount;
+          triangleCount += vertices / 3 * (Number.isFinite(instances) ? instances : 1);
         }
       } else if (child.isPoints || child.isSprite) {
         meshCount++;
@@ -932,7 +937,10 @@ export function initModelsBrowser(ctx) {
     // looked down the length and a 78-unit freighter projected to almost
     // nothing however tightly the box was fitted. From the side the long axis
     // spans the viewport and the class silhouette is what a reviewer sees first.
-    const direction = new THREE.Vector3(1, 0.42, 0.34).normalize();
+    const direction = new THREE.Vector3(1, 0.42, 0.34);
+    // Some models have a viewing axis of their own, such as an open gate.
+    if (currentObject?.userData.previewDirection) direction.fromArray(currentObject.userData.previewDirection);
+    direction.normalize();
 
     // Extent of the box as seen from `direction`: project the half-extents onto
     // the camera's right and up vectors. abs() on each term is the support
