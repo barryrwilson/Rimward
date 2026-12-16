@@ -220,7 +220,7 @@ function gateShared() {
   function ensureOverlayShared() {
     if (ovShared) return;
     const sphere = new THREE.SphereGeometry(1, 8, 6);
-    const arcRing = new THREE.TorusGeometry(1, 0.02, 6, 48, Math.PI * 0.55);
+    const arcRing = new THREE.TorusGeometry(1, 0.0026, 6, 68, Math.PI * 0.55);
     sphere.userData.shared = true;
     arcRing.userData.shared = true;
     ovShared = { sphere, arcRing };
@@ -272,6 +272,13 @@ function animateAssembly(a, elapsed, dt, reducedMotion, charging = false, jumpPr
     const restOpacity = 0.22 + 0.78 * sProx;
     glowOpacity = charging ? Math.min(1, restOpacity + jumpProgress * 0.85) : restOpacity;
     proxScale = charging ? 1 : 0.66 + 0.34 * sProx;
+  }
+  if (a.field) {
+    a.field.animate(elapsed, reducedMotion);
+    a.field.power.value = charging ? 1 + jumpProgress * .68 : 1;
+    // Keep the destination visible through the open lens, including
+    // at the start of charging. Brightness builds with the charge.
+    glowOpacity *= .14 + (charging ? .86 * jumpProgress : 0);
   }
   a.glow.material.opacity = glowOpacity;
   a.glow.scale.setScalar(
@@ -451,6 +458,7 @@ function buildAssembly(gateDef, faction, beautiful) {
   let updateLod = null;
   let releaseAsset = null;
   let isGlbGate = false;
+  let field = null;
   let beaconPos = [0, RING_RADIUS + RING_TUBE + 8, 0];
   let disposeMats;
   let disposeGeos;
@@ -469,12 +477,11 @@ function buildAssembly(gateDef, faction, beautiful) {
     disposeGeos = [];
   } else {
     const spec = Object.hasOwn(GATE_BUILDERS, faction) ? GATE_BUILDERS[faction] : GATE_BUILDERS.independent;
-    const mounted = mountGateSculpt(
-      group,
-      spec,
-      st,
-      seedFromParts(faction, gpKey(gateDef), String(gateDef.to)),
-    );
+    const mounted = spec.mount
+      ? spec.mount(group)
+      : mountGateSculpt(group, spec, st, seedFromParts(faction, gpKey(gateDef), String(gateDef.to)));
+    field = mounted.field ?? null;
+    updateLod = mounted.updateLod ?? null;
     ring = mounted.hull;
     chevrons = mounted.shutter;
     hullMat = mounted.hullMat;
@@ -541,7 +548,7 @@ function buildAssembly(gateDef, faction, beautiful) {
   group.lookAt(0, 0, 0);
 
   const a = {
-    group, ring, chevrons, glow, beacon, swirl, swirlArr, swirlBase, swirlZ, swirlPhase: 0,
+    group, ring, field, chevrons, glow, beacon, swirl, swirlArr, swirlBase, swirlZ, swirlPhase: 0,
     to: gateDef.to, x: gp[0], y: gp[1], z: gp[2],
     overlayAnims: null, budMats: null, overlayMats: null,
     hexFrame: null, hexMat: null, arms: null, lamps: null, lampMats: null, lampBlend: null,
@@ -1097,6 +1104,7 @@ export function buildGateModel(faction = 'independent', opts = {}) {
   // Build the assembly using the same builder as live gates.
   const a = buildAssembly(gateDef, faction, beautiful);
   a.group.name = `${faction}-gate`;
+  if (a.field) a.group.userData.previewDirection = [.35, .18, 1];
 
   // Add junction extras if hub option is set.
   if (hub && routes > 0) {

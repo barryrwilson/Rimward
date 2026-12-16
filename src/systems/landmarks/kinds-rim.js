@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { makePlaceField, withPlaceRandom } from '../unknowable-places.js';
+import * as sculpts from './unknowable-sculpts.js';
 import { withoutGlobalRandom } from '../../game/random-scope.js';
 import {
   TAU, EMPTY, GEO, poiRand, tagPiece, makeAssembler, hullMat, emitMat,
@@ -22,7 +24,7 @@ import {
  *   - assembly     : recursive self-similar probe/archive modules, copy-error drift, teal optics
  *   - congregation : midnight-blue & silver gothic arches, Wakeglass lancets, candle amber
  *   - beautiful    : grown nacre/bone/membrane xenobiology, gilt tendrils, mint/opal bioluminescence
- *   - unknowables  : ZERO HULL — sparse obsidian anchors, nested magnetic loops, lensing fields
+ *   - unknowables  : ruptured cells, signal plumes, memory arches and an eclipsed vortex
  *   - hollow       : weathered cold slate, jagged ice-rime frost plates, lonely dim-violet glow
  *   - independent  : rugged kitbashed frontier steel/ochre hardware, warm amber utility lamps
  *
@@ -63,14 +65,6 @@ const CONGREGATION_PAL = Object.freeze({
   amberHot: 0xffe0a8,
   wakeglass: 0x8a7bd8,
   wakeglassDeep: 0x48426f,
-});
-
-const UNKNOWABLES_PAL = Object.freeze({
-  obsidian: 0x1e2024,
-  obsidianDark: 0x141414,
-  uv: 0x665fac,
-  cyan: 0x6fd8e8,
-  gold: 0xffe8b0,
 });
 
 const HOLLOW_PAL = Object.freeze({
@@ -1346,357 +1340,24 @@ function beautifulAnomaly(def, h) {
 }
 
 // ===========================================================================
-// 4. UNKNOWABLES — ZERO HULL: dark obsidian anchors, coherent energy fields
+// 4. UNKNOWABLES — fields left behind by the fleet.
 // ===========================================================================
 
-function unknowablesWreck(def, h) {
-  const rand = poiRand(def.id);
-  const P = UNKNOWABLES_PAL;
-  const as = makeAssembler();
-
-  // 8 shattered levitating dark obsidian anchor monoliths drifting out of alignment (ZERO HULL)
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * TAU + (rand() - 0.5) * 0.45;
-    const dist = 14 + rand() * 7.5;
-    const py = (rand() - 0.5) * 14;
-    const geo = i % 2 === 0 ? makeCrystalGeo(1.1 + rand() * 0.5, 5.2 + rand() * 3.0, 0.6) : octa(1.6 + rand() * 0.7);
-    as.add('hull', geo, i % 3 === 0 ? P.obsidianDark : P.obsidian, {
-      x: Math.cos(a) * dist,
-      y: py,
-      z: Math.sin(a) * dist,
-      rx: (rand() - 0.5) * 1.4,
-      ry: rand() * TAU,
-      rz: (rand() - 0.5) * 1.4,
+function fieldLandmark(kind, scale) {
+  return (def, h) => withPlaceRandom(() => {
+    const field = makePlaceField('unknowables-' + kind, sculpts[kind], scale);
+    const dim = h.registerDimmable(def.id, 'visited');
+    dim.onDim.push((_, factor) => { field.power.value = factor; });
+    field.group.traverse((part) => {
+      tagPiece(part, def, kind);
+      if (part.geometry) h.ownGeo(part.geometry);
+      if (part.material) h.ownMat(part.material);
     });
-  }
-
-  // Static snapped luminous arc fragments suspended around the collapse
-  for (let i = 0; i < 3; i++) {
-    const arcLen = 1.0 + rand() * 0.9;
-    as.add('emit', torus(12.5 + i * 3.2, 0.24, 6, 18, arcLen), i === 1 ? P.gold : P.uv, {
-      x: (rand() - 0.5) * 3.5,
-      y: (rand() - 0.5) * 3.5,
-      z: (rand() - 0.5) * 3.5,
-      rx: 0.6 + i * 0.85,
-      ry: i * 1.2 + rand() * 0.6,
-      rz: 0.4 + i * 0.5,
-    });
-  }
-
-  const root = makeRoot(def, 'wreck', 'unknowables-wreck');
-  const geos = as.build();
-  const obsMat = hullMat(h, { roughness: 0.26, metalness: 0.22 });
-  const arcMat = emitMat(h, { intensity: 1.35, opacity: 0.86, transparent: true });
-  attachMerged(root, def, 'wreck', geos, h, { hull: obsMat, emit: arcMat });
-
-  // 2 slowly tumbling broken cyan/gold arc shards
-  const sputterMat = h.ownMat(new THREE.MeshStandardMaterial({
-    color: 0x0a1018, emissive: P.cyan, emissiveIntensity: 1.45,
-    roughness: 0.2, metalness: 0.1, transparent: true, opacity: 0.88,
-  }));
-  addSpinMesh(root, def, 'wreck', torus(14.8, 0.22, 6, 18, 1.45), sputterMat, h, {
-    rot: [0.9, 0.4, 0.5], axis: 'y', speed: 0.19,
+    // One clock drives all layers and both tiers.
+    h.addShader(field);
+    h.addLod(field.updateLod);
+    return field.group;
   });
-  addSpinMesh(root, def, 'wreck', torus(18.2, 0.18, 6, 16, 1.15), sputterMat, h, {
-    rot: [-0.7, 1.1, -0.3], axis: 'x', speed: -0.14,
-  });
-
-  const halo = makeHalo(h, def, 'wreck', industrialGlow().violet, 18, new THREE.Vector3(0, 0, 0));
-  halo.mat.color.setHex(P.uv);
-  halo.mat.opacity = 0.55;
-  root.add(halo.sprite);
-
-  const d = h.registerDimmable(def.id, 'visited', [
-    { mat: arcMat, base: 1.35 },
-    { mat: sputterMat, base: 1.45 },
-  ], [
-    { mat: obsMat, base: obsMat.color.clone() },
-    { mat: halo.mat, base: halo.mat.color.clone() },
-  ]);
-  bindEmitDim(d, arcMat, 1.35);
-  bindEmitDim(d, sputterMat, 1.45);
-  h.addPulse(arcMat, 1.35, d, 2.7, rand() * TAU);
-  h.addPulse(sputterMat, 1.45, d, 3.8, rand() * TAU);
-
-  // Sputtering asymmetric ultraviolet-cyan anomaly core
-  const field = makeAnomalyField(h, def, 'wreck', {
-    coreColor: P.cyan,
-    rimColor: P.uv,
-    radius: 8.4,
-    opacity: 0.62,
-    speed: 1.4,
-    dimRef: d,
-  });
-  field.mesh.scale.set(1.18, 0.84, 1.04);
-  root.add(field.object);
-  return root;
-}
-
-function unknowablesBeacon(def, h) {
-  const rand = poiRand(def.id);
-  const P = UNKNOWABLES_PAL;
-  const as = makeAssembler();
-
-  // Vertical alignment of 6 levitating dark obsidian prisms (gaps between — ZERO HULL mast)
-  const yPositions = [3.5, 10.5, 18.0, 25.5, 33.0, 40.0];
-  for (let i = 0; i < yPositions.length; i++) {
-    const r = i === 2 ? 1.7 : 1.05 + (i % 2) * 0.35;
-    const hPrism = i === 2 ? 5.6 : 4.2;
-    as.add('hull', makeCrystalGeo(r, hPrism, 0.5), i % 2 ? P.obsidian : P.obsidianDark, {
-      y: yPositions[i], ry: i * 0.52,
-    });
-    // Tiny hovering white-gold harmonic node paired with prism
-    as.add('emit', octa(0.55), i % 2 === 0 ? P.gold : P.cyan, { y: yPositions[i] + 3.2 });
-  }
-
-  const root = makeRoot(def, 'beacon', 'unknowables-beacon');
-  const geos = as.build();
-  const obsMat = hullMat(h, { roughness: 0.24, metalness: 0.22 });
-  const nodeMat = emitMat(h, { intensity: 1.5 });
-  attachMerged(root, def, 'beacon', geos, h, { hull: obsMat, emit: nodeMat });
-
-  // 3 nested counter-rotating cyan & white-gold magnetic loops centered at y = 21
-  // (outer + inner cyan loops merged into one spinning gyro, crossed by gold loop -> 2 draw calls)
-  const cyanLoopAs = makeAssembler();
-  cyanLoopAs.add('loop', torus(15.6, 0.22, 6, 32), P.cyan, { rx: Math.PI * 0.5, ry: 0.2, rz: 0.25 });
-  cyanLoopAs.add('loop', torus(9.0, 0.18, 6, 24), P.cyan, { rx: 1.15, ry: -0.5, rz: 0.3 });
-  const cyanLoopGeos = cyanLoopAs.build();
-  const loopCyan = emitMat(h, { intensity: 1.4, opacity: 0.9, transparent: true });
-  const loopGold = h.ownMat(new THREE.MeshStandardMaterial({
-    color: 0x141008, emissive: P.gold, emissiveIntensity: 1.35,
-    roughness: 0.2, metalness: 0.1, transparent: true, opacity: 0.88,
-  }));
-  addSpinMesh(root, def, 'beacon', cyanLoopGeos.loop, loopCyan, h, {
-    pos: [0, 21, 0], axis: 'y', speed: 0.32,
-  });
-  addSpinMesh(root, def, 'beacon', torus(12.2, 0.20, 6, 28), loopGold, h, {
-    pos: [0, 21, 0], rot: [0.55, 0.4, 0.85], axis: 'x', speed: -0.36,
-  });
-
-  const halo = makeHalo(h, def, 'beacon', industrialGlow().cool, 16, new THREE.Vector3(0, 21, 0));
-  halo.mat.color.setHex(P.cyan);
-  halo.mat.opacity = 0.6;
-  root.add(halo.sprite);
-
-  const d = h.registerDimmable(def.id, 'visited', [
-    { mat: nodeMat, base: 1.5 },
-    { mat: loopCyan, base: 1.4 },
-    { mat: loopGold, base: 1.35 },
-  ], [
-    { mat: obsMat, base: obsMat.color.clone() },
-    { mat: halo.mat, base: halo.mat.color.clone() },
-  ]);
-  bindEmitDim(d, nodeMat, 1.5);
-  bindEmitDim(d, loopCyan, 1.4);
-  bindEmitDim(d, loopGold, 1.35);
-  h.addPulse(nodeMat, 1.5, d, 2.2, rand() * TAU);
-  h.addPulse(loopCyan, 1.4, d, 1.5, rand() * TAU);
-
-  // Resonant lens core + piercing ultraviolet-cyan vertical beam (reaches ~50 u)
-  const coreField = makeAnomalyField(h, def, 'beacon', {
-    coreColor: P.cyan,
-    rimColor: P.uv,
-    radius: 4.8,
-    opacity: 0.58,
-    speed: 1.15,
-    pos: [0, 21, 0],
-    dimRef: d,
-  });
-  root.add(coreField.object);
-
-  const beam = makeBeaconBeam(h, def, 'beacon', {
-    color: P.cyan,
-    length: 28,
-    radiusTop: 0.65,
-    radiusBottom: 5.2,
-    opacity: 0.38,
-    sweepSpeed: 0.16,
-    pos: [0, 21, 0],
-    tilt: -Math.PI * 0.5,
-    dimRef: d,
-  });
-  root.add(beam.object);
-  return root;
-}
-
-function unknowablesMonument(def, h) {
-  const rand = poiRand(def.id);
-  const P = UNKNOWABLES_PAL;
-  const as = makeAssembler();
-
-  // Floating octa-grid of 12 dark obsidian anchors (ZERO connecting struts/hull; ~46 u tall × 32 u wide)
-  const anchorPts = [
-    [0, 44, 0], [0, 2, 0],
-    [15, 23, 0], [-15, 23, 0], [0, 23, 15], [0, 23, -15],
-    [9.5, 34, 9.5], [-9.5, 34, 9.5], [9.5, 34, -9.5], [-9.5, 34, -9.5],
-    [9.5, 12, -9.5], [-9.5, 12, 9.5],
-  ];
-  for (let i = 0; i < anchorPts.length; i++) {
-    const [ax, ay, az] = anchorPts[i];
-    as.add('hull', makeCrystalGeo(0.95, 3.6, 0.5), i % 2 ? P.obsidian : P.obsidianDark, {
-      x: ax, y: ay, z: az, ry: i * 0.4,
-    });
-  }
-
-  // Concentric glowing ultraviolet & cyan energy rings connecting the memory-lattice visually
-  as.add('emit', torus(15.0, 0.18, 6, 36), P.uv, { y: 23, rx: Math.PI * 0.5 });
-  as.add('emit', torus(13.4, 0.15, 6, 32), P.cyan, { y: 34, rx: Math.PI * 0.5 });
-  as.add('emit', torus(13.4, 0.15, 6, 32), P.cyan, { y: 12, rx: Math.PI * 0.5 });
-  as.add('emit', torus(20.5, 0.16, 6, 40), P.uv, { y: 23, ry: Math.PI * 0.25 });
-  as.add('emit', torus(20.5, 0.16, 6, 40), P.gold, { y: 23, ry: -Math.PI * 0.25 });
-
-  // Hovering crystalline memory nodes merged into crystal channel
-  const crystalAs = makeAssembler();
-  crystalAs.add('crystal', makeCrystalGeo(3.2, 10.5, 0.52), P.cyan, { y: 23 });
-  const nodeOffsets = [
-    [0, 35, 0], [0, 11, 0],
-    [10, 23, 0], [-10, 23, 0], [0, 23, 10], [0, 23, -10],
-  ];
-  for (let i = 0; i < nodeOffsets.length; i++) {
-    const [nx, ny, nz] = nodeOffsets[i];
-    crystalAs.add('crystal', makeCrystalGeo(1.15, 4.2, 0.55), i < 2 ? P.gold : P.cyan, {
-      x: nx, y: ny, z: nz,
-    });
-  }
-
-  const root = makeRoot(def, 'monument', 'unknowables-monument');
-  const geos = as.build();
-  const cGeos = crystalAs.build();
-  const obsMat = hullMat(h, { roughness: 0.24, metalness: 0.22 });
-  const ringMat = emitMat(h, { intensity: 1.3, opacity: 0.84, transparent: true });
-  const crystalMat = makeCrystalMat(h, {
-    color: P.cyan,
-    rimColor: P.gold,
-    intensity: 1.35,
-    opacity: 0.9,
-  });
-  attachMerged(root, def, 'monument', geos, h, { hull: obsMat, emit: ringMat });
-  attachMerged(root, def, 'monument', cGeos, h, { crystal: crystalMat });
-
-  // Gently spinning inner white-gold harmonic ring
-  const spinMat = h.ownMat(new THREE.MeshStandardMaterial({
-    color: 0x101014, emissive: P.gold, emissiveIntensity: 1.25,
-    roughness: 0.2, metalness: 0.1, transparent: true, opacity: 0.85,
-  }));
-  addSpinMesh(root, def, 'monument', torus(9.6, 0.16, 6, 28), spinMat, h, {
-    pos: [0, 23, 0], rot: [0.45, 0.2, 0.3], axis: 'y', speed: 0.14,
-  });
-
-  const halo = makeHalo(h, def, 'monument', industrialGlow().violet, 17, new THREE.Vector3(0, 23, 0));
-  halo.mat.color.setHex(P.uv);
-  halo.mat.opacity = 0.54;
-  root.add(halo.sprite);
-
-  const crystalEmBase = 1.35 * 0.45;
-  const d = h.registerDimmable(def.id, 'visited', [
-    { mat: ringMat, base: 1.3 },
-    { mat: spinMat, base: 1.25 },
-    { mat: crystalMat, base: crystalEmBase },
-  ], [
-    { mat: obsMat, base: obsMat.color.clone() },
-    { mat: crystalMat, base: crystalMat.color.clone() },
-    { mat: halo.mat, base: halo.mat.color.clone() },
-  ]);
-  bindEmitDim(d, ringMat, 1.3);
-  bindEmitDim(d, spinMat, 1.25);
-  bindEmitDim(d, crystalMat, crystalEmBase);
-  h.addPulse(ringMat, 1.3, d, 0.95, rand() * TAU);
-  h.addPulse(crystalMat, crystalEmBase, d, 1.2, rand() * TAU);
-  return root;
-}
-
-function unknowablesAnomaly(def, h) {
-  const rand = poiRand(def.id);
-  const P = UNKNOWABLES_PAL;
-  const as = makeAssembler();
-
-  // 4 sparse perimeter dark obsidian anchor shards marking the ~44 u boundary
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * TAU + 0.4;
-    as.add('hull', makeCrystalGeo(0.95, 4.4, 0.55), P.obsidian, {
-      x: Math.cos(a) * 21.5,
-      y: (i % 2 === 0 ? 1 : -1) * 5.2,
-      z: Math.sin(a) * 21.5,
-      rx: 0.35,
-      ry: a,
-    });
-  }
-  // White-gold singularity kernel
-  as.add('emit', octa(2.4), P.gold, {});
-
-  const root = makeRoot(def, 'anomaly', 'unknowables-anomaly');
-  const geos = as.build();
-  const obsMat = hullMat(h, { roughness: 0.22, metalness: 0.22 });
-  const coreMat = emitMat(h, { intensity: 1.6 });
-  attachMerged(root, def, 'anomaly', geos, h, { hull: obsMat, emit: coreMat });
-
-  // Triple perpendicular spinning ultraviolet / cyan / white-gold lensing arcs
-  // (UV + gold orthogonal pair merged into 1 counter-spinning gyro + cyan orthogonal arc -> 2 draw calls)
-  const gyroAs = makeAssembler();
-  gyroAs.add('arcs', torus(20.4, 0.24, 6, 36), P.uv, { rx: 0.15, ry: 0.2, rz: 0.05 });
-  gyroAs.add('arcs', torus(13.2, 0.2, 6, 28), P.gold, { rx: 0.4, ry: Math.PI * 0.5, rz: -0.3 });
-  const gyroGeos = gyroAs.build();
-  const arcGyro = emitMat(h, { intensity: 1.45, opacity: 0.88, transparent: true });
-  const arcCyan = h.ownMat(new THREE.MeshStandardMaterial({
-    color: 0x081218, emissive: P.cyan, emissiveIntensity: 1.45,
-    roughness: 0.18, metalness: 0.1, transparent: true, opacity: 0.9,
-  }));
-  addSpinMesh(root, def, 'anomaly', gyroGeos.arcs, arcGyro, h, {
-    axis: 'y', speed: 0.26,
-  });
-  addSpinMesh(root, def, 'anomaly', torus(16.8, 0.22, 6, 32), arcCyan, h, {
-    rot: [Math.PI * 0.5, 0.35, 0.2], axis: 'x', speed: -0.34,
-  });
-
-  // 8 orbiting luminous plasma cells merged into 1 spinning draw call
-  const cellAs = makeAssembler();
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * TAU;
-    const r = 13.8 + (i % 2) * 3.8;
-    cellAs.add('cells', octa(0.95 + (i % 3) * 0.2), i % 2 === 0 ? P.cyan : P.gold, {
-      x: Math.cos(a) * r,
-      y: Math.sin(i * 1.6) * 4.8,
-      z: Math.sin(a) * r,
-    });
-  }
-  const cellGeos = cellAs.build();
-  const cellMat = emitMat(h, { intensity: 1.55 });
-  const cellMesh = new THREE.Mesh(h.ownGeo(cellGeos.cells), cellMat);
-  tagPiece(cellMesh, def, 'anomaly');
-  root.add(cellMesh);
-  h.addSpin(cellMesh, 'y', -0.26);
-
-  const halo = makeHalo(h, def, 'anomaly', industrialGlow().violet, 22, new THREE.Vector3(0, 0, 0));
-  halo.mat.color.setHex(P.uv);
-  halo.mat.opacity = 0.62;
-  root.add(halo.sprite);
-
-  const d = h.registerDimmable(def.id, 'visited', [
-    { mat: coreMat, base: 1.6 },
-    { mat: arcGyro, base: 1.45 },
-    { mat: arcCyan, base: 1.45 },
-    { mat: cellMat, base: 1.55 },
-  ], [
-    { mat: obsMat, base: obsMat.color.clone() },
-    { mat: halo.mat, base: halo.mat.color.clone() },
-  ]);
-  bindEmitDim(d, coreMat, 1.6);
-  bindEmitDim(d, arcGyro, 1.45);
-  bindEmitDim(d, arcCyan, 1.45);
-  bindEmitDim(d, cellMat, 1.55);
-  h.addPulse(coreMat, 1.6, d, 1.9, rand() * TAU);
-  h.addPulse(cellMat, 1.55, d, 2.3, rand() * TAU);
-
-  const field = makeAnomalyField(h, def, 'anomaly', {
-    coreColor: P.cyan,
-    rimColor: P.uv,
-    radius: 9.2,
-    opacity: 0.68,
-    speed: 1.25,
-    dimRef: d,
-  });
-  root.add(field.object);
-  return root;
 }
 
 // ===========================================================================
@@ -2313,10 +1974,10 @@ const RIM_BUILDERS = Object.freeze({
     anomaly: beautifulAnomaly,
   }),
   unknowables: Object.freeze({
-    wreck: unknowablesWreck,
-    beacon: unknowablesBeacon,
-    monument: unknowablesMonument,
-    anomaly: unknowablesAnomaly,
+    wreck: fieldLandmark('wreck', 4.6),
+    beacon: fieldLandmark('beacon', 5.1),
+    monument: fieldLandmark('monument', 5),
+    anomaly: fieldLandmark('anomaly', 4.4),
   }),
   hollow: Object.freeze({
     wreck: hollowWreck,

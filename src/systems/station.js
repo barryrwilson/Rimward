@@ -27,6 +27,7 @@ import {
   primeStationAsset,
   buildStationAsset,
 } from './station-assets.js';
+import { withPlaceRandom } from './unknowable-places.js';
 import { assembleUnknowablesStation, UNKNOWABLES_STATION_PATH } from './stations/unknowables.js'; // wave 94: dedicated Unknowables origin dock
 import { detailBuilder } from './station-detail.js'; // waves 43-45: merged-geometry detail kit
 import { freeholdStation } from './stations/freehold.js'; // wave 45: one detail sculpt module per faction
@@ -520,13 +521,18 @@ function makeGlowTexture(inner, outer) {
 
 function buildUnknowablesStation(ctx, systemId, def) {
   const scheme = schemeFor(def);
-  const kit = assembleUnknowablesStation(def, scheme);
-  return stationRecord(ctx, {
-    scheme,
-    group: kit.group,
-    lightMat: kit.lightMat,
-    beaconMat: kit.beaconMat,
-  }, kit.ringGroup, DETAIL_BEACON_Y);
+  return withPlaceRandom(() => {
+    const kit = assembleUnknowablesStation(def, scheme);
+    const record = stationRecord(ctx, { ...kit, scheme }, kit.ringGroup, DETAIL_BEACON_Y);
+    record.field = kit.field;
+    record.updateLod = kit.field.updateLod;
+    // The field carries its own light. Keep both navigation sprites subtle.
+    for (const child of record.group.children) {
+      if (child.isSprite) child.scale.setScalar(child.position.y > 1 ? 8 : 63);
+      if (child.material === kit.beaconMat) child.scale.setScalar(.47);
+    }
+    return record;
+  });
 }
 
 function buildGlbStation(ctx, systemId, def) {
@@ -1329,6 +1335,7 @@ export function buildStationModel(faction, systemId = faction) {
         record.glowMat.opacity = 0.3;
         record.beaconGlowMat.opacity = 0.85;
       }
+      record.field?.animate(elapsed, reducedMotion);
       if (record.organicParts) animateOrganic(record.organicParts, elapsed, reducedMotion);
       if (camera && record.updateLod) record.updateLod(camera);
     },
@@ -12637,6 +12644,7 @@ export function initStation(ctx) {
           if (mesh.beaconGlowMat) mesh.beaconGlowMat.opacity = 0.85;
         }
       }
+      mesh?.field?.animate(ctx.elapsed, reducedMotion);
       if (mesh?.organicParts) animateOrganic(mesh.organicParts, ctx.elapsed, ctx.settings.reducedMotion);
       if (mesh?.updateLod && ctx.camera) mesh.updateLod(ctx.camera);
 

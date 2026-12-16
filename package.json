@@ -148,6 +148,7 @@
     "test:ship-material-release": "node scripts/ship-material-release-test.mjs",
     "test:beautiful-ships": "node scripts/beautiful-ships-test.mjs",
     "test:unknowable-ships": "node scripts/unknowable-ships-test.mjs",
+    "test:unknowable-places": "node --import ./scripts/with-css-stub.mjs scripts/unknowable-places-test.mjs",
     "test:agent-bridge": "node scripts/agent-bridge.mjs --self-test",
     "test:agent-schema": "node scripts/agent-schema-test.mjs",
     "test:combat-full-stop": "node --import ./scripts/with-css-stub.mjs scripts/issue-114-combat-full-stop-test.mjs",

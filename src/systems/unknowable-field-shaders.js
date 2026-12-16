@@ -31,6 +31,9 @@ float fbm(vec2 p){
 // Couple the light, dust and solid anchors to the same moving coordinates.
 // The flow at a cell's centre translates it without stretching the sphere.
 const motion = {
+  // Places stay anchored. The light, suspended charge and surface
+  // caustics move while the station boundary and gate aperture stay fixed.
+  place: '',
   light: `
     float a=.24*sin(o.x*.64+time*.72)+.045*time;
     v=rot(a)*v*(1.+.039*sin(1.47*time-o.x));`,
@@ -61,6 +64,7 @@ const motion = {
 // normalized int16 in a twelve-unit box with a margin for charged grains.
 export const FIELD_RADIUS = 6;
 const attenuation = {
+  place: '0.0',
   light: 0.47,
   ace: 0.35,
   cutter: 0.25,
@@ -188,6 +192,11 @@ export const sheetFrag =
 // cells never need a per-frame matrix buffer upload. Attributes track
 // phase and path, retaining the same rest pose used for geometry bounds.
 const tracks = {
+  // Station traffic follows the same two offset orbits as the light paths.
+  place: `
+    float a = TAU * fract(route.x + route.y * uTime * .017);
+    float r = 3.43 + .44*cos(3.*a + route.y*.56);
+    return vec3(r*cos(a), .22 + route.y*.63*sin(3.*a + .52), r*sin(a));`,
   cutter: `
     float a=TAU*fract(route.x+uTime*.058*route.y);
     return vec3(2.1+2.88*sin(a),(1.46+.12*route.y)*cos(a),

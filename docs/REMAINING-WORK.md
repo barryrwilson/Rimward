@@ -1,3 +1,7 @@
+## Unknowables station, gate and landmarks
+
+Implemented the faction's six scenery models with the fleet's field materials. The Quiet and the Hush-bound gate use the same builders in flight and in Models. The Veil has no authored landmark placements. Its four faction landmark designs are available through the catalog and procedural builders. Existing docking, gate and discovery rules are unchanged. Run `npm run test:unknowable-places` to check bounds, animation, detail levels, visited state and disposal.
+
 ## The Unknowables fleet
 
 Implemented the six approved animated fields in the shared ship builder for player hulls, NPCs and previews. The game loads their geometry and shaders on demand. The old GLBs remain on disk for asset tooling. `npm run ships:measure` checks the live fields against class sizes and collision bounds. `npm run test:unknowable-ships` covers detail levels, livery, motion and resource release.

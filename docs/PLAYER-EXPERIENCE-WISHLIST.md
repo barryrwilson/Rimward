@@ -1,5 +1,9 @@
 # RIMWARD Player-Experience Wishlist
 
+## The Quiet and the Unknowables gate
+
+Implemented. In The Veil, two streams of cells travel around The Quiet. A braided rim frames the jump to the Hush. In **Models**, search for **Unknowables** to inspect both structures and the wreck, beacon, monument and anomaly. Zoom in to watch the currents independently of the turntable.
+
 ## The Unknowables fleet
 
 Implemented. Open **Models** and search for **Unknowables** to inspect all six classes. Follow the currents between the Frigate’s branches or watch the cells stream along the Freighter. Pirates have warmer highlights. Reduced motion holds the currents and cells still.

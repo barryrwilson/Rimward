@@ -15,6 +15,7 @@ const BOOT_TESTS = [
   ['--import', CSS_STUB, 'scripts/afterburner-fx-test.mjs'],
   ['scripts/beautiful-ships-test.mjs'],
   ['scripts/unknowable-ships-test.mjs'],
+  ['--import', CSS_STUB, 'scripts/unknowable-places-test.mjs'],
   ['--import', CSS_STUB, 'scripts/station-rock-clearance-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-291-surrender-capture-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-314-bounty-surrender-copy-test.mjs'],

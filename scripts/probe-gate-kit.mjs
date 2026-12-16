@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { JUMP } from '../src/game/state.js';
 import { HUMAN } from '../src/game/ship-scale.js';
 import {
+  GATE_VISUAL_SCALE,
   BORE_RADIUS,
   BORE_CLEAR_MIN,
   OUTLINE_BREAKER_MIN,
@@ -34,8 +35,11 @@ const fail = (name, ok, detail) => {
 
 fail('zoneMatchesJump', ZONE === JUMP.zone, `${ZONE} vs ${JUMP.zone}`);
 fail('arrivalMatchesJump', ARRIVAL_OFFSET === JUMP.arrivalOffset);
-fail('boreLane', BORE_RADIUS === 30 && BORE_CLEAR_MIN === 24);
-fail('breakerNine', OUTLINE_BREAKER_MIN === 9);
+// The authoring kit is in Blender units. Verify the 4x runtime aperture
+// and depth used by the field gate as well as the original dimensions.
+fail('worldScale', GATE_VISUAL_SCALE === 4);
+fail('boreLane', BORE_RADIUS === 30 * GATE_VISUAL_SCALE && BORE_CLEAR_MIN === 24 * GATE_VISUAL_SCALE);
+fail('breakerNine', OUTLINE_BREAKER_MIN === 9 * GATE_VISUAL_SCALE);
 fail('mergeBudget', MERGE_GEO_MAX === 6 && MERGE_MAT_MAX === 6);
 fail('censusOrder12', GATE_REBUILD_ORDER.length === 12 && GATE_REBUILD_ORDER[0] === 'freehold');
 fail('lampGapNotSize', HUMAN.lampGap > HUMAN.lampSize * 5);
@@ -59,7 +63,7 @@ fillTunnelArrays(a3, z3, seedFromParts('tunnel', 'ferrous', '0,0,0', 'x'));
 let differ = false;
 for (let i = 0; i < a.length; i++) if (a[i] !== a3[i]) differ = true;
 fail('tunnelSeedDiffers', differ);
-fail('tunnelDepth', TUNNEL_DEPTH === 24 && z.every((v) => v >= 0 && v <= TUNNEL_DEPTH));
+fail('tunnelDepth', TUNNEL_DEPTH === 24 * GATE_VISUAL_SCALE && z.every((v) => v >= 0 && v <= TUNNEL_DEPTH));
 
 let threw = false;
 try {
