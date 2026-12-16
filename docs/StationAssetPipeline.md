@@ -8,6 +8,11 @@
 
 ## 1. File Layout
 
+**Lamplighter Guild.** The Last Beacon now uses the animated station in
+`src/systems/lamplighter-sculpts.js` in both flight and Models. The Blender
+scene and station GLBs below describe the earlier static design. Run
+`npm run test:lamplighter-places` to check the current station.
+
 ```
 scripts/station_kit.py                 Architectural Blender 5.2 primitive kit
 scripts/station_builders/__init__.py   Registry of migrated GLB station builders

@@ -9,6 +9,12 @@
 
 ## 1. File Layout
 
+**Lamplighter Guild.** Flight and Models use the animated gate in
+`src/systems/lamplighter-sculpts.js`. The Blender scene and gate GLBs below
+describe the earlier static design. Hub junctions carry the Guild’s route
+lamps on the host faction’s gate. Run `npm run test:lamplighter-places` to
+check the current gate.
+
 ```
 scripts/gate_kit.py                     Architectural & organic Blender 5.2 gate kit
 scripts/gate_builders/__init__.py       Registry of all 12 faction gate builders

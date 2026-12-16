@@ -1,3 +1,9 @@
+## Lamplighter Guild fleet and scenery
+
+The six hulls share 19 compressed models across flight, the shipyard and Models. Both liveries carry articulated clamps and cable drums. At The Last Beacon, look for the station, the three jump gates and the wreck **Way Hull**. The beacon, monument, anomaly and hub gate variant are available in Models.
+
+Run `npm run test:lamplighter-ships` and `npm run test:lamplighter-places` for focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for rebuild commands.
+
 ## The Assembly fleet and scenery
 
 The six ships use 19 compressed models in flight, Models and the shipyard. The station, jump gate and four landmark designs share the fleet’s ivory panels, orange repairs and teal optics. Find The Courier Hull in Census and Filed Courier Hull in Archive. The beacon, monument and anomaly are available in Models.

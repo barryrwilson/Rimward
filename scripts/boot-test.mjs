@@ -9017,6 +9017,11 @@ const w45merged = (parent) => (parent ? parent.children.filter((c) => c.isMesh
   && c.geometry?.type === 'BufferGeometry' && !!c.geometry.attributes.color) : []);
 // Pin the approved sRGB swatches independently of the sculpt's paint definitions.
 const w45riggedPalettes = {
+  lamplighter: {
+    required: [0xffbf2b, 0x222630, 0x637483, 0xe48916, 0xeee5cc, 0x10141c],
+    accents: [0x2963b4, 0xb8c0c4, 0xb85d28],
+    lights: [0xfff3c9, 0xffbe54, 0x5699ff, 0xaadaff, 0xff7c19],
+  },
   assembly: {
     required: [0xe3dcc9, 0x1d2734, 0xe17b35, 0x455267, 0x98a8b0, 0xb8ac94],
     accents: [0xf7f1df, 0x0c1420],
@@ -10454,6 +10459,7 @@ removeLiveShip(w42indyCtx, w42indy);
         const colors = yardPalette(hull);
         const required = [...palette.required];
         if (f === 'veridian') required.push(i % 2 ? 0x205547 : 0xc59b55);
+        if (f === 'lamplighter') required.push(i % 2 ? 0xb85d28 : 0x2963b4);
         const stray = [...colors].find((color) => !paints.has(color));
         if (stray !== undefined) paletteStray = '#' + stray.toString(16);
         return hull?.material.isMeshStandardMaterial && stray === undefined && required.every(hex => colors.has(hex));
@@ -10519,6 +10525,10 @@ removeLiveShip(w42indyCtx, w42indy);
         const colors = yardPalette(lamp);
         if (!lamp?.material.isMeshBasicMaterial || lamp.material.color.getHex() !== 0xffffff
           || [...colors].some(hex => !lights.has(hex))) return false;
+        if (f === 'lamplighter' && i % 2) {
+          // The drum carries warm running lights. Blue glass stays on the fixed cabins.
+          return colors.size === 2 && colors.has(0xfff3c9) && colors.has(0xffbe54);
+        }
         if (f === 'assembly' && i % 2) {
           // Daughter probes carry a teal eye and, at close range, an ice-white drive.
           return colors.has(0x35dacf) && (i === 3 || colors.has(0xaffff1));
@@ -10651,7 +10661,8 @@ removeLiveShip(w42indyCtx, w42indy);
     const rigidParts = (frame, channel) => {
       const mesh = w45yardChannel(frame, channel);
       const { attributes, index } = mesh.geometry;
-      const position = attributes.position.clone().applyMatrix4(new THREE.Matrix4().makeScale(2.5, 2.5, 2.5));
+      const scale = yard[0].parent.scale; // Guild batches are 1:1. The other rigged stations mount at 2.5:1.
+      const position = attributes.position.clone().applyMatrix4(new THREE.Matrix4().makeScale(scale.x, scale.y, scale.z));
       if (!mesh.isSkinnedMesh) return [{ geometry: { attributes: { position }, index } }];
       return mesh.skeleton.bones.map((_, bone) => {
         const indices = [];

@@ -49,6 +49,19 @@ a re-authoring round while every gate stayed green.
 
 ## 1. What builds a ship now
 
+The Lamplighter Guild uses the six service craft in
+`scripts/ship_builders/lamplighter/sculpts/`. Run
+`node scripts/build-lamplighter-ships.mjs` to regenerate all 19 compressed
+GLBs. Add `--check` to compare the output with the files on disk. To refresh
+all six editable scenes, run the Blender command in §2 with `-- lamplighter`
+and no class filter. Rebuild the GLBs after changing the clamp or drum bind
+poses in `src/game/lamplighter-motion.js`.
+
+The fleet and scenery share `src/systems/lamplighter-paint.js`. The station,
+gate and four landmarks use `lamplighter-sculpts.js` and `lamplighter-places.js`
+in that directory. Run `npm run test:lamplighter-ships` and
+`npm run test:lamplighter-places` to verify both paths.
+
 The Assembly uses the six survey probe designs in
 `scripts/ship_builders/assembly/sculpts/`. Run `node scripts/build-assembly-ships.mjs`
 to regenerate all 19 compressed GLBs. Add `--check` to compare them with the
@@ -101,7 +114,7 @@ the GLBs whenever a bind pose changes.
 
 The fleet and scenery share the metal finish in `src/systems/redledger-paint.js`.
 The station, gate and four landmark types use `redledger-sculpts.js` and
-`redledger-places.js` in the same directory. Assembly, Congregation, Gilded, Ferrous, Red Ledger and Veridian use
+`redledger-places.js` in the same directory. Lamplighter, Assembly, Congregation, Gilded, Ferrous, Red Ledger and Veridian use
 `rigged-places.js` to batch moving parts, synchronize their two detail levels
 and release their skeletons. Run `npm run test:redledger-ships` and
 `npm run test:redledger-places` to check the live builders.
@@ -113,7 +126,7 @@ writing. The Blender command in §2 with `veridian` refreshes the editable
 rest poses. Edit the survey and cargo mechanisms in `src/game/veridian-motion.js`.
 Rebuild the GLBs if the bind pose changes.
 
-Assembly, Congregation, Gilded, Ferrous, Red Ledger, Veridian and Freehold share the packing code in `scripts/build-rigged-ships.mjs`
+Lamplighter, Assembly, Congregation, Gilded, Ferrous, Red Ledger, Veridian and Freehold share the packing code in `scripts/build-rigged-ships.mjs`
 and the shader in `src/systems/mechanical-ships.js`. Veridian uses the emission
 channel in the glass batch to distinguish coated lenses from transparent
 canopies. The engine node stores the first nozzle and its extra sockets.
@@ -205,7 +218,7 @@ look like a toy.
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b \
   -P scripts/build-ship-assets.py -- freehold --class=heavy,frigate
 
-# 2. compress the paths you rebuilt (Assembly, Congregation, Gilded, Ferrous, Red Ledger, Freehold, Veridian and Beautiful are already compressed
+# 2. compress the paths you rebuilt (Lamplighter, Assembly, Congregation, Gilded, Ferrous, Red Ledger, Freehold, Veridian and Beautiful are already compressed
 #    by their own generators and the compressor skips them)
 node scripts/compress-ship-assets.mjs freehold/heavy freehold/frigate
 
@@ -770,6 +783,9 @@ and let the boom carry the island probe. A boom along +Z sits edge-on
 to the light and cannot push the ship.
 
 ### Wave 12 — Lamplighter Guild
+
+This section describes the original static ships. For the current articulated
+fleet, see [What builds a ship now](#1-what-builds-a-ship-now).
 
 The plate (`docs/FactionExamples/10-lamplighter-guild-ship.png` and the
 overview-ships bottom-right tile) is CONCEPT ART, not a model to

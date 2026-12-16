@@ -1,5 +1,9 @@
 # RIMWARD Player-Experience Wishlist
 
+## Lamplighter Guild ships and objects
+
+Implemented. Search **Lamplighter** in **Models** to inspect all six service ships, the station, jump gate and four landmarks. Select **Pirate livery** to compare ship colors or **Hub junction** on the gate to see its route lamps. Watch the clamps work and the cable drums turn. Reduced motion holds the machinery still.
+
 ## The Assembly ships and objects
 
 Implemented. Search **Assembly** in **Models** to inspect the six ships, station, jump gate, wreck, beacon, monument and anomaly. Watch the survey head sweep back and forth while the dish turns around the engines. At Census Registry, look for daughter probes riding the foundry’s rotating carousel. Reduced motion holds the mechanisms still.
