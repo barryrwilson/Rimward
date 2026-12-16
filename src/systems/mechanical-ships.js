@@ -7,8 +7,9 @@ import { freeholdPaintMap } from './freehold-paint.js';
 import { veridianPaintMap, veridianOpticMap } from './veridian-paint.js';
 import { redledgerPaintMap } from './redledger-paint.js';
 import { ferrousPaintMap } from './ferrous-paint.js';
+import { gildedPaintMap } from './gilded-paint.js';
 
-// Ferrous uses the shared packed finishes and drive sockets. Everything
+// Ferrous and Gilded share packed finishes and drive sockets. Everything
 // including the nozzles is bolted to slot zero, the identity transform.
 function fixedFrame() {
   return { matrices: [new THREE.Matrix4()] };
@@ -19,6 +20,7 @@ const builders = {
   veridian: [createVeridianRig, veridianPaintMap],
   redledger: [createRedLedgerRig, redledgerPaintMap],
   ferrous: [fixedFrame, ferrousPaintMap],
+  gilded: [fixedFrame, gildedPaintMap],
 };
 export function hasMechanicalRig(faction) {
   return Object.hasOwn(builders, faction);
