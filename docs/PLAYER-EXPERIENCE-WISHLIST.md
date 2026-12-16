@@ -1,5 +1,9 @@
 # RIMWARD Player-Experience Wishlist
 
+## Gilded Chain ships and objects
+
+Implemented. Search **Gilded Chain** in **Models** to inspect all six ships, the station, jump gate, wreck, beacon, monument and anomaly. Compare the Ace’s swept scales with the Freighter’s sealed vaults. At The Grand Auction, watch the rotunda turn above the docking galleries. Reduced motion holds the mechanisms still.
+
 ## Ferrous Hegemony ships and objects
 
 Implemented. Search **Ferrous Hegemony** in **Models** to inspect all six ships, the station, jump gate, wreck, beacon, monument and anomaly. Compare the Frigate’s stepped command tower with the Freighter’s rows of cargo blocks. The ships hold their shape in flight. At Bastion Foundry, watch the station’s tracking array sweep the approaches and the jump gate’s inner ring turn.

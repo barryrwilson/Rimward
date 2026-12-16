@@ -1,3 +1,4 @@
+import { buildGildedPlace } from '../gilded-places.js';
 import { buildFerrousPlace } from '../ferrous-places.js';
 import { buildRedledgerPlace } from '../redledger-places.js';
 import { buildVeridianPlace } from '../veridian-places.js';
@@ -5,10 +6,9 @@ import { buildFreeholdPlace } from '../freehold-places.js';
 import * as THREE from 'three';
 import {
   TAU, EMPTY, poiRand, tagPiece, makeAssembler, hullMat, emitMat,
-  factionPalette, makeHalo, attachMerged, industrialGlow, glowTextures,
+  factionPalette, makeHalo, attachMerged, industrialGlow,
   addChamferBox, addRibbedRing, addTrussTower, addParabolicDish,
-  addCarvedMonolith, addDebrisCloud, makeBeaconBeam, makeAnomalyField,
-  makeCrystalMat,
+  addDebrisCloud, makeBeaconBeam, makeAnomalyField,
 } from './kit.js';
 
 /**
@@ -43,7 +43,6 @@ export const CORE_FACTIONS = Object.freeze([
 function cyl(rt, rb, h, seg = 8) { return new THREE.CylinderGeometry(rt, rb, h, seg); }
 function sph(r, w = 10, hs = 8) { return new THREE.SphereGeometry(r, w, hs); }
 function cone(r, h, seg = 8) { return new THREE.ConeGeometry(r, h, seg); }
-function octa(r) { return new THREE.OctahedronGeometry(r, 0); }
 function torus(r, t, rs = 6, ts = 18, arc = TAU) {
   return new THREE.TorusGeometry(r, t, rs, ts, arc);
 }
@@ -65,18 +64,6 @@ function addStrut(as, ch, ax, ay, az, bx, by, bz, radius, hex, segs = 5) {
   );
   geo.applyMatrix4(m);
   as.add(ch, geo, hex);
-}
-
-function makeSpinningMesh(as, channel, h, def, kind, mat, { pos = null, rot = null, axis = 'y', speed = 0.2 } = {}) {
-  const geos = as.build();
-  const raw = geos[channel];
-  if (!raw) return null;
-  const mesh = new THREE.Mesh(h.ownGeo(raw), mat);
-  if (pos) mesh.position.set(pos[0], pos[1], pos[2]);
-  if (rot) mesh.rotation.set(rot[0], rot[1], rot[2]);
-  tagPiece(mesh, def, kind);
-  if (speed) h.addSpin(mesh, axis, speed);
-  return mesh;
 }
 
 /**
@@ -225,315 +212,6 @@ function animatedLandmark(kind, build, scale, direction) {
     h.addLod(place.updateLod);
     return group;
   };
-}
-
-// ===========================================================================
-// 5. GILDED — Black ceramic, ivory, old gold, cold turquoise
-// ===========================================================================
-
-function gildedWreck(def, h) {
-  const pal = factionPalette('gilded');
-  const rand = poiRand(def.id);
-  const as = makeAssembler();
-
-  const obsidian = 0x0b0d0e;
-  const ceramic = 0x16191e;
-  const ivory = 0xa09b8a;
-  const gold = 0xc9a86a;
-  const turquoise = 0x4fc4c4;
-
-  const yawSplit = (rand() - 0.5) * 0.24;
-
-  // Two split luxury gallery hull halves (~52 u span) clad in overlapping curved ceramic scales
-  for (let half = 0; half < 2; half++) {
-    const dir = half === 0 ? -1 : 1;
-    const baseX = dir * 13.5;
-    const baseY = half === 0 ? 1.2 : -1.4;
-    const tiltZ = half === 0 ? (0.12 + yawSplit * 0.5) : (-0.18 - yawSplit * 0.5);
-
-    // Inner obsidian spine core
-    addChamferBox(as, 'hull', 18.0, 5.2, 7.6, obsidian, {
-      x: baseX, y: baseY, z: half * 1.4, rz: tiltZ, ry: dir * 0.08,
-    });
-    // Tapered prow / stern spire finial
-    as.add('hull', cone(4.2, 8.6, 8), ceramic, {
-      x: baseX + dir * 12.8, y: baseY + dir * -1.4, z: half * 1.4,
-      rz: dir > 0 ? (-Math.PI * 0.5 - 0.18) : (Math.PI * 0.5 + 0.12),
-    });
-
-    // Overlapping curved black-ceramic & gold-trimmed hull scales (5 shingled tiers per half)
-    for (let s = 0; s < 5; s++) {
-      const sx = baseX + dir * (-6.8 + s * 3.4);
-      for (let side = -1; side <= 1; side += 2) {
-        addChamferBox(as, 'hull', 4.6, 4.4, 0.72, s % 2 === 0 ? obsidian : ceramic, {
-          x: sx, y: baseY + 0.4, z: half * 1.4 + side * (4.4 + s * 0.12),
-          ry: side * (0.24 * dir), rx: side * 0.14, rz: tiltZ,
-        });
-        addChamferBox(as, 'trim', 4.7, 0.45, 0.85, gold, {
-          x: sx, y: baseY + 2.5, z: half * 1.4 + side * (4.45 + s * 0.12),
-          ry: side * (0.24 * dir), rz: tiltZ,
-        });
-      }
-    }
-  }
-
-  // Exposed ribbed ivory vault arches revealed across the mid-hull gallery breach
-  for (let i = 0; i < 6; i++) {
-    const ax = -7.5 + i * 3.0;
-    const fractured = i === 2 || i === 3;
-    as.add('trim', torus(5.8, 0.34, 6, 16, fractured ? Math.PI * 0.78 : Math.PI), ivory, {
-      x: ax, y: 0.4, z: 0.5, ry: Math.PI * 0.5, rz: fractured ? (i === 2 ? 0.35 : -0.4) : 0,
-    });
-    if (!fractured) {
-      addChamferBox(as, 'trim', 0.9, 1.2, 1.2, gold, { x: ax, y: 6.2, z: 0.5 });
-    }
-  }
-
-  // Drifting black-ceramic & gold shards around the split
-  addDebrisCloud(as, 'hull', 16, [17, 7.5, 11], obsidian, gold, rand, { x: 0.5, y: 0.2, z: 0.6 });
-
-  // Cold dying turquoise chamber glow
-  for (let i = 0; i < 4; i++) {
-    addChamferBox(as, 'emit', 2.4, 0.5, 0.38, turquoise, {
-      x: -15 + i * 10, y: 2.2, z: 4.9,
-    });
-  }
-  as.add('emit', octa(1.8), 0xa8f0f0, { x: -0.4, y: 1.2, z: 0.5 });
-
-  return finishLandmark(def, 'wreck', h, as, pal, {
-    hullRough: 0.36,
-    hullMetal: 0.32,
-    trimRough: 0.34,
-    emitHex: turquoise,
-    emitIntensity: 0.95,
-    pulseSpeed: 1.0,
-    pulsePhase: rand() * TAU,
-    halo: {
-      tex: industrialGlow().cool,
-      scale: 15,
-      pos: [-0.4, 1.2, 0.5],
-      color: 0x54e4e4,
-      opacity: 0.50,
-    },
-  });
-}
-
-function gildedBeacon(def, h) {
-  const pal = factionPalette('gilded');
-  const rand = poiRand(def.id);
-  const as = makeAssembler();
-
-  const obsidian = 0x0b0d0e;
-  const ceramic = 0x16191e;
-  const ivory = 0xa09b8a;
-  const gold = 0xc9a86a;
-  const turquoise = 0x4fc4c4;
-
-  const spireH = 34 + rand() * 3.0;
-  const spinSpeed = 0.22 * (rand() > 0.5 ? 1 : -1);
-
-  // Ribbed obsidian & ivory rotunda pavilion base
-  as.add('hull', cyl(8.8, 10.2, 2.8, 12), obsidian, { y: 1.4 });
-  as.add('trim', cyl(7.6, 8.2, 1.4, 12), ivory, { y: 3.5 });
-  addRibbedRing(as, 'trim', 8.4, 0.36, 12, gold, { y: 4.2 });
-
-  // Eight graceful ivory colonnade pillars supporting vaulted gold cornice
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * TAU;
-    as.add('trim', cyl(0.46, 0.56, 8.4, 8), ivory, {
-      x: Math.cos(a) * 6.8, y: 8.2, z: Math.sin(a) * 6.8,
-    });
-    addChamferBox(as, 'hull', 1.25, 0.9, 1.25, obsidian, {
-      x: Math.cos(a) * 6.8, y: 12.6, z: Math.sin(a) * 6.8, ry: -a,
-    });
-  }
-  addRibbedRing(as, 'trim', 7.2, 0.48, 12, gold, { y: 13.0, ribHex: ivory });
-
-  // Slender black-ceramic & gold finial spire rising through the floating crown rings
-  as.add('hull', cyl(1.2, 3.4, spireH, 8), obsidian, { y: 12.5 + spireH * 0.5 });
-  as.add('trim', cone(1.6, 5.2, 8), gold, { y: 12.5 + spireH + 2.4 });
-  // Static upper & lower floating gold rings
-  addRibbedRing(as, 'trim', 6.4, 0.34, 10, gold, { y: 20.5, ribHex: ceramic });
-  addRibbedRing(as, 'trim', 3.8, 0.28, 8, gold, { y: 35.5, ribHex: ivory });
-
-  // Middle floating tiered gold crown ring rotating serenely (1 merged spinning mesh)
-  const crownAs = makeAssembler();
-  addRibbedRing(crownAs, 'trim', 5.2, 0.36, 12, gold, { ribHex: obsidian });
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * TAU;
-    addChamferBox(crownAs, 'trim', 1.1, 2.4, 0.6, ivory, {
-      x: Math.cos(a) * 5.2, y: 0, z: Math.sin(a) * 5.2, ry: -a,
-    });
-  }
-  const crownMat = hullMat(h, { roughness: 0.34, metalness: 0.34 });
-  const crownMesh = makeSpinningMesh(crownAs, 'trim', h, def, 'beacon', crownMat, {
-    pos: [0, 28.0, 0], rot: [0, rand() * TAU, 0], axis: 'y', speed: spinSpeed,
-  });
-
-  // Cold-turquoise optical flutes & crown aperture
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * TAU;
-    addChamferBox(as, 'emit', 0.34, spireH * 0.65, 0.34, turquoise, {
-      x: Math.cos(a) * 2.1, y: 14 + spireH * 0.35, z: Math.sin(a) * 2.1, ry: -a,
-    });
-  }
-  as.add('emit', octa(1.8), 0xa8f0f0, { y: 12.5 + spireH });
-
-  // Crisp cold-turquoise vertical light pillar (tilt = -PI/2 points straight +Y)
-  return finishLandmark(def, 'beacon', h, as, pal, {
-    hullRough: 0.34,
-    hullMetal: 0.32,
-    trimRough: 0.34,
-    emitHex: turquoise,
-    emitIntensity: 1.35,
-    pulseSpeed: 1.5,
-    pulsePhase: rand() * TAU,
-    extras: [crownMesh],
-    extraMats: [crownMat],
-    beam: {
-      color: 0x4fc4c4,
-      length: 25,
-      radiusTop: 1.1,
-      radiusBottom: 4.4,
-      opacity: 0.42,
-      sweepSpeed: 0,
-      pos: [0, 24.0, 0],
-      tilt: -Math.PI * 0.5,
-    },
-  });
-}
-
-function gildedMonument(def, h) {
-  const pal = factionPalette('gilded');
-  const rand = poiRand(def.id);
-  const as = makeAssembler();
-
-  const obsidian = 0x0b0d0e;
-  const ceramic = 0x16191e;
-  const ivory = 0xa09b8a;
-  const gold = 0xc9a86a;
-  const turquoise = 0x4fc4c4;
-
-  const steleH = 38 + rand() * 3.0;
-
-  // Domed gallery plinth in black ceramic & ivory
-  as.add('stone', cyl(9.6, 11.2, 2.8, 12), obsidian, { y: 1.4 });
-  as.add('stone', cyl(8.2, 9.0, 2.0, 12), ivory, { y: 3.7 });
-  addRibbedRing(as, 'trim', 9.2, 0.34, 12, gold, { y: 4.7 });
-
-  // Graceful colonnade pillars & open scalloped ivory dome canopy
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * TAU;
-    as.add('stone', cyl(0.52, 0.62, 11.5, 8), ivory, {
-      x: Math.cos(a) * 7.6, y: 10.2, z: Math.sin(a) * 7.6,
-    });
-    addChamferBox(as, 'trim', 1.3, 0.85, 1.3, gold, {
-      x: Math.cos(a) * 7.6, y: 16.0, z: Math.sin(a) * 7.6, ry: -a,
-    });
-    // Sculpted dome arch rib springing from each column toward oculus
-    as.add('trim', torus(7.6, 0.28, 6, 14, Math.PI * 0.44), i % 2 === 0 ? ivory : gold, {
-      y: 16.2, ry: a,
-    });
-  }
-  addRibbedRing(as, 'trim', 7.8, 0.42, 8, gold, { y: 16.2, ribHex: obsidian });
-  addRibbedRing(as, 'trim', 3.6, 0.34, 8, gold, { y: 23.6, ribHex: ivory });
-
-  // Tall gold-inlaid black-ceramic cenotaph stele rising through the oculus
-  addCarvedMonolith(as, 'hull', 5.2, steleH, 3.8, obsidian, gold, { y: 4.5 });
-  // Recessed gold sanctuary frame on front & back faces cradling turquoise flame
-  for (let s = -1; s <= 1; s += 2) {
-    addChamferBox(as, 'trim', 3.2, 7.6, 0.42, gold, { x: 0, y: 11.6, z: s * 2.15 });
-    addChamferBox(as, 'hull', 2.2, 6.2, 0.48, ceramic, { x: 0, y: 11.6, z: s * 2.25 });
-  }
-
-  // Recessed cold-turquoise memorial flame & crown jewel
-  as.add('emit', octa(1.75), turquoise, { y: 11.6, sx: 0.72, sy: 1.55, sz: 1.35 });
-  const crownY = 4.5 + steleH + 0.8;
-  as.add('emit', octa(1.35), 0xa8f0f0, { y: crownY, sy: 1.5 });
-
-  return finishLandmark(def, 'monument', h, as, pal, {
-    stoneRough: 0.48,
-    stoneMetal: 0.16,
-    hullRough: 0.34,
-    hullMetal: 0.32,
-    trimRough: 0.34,
-    emitHex: turquoise,
-    emitIntensity: 1.25,
-    pulseSpeed: 1.15,
-    pulsePhase: rand() * TAU,
-    halo: {
-      tex: industrialGlow().cool,
-      scale: 13,
-      pos: [0, 11.6, 0],
-      color: 0x58ecec,
-      opacity: 0.56,
-    },
-  });
-}
-
-function gildedAnomaly(def, h) {
-  const pal = factionPalette('gilded');
-  const rand = poiRand(def.id);
-  const as = makeAssembler();
-
-  const obsidian = 0x0b0d0e;
-  const ivory = 0xa09b8a;
-  const gold = 0xc9a86a;
-
-  // Three counter-rotating sculpted old-gold & obsidian gyroscopic arcs (1 merged mesh each)
-  const arcConfigs = [
-    { r: 19.4, tube: 0.52, ribs: 12, axis: 'y', speed: 0.16, rot: [0.22, rand() * TAU, 0.12] },
-    { r: 16.0, tube: 0.46, ribs: 10, axis: 'x', speed: -0.22, rot: [Math.PI * 0.45, rand() * TAU, 0.38] },
-    { r: 12.8, tube: 0.40, ribs: 8, axis: 'z', speed: 0.28, rot: [0.65, 0.45, rand() * TAU] },
-  ];
-
-  const arcMat = hullMat(h, { roughness: 0.34, metalness: 0.34 });
-  const arcMeshes = [];
-  for (let i = 0; i < arcConfigs.length; i++) {
-    const cfg = arcConfigs[i];
-    const arcAs = makeAssembler();
-    addRibbedRing(arcAs, 'trim', cfg.r, cfg.tube, cfg.ribs, gold, { ribHex: obsidian });
-    // Sculpted ivory & obsidian meridian calipers at opposing poles of each gyro ring
-    for (let k = 0; k < 2; k++) {
-      const a = k * Math.PI;
-      addChamferBox(arcAs, 'trim', 2.4, 1.4, 1.4, ivory, {
-        x: Math.cos(a) * cfg.r, y: 0, z: Math.sin(a) * cfg.r, ry: -a,
-      });
-      addChamferBox(arcAs, 'trim', 1.2, 3.2, 0.8, obsidian, {
-        x: Math.cos(a + Math.PI * 0.5) * cfg.r, y: 0, z: Math.sin(a + Math.PI * 0.5) * cfg.r,
-        ry: -(a + Math.PI * 0.5),
-      });
-    }
-    arcMeshes.push(makeSpinningMesh(arcAs, 'trim', h, def, 'anomaly', arcMat, {
-      rot: cfg.rot, axis: cfg.axis, speed: cfg.speed,
-    }));
-  }
-
-  // Serene cold-turquoise crystal singularity heart (makeCrystalMat)
-  const crystalMat = makeCrystalMat(h, {
-    color: 0x2ca8b0,
-    rimColor: 0x9cf8f8,
-    intensity: 1.35,
-    roughness: 0.12,
-    metalness: 0.22,
-    opacity: 0.92,
-  });
-  const heartMesh = new THREE.Mesh(h.ownGeo(octa(4.8)), crystalMat);
-  tagPiece(heartMesh, def, 'anomaly');
-  h.addSpin(heartMesh, 'y', -0.20);
-
-  return finishLandmark(def, 'anomaly', h, as, pal, {
-    extras: [...arcMeshes, heartMesh],
-    extraMats: [arcMat, crystalMat],
-    extraEmitMats: [{ mat: crystalMat, base: 1.35 * 0.45, speed: 1.1, phase: rand() * TAU }],
-    anomaly: {
-      coreColor: 0x1a7882,
-      rimColor: 0x7ef8f8,
-      radius: 9.8,
-      opacity: 0.58,
-      speed: 0.85,
-    },
-  });
 }
 
 // ===========================================================================
@@ -882,10 +560,10 @@ const BUILDERS = {
     anomaly: animatedLandmark('anomaly', buildRedledgerPlace, 3.8, [.46, .24, 1]),
   },
   gilded: {
-    wreck: gildedWreck,
-    beacon: gildedBeacon,
-    monument: gildedMonument,
-    anomaly: gildedAnomaly,
+    wreck: animatedLandmark('wreck', buildGildedPlace, 3.1, [-.93, .6, .94]),
+    beacon: animatedLandmark('beacon', buildGildedPlace, 3.8, [-.54, .19, 1]),
+    monument: animatedLandmark('monument', buildGildedPlace, 4.2, [.12, .16, 1]),
+    anomaly: animatedLandmark('anomaly', buildGildedPlace, 3.8, [.39, .29, 1]),
   },
   lamplighter: {
     wreck: lamplighterWreck,
