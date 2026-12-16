@@ -2,7 +2,7 @@
 // steelwork without sharing a charge, and a preview never dims a live marker.
 import * as T from 'three';
 import { withoutGlobalRandom } from '../game/random-scope.js';
-import { bakeFreeholdSculpt } from './freehold-sculpts.js';
+import { bakeFreeholdSculpt, rigWreck } from './freehold-sculpts.js';
 import { freeholdPaintMap } from './freehold-paint.js';
 
 const templates = new Map();
@@ -89,6 +89,7 @@ function instantiate(kind) {
   }
   const near = tier(false);
   const far = tier(true);
+  const updateWreck = kind === 'wreck' ? rigWreck(near, far, materials.get('paint')) : null;
   const light = materials.get('light'),
     field = materials.get('field');
   const eye = new T.Vector3(),
@@ -107,9 +108,7 @@ function instantiate(kind) {
     last = 0,
     brightness = 1;
   function illuminate() {
-    const flicker =
-      kind === 'wreck' ? 0.17 + 0.85 * (0.5 + 0.5 * Math.sin(1.9 * t + 0.51 * Math.sin(13 * t))) ** 3 : 1;
-    light.color.setScalar(brightness * flicker);
+    light.color.setScalar(brightness);
     if (field) field.opacity = brightness;
   }
   const power = {
@@ -138,10 +137,6 @@ function instantiate(kind) {
         case 'inner-wheel':
           part.rotation.z = -t * 0.32;
           break;
-        case 'debris':
-          part.rotation.y = t * 0.052;
-          part.position.y = 0.6 * Math.sin(t * 0.29);
-          break;
         case 'fresnel':
           part.rotation.y = 0.42 + t * 0.87;
           break;
@@ -161,7 +156,7 @@ function instantiate(kind) {
           break;
       }
     }
-    if (kind === 'wreck') illuminate();
+    updateWreck?.(t);
   }
   animate(0, false);
   return { group, animate, updateLod, power, materials };

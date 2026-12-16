@@ -53,17 +53,22 @@ function measure(root, kind) {
     assert.equal(position.count, color.count);
     for (const attr of Object.values(geo.attributes)) assert.ok(attr.array.every(Number.isFinite));
     const index = geo.index;
-    tris += index.count / 3;
+    const instances = o.isInstancedMesh ? o.count : 1;
+    tris += (instances * index.count) / 3;
     calls++;
-    for (let i = 0; i < position.count; i++) {
-      v.fromBufferAttribute(position, i).applyMatrix4(o.matrixWorld);
-      const radius = kind === 'gate' ? Math.hypot(v.x, v.y) : Math.hypot(v.x, v.z);
-      outer = Math.max(outer, radius);
-      if (kind === 'station') {
-        assert.ok(v.y >= -26 && v.y <= 33);
-        if (o.parent.name === 'farm-ring') assert.ok(v.y < -3, 'farm rotor rises into the berths');
+    const matrix = new T.Matrix4();
+    for (let j = 0; j < instances; j++) {
+      if (o.isInstancedMesh) o.getMatrixAt(j, matrix);
+      for (let i = 0; i < position.count; i++) {
+        v.fromBufferAttribute(position, i).applyMatrix4(matrix).applyMatrix4(o.matrixWorld);
+        const radius = kind === 'gate' ? Math.hypot(v.x, v.y) : Math.hypot(v.x, v.z);
+        outer = Math.max(outer, radius);
+        if (kind === 'station') {
+          assert.ok(v.y >= -26 && v.y <= 33);
+          if (o.parent.name === 'farm-ring') assert.ok(v.y < -3, 'farm rotor rises into the berths');
+        }
+        if (kind === 'gate') assert.ok(Math.abs(v.z) <= 16.5 * GATE_VISUAL_SCALE, 'gate is too deep');
       }
-      if (kind === 'gate') assert.ok(Math.abs(v.z) <= 16.5 * GATE_VISUAL_SCALE, 'gate is too deep');
     }
     if (kind === 'gate')
       for (let i = 0; i < index.count; i++) {
@@ -102,8 +107,61 @@ function measure(root, kind) {
       );
     }
   } else assert.ok(outer > 10 && outer < 32);
+  if (kind === 'wreck') assert.ok(calls <= 4);
   assert.ok(calls <= (kind === 'station' || kind === 'gate' ? 6 : 5), kind + ' draw calls ' + calls);
   return tris;
+}
+
+// Compare every fragment and lamp against its own phase and speed.
+function inspectWreck(near, far, time) {
+  const debris = near.getObjectByName('debris'),
+    distant = far.getObjectByName('debris');
+  assert.equal(debris.count, 52);
+  assert.equal(distant.count, 14);
+  const seed = (i) => {
+    const n = Math.sin(i * 93.17 + 12.78) * 21312.412;
+    return n - Math.floor(n);
+  };
+  const actual = new T.Matrix4(),
+    expected = new T.Object3D(),
+    center = new T.Vector3();
+  for (let i = 0; i < debris.count; i++) {
+    debris.getMatrixAt(i, actual);
+    const d = 0.17 + seed(i + 33) ** 2 * 1.46;
+    expected.position.set(
+      (seed(i) - 0.5) * 24,
+      (seed(i + 71) - 0.5) * 19 + 0.63 * Math.sin(i + 0.29 * time),
+      (seed(i + 133) - 0.5) * 19,
+    );
+    expected.scale.set(d, 0.14 * d, 0.66 * d);
+    expected.rotation.set(i, i * 0.37 + time * (0.058 + seed(i) * 0.27), i * 0.673);
+    expected.updateMatrix();
+    assert.ok(
+      actual.elements.every((v, j) => Math.abs(v - expected.matrix.elements[j]) < 1e-5),
+      'shard pose ' + i,
+    );
+    assert.ok(debris.boundingSphere.containsPoint(center.setFromMatrixPosition(actual)));
+    if (i < distant.count) {
+      const other = new T.Matrix4();
+      distant.getMatrixAt(i, other);
+      assert.ok(other.equals(actual), 'shard moved across tiers ' + i);
+    }
+  }
+  const hue = new T.Color(0xff6c1b);
+  for (const layer of [near, far]) {
+    const colors = layer.getObjectByName('wreck-light').geometry.attributes.color;
+    const count = colors.count / 8;
+    assert.ok(Number.isInteger(count) && count > 0);
+    for (let i = 0; i < 8; i++) {
+      const brightness =
+        0.04 + 1.04 * (0.5 + 0.5 * Math.sin(1.9 * time + i * 3 + 0.5 * Math.sin(13 * time + i))) ** 3;
+      for (let j = i * count; j < (i + 1) * count; j++) {
+        assert.ok(Math.abs(colors.getX(j) - brightness * hue.r) < 1e-6, 'window ' + i);
+        assert.ok(Math.abs(colors.getY(j) - brightness * hue.g) < 1e-6);
+        assert.ok(Math.abs(colors.getZ(j) - brightness * hue.b) < 1e-6);
+      }
+    }
+  }
 }
 
 for (const [kind, pivot] of Object.entries(pivots)) {
@@ -114,30 +172,38 @@ for (const [kind, pivot] of Object.entries(pivots)) {
   const model = entry.build();
   const near = model.object.getObjectByName('freehold-' + kind + '-near');
   const far = model.object.getObjectByName('freehold-' + kind + '-far');
-  const pose = (layer) => layer.getObjectByName(pivot).quaternion.toArray();
+  if (kind === 'wreck') inspectWreck(near, far, 0);
+  const pose = (layer) => {
+    const part = layer.getObjectByName(pivot);
+    return part.isInstancedMesh ? part.instanceMatrix.array.slice(0, 14 * 16) : part.quaternion.toArray();
+  };
   const start = pose(near);
   camera.position.z = 10;
   model.update(2, false, camera);
   assert.ok(near.visible && !far.visible);
   const count = measure(near, kind);
   const live = pose(near);
+  if (kind === 'wreck') inspectWreck(near, far, 2);
   assert.notDeepEqual(start, live);
   camera.position.z = 10000;
   model.update(10, true, camera);
   assert.ok(!near.visible && far.visible);
   assert.deepEqual(pose(far), live);
   assert.deepEqual(pose(near), live);
+  if (kind === 'wreck') inspectWreck(near, far, 2);
   const small = measure(far, kind);
   assert.ok(count <= 100000 && small > 0 && small < count / 2, kind + ' triangle counts ' + count + '/' + small);
   camera.position.z = 10;
   model.update(10.1, false, camera);
   assert.notDeepEqual(pose(near), live);
   assert.deepEqual(pose(near), pose(far));
+  if (kind === 'wreck') inspectWreck(near, far, 2.1);
   if (landmark) {
     const owned = new Set();
     model.object.traverse((o) => {
       assert.equal(o.userData.poiId, 'model-' + kind + '-freehold');
       if (o.isMesh) {
+        if (o.isInstancedMesh) owned.add(o);
         owned.add(o.geometry);
         owned.add(o.material);
       }
@@ -155,6 +221,11 @@ for (const [kind, pivot] of Object.entries(pivots)) {
     assert.ok(light.color.equals(base.clone().multiplyScalar(DIM)));
     tickSession(session, 8, true, camera);
     assert.ok(light.color.equals(base.clone().multiplyScalar(DIM)));
+    if (kind === 'wreck') {
+      tickSession(session, 8.25, false, camera);
+      inspectWreck(second.children[0], second.children[1], 0.25);
+      assert.ok(light.color.equals(base.clone().multiplyScalar(DIM)));
+    }
     applyDim(dim, false);
     assert.ok(light.color.equals(base));
     disposeSession(session);

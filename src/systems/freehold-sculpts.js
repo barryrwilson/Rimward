@@ -918,15 +918,66 @@ function wreck(p) {
       0.12,
     );
   }
-  const flakes = moving(group(p), 'debris');
-  for (let i = 0; i < (p.far ? 14 : 52); i++) {
-    const x = (seed(i) - 0.5) * 24,
-      y = (seed(i + 71) - 0.5) * 19,
-      z = (seed(i + 133) - 0.5) * 19;
-    const d = 0.17 + seed(i + 33) ** 2 * 1.46;
-    bx(flakes, i % 3 ? paint(i) : rust, x, y, z, d, 0.14 * d, 0.66 * d, 0.013, [i, i * 0.37, i * 0.673]);
-  }
 }
+
+// One draw per debris cloud. The distant view keeps the first fourteen
+// fragments, so each retained piece uses the very same matrix as up close.
+export function rigWreck(near, far, material) {
+  const fragments = Array.from({ length: 52 }, (_, i) => ({
+    x: (seed(i) - 0.5) * 24,
+    y: (seed(i + 71) - 0.5) * 19,
+    z: (seed(i + 133) - 0.5) * 19,
+    size: 0.17 + seed(i + 33) ** 2 * 1.46,
+    speed: 0.058 + seed(i) * 0.27,
+  }));
+  function scatter(layer, count) {
+    const geometry = new T.BoxGeometry();
+    // The shared hull material multiplies vertex and instance colours.
+    const white = new Float32Array(geometry.attributes.position.count * 3).fill(1);
+    geometry.setAttribute('color', new T.BufferAttribute(white, 3));
+    const debris = new T.InstancedMesh(geometry, material, count);
+    debris.name = 'debris';
+    debris.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    const color = new T.Color();
+    for (let i = 0; i < count; i++) debris.setColorAt(i, color.setHex(i % 3 ? paint(i) : rust));
+    // Covers all rotations and vertical travel without a per-frame bounds pass.
+    debris.boundingSphere = new T.Sphere(new T.Vector3(), 20);
+    layer.add(debris);
+    return debris;
+  }
+  const close = scatter(near, fragments.length),
+    distant = scatter(far, 14);
+  const pose = new T.Object3D();
+  // The wreck's light batch contains the eight identical ports in build order.
+  // Animate their vertex colours so visited-state dimming can still scale the material.
+  const windows = [near, far].map((layer) =>
+    layer.getObjectByName('wreck-light').geometry.attributes.color.setUsage(T.DynamicDrawUsage),
+  );
+  const hue = new T.Color(0xff6c1b);
+  return (t) => {
+    for (let i = 0; i < fragments.length; i++) {
+      const { x, y, z, size, speed } = fragments[i];
+      pose.position.set(x, y + 0.63 * sin(i + t * 0.29), z);
+      pose.scale.set(size, 0.14 * size, 0.66 * size);
+      pose.rotation.set(i, i * 0.37 + t * speed, i * 0.673);
+      pose.updateMatrix();
+      close.setMatrixAt(i, pose.matrix);
+      if (i < distant.count) distant.setMatrixAt(i, pose.matrix);
+    }
+    close.instanceMatrix.needsUpdate = distant.instanceMatrix.needsUpdate = true;
+    for (let i = 0; i < 8; i++) {
+      const intensity = 0.04 + 1.04 * (0.5 + 0.5 * sin(1.9 * t + i * 3 + 0.5 * sin(13 * t + i))) ** 3;
+      for (let j = 0; j < windows.length; j++) {
+        const colors = windows[j],
+          span = colors.count / 8;
+        for (let k = i * span; k < (i + 1) * span; k++)
+          colors.setXYZ(k, hue.r * intensity, hue.g * intensity, hue.b * intensity);
+      }
+    }
+    windows[0].needsUpdate = windows[1].needsUpdate = true;
+  };
+}
+
 function dish(p, pos, s) {
   const b = group(p, pos, [0, s * 1.14, 0]);
   cy(b, dark, 0, 0.74, 1.07, 10);

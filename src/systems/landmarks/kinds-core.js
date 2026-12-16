@@ -213,6 +213,7 @@ function freeholdLandmark(kind) {
     group.traverse((part) => {
       tagPiece(part, def, kind);
       if (part.geometry) h.ownGeo(part.geometry);
+      if (part.isInstancedMesh) h.addCleanup(() => part.dispose());
     });
     for (const material of place.materials.values()) h.ownMat(material);
     const dim = h.registerDimmable(def.id, 'visited');
