@@ -9015,9 +9015,27 @@ const w38stationChecks = {};
 // graph, nothing self-reported.
 const w45merged = (parent) => (parent ? parent.children.filter((c) => c.isMesh
   && c.geometry?.type === 'BufferGeometry' && !!c.geometry.attributes.color) : []);
+// Pin the approved sRGB swatches independently of the sculpt's paint definitions.
+const w45riggedPalettes = {
+  ferrous: {
+    required: [0x727985, 0xabb2bc, 0x242a34, 0x8e2126, 0xc99b56],
+    accents: [0x101722, 0x47515f, 0x9099a4],
+    lights: [0xffdb9a, 0xff3236],
+  },
+  redledger: {
+    required: [0x58585c, 0x2f3037, 0xad3029, 0xb27148],
+    accents: [0x848188, 0x762320, 0xc69869, 0xd8c6ad, 0x181921],
+    lights: [0xff9c39, 0xffdf96, 0xff381a],
+  },
+  veridian: {
+    required: [0x293438, 0x889697, 0x485254, 0x397d72],
+    accents: [0x101a1f, 0x92958d, 0x556562, 0xc59b55, 0xefeeda, 0xefece0, 0xbdbeb6, 0xe0a433, 0x205547],
+    lights: [0x74bda4, 0xeafff0, 0xffb352, 0xc3d7b6, 0x72ffc2, 0x13f28a, 0x52ffcc],
+  },
+};
+const w45rigged = (f) => Object.hasOwn(w45riggedPalettes, f);
 // Each animated station keeps fixed and moving batches at both detail
 // levels. A matching batch on a moving part cannot stand in for the hub.
-const w45rigged = (f) => f === 'veridian' || f === 'redledger';
 function w45yardFrames(station, faction) {
   if (faction !== 'freehold' && !w45rigged(faction)) return null;
   const moving = faction === 'freehold' ? 'farm-ring' : 'mechanisms';
@@ -10402,16 +10420,13 @@ removeLiveShip(w42indyCtx, w42indy);
       return colors;
     };
     if (w45rigged(f)) {
-      const paints = f === 'redledger'
-        ? new Set([0x58585c, 0x2f3037, 0x848188, 0xad3029, 0x762320, 0xb27148, 0xc69869, 0xd8c6ad, 0x181921])
-        : new Set([0x293438, 0x889697, 0x485254, 0x101a1f, 0x92958d, 0x397d72, 0x556562,
-        0xc59b55, 0xefeeda, 0xefece0, 0xbdbeb6, 0xe0a433, 0x205547]);
+      const palette = w45riggedPalettes[f];
+      const paints = new Set([...palette.required, ...palette.accents]);
       paletteOk = yard.every((frame, i) => {
         const hull = w45yardChannel(frame, 'paint');
         const colors = yardPalette(hull);
-        const required = f === 'redledger'
-          ? [0x58585c, 0x2f3037, 0xad3029, 0xb27148]
-          : [0x293438, 0x889697, 0x485254, 0x397d72, i % 2 ? 0x205547 : 0xc59b55];
+        const required = [...palette.required];
+        if (f === 'veridian') required.push(i % 2 ? 0x205547 : 0xc59b55);
         const stray = [...colors].find((color) => !paints.has(color));
         if (stray !== undefined) paletteStray = '#' + stray.toString(16);
         return hull?.material.isMeshStandardMaterial && stray === undefined && required.every(hex => colors.has(hex));
@@ -10470,27 +10485,20 @@ removeLiveShip(w42indyCtx, w42indy);
     // dark. Both the group's glow chunk and the ring's ringGlow carry the rule.
     let glowOk;
     let glowWorst = 'none';
-    if (f === 'redledger') {
-      const lights = [0xff9c39, 0xffdf96, 0xff381a];
-      glowOk = yard.every((frame) => {
-        const lamp = w45yardChannel(frame, 'light');
-        const colors = yardPalette(lamp);
-        return lamp?.material.isMeshBasicMaterial && lamp.material.color.getHex() === 0xffffff
-          && colors.size === lights.length && lights.every(hex => colors.has(hex));
-      });
-      glowWorst = 'white multiplier, amber work lights and red beacons';
-    } else if (f === 'veridian') {
-      const lights = new Set([0x74bda4, 0xeafff0, 0xffb352, 0xc3d7b6, 0x72ffc2, 0x13f28a, 0x52ffcc]);
+    if (w45rigged(f)) {
+      const lights = new Set(w45riggedPalettes[f].lights);
       glowOk = yard.every((frame, i) => {
         const lamp = w45yardChannel(frame, 'light');
         const colors = yardPalette(lamp);
-        return lamp?.material.isMeshBasicMaterial && lamp.material.color.getHex() === 0xffffff
-          && colors.has(0x72ffc2) && colors.has(0x74bda4) && colors.has(i % 2 ? 0x52ffcc : 0xc3d7b6)
-          && [...colors].every(hex => lights.has(hex))
+        if (!lamp?.material.isMeshBasicMaterial || lamp.material.color.getHex() !== 0xffffff
+          || [...colors].some(hex => !lights.has(hex))) return false;
+        if (f !== 'veridian') return colors.size === lights.size;
+        // The survey station has tier-specific lamps on the hub and moving array.
+        return colors.has(0x72ffc2) && colors.has(0x74bda4) && colors.has(i % 2 ? 0x52ffcc : 0xc3d7b6)
           && (i !== 0 || (colors.has(0xeafff0) && colors.has(0xffb352)))
           && (i !== 1 || colors.has(0x13f28a));
       });
-      glowWorst = 'white multiplier, assay and navigation lamps';
+      glowWorst = 'white multiplier, approved vertex lamps';
     } else if (yard) {
       // Colour now lives on the windows. The material multiplier must
       // remain neutral so the warm lamps and signal colours survive.

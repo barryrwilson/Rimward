@@ -1,3 +1,9 @@
+## Ferrous Hegemony fleet and scenery
+
+The six rigid hulls use 19 compressed models in flight, Models and the shipyard. The station, jump gate, wreck, beacon, monument and anomaly share their builders between flight and Models. Only the station array, gate mechanisms, beacon sweep and anomaly field move. Reduced motion holds those effects still.
+
+Run `npm run test:ferrous-ships` and `npm run test:ferrous-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for the rebuild commands.
+
 ## Red Ledger fleet and scenery
 
 The six ships use 19 compressed models. Their moving parts and drive effects stay aligned as the camera changes distance. Ledger Anchorage, the toll gate and four general landmark designs share their builders between flight and Models. The Tithe Stone retains its authored design in The Redmarch. The earlier station and gate GLBs remain available to asset tools.
