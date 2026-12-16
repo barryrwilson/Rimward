@@ -138,7 +138,7 @@ export function escort() {
   }
   canopy(root, .659, -3.43, .252, 1.01);
   pavilion(root, 0, .96, -1.96, .43);
-  pavilion(root, .22, 1.02, 1.59, .238);
+  pavilion(root, 0, 1.02, 1.59, .238);
   vanes(root, .48, .49, 2.21, .088, .9, 1.93);
   return root;
 }
