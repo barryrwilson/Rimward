@@ -1,3 +1,7 @@
+## Beautiful Ones station, gate and landmarks
+
+The six living structures use the same builders in flight and in Models. The Cradle, The Stolen Womb and Moss retain their authored monuments. The wreck, beacon and anomaly are available through Models and the procedural landmark builders. The old station and gate GLBs remain available for asset tooling. Run `npm run test:beautiful-places` to check the transit opening, station bounds, distance detail, motion, visited state and resource disposal.
+
 ## Unknowables station, gate and landmarks
 
 Implemented the faction's six scenery models with the fleet's field materials. The Quiet and the Hush-bound gate use the same builders in flight and in Models. The Veil has no authored landmark placements. Its four faction landmark designs are available through the catalog and procedural builders. Existing docking, gate and discovery rules are unchanged. Run `npm run test:unknowable-places` to check bounds, animation, detail levels, visited state and disposal.

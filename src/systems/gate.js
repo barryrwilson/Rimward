@@ -372,7 +372,8 @@ function attachBeautifulHooks(group, sh) {
     const s = new THREE.Sprite(mat);
     s.name = 'beautiful-bud';
     s.scale.setScalar(14);
-    s.position.set(Math.cos(ang) * (RING_RADIUS + 20), Math.sin(ang) * (RING_RADIUS * 0.4), 8);
+    // Follow the four outer lips, keeping the transit cylinder clear.
+    s.position.set(Math.cos(ang) * RING_RADIUS * 1.42, Math.sin(ang) * RING_RADIUS * 1.42, 8);
     wrap.add(s);
     buds.push(s);
     budMats.push(mat);

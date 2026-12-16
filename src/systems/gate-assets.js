@@ -27,7 +27,6 @@ export const GATE_GLB_FACTIONS = Object.freeze([
   'assembly',
   'congregation',
   'lamplighter',
-  'beautiful',
   'independent',
   'hollow',
 ]);

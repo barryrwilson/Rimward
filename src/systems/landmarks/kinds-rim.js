@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { makePlaceField, withPlaceRandom } from '../unknowable-places.js';
 import * as sculpts from './unknowable-sculpts.js';
+import { grow, growPlace } from '../beautiful-places.js';
+import * as living from './beautiful-sculpts.js';
 import { withoutGlobalRandom } from '../../game/random-scope.js';
 import {
   TAU, EMPTY, GEO, poiRand, tagPiece, makeAssembler, hullMat, emitMat,
@@ -11,7 +13,6 @@ import {
   makeBeaconBeam, makeAnomalyField, makeCrystalMat,
 } from './kit.js';
 import {
-  organicMaterials, makePetalGeometry, makeTendrilGeometry,
   tagSway, tagBreath, tagPulse, collectOrganic,
 } from '../organic.js';
 
@@ -915,428 +916,66 @@ function congregationAnomaly(def, h) {
 // 3. BEAUTIFUL ONES — xenobiology: living bone, veined membrane, gilt, mint/opal
 // ===========================================================================
 
-function finishOrganicLandmark(root, def, h, colors, matsList = EMPTY) {
-  const d = h.registerDimmable(def.id, 'visited', matsList, colors);
-  root.userData.organicParts = collectOrganic(root);
-  h.session.organicRoots.push(root);
-  return d;
-}
-
-function beautifulWreck(def, h) {
-  const rand = poiRand(def.id);
-  const mats = organicMaterials();
-  const tarnished = organicMaterials({ tarnished: true });
-  const root = glazeRoot(def, 'wreck');
-
-  // Cathedral-scale sinuous living bone spine (~50 u)
-  const spine = new THREE.Mesh(
-    h.ownGeo(makeTendrilGeometry({ length: 50, radius: 1.65, sway: 4.2, taper: 0.28, tubularSegs: 40 })),
-    mats.flesh,
-  );
-  spine.position.z = -25;
-  spine.scale.y = 0.68;
-  tagPiece(spine, def, 'wreck');
-  root.add(spine);
-
-  // Tarnished gilt dorsal vein ridge following spine
-  const dorsal = new THREE.Mesh(
-    h.ownGeo(makeTendrilGeometry({ length: 44, radius: 0.52, sway: 3.6, taper: 0.22, tubularSegs: 32 })),
-    tarnished.gilt,
-  );
-  dorsal.position.set(0, 1.25, -22);
-  tagPiece(dorsal, def, 'wreck');
-  root.add(dorsal);
-
-  // 7 sweeping arched bone/flesh ribs + torn translucent veined membrane sheets
-  const ribCount = 7;
-  let tallestRib = null;
-  let tallestLen = 0;
-  for (let i = 0; i < ribCount; i++) {
-    const t = i / (ribCount - 1);
-    const zPos = -20 + t * 40;
-    const archEnvelope = Math.sin(Math.PI * (0.14 + t * 0.72));
-    const len = 15 + archEnvelope * 11 + rand() * 3.5;
-
-    for (const side of [-1, 1]) {
-      const rib = new THREE.Mesh(
-        h.ownGeo(makePetalGeometry({
-          length: len,
-          width: 3.4 + archEnvelope * 1.8,
-          curl: 6.2 + archEnvelope * 3.2,
-          cup: 1.4,
-          segs: 10,
-        })),
-        i % 3 === 0 ? tarnished.flesh : mats.flesh,
-      );
-      rib.position.set(side * 0.9, 0.5, zPos);
-      rib.rotation.order = 'YXZ';
-      rib.rotation.y = side * (Math.PI * 0.5) + (rand() - 0.5) * 0.26;
-      rib.rotation.x = -0.35 + (rand() - 0.5) * 0.2;
-      rib.rotation.z = side * (0.2 + rand() * 0.25);
-      if (i === ribCount - 1 && side === 1) {
-        rib.rotation.z += 0.75;
-        tagSway(rib, { axis: 'z', amp: 0.055, hz: 0.11, phase: rand() * TAU });
-      }
-      tagPiece(rib, def, 'wreck');
-      root.add(rib);
-      if (len > tallestLen) { tallestLen = len; tallestRib = rib; }
+function livingLandmark(kind, heart, size, hue) {
+  return (def, h) => grow(() => {
+    const root = glazeRoot(def, kind);
+    root.userData.previewDirection = [.49, .22, 1];
+    const field = growPlace('beautiful-' + kind, living[kind], 22, kind === 'wreck' ? .013 : .056);
+    const mats = new Set();
+    field.group.traverse((part) => {
+      tagPiece(part, def, kind);
+      if (part.geometry) h.ownGeo(part.geometry);
+      if (part.material) mats.add(part.material);
+    });
+    for (const mat of mats) h.ownMat(mat);
+    root.add(field.group);
+    h.addShader(field);
+    h.addLod(field.updateLod);
+    const halo = makeGlazeGlow(h, def, kind, glowTextures().opal, size * 3.5);
+    halo.mat.color.setHex(hue);
+    halo.sprite.position.fromArray(heart);
+    tagPulse(halo.mat, { base: .62, amp: .23, hz: .24 });
+    root.add(halo.sprite);
+    const dim = h.registerDimmable(def.id, 'visited', [], [{ mat: halo.mat, base: halo.mat.color.clone() }]);
+    dim.onDim.push((_, factor) => { field.power.value = factor; });
+    if (kind !== 'wreck') {
+      const aura = makeAnomalyField(h, def, kind, {
+        coreColor: hue, rimColor: 0xa089f0, radius: size, opacity: .55,
+        speed: kind === 'monument' ? .58 : .95, pos: heart, dimRef: dim,
+      });
+      root.add(aura.object);
     }
-
-    // Torn translucent veined membrane sheets draped across middle ribs
-    if (i >= 1 && i <= 4) {
-      const side = i % 2 === 0 ? 1 : -1;
-      const sail = new THREE.Mesh(
-        h.ownGeo(makePetalGeometry({
-          length: len * 0.88,
-          width: 7.4 + rand() * 2.2,
-          curl: 4.5 + rand() * 2.0,
-          cup: 2.1,
-          segs: 10,
+    if (kind === 'monument') {
+      // The original mirror obelisk is still visible inside its living frame.
+      // A tapered shaft rises behind the suspended pearls from the basal node.
+      const profile = [[0, -15], [2.65, -14], [2.3, -12.5], [1.26, 8], [0, 12.5]]
+        .map(([r, y]) => new THREE.Vector2(r, y));
+      const mirror = new THREE.Mesh(
+        h.ownGeo(new THREE.LatheGeometry(profile, 6)),
+        h.ownMat(new THREE.MeshPhysicalMaterial({
+          color: 0x879bbf, metalness: .78, roughness: .09, flatShading: true,
+          clearcoat: 1, clearcoatRoughness: .06, emissive: 0x110f2c,
         })),
-        i === 2 ? mats.veinGlow : mats.membrane,
       );
-      sail.position.set(side * 1.8, 1.4, zPos + 1.5);
-      sail.rotation.order = 'YXZ';
-      sail.rotation.y = side * (Math.PI * 0.44) + (rand() - 0.5) * 0.3;
-      sail.rotation.x = -0.52;
-      tagSway(sail, { axis: 'x', amp: 0.035, hz: 0.14 + i * 0.02, phase: rand() * TAU });
-      tagPiece(sail, def, 'wreck');
-      root.add(sail);
+      mirror.name = 'mirror-obelisk';
+      mirror.rotation.set(-.24, .15, 0);
+      mirror.position.z = -.8;
+      root.add(tagPiece(mirror, def, kind));
     }
-  }
-
-  // Swaying gilt lantern chandelier cradling pulsing mint & opal photophores
-  const chandelier = new THREE.Group();
-  tagPiece(chandelier, def, 'wreck');
-  chandelier.position.set(0, tallestLen * 0.48, tallestRib ? tallestRib.position.z : 0);
-  const frame = new THREE.Mesh(
-    h.ownGeo(makeTendrilGeometry({ length: 8.5, radius: 0.45, sway: 1.4, taper: 0.42 })),
-    tarnished.gilt,
-  );
-  frame.rotation.x = Math.PI * 0.5;
-  tagPiece(frame, def, 'wreck');
-  chandelier.add(frame);
-
-  const tex = glowTextures();
-  const colors = [];
-  for (let i = 0; i < 5; i++) {
-    const g = makeGlazeGlow(h, def, 'wreck', i === 0 ? tex.mint : (i % 2 ? tex.mint : tex.opal), i === 0 ? 8.5 : 4.8);
-    const a = (i / 5) * TAU;
-    g.sprite.position.set(
-      i === 0 ? 0 : Math.cos(a) * 2.8,
-      -5.4 - (i % 3) * 1.4,
-      i === 0 ? 0 : Math.sin(a) * 2.8,
-    );
-    tagPulse(g.mat, { base: 0.86, amp: 0.14, hz: 0.26 + rand() * 0.22, phase: rand() * TAU });
-    colors.push({ mat: g.mat, base: g.mat.color.clone() });
-    chandelier.add(g.sprite);
-  }
-  tagSway(chandelier, { axis: 'z', amp: 0.06, hz: 0.14, phase: rand() * TAU });
-  root.add(chandelier);
-
-  finishOrganicLandmark(root, def, h, colors);
-  return root;
-}
-
-function beautifulBeacon(def, h) {
-  const rand = poiRand(def.id);
-  const mats = organicMaterials();
-  const root = glazeRoot(def, 'beacon');
-
-  // Curling gilt & nacre root-tendrils lifting a blooming multi-petal chalice
-  const stem = new THREE.Mesh(
-    h.ownGeo(makeTendrilGeometry({ length: 20, radius: 1.05, sway: 1.6, taper: 0.52, tubularSegs: 26 })),
-    mats.flesh,
-  );
-  stem.rotation.x = -Math.PI * 0.5;
-  tagPiece(stem, def, 'beacon');
-  root.add(stem);
-
-  const rootCount = 6;
-  for (let i = 0; i < rootCount; i++) {
-    const a = (i / rootCount) * TAU + rand() * 0.16;
-    const tendril = new THREE.Mesh(
-      h.ownGeo(makeTendrilGeometry({ length: 24, radius: 0.55, sway: 3.1, taper: 0.34, tubularSegs: 24 })),
-      i % 2 === 0 ? mats.gilt : mats.flesh,
-    );
-    tendril.rotation.order = 'YXZ';
-    tendril.rotation.x = -Math.PI * 0.5 + 0.34;
-    tendril.rotation.y = a;
-    tagPiece(tendril, def, 'beacon');
-    root.add(tendril);
-  }
-
-  // Blooming multi-petal translucent chalice cradling the bioluminescent heart
-  const chaliceY = 18.5;
-  const chalice = new THREE.Group();
-  chalice.position.y = chaliceY;
-  tagPiece(chalice, def, 'beacon');
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU;
-    const petal = new THREE.Mesh(
-      h.ownGeo(makePetalGeometry({ length: 16.5 + rand() * 2.5, width: 7.4, curl: 5.2, cup: 2.4, segs: 12 })),
-      mats.membrane,
-    );
-    petal.rotation.order = 'YXZ';
-    petal.rotation.x = -Math.PI * 0.5 + 0.52;
-    petal.rotation.y = a;
-    tagPiece(petal, def, 'beacon');
-    chalice.add(petal);
-
-    const sepal = new THREE.Mesh(
-      h.ownGeo(makePetalGeometry({ length: 12.2, width: 3.8, curl: 3.6, cup: 1.2, segs: 10 })),
-      mats.flesh,
-    );
-    sepal.rotation.order = 'YXZ';
-    sepal.rotation.x = -Math.PI * 0.5 + 0.74;
-    sepal.rotation.y = a + Math.PI / 6;
-    tagPiece(sepal, def, 'beacon');
-    chalice.add(sepal);
-  }
-  tagBreath(chalice, { depth: 0.032, hz: 0.16, phase: rand() * TAU });
-  root.add(chalice);
-
-  // Inner bioluminescent glow sprite + orbiting photophore ring
-  const tex = glowTextures();
-  const coreGlow = makeGlazeGlow(h, def, 'beacon', tex.mint, 16);
-  coreGlow.sprite.position.y = chaliceY + 3.5;
-  tagPulse(coreGlow.mat, { base: 0.92, amp: 0.12, hz: 0.42, phase: rand() * TAU });
-  root.add(coreGlow.sprite);
-
-  const pivot = new THREE.Group();
-  pivot.position.y = chaliceY + 3.5;
-  tagPiece(pivot, def, 'beacon');
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU + rand() * 0.2;
-    const orb = new THREE.Mesh(GEO.blister, mats.veinGlow);
-    orb.scale.setScalar(0.75 + rand() * 0.45);
-    orb.position.set(Math.cos(a) * (10.5 + rand() * 2.5), (rand() - 0.5) * 4.5, Math.sin(a) * (10.5 + rand() * 2.5));
-    tagPiece(orb, def, 'beacon');
-    pivot.add(orb);
-  }
-  tagSway(pivot, { axis: 'y', amp: 0.7, hz: 0.08, phase: rand() * TAU });
-  root.add(pivot);
-
-  const d = finishOrganicLandmark(root, def, h, [
-    { mat: coreGlow.mat, base: coreGlow.mat.color.clone() },
-  ]);
-
-  // Radiant mint-cyan anomaly orb inside the chalice
-  const orbField = makeAnomalyField(h, def, 'beacon', {
-    coreColor: 0x7fe0a8,
-    rimColor: 0xd8c8f0,
-    radius: 5.8,
-    opacity: 0.56,
-    speed: 0.9,
-    pos: [0, chaliceY + 3.5, 0],
-    dimRef: d,
+    if (kind === 'beacon') {
+      const beam = makeBeaconBeam(h, def, kind, {
+        color: 0xffd392, length: 18, radiusTop: .55, radiusBottom: 4.1, opacity: .3,
+        sweepSpeed: .15, pos: heart, tilt: -Math.PI * .5, dimRef: dim,
+      });
+      root.add(beam.object);
+    }
+    // The light, membrane and beam move together about the anchored root.
+    tagSway(root, { axis: 'y', amp: kind === 'wreck' ? .028 : .12, hz: .07 });
+    tagBreath(field.group, { depth: kind === 'wreck' ? .005 : .022, hz: .15 });
+    root.userData.organicParts = collectOrganic(root);
+    h.session.organicRoots.push(root);
+    return root;
   });
-  root.add(orbField.object);
-
-  // Gentle upward lantern beam rising to ~48 u
-  const beam = makeBeaconBeam(h, def, 'beacon', {
-    color: 0x9cf4cc,
-    length: 24,
-    radiusTop: 1.5,
-    radiusBottom: 6.5,
-    opacity: 0.30,
-    sweepSpeed: 0.12,
-    pos: [0, chaliceY + 5.0, 0],
-    tilt: -Math.PI * 0.5,
-    dimRef: d,
-  });
-  root.add(beam.object);
-  return root;
-}
-
-function beautifulMonument(def, h) {
-  const rand = poiRand(def.id);
-  const mats = organicMaterials();
-  const root = glazeRoot(def, 'monument');
-
-  // Outer spiraling lotus-like cathedral petals (8 tall curved nacre petals)
-  const outerCount = 8;
-  for (let i = 0; i < outerCount; i++) {
-    const a = (i / outerCount) * TAU;
-    const petal = new THREE.Mesh(
-      h.ownGeo(makePetalGeometry({
-        length: 30 + (i % 2) * 5 + rand() * 3,
-        width: 7.4 + rand() * 1.8,
-        curl: 5.8 + rand() * 2.4,
-        cup: 1.85,
-        segs: 12,
-      })),
-      mats.flesh,
-    );
-    petal.rotation.order = 'YXZ';
-    petal.rotation.x = -Math.PI * 0.5 + 0.16 + (i % 2) * 0.08;
-    petal.rotation.y = a + i * 0.08;
-    tagPiece(petal, def, 'monument');
-    tagSway(petal, { axis: 'z', amp: 0.014, hz: 0.09 + (i % 3) * 0.015, phase: rand() * TAU });
-    root.add(petal);
-  }
-
-  // Inner translucent bioluminescent membrane petals
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU + 0.25;
-    const inner = new THREE.Mesh(
-      h.ownGeo(makePetalGeometry({ length: 22 + rand() * 3, width: 6.2, curl: 4.0, cup: 2.0, segs: 10 })),
-      i % 2 === 0 ? mats.membrane : mats.veinGlow,
-    );
-    inner.position.y = 4.5;
-    inner.rotation.order = 'YXZ';
-    inner.rotation.x = -Math.PI * 0.5 + 0.26;
-    inner.rotation.y = a;
-    tagPiece(inner, def, 'monument');
-    root.add(inner);
-  }
-
-  // Towering gilt heart-spine + 3 spiraling gilt tendrils (reaches ~46 u)
-  const spine = new THREE.Mesh(
-    h.ownGeo(makeTendrilGeometry({ length: 44, radius: 1.05, sway: 2.0, taper: 0.22, tubularSegs: 36 })),
-    mats.gilt,
-  );
-  spine.rotation.x = -Math.PI * 0.5;
-  tagPiece(spine, def, 'monument');
-  root.add(spine);
-
-  for (let k = 0; k < 3; k++) {
-    const rib = new THREE.Mesh(
-      h.ownGeo(makeTendrilGeometry({ length: 36, radius: 0.42, sway: 3.4, taper: 0.28, tubularSegs: 28 })),
-      mats.gilt,
-    );
-    rib.rotation.order = 'YXZ';
-    rib.rotation.x = -Math.PI * 0.5 + 0.09;
-    rib.rotation.y = (k / 3) * TAU;
-    tagPiece(rib, def, 'monument');
-    root.add(rib);
-  }
-
-  // Crown pearl cap + opalescent living halo (~48 u)
-  const cap = new THREE.Mesh(GEO.blister, mats.gilt);
-  cap.position.y = 42.5;
-  cap.scale.set(2.4, 1.1, 2.4);
-  tagPiece(cap, def, 'monument');
-  root.add(cap);
-
-  const tex = glowTextures();
-  const crown = makeGlazeGlow(h, def, 'monument', tex.opal, 13.5);
-  crown.sprite.position.y = 43.2;
-  tagPulse(crown.mat, { base: 0.85, amp: 0.15, hz: 0.22, phase: rand() * TAU });
-  root.add(crown.sprite);
-
-  const d = finishOrganicLandmark(root, def, h, [
-    { mat: crown.mat, base: crown.mat.color.clone() },
-  ]);
-
-  const aura = makeAnomalyField(h, def, 'monument', {
-    coreColor: 0xd8c8f0,
-    rimColor: 0x7fe0a8,
-    radius: 4.8,
-    opacity: 0.44,
-    speed: 0.65,
-    pos: [0, 43.2, 0],
-    dimRef: d,
-  });
-  root.add(aura.object);
-  return root;
-}
-
-function beautifulAnomaly(def, h) {
-  const rand = poiRand(def.id);
-  const mats = organicMaterials();
-  const root = glazeRoot(def, 'anomaly');
-
-  // Double-layered counter-curved translucent membrane blossom (~42 u diameter)
-  const bloom = new THREE.Group();
-  tagPiece(bloom, def, 'anomaly');
-  const outerPetals = 8;
-  for (let i = 0; i < outerPetals; i++) {
-    const a = (i / outerPetals) * TAU + rand() * 0.14;
-    const petal = new THREE.Mesh(
-      h.ownGeo(makePetalGeometry({
-        length: 22.5 + rand() * 3.5,
-        width: 11.0 + rand() * 2.2,
-        curl: 7.8 + rand() * 2.2,
-        cup: 3.2,
-        segs: 12,
-      })),
-      mats.membrane,
-    );
-    petal.rotation.order = 'YXZ';
-    petal.rotation.x = -Math.PI * 0.5 + 0.96;
-    petal.rotation.y = a;
-    tagPiece(petal, def, 'anomaly');
-    bloom.add(petal);
-  }
-  // Inner counter-curved petals sweeping downward/inward
-  const innerPetals = 6;
-  for (let i = 0; i < innerPetals; i++) {
-    const a = (i / innerPetals) * TAU + 0.3;
-    const petal = new THREE.Mesh(
-      h.ownGeo(makePetalGeometry({
-        length: 16 + rand() * 2.5,
-        width: 6.8,
-        curl: -5.8,
-        cup: 2.3,
-        segs: 10,
-      })),
-      i % 2 === 0 ? mats.veinGlow : mats.flesh,
-    );
-    petal.rotation.order = 'YXZ';
-    petal.rotation.x = Math.PI * 0.5 - 0.78;
-    petal.rotation.y = a;
-    tagPiece(petal, def, 'anomaly');
-    bloom.add(petal);
-  }
-  // 4 delicate gilt filament tendrils curling outward
-  for (let i = 0; i < 4; i++) {
-    const tendril = new THREE.Mesh(
-      h.ownGeo(makeTendrilGeometry({ length: 21.5, radius: 0.34, sway: 3.4, taper: 0.22 })),
-      mats.gilt,
-    );
-    tendril.rotation.order = 'YXZ';
-    tendril.rotation.y = (i / 4) * TAU + 0.4;
-    tendril.rotation.x = (i % 2 ? 0.3 : -0.3);
-    tagPiece(tendril, def, 'anomaly');
-    bloom.add(tendril);
-  }
-  tagBreath(bloom, { depth: 0.04, hz: 0.17, phase: rand() * TAU });
-  root.add(bloom);
-
-  // Slowly drifting opal & mint spore glows
-  const tex = glowTextures();
-  const drift = new THREE.Group();
-  tagPiece(drift, def, 'anomaly');
-  const colors = [];
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU + rand() * 0.3;
-    const g = makeGlazeGlow(h, def, 'anomaly', i % 2 === 0 ? tex.opal : tex.mint, 6.2 + rand() * 2.5);
-    g.sprite.position.set(
-      Math.cos(a) * (8.5 + rand() * 4.5),
-      (rand() - 0.5) * 9.0,
-      Math.sin(a) * (8.5 + rand() * 4.5),
-    );
-    tagPulse(g.mat, { base: 0.68, amp: 0.18, hz: 0.24 + rand() * 0.18, phase: rand() * TAU });
-    colors.push({ mat: g.mat, base: g.mat.color.clone() });
-    drift.add(g.sprite);
-  }
-  tagSway(drift, { axis: 'y', amp: 0.75, hz: 0.06, phase: rand() * TAU });
-  root.add(drift);
-
-  const d = finishOrganicLandmark(root, def, h, colors);
-
-  // Pulsing mint-violet lensing heart
-  const field = makeAnomalyField(h, def, 'anomaly', {
-    coreColor: 0x7fe0a8,
-    rimColor: 0x9c82f0,
-    radius: 8.2,
-    opacity: 0.64,
-    speed: 0.95,
-    dimRef: d,
-  });
-  root.add(field.object);
-  return root;
 }
 
 // ===========================================================================
@@ -1968,10 +1607,10 @@ const RIM_BUILDERS = Object.freeze({
     anomaly: congregationAnomaly,
   }),
   beautiful: Object.freeze({
-    wreck: beautifulWreck,
-    beacon: beautifulBeacon,
-    monument: beautifulMonument,
-    anomaly: beautifulAnomaly,
+    wreck: livingLandmark('wreck', [-7, 0, 3], 2.4, 0x7eeedc),
+    beacon: livingLandmark('beacon', [0, 10, 0], 4.1, 0xffb15b),
+    monument: livingLandmark('monument', [0, 0, 0], 2.65, 0xffcf94),
+    anomaly: livingLandmark('anomaly', [0, 0, 0], 5.95, 0x5bfbe5),
   }),
   unknowables: Object.freeze({
     wreck: fieldLandmark('wreck', 4.6),
