@@ -1,12 +1,19 @@
 import * as THREE from 'three';
 import { createRig as createFreeholdRig } from '../game/freehold-motion.js';
 import { createRig as createVeridianRig } from '../game/veridian-motion.js';
+import { createRig as createRedLedgerRig } from '../game/redledger-motion.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { freeholdPaintMap } from './freehold-paint.js';
 import { veridianPaintMap, veridianOpticMap } from './veridian-paint.js';
+import { redledgerPaintMap } from './redledger-paint.js';
 
+const builders = {
+  freehold: [createFreeholdRig, freeholdPaintMap],
+  veridian: [createVeridianRig, veridianPaintMap],
+  redledger: [createRedLedgerRig, redledgerPaintMap],
+};
 export function hasMechanicalRig(faction) {
-  return faction === 'freehold' || faction === 'veridian';
+  return Object.hasOwn(builders, faction);
 }
 
 // The importer keeps three batches per detail level. Each vertex carries a
@@ -52,7 +59,8 @@ if (vShipFinish.z > 0.0) {
 let seed = 0x46524545;
 export function createMechanicalShip(spec, faction, role) {
   const veridian = faction === 'veridian';
-  const rig = veridian ? createVeridianRig(spec) : createFreeholdRig(spec);
+  const [createRig, paintMap] = builders[faction];
+  const rig = createRig(spec);
   const pirate = role === 'pirate';
   // The winch stretches its cable non-uniformly. Transform normals once
   // per animated joint on the CPU, rather than inverting per vertex.
@@ -68,7 +76,7 @@ export function createMechanicalShip(spec, faction, role) {
   }
   withoutGlobalRandom(() => {
     materials.hullVC = finish('RIMWARD_HULL', {
-      map: veridian ? veridianPaintMap() : freeholdPaintMap(),
+      map: paintMap(),
       color: pirate ? 0xbe8375 : 0xffffff,
     });
     materials.emissiveVC = finish('RIMWARD_EMISSIVE', {

@@ -37,7 +37,7 @@ for (const path of paths) {
   // These generators already compress each sculpt in one coordinate system.
   // Requantizing its surfaces independently breaks the shared animation frame.
   const faction = relative(assetsRoot, path).replaceAll('\\', '/').split('/')[0];
-  if (faction === 'beautiful' || faction === 'freehold' || faction === 'veridian') continue;
+  if (['beautiful', 'freehold', 'veridian', 'redledger'].includes(faction)) continue;
   const document = await io.read(path);
   await document.transform(meshopt({ encoder: MeshoptEncoder, level: 'high' }));
   await io.write(path, document);
