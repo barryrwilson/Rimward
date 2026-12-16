@@ -49,6 +49,62 @@ function bounds(object, kind) {
   return triangles;
 }
 
+function checkCradle(model, shell, bend) {
+  const pads = model.object.getObjectsByProperty('name', 'beautiful-pad');
+  const [close, distant] = model.object.getObjectByName('cradle-crown').children;
+  assert.equal(pads.length, 5);
+  assert.equal(close.children.length, 19);
+  const triangle = new THREE.Triangle();
+  const matrix = new THREE.Matrix4();
+  for (const t of [0, 2, 4, 7, 12]) {
+    camera.position.z = 10;
+    model.update(t, false, camera);
+    model.object.updateMatrixWorld(true);
+    assert.ok(close.visible && shell.visible);
+    for (const pad of pads) {
+      // Bound the deck, rings and lights in the moving pad's own frame.
+      const deck = new THREE.Box3();
+      for (const part of pad.children) {
+        part.geometry.computeBoundingBox();
+        deck.union(part.geometry.boundingBox.clone().applyMatrix4(part.matrix));
+      }
+      for (const mesh of shell.children) {
+        const { attributes, index, boundingSphere } = mesh.geometry;
+        // Arc length bounds the shader's displacement at every bend phase.
+        const reach = boundingSphere.center.length() + boundingSphere.radius;
+        const clearance = deck.clone().expandByScalar(reach * Math.abs(bend));
+        matrix.copy(pad.matrixWorld).invert().multiply(mesh.matrixWorld);
+        const vertices = attributes.position.clone().applyMatrix4(matrix);
+        for (let i = 0; i < index.count; i += 3) {
+          triangle.setFromAttributeAndIndices(vertices, index.getX(i), index.getX(i + 1), index.getX(i + 2));
+          if (clearance.intersectsTriangle(triangle))
+            assert.fail(`${mesh.name} intersects pad ${pad.userData.pad} clearance at ${t}s`);
+        }
+      }
+    }
+    // Cross the threshold with motion frozen, then keep animating at distance.
+    camera.position.z = 10000;
+    for (const frozen of [true, false]) {
+      model.update(t + 0.5, frozen, camera);
+      model.object.updateMatrixWorld(true);
+      assert.ok(distant.visible && !close.visible);
+      let n = 0;
+      for (const whorl of distant.children) {
+        for (let i = 0; i < whorl.count; i++) {
+          whorl.getMatrixAt(i, matrix);
+          matrix.premultiply(whorl.matrixWorld);
+          const petal = close.children[n++].children[0];
+          assert.ok(
+            matrix.elements.every((x, k) => Math.abs(x - petal.matrixWorld.elements[k]) < 1e-5),
+            `Petal ${n} lost its pose at ${t}s (frozen=${frozen})`,
+          );
+        }
+      }
+      assert.equal(n, close.children.length);
+    }
+  }
+}
+
 for (const kind of ['station', 'gate', 'wreck', 'beacon', 'monument', 'anomaly']) {
   const landmark = kind !== 'station' && kind !== 'gate';
   const id = (landmark ? 'landmark:' : '') + kind + ':beautiful';
@@ -65,7 +121,7 @@ for (const kind of ['station', 'gate', 'wreck', 'beacon', 'monument', 'anomaly']
   }
   const [near, far] = field.children;
   const owned = new Set();
-  let time;
+  let time, bend;
   field.traverse((part) => {
     if (landmark) assert.equal(part.userData.poiId, 'model-' + kind + '-beautiful');
     if (!part.geometry) return;
@@ -82,9 +138,11 @@ for (const kind of ['station', 'gate', 'wreck', 'beacon', 'monument', 'anomaly']
     };
     part.material.onBeforeCompile(shader);
     time ??= shader.uniforms.uTime;
+    bend ??= shader.uniforms.uBend.value;
     assert.equal(shader.uniforms.uTime, time);
     assert.ok(shader.vertexShader.includes('transformed.xy') && shader.fragmentShader.includes('uPower'));
   });
+  if (kind === 'station') checkCradle(model, near, bend);
   camera.position.z = 10;
   model.update(1, false, camera);
   assert.ok(time.value > 0 && near.visible && !far.visible);

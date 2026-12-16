@@ -92,6 +92,7 @@ export function cradleCrown(veins) {
     metalness: 0.13,
     roughness: 0.36,
   });
+  const petals = [];
   for (const [level, count] of [7, 7, 5].entries()) {
     const geo = valve(level);
     const whorl = new THREE.InstancedMesh(valve(level, true), distant, count);
@@ -111,15 +112,30 @@ export function cradleCrown(veins) {
       });
       hinge.add(petal);
       near.add(hinge);
-      hinge.updateMatrixWorld();
-      whorl.setMatrixAt(i, petal.matrixWorld);
+      hinge.updateMatrix();
+      petals.push({ hinge, petal, whorl, index: i });
     }
   }
+  // animateOrganic drives the hinges even while the close model is hidden.
+  // Keep instances in crown space so the crown's own spin and sway apply once.
+  const pose = new THREE.Matrix4();
+  function syncDistantPose() {
+    for (const { hinge, petal, whorl, index } of petals) {
+      petal.updateMatrix();
+      whorl.setMatrixAt(index, pose.multiplyMatrices(hinge.matrix, petal.matrix));
+    }
+    for (const whorl of far.children) {
+      whorl.instanceMatrix.needsUpdate = true;
+      whorl.computeBoundingSphere();
+    }
+  }
+  syncDistantPose();
   tagBreath(crown, { depth: 0.026, hz: 0.07 });
   tagSway(crown, { axis: 'x', amp: 0.034, hz: 0.05 });
   return {
     crown,
     setDetail(close) {
+      if (!close) syncDistantPose();
       near.visible = close;
       far.visible = !close;
     },
@@ -127,8 +143,8 @@ export function cradleCrown(veins) {
 }
 
 function nursery(b) {
-  // Scalloped shell basket beneath the landing arms. Its white edges curve
-  // up around the docks, leaving five windows into the warm inner tissue.
+  // Keep the scalloped rim below the moving decks. The last curl rises
+  // steeply only after the hood has folded inward past the pads.
   for (let i = 0; i < 10; i++) {
     const a = ((i + 0.5) * tau) / 10;
     const s = i % 2 ? 1 : -1;
@@ -139,7 +155,7 @@ function nursery(b) {
       return radial(
         a + 0.6 * t + 0.256 * u * (0.23 + 0.77 * h),
         r,
-        -14 + 17 * t + 3.5 * h * u * u - 1.3 * sin(t * tau) + 0.22 * cos(6 * PI * u) * h,
+        -14 + 11.5 * t + 5.5 * t ** 14 + 2.25 * h * u * u + 0.22 * cos(6 * PI * u) * h,
       );
     };
     b.sheet(
