@@ -6,6 +6,7 @@ import { withoutGlobalRandom } from '../game/random-scope.js';
 import { batch } from './freehold-kit.js';
 
 const templates = new Map();
+const defaultRadii = { station: 13, gate: 11, wreck: 10, beacon: 8, monument: 6, anomaly: 7 };
 
 export function createPlaceBuilder(style, seed) {
   return (kind) => withoutGlobalRandom(() => instantiate(kind, style), ++seed);
@@ -54,7 +55,7 @@ function instantiate(kind, style) {
   group.name = style.faction + '-' + kind;
   const materials = new Map();
   const shared = kind === 'station' || kind === 'gate';
-  const radius = { station: 13, gate: 11, wreck: 10, beacon: 8, monument: 6.75, anomaly: 7 }[kind];
+  const radius = style.radii?.[kind] ?? defaultRadii[kind];
 
   // Keep every pivot in its original local frame, including nested pivots
   // such as the paired receivers and the arms of the balance. Bind before posing at t=0.

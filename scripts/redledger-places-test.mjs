@@ -5,6 +5,7 @@ import { installDomStubs } from './lib/boot-harness.mjs';
 import { createCtx } from '../src/core/ctx.js';
 import { BORE_RADIUS, GATE_VISUAL_SCALE, OUTLINE_BREAKER_MIN } from '../src/game/gate-scale.js';
 import { buildRedledgerPlace } from '../src/systems/redledger-places.js';
+import { buildVeridianPlace } from '../src/systems/veridian-places.js';
 import { buildCoreFactionLandmark } from '../src/systems/landmarks/kinds-core.js';
 import { createSession, helpersFor, applyDim, disposeSession, tickSession, DIM } from '../src/systems/landmarks/kit.js';
 
@@ -134,6 +135,23 @@ try {
   assert.equal(gate.group.getObjectByName('gate-paint').geometry, other.group.getObjectByName('gate-paint').geometry);
 } finally {
   Math.random = saved;
+}
+
+// The Ledger's balance needs more clearance than Veridian's monument.
+// Exercise both sides of the detail switch at unit scale and a 90° field of view.
+const rangeCamera = new T.PerspectiveCamera(90, 1, 0.1, 100);
+for (const [build, expectedNear] of [
+  [buildVeridianPlace, [true, false, false, false, true]],
+  [buildRedledgerPlace, [true, true, false, true, true]],
+]) {
+  const { group, updateLod } = build('monument');
+  const near = group.getObjectByName(group.name + '-near');
+  const states = [10, 33, 40, 29, 26].map(z => {
+    rangeCamera.position.z = z;
+    updateLod(rangeCamera);
+    return near.visible;
+  });
+  assert.deepEqual(states, expectedNear, group.name + ' detail transitions');
 }
 
 for (const kind of Object.keys(joints)) {

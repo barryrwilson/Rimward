@@ -6,6 +6,8 @@ export const buildRedledgerPlace = createPlaceBuilder({
   faction: 'redledger',
   bake: bakeRedledgerSculpt,
   paintMap: redledgerPaintMap,
+  // The outer vault swings beyond the standard six-unit monument radius.
+  radii: { monument: 6.75 },
   emissive: 0x36231b,
   poseFor,
 }, 0x7265646c);
