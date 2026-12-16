@@ -247,10 +247,26 @@ function station(p) {
       }
     }
   }
-  const swarm = moving(group(p),'Daughters');
-  radial(swarm,13,(g,i) => {
-    daughter(g, [0,1.3+3.9*sin(i*4),11.14], i%3 ? .26 : .39, [0,1.32,.24*i]);
-    if (!p.far && i%3===0) daughter(g, [-1.21,3.9*sin(i*4),10.97],.23,[.35,1.47,0]);
+  // The next generation rides the rim of a printing carousel. Its bearing
+  // seats on the hub below the lowest fixed rack; the arms rise only once
+  // they clear the outermost cells, even at the limits of their sweep.
+  cyl(p,steel,[0,-5.91,0],1.31,1.13);
+  const carousel = moving(group(p),'Daughters');
+  cyl(carousel,carbon,[0,-6.25,0],2.24,.53);
+  band(carousel,orange,2.27,-6.26,.13,.19,32);
+  band(carousel,steel,11.07,-6.23,.38,.26,104);
+  band(carousel,ivory,11.1,-6.11,.13,.094,104);
+  radial(carousel,13,(g,i) => {
+    const y = -3.34 + 1.92*sin(i*4);
+    beam(g,steel,[0,-6.23,1.81],[0,-6.23,10.92],.127);
+    box(g,i%3 ? sand : orange,[0,-6.17,10.89],[.63,.48,.58]);
+    beam(g,silver,[0,-6.08,10.89],[0,y,11.14],.066);
+    box(g,carbon,[0,y-.17,11.14],[.32,.33,.33]);
+    daughter(g,[0,y,11.14],i%3 ? .26 : .39,[0,1.32,.24*i]);
+    if (!p.far && i%3===0) {
+      beam(g,orange,[0,y-.74,11.08],[-1.09,y-.67,11.08],.063);
+      daughter(g,[-1.09,y-.67,11.08],.23,[.35,1.47,0]);
+    }
   });
 }
 
