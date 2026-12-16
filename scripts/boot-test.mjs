@@ -9017,6 +9017,11 @@ const w45merged = (parent) => (parent ? parent.children.filter((c) => c.isMesh
   && c.geometry?.type === 'BufferGeometry' && !!c.geometry.attributes.color) : []);
 // Pin the approved sRGB swatches independently of the sculpt's paint definitions.
 const w45riggedPalettes = {
+  congregation: {
+    required: [0x1d1e2d, 0x2b3264, 0xa8b0b8],
+    accents: [0x48426f, 0xd7bd97, 0x56617e, 0x121620],
+    lights: [0xd8a25a, 0xffe2ab, 0x8a7bd8, 0xb8bffc],
+  },
   gilded: {
     required: [0x151922, 0xede1c7, 0xd5ac61],
     accents: [0x343c48, 0x505966, 0xfff6de, 0x917246, 0x17626a],

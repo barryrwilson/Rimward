@@ -1,5 +1,9 @@
 # RIMWARD Player-Experience Wishlist
 
+## Congregation of the Further Shore ships and objects
+
+Implemented. Search **Congregation** in **Models** to see the six ships, station, jump gate, wreck, beacon, monument and anomaly. Compare the Light’s paired sails with the Freighter’s fan of foils and rows of amber windows. At Vigil Chapel, look beneath the central sanctuary for eight shrines turning in procession. Reduced motion holds the mechanisms still.
+
 ## Gilded Chain ships and objects
 
 Implemented. Search **Gilded Chain** in **Models** to inspect all six ships, the station, jump gate, wreck, beacon, monument and anomaly. Compare the Ace’s swept scales with the Freighter’s sealed vaults. At The Grand Auction, watch the rotunda turn above the docking galleries. Reduced motion holds the mechanisms still.
