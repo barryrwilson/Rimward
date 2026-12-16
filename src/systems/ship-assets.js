@@ -11,7 +11,7 @@ import {
 } from '../game/living-cadence.js';
 import { gaitFor } from '../game/living-gait.js';
 import { styleFor } from '../game/faction-style.js';
-import { CLASS_RENDER_SCALE } from '../game/ship-scale.js';
+import { CLASS_RENDER_SCALE, scaleFor } from '../game/ship-scale.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { attachThruster, updateThruster, releaseThruster } from './thruster-fx.js';
 
@@ -33,6 +33,8 @@ const templates = new Map();
 const materialSets = new Map();
 const instances = new Map();
 
+// Disk inventory. The old Unknowables GLBs remain available to the asset
+// tools, but the game builds their animated fields without a GLB or atlas.
 export const NPC_SHIP_ASSETS = Object.freeze(Object.fromEntries(
   NPC_FACTIONS.flatMap((faction) => NPC_CLASSES.map((classKey) => {
     const lods = classKey === 'freighter' ? ['lod0', 'lod1', 'lod2', 'lod3'] : ['lod0', 'lod1', 'lod2'];
@@ -517,8 +519,8 @@ function removeEngineNode(root) {
   return engine;
 }
 
-function proxyFor(root) {
-  const size = new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3());
+function proxyFor(bounds) {
+  const size = bounds.getSize(new THREE.Vector3());
   return {
     rx: Math.max(size.x * 0.62, 0.1),
     ry: Math.max(size.y * 0.62, 0.1),
@@ -562,6 +564,73 @@ function attachLowerLods(faction, classKey, role) {
   }
 }
 
+// The review sculpts have a ten-unit major axis. Bank the narrow fields
+// around their travel axis and fit the wider orbits to the class charter.
+// These are presentation transforms only. Nothing rotates the flight root.
+const FIELD_FIT = {
+  light: { beam: 1.035 },
+  ace: { beam: 1.1 },
+  cutter: { bank: -34 },
+  heavy: { length: 1.19 },
+  frigate: { bank: -6, beam: 1.03 },
+  freighter: { beam: 1.16 },
+};
+
+// Give each Three construction its own UUID stream without drawing from
+// the simulation. A fixed seed would give sibling ships identical UUIDs.
+let fieldSeed = 0x4649454c;
+
+function primeField(classKey) {
+  const key = `unknowables:${classKey}:field`;
+  if (!templatePromises.has(key)) {
+    const task = import('./unknowable-fields.js').then(({ prepareUnknowableField, createUnknowableField, fieldBounds }) => {
+      const count = classKey === 'freighter' ? 4 : 3;
+      withoutGlobalRandom(() => {
+        for (let i = 0; i < count; i++) prepareUnknowableField(classKey, i);
+      }, ++fieldSeed);
+      // A test-reader reset can invalidate an outstanding async prime.
+      if (templatePromises.get(key) === task) templates.set(key, { count, createUnknowableField, fieldBounds });
+    });
+    templatePromises.set(key, task);
+  }
+  return templatePromises.get(key);
+}
+
+function buildField(classKey, role, template) {
+  const root = new THREE.Group();
+  root.name = 'npc-ship-asset';
+  const lod = new THREE.LOD();
+  const glow = new THREE.Group();
+  glow.name = 'engine-effect';
+  root.add(lod, glow);
+
+  const time = { value: 0 };
+  const power = { value: 1 };
+  const privateMaterials = new Set();
+  const loadedLods = new Set();
+  const { bank = 0, length = 1, beam = 1 } = FIELD_FIT[classKey];
+  const scale = scaleFor(classKey).target / 10;
+  for (let i = 0; i < template.count; i++) {
+    const field = template.createUnknowableField(classKey, i, time, power, role === 'pirate');
+    field.rotateZ(THREE.MathUtils.degToRad(bank));
+    field.scale.set(beam * scale, scale, length * scale);
+    field.traverse((child) => {
+      if (child.material) privateMaterials.add(child.material);
+    });
+    field.visible = i === 0;
+    lod.addLevel(field, i, 0.1);
+    loadedLods.add(`lod${i}`);
+  }
+  template.bounds ??= template.fieldBounds(lod.levels[0].object);
+  Object.assign(root.userData, {
+    classKey, glow, lod, shipVisual: lod, loadedLods, privateMaterials,
+    field: { time, power },
+    proxy: proxyFor(template.bounds),
+    radius: template.bounds.getBoundingSphere(new THREE.Sphere()).radius,
+  });
+  return root;
+}
+
 /** Configure KTX2 decoding for a renderer before its first NPC asset load. */
 export function configureShipAssets(nextRenderer) {
   renderer = nextRenderer;
@@ -582,13 +651,15 @@ export function configureShipAssetFileReader(nextReader = null) {
   materialSets.clear();
 }
 
-/** Resolve the live LOD0 template and role materials without creating a placeholder. */
+/** Prime the shared visual resources without creating a placeholder. */
 export async function primeShipAsset(faction, classKey, role = 'trader') {
+  if (faction === 'unknowables') return primeField(canonicalClass(classKey));
   await Promise.all([loadTemplate(faction, classKey, 'lod0'), loadMaterials(faction, role, classKey)]);
   attachLowerLods(faction, classKey, role);
 }
 
 export function isShipAssetReady(faction, classKey, role = 'trader') {
+  if (faction === 'unknowables') return templates.has(`unknowables:${canonicalClass(classKey)}:field`);
   return templates.has(`${templateKey(faction, classKey)}:lod0`) && materialSets.has(materialKey(faction, role, classKey));
 }
 
@@ -597,6 +668,11 @@ export function buildShipAsset(classKey, faction, role = 'trader') {
   const resolvedFaction = canonicalFaction(faction);
   const resolvedClass = canonicalClass(classKey);
   const resolvedRole = canonicalRole(role);
+  if (resolvedFaction === 'unknowables') {
+    const field = templates.get(`unknowables:${resolvedClass}:field`);
+    if (!field) throw new Error(`NPC asset not primed: ${resolvedFaction}:${resolvedClass}:${resolvedRole}`);
+    return withoutGlobalRandom(() => buildField(resolvedClass, resolvedRole, field), ++fieldSeed);
+  }
   const template = templates.get(`${resolvedFaction}:${resolvedClass}:lod0`);
   const resolvedMaterials = materialSets.get(materialKey(resolvedFaction, resolvedRole, resolvedClass));
   if (!template || !resolvedMaterials) throw new Error(`NPC asset not primed: ${resolvedFaction}:${resolvedClass}:${resolvedRole}`);
@@ -623,22 +699,17 @@ export function buildShipAsset(classKey, faction, role = 'trader') {
     if (resolvedFaction === 'beautiful') {
       engine.material = engine.geometry?.attributes.color ? boundMaterials.fieldVC : boundMaterials.field;
       engine.visible = false;
-    } else if (resolvedFaction === 'unknowables') {
-      engine.material = engine.geometry?.attributes.color ? boundMaterials.fieldVC : boundMaterials.field;
     } else {
       engine.material = engineFlareMaterial(resolvedFaction);
     }
     glow.add(engine);
   } else {
-    bead = new THREE.Mesh(
-      glowGeometry,
-      resolvedFaction === 'unknowables' ? boundMaterials.field : engineFlareMaterial(resolvedFaction),
-    );
+    bead = new THREE.Mesh(glowGeometry, engineFlareMaterial(resolvedFaction));
     if (resolvedFaction === 'beautiful') bead.visible = false;
     glow.add(bead);
   }
   root.add(glow);
-  root.userData.proxy = proxyFor(visual);
+  root.userData.proxy = proxyFor(new THREE.Box3().setFromObject(visual));
   root.userData.glow = glow;
   root.userData.shipVisual = lod;
   root.userData.lod = lod;
@@ -677,8 +748,8 @@ export function releaseShipAsset(root) {
   root.userData.mixer?.stopAllAction();
   if (!root.userData.released) {
     root.userData.released = true;
-    // Only per-instance swim clones are private. Shared templates, geometries,
-    // textures, and the cached base material sets stay alive for other ships.
+    // Swim clones and animated field materials are private. Shared geometries,
+    // textures and cached base material sets stay alive for other ships.
     const privateMaterials = root.userData.privateMaterials;
     if (privateMaterials) {
       for (const material of privateMaterials) material.dispose();
@@ -702,6 +773,17 @@ export function updateShipAsset(object, elapsed, reducedMotion = false, camera, 
   }
   const rawBurn = data.burnIntensity;
   const burn = Number.isFinite(rawBurn) && rawBurn > 0 ? Math.min(rawBurn, 1) : 0;
+  if (data.field) {
+    // The drive signal modulates the whole field.
+    // Freezing the clock also stops the moving cells and the shader currents.
+    const field = data.field;
+    if (Number.isFinite(elapsed)) {
+      if (!reducedMotion) field.time.value += Math.max(0, elapsed - (field.last ?? 0));
+      field.last = elapsed;
+    }
+    field.power.value = data.glow.visible ? data.glow.scale.x * (1 + 0.18 * burn) : 0.28;
+    return;
+  }
   updateThruster(object, speed, elapsed, reducedMotion, camera, burn);
   const u = data.swimUniforms;
   if (!u) return;

@@ -1,4 +1,9 @@
 # RIMWARD Player-Experience Wishlist
+
+## The Unknowables fleet
+
+Implemented. Open **Models** and search for **Unknowables** to inspect all six classes. Follow the currents between the Frigate’s branches or watch the cells stream along the Freighter. Pirates have warmer highlights. Reduced motion holds the currents and cells still.
+
 ## A deliberate double-agent choice — #240
 
 Implemented and verified on candidate `c0a20d32`: a new exclusive Red Ledger

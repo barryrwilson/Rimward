@@ -803,7 +803,10 @@ export function initModelsBrowser(ctx) {
     }
     currentObject = built.object;
     modelGroup.add(currentObject);
-    const stats = computeStats(currentObject);
+    // Fields arrive with every distance tier already attached. Report the
+    // detailed sculpt once, including its individually instanced cells.
+    const stats = computeStats(currentObject.userData.field
+      ? currentObject.userData.lod.levels[0].object : currentObject);
     const { center, radius, size } = measureModel(currentObject);
     // A livery swap is the same sculpt in a different material set, so
     // re-framing it would read as a bug. Only a new model re-frames.
@@ -855,11 +858,9 @@ export function initModelsBrowser(ctx) {
         meshCount++;
         const geom = child.geometry;
         if (geom) {
-          if (geom.index) {
-            triangleCount += geom.index.count / 3;
-          } else if (geom.attributes.position) {
-            triangleCount += geom.attributes.position.count / 3;
-          }
+          const vertices = geom.index?.count ?? geom.attributes.position?.count ?? 0;
+          const instances = child.isInstancedMesh ? child.count : geom.instanceCount;
+          triangleCount += vertices / 3 * (Number.isFinite(instances) ? instances : 1);
         }
       } else if (child.isPoints || child.isSprite) {
         meshCount++;
