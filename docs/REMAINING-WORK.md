@@ -1,3 +1,9 @@
+## Congregation of the Further Shore fleet and scenery
+
+The six ships use 19 compressed models across flight, Models and the shipyard. Their silver ribs and violet Wakeglass carry through to the station, jump gate and four landmarks. Find The Unshriven Vow-Stone in Vigil, The Chapel Ship in Psalm and The Vigil Answer in The Further Shore. The beacon is available in Models.
+
+Run `npm run test:congregation-ships` and `npm run test:congregation-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for rebuild commands.
+
 ## Gilded Chain fleet and scenery
 
 The six ships share a black ceramic, ivory and gold finish across 19 compressed models in flight, Models and the shipyard. The station, gate, wreck, beacon, monument and anomaly use the same builders in flight and Models. Look for The Galleon in The Auction and Saleroom Shimmer in Lot Seven. The beacon and monument are available in Models.

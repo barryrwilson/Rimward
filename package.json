@@ -157,6 +157,8 @@
     "test:ferrous-places": "node --import ./scripts/with-css-stub.mjs scripts/ferrous-places-test.mjs",
     "test:gilded-ships": "node --import ./scripts/with-css-stub.mjs scripts/gilded-ships-test.mjs",
     "test:gilded-places": "node --import ./scripts/with-css-stub.mjs scripts/gilded-places-test.mjs",
+    "test:congregation-ships": "node --import ./scripts/with-css-stub.mjs scripts/congregation-ships-test.mjs",
+    "test:congregation-places": "node --import ./scripts/with-css-stub.mjs scripts/congregation-places-test.mjs",
     "test:unknowable-ships": "node scripts/unknowable-ships-test.mjs",
     "test:beautiful-places": "node --import ./scripts/with-css-stub.mjs scripts/beautiful-places-test.mjs",
     "test:unknowable-places": "node --import ./scripts/with-css-stub.mjs scripts/unknowable-places-test.mjs",

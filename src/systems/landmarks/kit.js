@@ -68,6 +68,27 @@ export function tagPiece(obj, def, kind) {
   return obj;
 }
 
+// Share the same visit lifetime, LOD clock and survey dimming for all rigged landmarks.
+export function animatedLandmark(kind, build, scale, direction) {
+  return (def, h) => {
+    const place = build(kind);
+    const { group } = place;
+    group.scale.setScalar(scale);
+    group.userData.previewDirection = direction;
+    group.traverse((part) => {
+      tagPiece(part, def, kind);
+      if (part.geometry) h.ownGeo(part.geometry);
+      if (part.isInstancedMesh) h.addCleanup(() => part.dispose());
+    });
+    for (const material of place.materials.values()) h.ownMat(material);
+    const dim = h.registerDimmable(def.id, 'visited');
+    dim.onDim.push((_, factor) => { place.power.value = factor; });
+    h.addAnimation(place.animate);
+    h.addLod(place.updateLod);
+    return group;
+  };
+}
+
 export function createSession() {
   return {
     ownedMats: [],

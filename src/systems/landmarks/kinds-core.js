@@ -5,7 +5,7 @@ import { buildVeridianPlace } from '../veridian-places.js';
 import { buildFreeholdPlace } from '../freehold-places.js';
 import * as THREE from 'three';
 import {
-  TAU, EMPTY, poiRand, tagPiece, makeAssembler, hullMat, emitMat,
+  TAU, EMPTY, animatedLandmark, poiRand, tagPiece, makeAssembler, hullMat, emitMat,
   factionPalette, makeHalo, attachMerged, industrialGlow,
   addChamferBox, addRibbedRing, addTrussTower, addParabolicDish,
   addDebrisCloud, makeBeaconBeam, makeAnomalyField,
@@ -188,30 +188,6 @@ function finishLandmark(def, kind, h, as, pal, opts = {}) {
   }
 
   return root;
-}
-
-// ===========================================================================
-// 1–4. FREEHOLD, VERIDIAN, FERROUS & RED LEDGER — local motion and lighting, with both tiers owned by the visit.
-// ===========================================================================
-
-function animatedLandmark(kind, build, scale, direction) {
-  return (def, h) => {
-    const place = build(kind);
-    const { group } = place;
-    group.scale.setScalar(scale);
-    group.userData.previewDirection = direction;
-    group.traverse((part) => {
-      tagPiece(part, def, kind);
-      if (part.geometry) h.ownGeo(part.geometry);
-      if (part.isInstancedMesh) h.addCleanup(() => part.dispose());
-    });
-    for (const material of place.materials.values()) h.ownMat(material);
-    const dim = h.registerDimmable(def.id, 'visited');
-    dim.onDim.push((_, factor) => { place.power.value = factor; });
-    h.addAnimation(place.animate);
-    h.addLod(place.updateLod);
-    return group;
-  };
 }
 
 // ===========================================================================
