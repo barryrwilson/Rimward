@@ -3,6 +3,7 @@ import { createRig as createFreeholdRig } from '../game/freehold-motion.js';
 import { createRig as createVeridianRig } from '../game/veridian-motion.js';
 import { createRig as createRedLedgerRig } from '../game/redledger-motion.js';
 import { createRig as createAssemblyRig } from '../game/assembly-motion.js';
+import { createRig as createGuildRig } from '../game/lamplighter-motion.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { freeholdPaintMap } from './freehold-paint.js';
 import { veridianPaintMap, veridianOpticMap } from './veridian-paint.js';
@@ -11,6 +12,7 @@ import { ferrousPaintMap } from './ferrous-paint.js';
 import { gildedPaintMap } from './gilded-paint.js';
 import { congregationPaintMap } from './congregation-paint.js';
 import { assemblyPaintMap } from './assembly-paint.js';
+import { lamplighterPaintMap } from './lamplighter-paint.js';
 
 // Rigid fleets share packed finishes and drive sockets. Everything
 // including the nozzles is bolted to slot zero, the identity transform.
@@ -26,6 +28,7 @@ const builders = {
   gilded: [fixedFrame, gildedPaintMap],
   congregation: [fixedFrame, congregationPaintMap],
   assembly: [createAssemblyRig, assemblyPaintMap],
+  lamplighter: [createGuildRig, lamplighterPaintMap],
 };
 export function hasMechanicalRig(faction) {
   return Object.hasOwn(builders, faction);
