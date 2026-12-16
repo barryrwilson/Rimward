@@ -1,5 +1,9 @@
 # RIMWARD Player-Experience Wishlist
 
+## Red Ledger ships and objects
+
+Implemented. Search **Red Ledger** in **Models** to inspect the six ships, station, jump gate, wreck, beacon, monument and anomaly. Try the Cutter to see its jaws open around a rotating transfer lock. Watch the Freighter move cargo along its spine and the monument weigh two ransom vaults. Select **Pirate livery** to compare ship finishes. Reduced motion holds the mechanisms still.
+
 ## Veridian Combine ships and objects
 
 Implemented. Search **Veridian** in **Models** to inspect the six ship classes, station, jump gate, wreck, beacon, monument and anomaly. Watch the Ace pivot its twin drives, the Frigate launch its survey craft and the Freighter run its two refiners in opposite directions. At the station, two survey heads track the approaches as a pilot launch moves out. Reduced motion holds the moving parts still.

@@ -1,3 +1,9 @@
+## Red Ledger fleet and scenery
+
+The six ships use 19 compressed models. Their moving parts and drive effects stay aligned as the camera changes distance. Ledger Anchorage, the toll gate and four general landmark designs share their builders between flight and Models. The Tithe Stone retains its authored design in The Redmarch. The earlier station and gate GLBs remain available to asset tools.
+
+Run `npm run test:redledger-ships` and `npm run test:redledger-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for the rebuild commands.
+
 ## Veridian Combine fleet and scenery
 
 Implemented. The six ships share their animated parts across 19 detail levels in flight, Models and the shipyard. Each engine has a matching flare and plume. The station, jump gate, wreck, beacon, monument and anomaly use the same builders in flight and in Models. Authored landmarks keep their original designs and locations. Reduced motion holds the mechanisms still.

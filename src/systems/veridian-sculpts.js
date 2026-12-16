@@ -1,7 +1,8 @@
 // Assay-yard construction drawings. Geometry here is temporary. Only the
 // fixed and moving colour batches survive into a system or Models preview.
 import * as T from 'three';
-import { basic, group, mesh, box, cyl, ball, beam, ring, mark as digits, batch } from './freehold-kit.js';
+import { bakePlace } from './rigged-places.js';
+import { basic, group, mesh, box, cyl, ball, beam, ring, mark as digits } from './freehold-kit.js';
 
 const M = {
   hull: 0x485254,
@@ -1519,56 +1520,6 @@ function anomaly(far) {
   return root;
 }
 
-// A single rigid bone per independent mechanism. Keep the immutable bind
-// pose in model space so paint and lights use the same joints. Even the
-// forty-one tumbling pieces of wreckage draw in one batch.
 export function bakeVeridianSculpt(kind, far) {
-  const root = { station, gate, wreck, beacon, monument, anomaly }[kind](far);
-  root.updateMatrixWorld(true);
-  const joints = [],
-    fixed = new Map(),
-    moving = new Map();
-  function visit(node, parent = -1) {
-    if (node.name) {
-      const joint = {
-        name: node.name,
-        parent,
-        position: node.position.clone(),
-        phase: node.userData.phase,
-        offset: node.parent.matrixWorld.clone(),
-      };
-      if (parent >= 0) joint.offset.premultiply(joints[parent].world.clone().invert());
-      joint.world = node.matrixWorld.clone();
-      parent = joints.push(joint) - 1;
-    }
-    if (node.geometry) {
-      const channel = node.finish.channel ?? 'paint';
-      const dest = parent < 0 ? fixed : moving;
-      if (!dest.has(channel)) dest.set(channel, []);
-      node.geometry.applyMatrix4(node.matrixWorld);
-      dest.get(channel).push({ geometry: node.geometry, finish: node.finish, parent });
-    }
-    node.children.forEach((child) => visit(child, parent));
-  }
-  visit(root);
-  const still = Array.from(fixed, ([channel, parts]) => [channel, batch(parts)]);
-  const rigged = Array.from(moving, ([channel, parts]) => {
-    const geometry = batch(parts);
-    const length = geometry.attributes.position.count * 4;
-    const bones = new Uint8Array(length);
-    const weights = new Uint8Array(length);
-    let start = 0;
-    for (const part of parts) {
-      const end = start + 4 * part.geometry.attributes.position.count;
-      for (let i = start; i < end; i += 4) {
-        bones[i] = part.parent;
-        weights[i] = 1;
-      }
-      start = end;
-    }
-    geometry.setAttribute('skinIndex', new T.BufferAttribute(bones, 4));
-    geometry.setAttribute('skinWeight', new T.BufferAttribute(weights, 4));
-    return [channel, geometry];
-  });
-  return { still, rigged, joints };
+  return bakePlace({ station, gate, wreck, beacon, monument, anomaly }[kind](far));
 }

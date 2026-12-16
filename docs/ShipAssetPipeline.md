@@ -49,6 +49,21 @@ a re-authoring round while every gate stayed green.
 
 ## 1. What builds a ship now
 
+The Red Ledger fleet uses the sculpts under
+`scripts/ship_builders/redledger/sculpts/`. Run `node scripts/build-redledger-ships.mjs`
+to regenerate all 19 compressed GLBs. Add `--check` to compare them with the
+files on disk. The Blender command in §2 with `redledger` imports the finished
+rest poses into six editable scenes. The older Python builders remain as
+references. Edit the joints in `src/game/redledger-motion.js` and rebuild
+the GLBs whenever a bind pose changes.
+
+The fleet and scenery share the metal finish in `src/systems/redledger-paint.js`.
+The station, gate and four landmark types use `redledger-sculpts.js` and
+`redledger-places.js` in the same directory. Red Ledger and Veridian use
+`rigged-places.js` to batch moving parts, synchronize their two detail levels
+and release their skeletons. Run `npm run test:redledger-ships` and
+`npm run test:redledger-places` to check the live builders.
+
 The Veridian Combine sculpts live under
 `scripts/ship_builders/veridian/sculpts/`. Run `node scripts/build-veridian-ships.mjs`
 to generate the 19 compressed GLBs. Append `--check` to verify them without
@@ -56,7 +71,7 @@ writing. The Blender command in §2 with `veridian` refreshes the editable
 rest poses. Edit the survey and cargo mechanisms in `src/game/veridian-motion.js`.
 Rebuild the GLBs if the bind pose changes.
 
-Veridian and Freehold share the packing code in `scripts/build-rigged-ships.mjs`
+Red Ledger, Veridian and Freehold share the packing code in `scripts/build-rigged-ships.mjs`
 and the shader in `src/systems/mechanical-ships.js`. Veridian uses the emission
 channel in the glass batch to distinguish coated lenses from transparent
 canopies. The engine node stores the first nozzle and its extra sockets.
@@ -148,7 +163,7 @@ look like a toy.
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b \
   -P scripts/build-ship-assets.py -- freehold --class=heavy,frigate
 
-# 2. compress the paths you rebuilt (Freehold, Veridian and Beautiful are already compressed
+# 2. compress the paths you rebuilt (Red Ledger, Freehold, Veridian and Beautiful are already compressed
 #    by their own generators and the compressor skips them)
 node scripts/compress-ship-assets.mjs freehold/heavy freehold/frigate
 

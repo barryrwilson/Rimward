@@ -18,6 +18,8 @@ const BOOT_TESTS = [
   ['--import', CSS_STUB, 'scripts/freehold-places-test.mjs'],
   ['--import', CSS_STUB, 'scripts/veridian-ships-test.mjs'],
   ['--import', CSS_STUB, 'scripts/veridian-places-test.mjs'],
+  ['--import', CSS_STUB, 'scripts/redledger-ships-test.mjs'],
+  ['--import', CSS_STUB, 'scripts/redledger-places-test.mjs'],
   ['scripts/unknowable-ships-test.mjs'],
   ['--import', CSS_STUB, 'scripts/unknowable-places-test.mjs'],
   ['--import', CSS_STUB, 'scripts/beautiful-places-test.mjs'],

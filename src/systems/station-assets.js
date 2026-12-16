@@ -18,7 +18,6 @@ import { getSharedKtx2Loader } from './ship-assets.js';
 
 export const STATION_GLB_FACTIONS = Object.freeze([
   'ferrous',
-  'redledger',
   'gilded',
   'assembly',
   'congregation',

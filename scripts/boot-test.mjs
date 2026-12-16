@@ -9015,18 +9015,18 @@ const w38stationChecks = {};
 // graph, nothing self-reported.
 const w45merged = (parent) => (parent ? parent.children.filter((c) => c.isMesh
   && c.geometry?.type === 'BufferGeometry' && !!c.geometry.attributes.color) : []);
-// The Common Yard keeps two indexed detail levels. Each has a fixed hub
-// and a moving farm ring. Inspect direct children so a missing hub batch
-// cannot be substituted by a matching batch on the ring.
+// Each animated station keeps fixed and moving batches at both detail
+// levels. A matching batch on a moving part cannot stand in for the hub.
+const w45rigged = (f) => f === 'veridian' || f === 'redledger';
 function w45yardFrames(station, faction) {
-  if (faction !== 'freehold' && faction !== 'veridian') return null;
+  if (faction !== 'freehold' && !w45rigged(faction)) return null;
   const moving = faction === 'freehold' ? 'farm-ring' : 'mechanisms';
   return ['near', 'far'].flatMap((tier) => {
     const layer = station?.getObjectByName(faction + '-station-' + tier);
     return [layer, layer?.children.find((c) => c.name === moving)];
   });
 }
-const w45channels = (f) => f === 'veridian' ? ['paint', 'light'] : ['paint', 'light', 'glass'];
+const w45channels = (f) => w45rigged(f) ? ['paint', 'light'] : ['paint', 'light', 'glass'];
 const w45yardChannel = (frame, name) => frame?.children.find((c) => c.isMesh && c.name === 'station-' + name);
 const w45census = [];
 for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
@@ -9104,7 +9104,7 @@ for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
     // render budget. Count detail on the near tier alone.
     const visible = new Set();
     g.traverseVisible((o) => { if (o.geometry) visible.add(o.geometry); });
-    w38stationChecks[`${f}MergeDiscipline`] = visible.size <= 8 && w45geos.size <= (f === 'veridian' ? 10 : 14)
+    w38stationChecks[`${f}MergeDiscipline`] = visible.size <= 8 && w45geos.size <= (w45rigged(f) ? 10 : 14)
       && w45mats.size <= 8;
     w45verts = [...directMeshes, ...ringMeshes].reduce((n, mesh) => n + mesh.geometry.attributes.position.count, 0);
   } else {
@@ -10401,13 +10401,17 @@ removeLiveShip(w42indyCtx, w42indy);
       for (let i = 0; i < attr?.count; i++) colors.add(probe.fromBufferAttribute(attr, i).getHex());
       return colors;
     };
-    if (f === 'veridian') {
-      const paints = new Set([0x293438, 0x889697, 0x485254, 0x101a1f, 0x92958d, 0x397d72, 0x556562,
+    if (w45rigged(f)) {
+      const paints = f === 'redledger'
+        ? new Set([0x58585c, 0x2f3037, 0x848188, 0xad3029, 0x762320, 0xb27148, 0xc69869, 0xd8c6ad, 0x181921])
+        : new Set([0x293438, 0x889697, 0x485254, 0x101a1f, 0x92958d, 0x397d72, 0x556562,
         0xc59b55, 0xefeeda, 0xefece0, 0xbdbeb6, 0xe0a433, 0x205547]);
       paletteOk = yard.every((frame, i) => {
         const hull = w45yardChannel(frame, 'paint');
         const colors = yardPalette(hull);
-        const required = [0x293438, 0x889697, 0x485254, 0x397d72, i % 2 ? 0x205547 : 0xc59b55];
+        const required = f === 'redledger'
+          ? [0x58585c, 0x2f3037, 0xad3029, 0xb27148]
+          : [0x293438, 0x889697, 0x485254, 0x397d72, i % 2 ? 0x205547 : 0xc59b55];
         const stray = [...colors].find((color) => !paints.has(color));
         if (stray !== undefined) paletteStray = '#' + stray.toString(16);
         return hull?.material.isMeshStandardMaterial && stray === undefined && required.every(hex => colors.has(hex));
@@ -10466,7 +10470,16 @@ removeLiveShip(w42indyCtx, w42indy);
     // dark. Both the group's glow chunk and the ring's ringGlow carry the rule.
     let glowOk;
     let glowWorst = 'none';
-    if (f === 'veridian') {
+    if (f === 'redledger') {
+      const lights = [0xff9c39, 0xffdf96, 0xff381a];
+      glowOk = yard.every((frame) => {
+        const lamp = w45yardChannel(frame, 'light');
+        const colors = yardPalette(lamp);
+        return lamp?.material.isMeshBasicMaterial && lamp.material.color.getHex() === 0xffffff
+          && colors.size === lights.length && lights.every(hex => colors.has(hex));
+      });
+      glowWorst = 'white multiplier, amber work lights and red beacons';
+    } else if (f === 'veridian') {
       const lights = new Set([0x74bda4, 0xeafff0, 0xffb352, 0xc3d7b6, 0x72ffc2, 0x13f28a, 0x52ffcc]);
       glowOk = yard.every((frame, i) => {
         const lamp = w45yardChannel(frame, 'light');
@@ -10595,9 +10608,8 @@ removeLiveShip(w42indyCtx, w42indy);
         single: grid.size > 0 && largest >= grid.size * 0.97,
       };
     }
-    // Each of the two receiver heads, the ore wheel and the pilot tender
-    // is one rigid mass. Measure each independently, in physical units.
-    const spireParts = (frame, channel) => {
+    // Measure each independently moving part as a rigid mass in physical units.
+    const rigidParts = (frame, channel) => {
       const mesh = w45yardChannel(frame, channel);
       const { attributes, index } = mesh.geometry;
       const position = attributes.position.clone().applyMatrix4(new THREE.Matrix4().makeScale(2.5, 2.5, 2.5));
@@ -10618,11 +10630,11 @@ removeLiveShip(w42indyCtx, w42indy);
           index: new THREE.Uint32BufferAttribute(indices, 1) } };
       });
     };
-    const spire = f === 'veridian' ? yard.flatMap((frame) => {
-      const lights = spireParts(frame, 'light');
-      return spireParts(frame, 'paint').map((hull, i) => ({ hull, light: lights[i] }));
+    const parts = w45rigged(f) ? yard.flatMap((frame) => {
+      const lights = rigidParts(frame, 'light');
+      return rigidParts(frame, 'paint').map((hull, i) => ({ hull, light: lights[i] }));
     }) : null;
-    const masses = spire ? spire.map(({ hull }) => massCheck(hull, true)) :
+    const masses = parts ? parts.map(({ hull }) => massCheck(hull, true)) :
       yard ? yard.map((frame, i) => massCheck(w45yardChannel(frame, 'paint'), i >= 2)) : [massCheck(hullA)];
     const connectedNote = masses.map(m => m.note).join(' / ');
     w45checks[`${f}Connectedness`] = masses.every(m => m.connected);
@@ -10668,7 +10680,7 @@ removeLiveShip(w42indyCtx, w42indy);
     const w45basicOf = (root, hex) => (root ? root.children.find((c) => c.isMesh
       && c.material?.isMeshBasicMaterial && c.material.vertexColors === true
       && c.material.color.getHex() === hex) ?? null : null);
-    const seated = spire ? spire.map(({ hull, light }) => w45orphanPct(hull, light)) :
+    const seated = parts ? parts.map(({ hull, light }) => w45orphanPct(hull, light)) :
       yard ? yard.flatMap(frame => ['light', 'glass'].map(channel =>
       w45orphanPct(w45yardChannel(frame, 'paint'), w45yardChannel(frame, channel)))) : isGlb45
       ? [
