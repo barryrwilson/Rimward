@@ -1,3 +1,9 @@
+## Gilded Chain fleet and scenery
+
+The six ships share a black ceramic, ivory and gold finish across 19 compressed models in flight, Models and the shipyard. The station, gate, wreck, beacon, monument and anomaly use the same builders in flight and Models. Look for The Galleon in The Auction and Saleroom Shimmer in Lot Seven. The beacon and monument are available in Models.
+
+Run `npm run test:gilded-ships` and `npm run test:gilded-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for the rebuild commands.
+
 ## Ferrous Hegemony fleet and scenery
 
 The six rigid hulls use 19 compressed models in flight, Models and the shipyard. The station, jump gate, wreck, beacon, monument and anomaly share their builders between flight and Models. Only the station array, gate mechanisms, beacon sweep and anomaly field move. Reduced motion holds those effects still.

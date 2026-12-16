@@ -49,6 +49,15 @@ a re-authoring round while every gate stayed green.
 
 ## 1. What builds a ship now
 
+The Gilded Chain uses rigid hulls from `scripts/ship_builders/gilded/sculpts/`.
+Run `node scripts/build-gilded-ships.mjs` to regenerate all 19 compressed GLBs.
+Append `--check` to compare them with the files on disk. Run the Blender
+command in §2 with `-- gilded` and no class filter to refresh the six editable
+scenes from those GLBs. Fleet and scenery share `src/systems/gilded-paint.js`.
+The station, gate and four landmark types use `src/systems/gilded-sculpts.js`
+and `src/systems/gilded-places.js` in flight and in Models.
+Run `npm run test:gilded-ships` and `npm run test:gilded-places` to check both paths.
+
 The Ferrous Hegemony fleet uses rigid hulls from `scripts/ship_builders/ferrous/sculpts/`.
 Run `node scripts/build-ferrous-ships.mjs`
 to regenerate all 19 compressed GLBs. Add `--check` to compare them with the
@@ -69,7 +78,7 @@ the GLBs whenever a bind pose changes.
 
 The fleet and scenery share the metal finish in `src/systems/redledger-paint.js`.
 The station, gate and four landmark types use `redledger-sculpts.js` and
-`redledger-places.js` in the same directory. Ferrous, Red Ledger and Veridian use
+`redledger-places.js` in the same directory. Gilded, Ferrous, Red Ledger and Veridian use
 `rigged-places.js` to batch moving parts, synchronize their two detail levels
 and release their skeletons. Run `npm run test:redledger-ships` and
 `npm run test:redledger-places` to check the live builders.
@@ -81,7 +90,7 @@ writing. The Blender command in §2 with `veridian` refreshes the editable
 rest poses. Edit the survey and cargo mechanisms in `src/game/veridian-motion.js`.
 Rebuild the GLBs if the bind pose changes.
 
-Ferrous, Red Ledger, Veridian and Freehold share the packing code in `scripts/build-rigged-ships.mjs`
+Gilded, Ferrous, Red Ledger, Veridian and Freehold share the packing code in `scripts/build-rigged-ships.mjs`
 and the shader in `src/systems/mechanical-ships.js`. Veridian uses the emission
 channel in the glass batch to distinguish coated lenses from transparent
 canopies. The engine node stores the first nozzle and its extra sockets.
@@ -173,7 +182,7 @@ look like a toy.
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b \
   -P scripts/build-ship-assets.py -- freehold --class=heavy,frigate
 
-# 2. compress the paths you rebuilt (Ferrous, Red Ledger, Freehold, Veridian and Beautiful are already compressed
+# 2. compress the paths you rebuilt (Gilded, Ferrous, Red Ledger, Freehold, Veridian and Beautiful are already compressed
 #    by their own generators and the compressor skips them)
 node scripts/compress-ship-assets.mjs freehold/heavy freehold/frigate
 
