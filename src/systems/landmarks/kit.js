@@ -77,6 +77,7 @@ export function createSession() {
     ghosts: [],
     shaders: [],
     cleanups: [],
+    animations: [],
     lods: [],
     organicRoots: [],
     dimmables: [],
@@ -123,9 +124,12 @@ export function helpersFor(session) {
   function addLod(fn) {
     if (typeof fn === 'function') session.lods.push(fn);
   }
+  function addAnimation(fn) {
+    session.animations.push(fn);
+  }
   return {
     session, ownMat, ownGeo, registerDimmable, addPulse, addSpin, addGhost,
-    addShader, addCleanup, addLod,
+    addShader, addCleanup, addLod, addAnimation,
   };
 }
 
@@ -172,6 +176,7 @@ export function applyDim(d, discovered) {
 }
 
 export function tickSession(session, elapsed, reducedMotion, camera = null) {
+  for (const animate of session.animations) animate(elapsed, reducedMotion);
   for (let i = 0; i < session.pulse.length; i++) {
     const p = session.pulse[i];
     p.mat.emissiveIntensity =

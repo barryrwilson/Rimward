@@ -14,6 +14,7 @@ import { styleFor } from '../game/faction-style.js';
 import { CLASS_RENDER_SCALE, scaleFor } from '../game/ship-scale.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { attachThruster, updateThruster, releaseThruster } from './thruster-fx.js';
+import { createFreeholdShip } from './freehold-ships.js';
 
 export { SWIM_IDLE_HZ, SWIM_CRUISE_HZ };
 
@@ -364,6 +365,14 @@ function loadMaterials(faction, role, classKey) {
   const key = materialKey(faction, role, classKey);
   if (!materialPromises.has(key)) {
     const [resolvedFaction, resolvedRole, surface] = key.split(':');
+    if (resolvedFaction === 'freehold') {
+      // The new hulls carry their own colours and PBR finish instead of
+      // addressing the legacy trader and pirate texture atlases.
+      const set = { bindRig: (spec) => createFreeholdShip(spec, resolvedRole) };
+      materialSets.set(key, set);
+      materialPromises.set(key, Promise.resolve(set));
+      return materialPromises.get(key);
+    }
     const tissue = resolvedFaction === 'beautiful';
     const membrane = surface === 'membrane';
     const path = `${MATERIAL_ROOT}/${resolvedFaction}/${resolvedRole}`;
@@ -483,10 +492,16 @@ async function loadTemplate(faction, classKey, lod) {
             scaledGeos.add(node.geometry);
             // Keep the quantized rest shape and its packed displacements
             // in the same local frame, including the smaller Spore-Ark.
-            if (resolvedFaction === 'beautiful') node.scale.multiplyScalar(renderScale);
+            if (resolvedFaction === 'beautiful' || resolvedFaction === 'freehold') node.scale.multiplyScalar(renderScale);
             else node.geometry.scale(renderScale, renderScale, renderScale);
           }
         });
+      }
+      if (resolvedFaction === 'freehold') {
+        // Freehold uses its third mesh for windows. Save the empty flare
+        // socket once on the template, outside the tree cloned for each LOD.
+        template.flareSocket = removeEngineNode(template.scene);
+        template.flareSocket.scale.multiplyScalar(renderScale);
       }
       if (resolvedFaction === 'beautiful') {
         // Bind the authored idle roll to the shared visual parent. Its phase
@@ -510,6 +525,7 @@ function bindMaterials(root, materials) {
     if (material?.name === 'RIMWARD_HULL') object.material = hasVC ? materials.hullVC : materials.hull;
     else if (material?.name === 'RIMWARD_EMISSIVE') object.material = hasVC ? materials.emissiveVC : materials.emissive;
     else if (material?.name === 'RIMWARD_FIELD') object.material = hasVC ? materials.fieldVC : materials.field;
+    else if (material?.name === 'RIMWARD_GLASS') object.material = materials.glassVC;
   });
 }
 
@@ -528,11 +544,21 @@ function proxyFor(bounds) {
   };
 }
 
+const LOD_PIXEL_BANDS = [Infinity, 240, 80, 24];
+
 function addLevel(instance, lod, template, materials) {
   const visual = cloneSkinned(template.scene);
-  bindMaterials(visual, materialsForInstance(materials, instance.userData.swimUniforms, instance.userData.privateMaterials));
+  const { freehold, swimUniforms, privateMaterials } = instance.userData;
+  bindMaterials(visual, freehold?.materials ?? materialsForInstance(materials, swimUniforms, privateMaterials));
   removeEngineNode(visual);
-  instance.userData.lod.addLevel(visual, lod.distance, lod.hysteresis);
+  // THREE.LOD inserts by distance. An earlier level may have already been
+  // projected to camera units by the time a second download completes.
+  let distance = lod.distance;
+  if (freehold) {
+    visual.userData.lodIndex = lod.distance;
+    if (freehold.diameterPixels) distance = freehold.diameterPixels / LOD_PIXEL_BANDS[lod.distance];
+  }
+  instance.userData.lod.addLevel(visual, distance, lod.hysteresis);
 }
 
 function updateDistanceBands(instance, camera) {
@@ -540,11 +566,13 @@ function updateDistanceBands(instance, camera) {
   const radius = instance.userData.radius;
   if (!camera?.isPerspectiveCamera || !radius) return;
   const pixelsPerUnit = window.innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
-  const distanceFor = (pixels) => (radius * 2 * pixelsPerUnit) / pixels;
-  const levels = lod.levels;
-  if (levels[1]) levels[1].distance = distanceFor(240);
-  if (levels[2]) levels[2].distance = distanceFor(80);
-  if (levels[3]) levels[3].distance = distanceFor(24);
+  const freehold = instance.userData.freehold;
+  const diameterPixels = radius * 2 * pixelsPerUnit;
+  if (freehold) freehold.diameterPixels = diameterPixels;
+  for (let i = 1; i < lod.levels.length; i++) {
+    const level = lod.levels[i];
+    level.distance = diameterPixels / LOD_PIXEL_BANDS[freehold ? level.object.userData.lodIndex : i];
+  }
 }
 
 function attachLowerLods(faction, classKey, role) {
@@ -579,6 +607,7 @@ const FIELD_FIT = {
 // Give each Three construction its own UUID stream without drawing from
 // the simulation. A fixed seed would give sibling ships identical UUIDs.
 let fieldSeed = 0x4649454c;
+let freeholdFlareSeed = 0x464c4152;
 
 function primeField(classKey) {
   const key = `unknowables:${classKey}:field`;
@@ -684,8 +713,13 @@ export function buildShipAsset(classKey, faction, role = 'trader') {
   if (swimUniforms) swimUniforms.uSheen.value.setHex(visual.getObjectByName('RIMWARD_SHIP_ROOT').userData.tint);
   // Beautiful clones its swim materials per LOD level so each ship owns its
   // uniforms; the set lets releaseShipAsset free every clone, bound or not.
-  const privateMaterials = swimUniforms ? new Set() : null;
-  const boundMaterials = materialsForInstance(resolvedMaterials, swimUniforms, privateMaterials);
+  const freehold = resolvedFaction === 'freehold'
+    ? resolvedMaterials.bindRig(visual.getObjectByName('RIMWARD_SHIP_ROOT').userData.rig)
+    : null;
+  const privateMaterials = freehold
+    ? new Set(Object.values(freehold.materials))
+    : swimUniforms ? new Set() : null;
+  const boundMaterials = freehold?.materials ?? materialsForInstance(resolvedMaterials, swimUniforms, privateMaterials);
   bindMaterials(visual, boundMaterials);
   const engine = removeEngineNode(visual);
   lod.addLevel(visual, 0, 0.1);
@@ -703,6 +737,15 @@ export function buildShipAsset(classKey, faction, role = 'trader') {
       engine.material = engineFlareMaterial(resolvedFaction);
     }
     glow.add(engine);
+  } else if (freehold) {
+    const socket = template.flareSocket;
+    bead = withoutGlobalRandom(() => new THREE.Mesh(glowGeometry, engineFlareMaterial(resolvedFaction)), ++freeholdFlareSeed);
+    bead.name = socket.name;
+    // NPC drive signals scale the entire effect. Anchor that scale at the
+    // nozzle so a brightening pulse cannot move the flare away from the hull.
+    glow.position.copy(socket.position);
+    bead.scale.copy(socket.scale);
+    glow.add(bead);
   } else {
     bead = new THREE.Mesh(glowGeometry, engineFlareMaterial(resolvedFaction));
     if (resolvedFaction === 'beautiful') bead.visible = false;
@@ -716,6 +759,11 @@ export function buildShipAsset(classKey, faction, role = 'trader') {
   root.userData.radius = new THREE.Box3().setFromObject(visual).getBoundingSphere(new THREE.Sphere()).radius;
   root.userData.loadedLods = new Set(['lod0']);
   root.userData.classKey = resolvedClass;
+  if (freehold) {
+    root.userData.freehold = freehold;
+    root.userData.previewDirection = [-0.85, 0.42, -0.8];
+    root.userData.privateMaterials = privateMaterials;
+  }
   // Velocity-driven drive plume behind the flare (thruster-fx.js). Built hulls
   // only: the Beautiful Ones swim (no nozzle) and the Unknowables are light
   // fields (no hull), so attach is a no-op for both.
@@ -748,7 +796,7 @@ export function releaseShipAsset(root) {
   root.userData.mixer?.stopAllAction();
   if (!root.userData.released) {
     root.userData.released = true;
-    // Swim clones and animated field materials are private. Shared geometries,
+    // Swim, mechanical rig and animated field materials are private. Shared geometries,
     // textures and cached base material sets stay alive for other ships.
     const privateMaterials = root.userData.privateMaterials;
     if (privateMaterials) {
@@ -785,6 +833,7 @@ export function updateShipAsset(object, elapsed, reducedMotion = false, camera, 
     return;
   }
   updateThruster(object, speed, elapsed, reducedMotion, camera, burn);
+  data.freehold?.update(elapsed, reducedMotion);
   const u = data.swimUniforms;
   if (!u) return;
   const spd = Number.isFinite(speed) ? Math.max(speed, 0) : 0;

@@ -34,9 +34,10 @@ const paths = wanted.length === 0
   });
 let compressed = 0;
 for (const path of paths) {
-  // Beautiful assets are already compressed by build-beautiful-ships.mjs.
-  // Requantizing each surface independently breaks its shared stroke frame.
-  if (relative(assetsRoot, path).replaceAll('\\', '/').startsWith('beautiful/')) continue;
+  // These generators already compress each sculpt in one coordinate system.
+  // Requantizing its surfaces independently breaks the shared animation frame.
+  const faction = relative(assetsRoot, path).replaceAll('\\', '/').split('/')[0];
+  if (faction === 'beautiful' || faction === 'freehold') continue;
   const document = await io.read(path);
   await document.transform(meshopt({ encoder: MeshoptEncoder, level: 'high' }));
   await io.write(path, document);

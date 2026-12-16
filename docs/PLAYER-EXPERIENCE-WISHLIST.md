@@ -1,5 +1,9 @@
 # RIMWARD Player-Experience Wishlist
 
+## Freehold Compact ships and objects
+
+Implemented. In **Models**, search for **Freehold** to inspect the six ship classes, station, jump gate, wreck, beacon, monument and anomaly. Watch the Cutter lower its rescue hook, the Frigate slide out its rescue craft and the Freighter turn its inhabited wheel. The station's farm ring turns beneath seven berths. The jump gate's two rows of guide lights travel in opposite directions. Reduced motion holds the moving parts still.
+
 ## Beautiful Ones structures
 
 Implemented. The Cradle opens its layered crown over five living berths. The jump gate frames the stars with curled shells and gold and turquoise pearls. In **Models**, search for **Beautiful Ones** to see the station, gate, broken rib cage, beacon, suspended pearl monument and spiral anomaly alongside the fleet.

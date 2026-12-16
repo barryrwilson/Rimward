@@ -2,27 +2,9 @@ import * as THREE from 'three';
 import { createCtx } from '../src/core/ctx.js';
 import { SYSTEMS } from '../src/game/state.js';
 import { initGate } from '../src/systems/gate.js';
+import { installDomStubs } from './lib/boot-harness.mjs';
 
-function makeEl() {
-  return {
-    style: { setProperty() {} },
-    classList: { add() {}, remove() {}, contains() { return false; } },
-    children: [],
-    appendChild() {},
-    addEventListener() {},
-    setAttribute() {},
-    getContext() {
-      return { createRadialGradient: () => ({ addColorStop() {} }), fillRect() {}, fill() {} };
-    },
-  };
-}
-const body = { appendChild() {}, children: [] };
-globalThis.document = {
-  createElement: () => makeEl(),
-  body,
-  documentElement: { style: {} },
-};
-globalThis.window = { addEventListener() {}, removeEventListener() {} };
+const { makeEl } = installDomStubs();
 
 const reps = {
   freehold: 'fh_hearth', veridian: 'vd_survey', ferrous: 'fx_liron', redledger: 'rl_toll',
