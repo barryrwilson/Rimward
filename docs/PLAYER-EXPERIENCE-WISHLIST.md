@@ -2,7 +2,7 @@
 
 ## The Assembly ships and objects
 
-Implemented. Search **Assembly** in **Models** to inspect the six ships, station, jump gate, wreck, beacon, monument and anomaly. Watch the survey head sweep back and forth while the dish turns around the engines. At Census Registry, look for the daughter probes circling the foundry. Reduced motion holds the mechanisms still.
+Implemented. Search **Assembly** in **Models** to inspect the six ships, station, jump gate, wreck, beacon, monument and anomaly. Watch the survey head sweep back and forth while the dish turns around the engines. At Census Registry, look for daughter probes riding the foundry’s rotating carousel. Reduced motion holds the mechanisms still.
 
 ## Congregation of the Further Shore ships and objects
 

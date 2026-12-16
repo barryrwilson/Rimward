@@ -9018,8 +9018,8 @@ const w45merged = (parent) => (parent ? parent.children.filter((c) => c.isMesh
 // Pin the approved sRGB swatches independently of the sculpt's paint definitions.
 const w45riggedPalettes = {
   assembly: {
-    required: [0xe3dcc9, 0x1d2734],
-    accents: [0xf7f1df, 0xb8ac94, 0xe17b35, 0x0c1420, 0x455267, 0x98a8b0],
+    required: [0xe3dcc9, 0x1d2734, 0xe17b35, 0x455267, 0x98a8b0, 0xb8ac94],
+    accents: [0xf7f1df, 0x0c1420],
     lights: [0x35dacf, 0xaffff1, 0x087f88, 0xffa344],
   },
   congregation: {
@@ -9355,36 +9355,48 @@ for (const sysId of ['fx_bastion', 'gc_auction']) {
 console.log('wave38 gate junctions:', JSON.stringify(w38junctionChecks));
 if (!Object.values(w38junctionChecks).every(Boolean)) { console.log('WAVE38 GATE JUNCTIONS FAIL'); errors++; }
 
-// -- j. reducedMotion freezes the overlay animation (opacity AND mount spin)
-// at base; live again when unfrozen. The REAL gate update drives the
-// as_census (assembly) overlay — the one faction with spin mounts — with
-// the elapsed clock scripted by hand.
+// -- j. Drive the Census wheel through the real gate update. Both tiers
+// hold their bearings during reduced motion. The beacon and bore glow
+// return to their base sizes, while jump charge still brightens the field.
 const ctx38M = w38scopedCtx('as_census');
 const gate38M = initGate(ctx38M);
-const w38mGate = w38namedIn(ctx38M.scene, 'lamplighter-gate')[0] ?? null;
-const w38shutterOf = (g) => g?.children.find((c) => c.isGroup && !c.name && c.children.length
-  && c.children.every((m) => m.isMesh)) ?? null;
-const w38mShutter = w38shutterOf(w38mGate);
-ctx38M.settings.reducedMotion = false;
-ctx38M.elapsed = 0.31; gate38M.update(1 / 60);
-const w38m1 = w38mShutter?.rotation.z ?? 0;
-ctx38M.elapsed = 1.73; gate38M.update(1 / 60);
-const w38m2 = w38mShutter?.rotation.z ?? 0;
-ctx38M.settings.reducedMotion = true;
-ctx38M.elapsed = 2.9; gate38M.update(1 / 60);
-const w38m3 = w38mShutter?.rotation.z ?? 0;
-ctx38M.elapsed = 4.1; gate38M.update(1 / 60);
-const w38m4 = w38mShutter?.rotation.z ?? 0;
-ctx38M.settings.reducedMotion = false;
-ctx38M.elapsed = 5.37; gate38M.update(1 / 60);
-const w38m5 = w38mShutter?.rotation.z ?? 0;
+const w38mGate = ctx38M.scene.getObjectByName('assembly-gate');
+const w38tiers = ['near', 'far'].map(tier => w38mGate?.getObjectByName('assembly-gate-' + tier));
+const w38sprites = w38mGate?.children.filter(o => o.isSprite) ?? [];
+const w38baseSizes = w38sprites.map(o => o.scale.x);
+function w38motionAt(elapsed, reducedMotion) {
+  ctx38M.settings.reducedMotion = reducedMotion;
+  ctx38M.elapsed = elapsed;
+  gate38M.update(1 / 60);
+  return w38tiers.map(tier => ({
+    register: tier?.getObjectByName('Register')?.rotation.z,
+    scan: tier?.getObjectByName('Scan')?.rotation.z,
+    field: tier?.getObjectByName('gate-field')?.material.opacity,
+    size: w38sprites.map(o => o.scale.x),
+  }));
+}
+const w38m1 = w38motionAt(.31, false);
+const w38m2 = w38motionAt(1.73, false);
+const w38m3 = w38motionAt(2.9, true);
+const w38m4 = w38motionAt(4.1, true);
+const w38m5 = w38motionAt(5.37, false);
+Object.assign(ctx38M.gate, { jumping: true, destination: SYSTEMS.as_census.gates[0].to, progress: .5 });
+const w38charged = w38motionAt(5.5, true);
 const w38motionChecks = {
-  animSurfaceFound: !!w38mShutter,
-  opacityBlinksUnfrozen: true,
-  mountSpinsUnfrozen: w38m1 !== w38m2,
-  frozenUnderReducedMotion: w38m3 === w38m4,
-  frozenAtBase: true,
-  animationResumes: w38m4 !== w38m5,
+  animSurfaceFound: w38sprites.length === 2 && w38tiers.every(tier =>
+    tier?.getObjectByName('Register')?.isBone && tier.getObjectByName('Scan')?.isBone
+    && tier.getObjectByName('gate-field')?.isSkinnedMesh),
+  beaconAndGlowPulse: w38baseSizes.every((base, i) =>
+    w38m1[0].size[i] !== w38m2[0].size[i] && w38m5[0].size[i] !== base),
+  mountSpinsUnfrozen: w38m2.every((p, i) => p.register < w38m1[i].register && p.scan > w38m1[i].scan),
+  frozenUnderReducedMotion: [w38m3, w38m4].every(frame => frame.every((p, i) =>
+    p.register === w38m2[i].register && p.scan === w38m2[i].scan)),
+  frozenAtBase: w38baseSizes.every((base, i) => w38m3[0].size[i] === base && w38m4[0].size[i] === base),
+  // Exactly three seconds of active motion. Neither tier catches up the frozen interval.
+  animationResumes: w38m5.every(p =>
+    Math.abs(p.scan - Math.PI / 4) < 1e-6 && Math.abs(p.register + Math.PI / 8) < 1e-6),
+  chargeWhileFrozen: w38charged.every((p, i) => p.field > w38m5[i].field
+    && p.scan === w38m5[i].scan && p.register === w38m5[i].register),
 };
 console.log('wave38 gate reducedMotion:', JSON.stringify(w38motionChecks));
 if (!Object.values(w38motionChecks).every(Boolean)) { console.log('WAVE38 GATE MOTION FAIL'); errors++; }
@@ -10441,8 +10453,6 @@ removeLiveShip(w42indyCtx, w42indy);
         const hull = w45yardChannel(frame, 'paint');
         const colors = yardPalette(hull);
         const required = [...palette.required];
-        // The far daughter probes keep only their ivory shell and dark spine.
-        if (f === 'assembly' && i !== 3) required.push(0xe17b35);
         if (f === 'veridian') required.push(i % 2 ? 0x205547 : 0xc59b55);
         const stray = [...colors].find((color) => !paints.has(color));
         if (stray !== undefined) paletteStray = '#' + stray.toString(16);
