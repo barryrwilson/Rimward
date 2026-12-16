@@ -26,6 +26,8 @@ const BOOT_TESTS = [
   ['--import', CSS_STUB, 'scripts/gilded-places-test.mjs'],
   ['--import', CSS_STUB, 'scripts/congregation-ships-test.mjs'],
   ['--import', CSS_STUB, 'scripts/congregation-places-test.mjs'],
+  ['--import', CSS_STUB, 'scripts/assembly-ships-test.mjs'],
+  ['--import', CSS_STUB, 'scripts/assembly-places-test.mjs'],
   ['scripts/unknowable-ships-test.mjs'],
   ['--import', CSS_STUB, 'scripts/unknowable-places-test.mjs'],
   ['--import', CSS_STUB, 'scripts/beautiful-places-test.mjs'],

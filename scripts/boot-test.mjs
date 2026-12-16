@@ -9017,6 +9017,11 @@ const w45merged = (parent) => (parent ? parent.children.filter((c) => c.isMesh
   && c.geometry?.type === 'BufferGeometry' && !!c.geometry.attributes.color) : []);
 // Pin the approved sRGB swatches independently of the sculpt's paint definitions.
 const w45riggedPalettes = {
+  assembly: {
+    required: [0xe3dcc9, 0x1d2734],
+    accents: [0xf7f1df, 0xb8ac94, 0xe17b35, 0x0c1420, 0x455267, 0x98a8b0],
+    lights: [0x35dacf, 0xaffff1, 0x087f88, 0xffa344],
+  },
   congregation: {
     required: [0x1d1e2d, 0x2b3264, 0xa8b0b8],
     accents: [0x48426f, 0xd7bd97, 0x56617e, 0x121620],
@@ -10436,6 +10441,8 @@ removeLiveShip(w42indyCtx, w42indy);
         const hull = w45yardChannel(frame, 'paint');
         const colors = yardPalette(hull);
         const required = [...palette.required];
+        // The far daughter probes keep only their ivory shell and dark spine.
+        if (f === 'assembly' && i !== 3) required.push(0xe17b35);
         if (f === 'veridian') required.push(i % 2 ? 0x205547 : 0xc59b55);
         const stray = [...colors].find((color) => !paints.has(color));
         if (stray !== undefined) paletteStray = '#' + stray.toString(16);
@@ -10502,6 +10509,10 @@ removeLiveShip(w42indyCtx, w42indy);
         const colors = yardPalette(lamp);
         if (!lamp?.material.isMeshBasicMaterial || lamp.material.color.getHex() !== 0xffffff
           || [...colors].some(hex => !lights.has(hex))) return false;
+        if (f === 'assembly' && i % 2) {
+          // Daughter probes carry a teal eye and, at close range, an ice-white drive.
+          return colors.has(0x35dacf) && (i === 3 || colors.has(0xaffff1));
+        }
         if (f !== 'veridian') return colors.size === lights.size;
         // The survey station has tier-specific lamps on the hub and moving array.
         return colors.has(0x72ffc2) && colors.has(0x74bda4) && colors.has(i % 2 ? 0x52ffcc : 0xc3d7b6)

@@ -1,3 +1,9 @@
+## The Assembly fleet and scenery
+
+The six ships use 19 compressed models in flight, Models and the shipyard. The station, jump gate and four landmark designs share the fleet’s ivory panels, orange repairs and teal optics. Find The Courier Hull in Census and Filed Courier Hull in Archive. The beacon, monument and anomaly are available in Models.
+
+Run `npm run test:assembly-ships` and `npm run test:assembly-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for rebuild commands.
+
 ## Congregation of the Further Shore fleet and scenery
 
 The six ships use 19 compressed models across flight, Models and the shipyard. Their silver ribs and violet Wakeglass carry through to the station, jump gate and four landmarks. Find The Unshriven Vow-Stone in Vigil, The Chapel Ship in Psalm and The Vigil Answer in The Further Shore. The beacon is available in Models.

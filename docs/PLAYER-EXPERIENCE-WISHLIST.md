@@ -1,5 +1,9 @@
 # RIMWARD Player-Experience Wishlist
 
+## The Assembly ships and objects
+
+Implemented. Search **Assembly** in **Models** to inspect the six ships, station, jump gate, wreck, beacon, monument and anomaly. Watch the survey head sweep back and forth while the dish turns around the engines. At Census Registry, look for the daughter probes circling the foundry. Reduced motion holds the mechanisms still.
+
 ## Congregation of the Further Shore ships and objects
 
 Implemented. Search **Congregation** in **Models** to see the six ships, station, jump gate, wreck, beacon, monument and anomaly. Compare the Light’s paired sails with the Freighter’s fan of foils and rows of amber windows. At Vigil Chapel, look beneath the central sanctuary for eight shrines turning in procession. Reduced motion holds the mechanisms still.
