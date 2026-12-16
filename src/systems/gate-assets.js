@@ -20,7 +20,6 @@ import { getSharedKtx2Loader } from './ship-assets.js';
 
 export const GATE_GLB_FACTIONS = Object.freeze([
   'assembly',
-  'congregation',
   'lamplighter',
   'independent',
   'hollow',

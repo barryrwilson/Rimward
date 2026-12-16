@@ -1,3 +1,4 @@
+import { buildCongregationPlace } from '../congregation-places.js';
 import * as THREE from 'three';
 import { makePlaceField, withPlaceRandom } from '../unknowable-places.js';
 import * as sculpts from './unknowable-sculpts.js';
@@ -5,7 +6,7 @@ import { grow, growPlace } from '../beautiful-places.js';
 import * as living from './beautiful-sculpts.js';
 import { withoutGlobalRandom } from '../../game/random-scope.js';
 import {
-  TAU, EMPTY, GEO, poiRand, tagPiece, makeAssembler, hullMat, emitMat,
+  TAU, EMPTY, animatedLandmark, GEO, poiRand, tagPiece, makeAssembler, hullMat, emitMat,
   factionPalette, makeHalo, makeGlazeGlow, glazeRoot, attachMerged,
   industrialGlow, glowTextures,
   addChamferBox, addRibbedRing, addTrussTower, addParabolicDish,
@@ -56,16 +57,6 @@ const ASSEMBLY_PAL = Object.freeze({
   orange: 0xb8763c,
   teal: 0x4faeae,
   tealHot: 0xa8f0f0,
-});
-
-const CONGREGATION_PAL = Object.freeze({
-  midnight: 0x2b3264,
-  midnightDark: 0x1d1e2d,
-  silver: 0xa8b0b8,
-  amber: 0xd8a25a,
-  amberHot: 0xffe0a8,
-  wakeglass: 0x8a7bd8,
-  wakeglassDeep: 0x48426f,
 });
 
 const HOLLOW_PAL = Object.freeze({
@@ -141,26 +132,6 @@ function addStrut(as, ch, ax, ay, az, bx, by, bz, radius, hex, segs = 5, o = {})
   const mat4 = new THREE.Matrix4().compose(mid, q, new THREE.Vector3(1, 1, 1));
   geo.applyMatrix4(mat4);
   as.add(ch, geo, hex, o);
-}
-
-/**
- * Segmented pointed gothic arch rising from (-halfSpan, baseY) and (+halfSpan, baseY)
- * to apex (0, baseY + height) in local XY plane.
- */
-function addPointedArch(as, ch, halfSpan, height, tubeR, segsPerSide, hex, o = {}) {
-  const n = Math.max(4, segsPerSide | 0);
-  for (const side of [-1, 1]) {
-    let px = side * halfSpan;
-    let py = 0;
-    for (let i = 1; i <= n; i++) {
-      const t = i / n;
-      const nx = side * halfSpan * Math.pow(1 - t, 1.38);
-      const ny = height * Math.sin(t * Math.PI * 0.5);
-      addStrut(as, ch, px, py, 0, nx, ny, 0, tubeR, hex, 6, o);
-      px = nx;
-      py = ny;
-    }
-  }
 }
 
 /**
@@ -566,346 +537,6 @@ function assemblyAnomaly(def, h) {
     radius: 7.4,
     opacity: 0.62,
     speed: 1.05,
-    dimRef: d,
-  });
-  root.add(field.object);
-  return root;
-}
-
-// ===========================================================================
-// 2. CONGREGATION — midnight blue, weathered silver, Wakeglass violet, amber
-// ===========================================================================
-
-function congregationWreck(def, h) {
-  const rand = poiRand(def.id);
-  const P = CONGREGATION_PAL;
-  const as = makeAssembler();
-
-  // Arched gothic keel hull broken in two listing halves (~50 u overall)
-  const fore = { x: -12.5, y: 1.2, z: 0.6, rx: 0.14, ry: 0.12, rz: 0.18 };
-  const aft = { x: 13.0, y: -1.6, z: -0.9, rx: -0.18, ry: -0.15, rz: -0.24 };
-
-  // Fore nave hull + vaulted gothic keel ribs
-  addChamferBox(as, 'hull', 21, 5.4, 8.2, P.midnight, fore);
-  addChamferBox(as, 'hull', 17, 3.2, 5.4, P.midnightDark, { ...fore, y: fore.y + 3.6 });
-  for (let i = 0; i < 4; i++) {
-    const rx = -19 + i * 4.4;
-    addPointedArch(as, 'trim', 4.6, 8.4, 0.34, 5, P.silver, {
-      x: rx, y: 0.4, z: 0.6, ry: Math.PI * 0.5 + 0.12, rz: 0.16,
-    });
-  }
-  // Aft sanctuary hull + pointed prow/stern keel
-  addChamferBox(as, 'hull', 19, 4.8, 7.6, P.midnight, aft);
-  as.add('hull', cone(4.2, 9.5, 6), P.midnightDark, {
-    x: 24.5, y: -3.2, z: -1.4, rz: -Math.PI * 0.5 - 0.22,
-  });
-  for (let i = 0; i < 3; i++) {
-    const rx = 7.5 + i * 4.6;
-    addPointedArch(as, 'trim', 4.2, 7.4, 0.32, 5, P.silver, {
-      x: rx, y: -2.0, z: -0.9, ry: Math.PI * 0.5 - 0.15, rz: -0.22,
-    });
-  }
-
-  // Torn folded solar-sail ribs splaying outward like broken wings (~38 u wingspan)
-  for (const side of [-1, 1]) {
-    for (let k = 0; k < 3; k++) {
-      const sx = -8 + k * 9.5;
-      const spreadZ = side * (16.5 + (k === 1 ? 3.5 : 0) + rand() * 2.5);
-      const tipY = (k === 1 ? 7.5 : -3.5) + side * (rand() * 2.5);
-      addStrut(as, 'trim', sx, 1.0, side * 3.8, sx + (k - 1) * 2.5, tipY, spreadZ, 0.24, P.silver, 5);
-      // Tattered folded dark-violet / midnight sail panel along spar
-      addChamferBox(as, 'hull', 5.2 - k * 0.5, 0.22, 11.5, k % 2 ? P.wakeglassDeep : P.midnightDark, {
-        x: sx + (k - 1) * 1.2,
-        y: (1.0 + tipY) * 0.5,
-        z: side * 10.6,
-        rx: side * (0.28 + k * 0.14),
-        ry: side * (0.22 - k * 0.12),
-        rz: (k - 1) * 0.25,
-      });
-    }
-  }
-
-  // Shattered Wakeglass lancet window frames & candle-amber embers
-  for (let i = 0; i < 5; i++) {
-    const lx = -16 + i * 7.8;
-    const ly = i < 3 ? 2.4 : -0.6;
-    const broken = i === 2;
-    addChamferBox(as, 'emit', 1.2, broken ? 1.8 : 3.2, 0.35, P.wakeglass, {
-      x: lx, y: ly, z: (i % 2 ? 4.2 : -4.2), rz: broken ? 0.45 : 0.12,
-    });
-  }
-  as.add('emit', sph(1.15, 8, 6), P.amber, { x: -2.2, y: 0.4, z: 0.6 });
-  as.add('emit', sph(0.95, 8, 6), P.amberHot, { x: 4.1, y: -1.1, z: -0.4 });
-  as.add('emit', octa(0.85), P.amber, { x: -11.5, y: 3.1, z: 1.5 });
-
-  // Ruined debris cloud
-  addDebrisCloud(as, 'hull', 16, [24, 9, 18], P.midnightDark, P.silver, rand);
-
-  const root = makeRoot(def, 'wreck', 'congregation-wreck');
-  const geos = as.build();
-  const hm = hullMat(h, { roughness: 0.62, metalness: 0.24 });
-  const tm = hullMat(h, { roughness: 0.46, metalness: 0.34 });
-  const em = emitMat(h, { intensity: 1.05 });
-  attachMerged(root, def, 'wreck', geos, h, { hull: hm, trim: tm, emit: em });
-
-  const halo = makeHalo(h, def, 'wreck', industrialGlow().amber, 10.5, new THREE.Vector3(0.5, 0, 0.2));
-  halo.mat.color.setHex(P.amber);
-  halo.mat.opacity = 0.48;
-  root.add(halo.sprite);
-
-  const d = h.registerDimmable(def.id, 'visited', [{ mat: em, base: 1.05 }], [
-    { mat: hm, base: hm.color.clone() },
-    { mat: tm, base: tm.color.clone() },
-    { mat: halo.mat, base: halo.mat.color.clone() },
-  ]);
-  bindEmitDim(d, em, 1.05);
-  h.addPulse(em, 1.05, d, 1.8, rand() * TAU);
-  return root;
-}
-
-function congregationBeacon(def, h) {
-  const rand = poiRand(def.id);
-  const P = CONGREGATION_PAL;
-  const as = makeAssembler();
-
-  // Radial outward-facing octagonal sanctuary plinth
-  as.add('hull', cyl(11.5, 13.8, 3.2, 8), P.midnightDark, { y: 1.6 });
-  as.add('hull', cyl(9.2, 10.6, 2.4, 8), P.midnight, { y: 4.2 });
-  addRibbedRing(as, 'trim', 11.4, 0.42, 8, P.silver, { y: 3.3, ribHex: P.midnight });
-
-  // 4 sweeping flying buttress ribs arcing from outer piers into the steeple
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * TAU + Math.PI * 0.25;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    // Outer buttress pier
-    addChamferBox(as, 'hull', 2.8, 12.5, 2.8, P.midnight, { x: ca * 15.2, y: 6.2, z: sa * 15.2, ry: -a });
-    as.add('trim', cone(1.5, 4.2, 4), P.silver, { x: ca * 15.2, y: 14.5, z: sa * 15.2, ry: -a + Math.PI * 0.25 });
-    // Two flying arch struts stepping upward to tower core
-    addStrut(as, 'trim', ca * 14.4, 11.2, sa * 14.4, ca * 5.2, 22.5, sa * 5.2, 0.48, P.silver, 6);
-    addStrut(as, 'hull', ca * 14.4, 7.6, sa * 14.4, ca * 6.0, 16.5, sa * 6.0, 0.56, P.midnight, 6);
-  }
-
-  // Tall silver-trimmed tapered gothic steeple (reaches y = 44)
-  as.add('hull', cyl(4.2, 6.2, 20, 8), P.midnight, { y: 15.4 });
-  as.add('hull', cyl(2.6, 4.2, 14, 8), P.midnightDark, { y: 32.4 });
-  addRibbedRing(as, 'trim', 4.6, 0.34, 8, P.silver, { y: 25.4, ribHex: P.silver });
-  addRibbedRing(as, 'trim', 3.1, 0.28, 8, P.silver, { y: 39.2, ribHex: P.silver });
-
-  // 8 vertical silver steeple ribs + violet Wakeglass lancet windows
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * TAU;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    addStrut(as, 'trim', ca * 6.3, 5.4, sa * 6.3, ca * 2.8, 39.4, sa * 2.8, 0.24, P.silver, 5);
-    if (i % 2 === 0) {
-      addChamferBox(as, 'emit', 1.25, 11.2, 0.45, P.wakeglass, {
-        x: ca * 5.15, y: 16.2, z: sa * 5.15, ry: -a + Math.PI * 0.5,
-      });
-      addChamferBox(as, 'emit', 0.9, 8.0, 0.4, P.wakeglass, {
-        x: ca * 3.55, y: 32.2, z: sa * 3.55, ry: -a + Math.PI * 0.5,
-      });
-    }
-  }
-
-  // Candle-amber belfry lantern crown + pointed finial spire (total ~53 u)
-  const lanternY = 43.2;
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU;
-    addStrut(as, 'trim', Math.cos(a) * 2.5, 39.4, Math.sin(a) * 2.5, Math.cos(a) * 2.1, 46.6, Math.sin(a) * 2.1, 0.2, P.silver, 5);
-  }
-  as.add('emit', sph(1.85, 12, 10), P.amberHot, { y: lanternY });
-  as.add('trim', cone(2.5, 6.8, 6), P.silver, { y: 50.0 });
-
-  const root = makeRoot(def, 'beacon', 'congregation-beacon');
-  const geos = as.build();
-  const hm = hullMat(h, { roughness: 0.56, metalness: 0.24 });
-  const tm = hullMat(h, { roughness: 0.42, metalness: 0.34 });
-  const em = emitMat(h, { intensity: 1.3 });
-  attachMerged(root, def, 'beacon', geos, h, { hull: hm, trim: tm, emit: em });
-
-  const haloAmber = makeHalo(h, def, 'beacon', industrialGlow().amber, 13, new THREE.Vector3(0, lanternY, 0));
-  haloAmber.mat.color.setHex(P.amberHot);
-  root.add(haloAmber.sprite);
-
-  const haloViolet = makeHalo(h, def, 'beacon', industrialGlow().violet, 15, new THREE.Vector3(0, 22, 0));
-  haloViolet.mat.color.setHex(P.wakeglass);
-  haloViolet.mat.opacity = 0.38;
-  root.add(haloViolet.sprite);
-
-  const d = h.registerDimmable(def.id, 'visited', [{ mat: em, base: 1.3 }], [
-    { mat: hm, base: hm.color.clone() },
-    { mat: tm, base: tm.color.clone() },
-    { mat: haloAmber.mat, base: haloAmber.mat.color.clone() },
-    { mat: haloViolet.mat, base: haloViolet.mat.color.clone() },
-  ]);
-  bindEmitDim(d, em, 1.3);
-  h.addPulse(em, 1.3, d, 1.65, rand() * TAU);
-
-  const beam = makeBeaconBeam(h, def, 'beacon', {
-    color: P.amber,
-    length: 27,
-    radiusTop: 0.75,
-    radiusBottom: 7.4,
-    opacity: 0.34,
-    sweepSpeed: 0.17,
-    pos: [0, lanternY, 0],
-    tilt: 0.22,
-    dimRef: d,
-  });
-  root.add(beam.object);
-  return root;
-}
-
-function congregationMonument(def, h) {
-  const rand = poiRand(def.id);
-  const P = CONGREGATION_PAL;
-  const as = makeAssembler();
-
-  // Stepped midnight-blue & silver sanctuary dais
-  addChamferBox(as, 'hull', 34, 2.8, 16, P.midnightDark, { y: 1.4 });
-  addChamferBox(as, 'hull', 26, 2.0, 12.5, P.midnight, { y: 3.6 });
-  addChamferBox(as, 'trim', 27, 0.45, 13.2, P.silver, { y: 4.7 });
-
-  // Central carved reliquary altar monolith
-  addCarvedMonolith(as, 'hull', 5.2, 18.5, 4.4, P.midnight, P.silver, { y: 4.6 });
-  addChamferBox(as, 'emit', 1.4, 10.5, 4.7, P.amber, { y: 13.5 });
-
-  // Soaring twin curved gothic arch ribs crowning the altar (~46 u apex, ~34 u span)
-  addPointedArch(as, 'hull', 15.5, 41.5, 1.15, 8, P.midnight, { y: 4.5, z: -2.4 });
-  addPointedArch(as, 'hull', 15.5, 41.5, 1.15, 8, P.midnight, { y: 4.5, z: 2.4 });
-  addPointedArch(as, 'trim', 16.4, 43.2, 0.42, 8, P.silver, { y: 4.5, z: 0 });
-
-  // Cross-vault ties & tiered silver prayer vanes fanning outward along arch flanks
-  for (let i = 1; i <= 5; i++) {
-    const t = i / 6;
-    const xPos = 15.5 * Math.pow(1 - t, 1.38);
-    const yPos = 4.5 + 41.5 * Math.sin(t * Math.PI * 0.5);
-    for (const side of [-1, 1]) {
-      addStrut(as, 'trim', side * xPos, yPos, -2.5, side * xPos, yPos, 2.5, 0.28, P.silver, 5);
-      // Prayer vane wing
-      const vLen = 5.4 - i * 0.55;
-      addChamferBox(as, 'trim', vLen, 0.32, 1.6, P.silver, {
-        x: side * (xPos + vLen * 0.48),
-        y: yPos + 0.6,
-        z: 0,
-        rz: side * (0.28 + t * 0.22),
-      });
-    }
-  }
-
-  // Finial spire atop gothic apex (~49 u)
-  as.add('trim', cone(1.2, 5.2, 4), P.silver, { y: 48.2, ry: Math.PI * 0.25 });
-
-  // Glowing Wakeglass rose medallion suspended in upper arch tympanum
-  const roseY = 29.5;
-  addRibbedRing(as, 'trim', 5.6, 0.38, 12, P.silver, { y: roseY, rx: Math.PI * 0.5, ribHex: P.midnight });
-  addRibbedRing(as, 'trim', 3.1, 0.22, 8, P.silver, { y: roseY, rx: Math.PI * 0.5 });
-  for (let k = 0; k < 8; k++) {
-    const a = (k / 8) * TAU;
-    addStrut(as, 'trim', 0, roseY, 0, Math.cos(a) * 5.5, roseY + Math.sin(a) * 5.5, 0, 0.14, P.silver, 4);
-  }
-  as.add('emit', cyl(5.1, 5.1, 0.35, 16), P.wakeglass, { y: roseY, rx: Math.PI * 0.5 });
-  as.add('emit', sph(1.85, 10, 8), P.amberHot, { y: roseY });
-
-  const root = makeRoot(def, 'monument', 'congregation-monument');
-  const geos = as.build();
-  const hm = hullMat(h, { roughness: 0.58, metalness: 0.24 });
-  const tm = hullMat(h, { roughness: 0.4, metalness: 0.34 });
-  const em = emitMat(h, { intensity: 1.25 });
-  attachMerged(root, def, 'monument', geos, h, { hull: hm, trim: tm, emit: em });
-
-  const haloViolet = makeHalo(h, def, 'monument', industrialGlow().violet, 14, new THREE.Vector3(0, roseY, 0));
-  haloViolet.mat.color.setHex(P.wakeglass);
-  haloViolet.mat.opacity = 0.6;
-  root.add(haloViolet.sprite);
-
-  const haloAmber = makeHalo(h, def, 'monument', industrialGlow().amber, 9, new THREE.Vector3(0, 14.5, 0));
-  haloAmber.mat.color.setHex(P.amber);
-  haloAmber.mat.opacity = 0.5;
-  root.add(haloAmber.sprite);
-
-  const d = h.registerDimmable(def.id, 'visited', [{ mat: em, base: 1.25 }], [
-    { mat: hm, base: hm.color.clone() },
-    { mat: tm, base: tm.color.clone() },
-    { mat: haloViolet.mat, base: haloViolet.mat.color.clone() },
-    { mat: haloAmber.mat, base: haloAmber.mat.color.clone() },
-  ]);
-  bindEmitDim(d, em, 1.25);
-  h.addPulse(em, 1.25, d, 1.2, rand() * TAU);
-  return root;
-}
-
-function congregationAnomaly(def, h) {
-  const rand = poiRand(def.id);
-  const P = CONGREGATION_PAL;
-  const as = makeAssembler();
-
-  // Intricate circular silver-and-midnight-blue gothic rose-window wheel (~39 u diameter)
-  const outerR = 18.6;
-  const midR = 13.4;
-  addRibbedRing(as, 'hull', outerR, 0.72, 12, P.midnight, { rx: Math.PI * 0.5, ribHex: P.silver });
-  addRibbedRing(as, 'hull', midR, 0.44, 12, P.silver, { rx: Math.PI * 0.5, ribHex: P.midnightDark });
-
-  // 12 radial silver mullions, outer trefoil spires, and Wakeglass lancet petals
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * TAU;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    addStrut(as, 'hull', ca * 9.8, sa * 9.8, 0, ca * outerR, sa * outerR, 0, 0.24, P.silver, 5);
-    // Pointed finial tooth along outer rim
-    as.add('hull', cone(0.7, 2.8, 4), i % 2 ? P.silver : P.midnight, {
-      x: ca * (outerR + 1.4), y: sa * (outerR + 1.4), z: 0, rz: a - Math.PI * 0.5,
-    });
-    // Wakeglass lancet pane wedged between midR and outerR
-    const ma = a + Math.PI / 12;
-    addChamferBox(as, 'emit', 2.4, 3.8, 0.32, i % 3 === 0 ? P.amber : P.wakeglass, {
-      x: Math.cos(ma) * 15.8, y: Math.sin(ma) * 15.8, z: 0, rz: ma - Math.PI * 0.5,
-    });
-  }
-
-  const root = makeRoot(def, 'anomaly', 'congregation-anomaly');
-  const wheelGroup = new THREE.Group();
-  tagPiece(wheelGroup, def, 'anomaly');
-  const geos = as.build();
-  const hm = hullMat(h, { roughness: 0.46, metalness: 0.32 });
-  const em = emitMat(h, { intensity: 1.15 });
-  attachMerged(wheelGroup, def, 'anomaly', geos, h, { hull: hm, emit: em });
-  root.add(wheelGroup);
-  h.addSpin(wheelGroup, 'z', 0.065);
-
-  // Counter-rotating inner silver gothic tracery ring
-  const innerMat = h.ownMat(new THREE.MeshStandardMaterial({
-    color: P.silver, roughness: 0.36, metalness: 0.34,
-    emissive: P.wakeglass, emissiveIntensity: 0.38,
-  }));
-  addSpinMesh(root, def, 'anomaly', torus(10.6, 0.32, 6, 12), innerMat, h, {
-    rot: [0.22, 0.18, 0], axis: 'z', speed: -0.16,
-  });
-
-  const halo = makeHalo(h, def, 'anomaly', industrialGlow().violet, 20, new THREE.Vector3(0, 0, 0));
-  halo.mat.color.setHex(P.wakeglass);
-  halo.mat.opacity = 0.56;
-  root.add(halo.sprite);
-
-  const d = h.registerDimmable(def.id, 'visited', [
-    { mat: em, base: 1.15 },
-    { mat: innerMat, base: 0.38 },
-  ], [
-    { mat: hm, base: hm.color.clone() },
-    { mat: innerMat, base: innerMat.color.clone() },
-    { mat: halo.mat, base: halo.mat.color.clone() },
-  ]);
-  bindEmitDim(d, em, 1.15);
-  h.addPulse(em, 1.15, d, 1.1, rand() * TAU);
-  h.addPulse(innerMat, 0.38, d, 0.9, rand() * TAU);
-
-  const field = makeAnomalyField(h, def, 'anomaly', {
-    coreColor: P.amber,
-    rimColor: P.wakeglass,
-    radius: 9.8,
-    opacity: 0.64,
-    speed: 0.85,
     dimRef: d,
   });
   root.add(field.object);
@@ -1601,10 +1232,10 @@ const RIM_BUILDERS = Object.freeze({
     anomaly: assemblyAnomaly,
   }),
   congregation: Object.freeze({
-    wreck: congregationWreck,
-    beacon: congregationBeacon,
-    monument: congregationMonument,
-    anomaly: congregationAnomaly,
+    wreck: animatedLandmark('wreck', buildCongregationPlace, 3.1, [-1, .45, .87]),
+    beacon: animatedLandmark('beacon', buildCongregationPlace, 3.8, [.49, .21, 1]),
+    monument: animatedLandmark('monument', buildCongregationPlace, 4.2, [.34, .17, 1]),
+    anomaly: animatedLandmark('anomaly', buildCongregationPlace, 3.8, [.43, .32, 1]),
   }),
   beautiful: Object.freeze({
     wreck: livingLandmark('wreck', [-7, 0, 3], 2.4, 0x7eeedc),
