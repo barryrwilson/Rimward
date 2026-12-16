@@ -17,7 +17,6 @@ import { withoutGlobalRandom } from '../game/random-scope.js';
 import { getSharedKtx2Loader } from './ship-assets.js';
 
 export const STATION_GLB_FACTIONS = Object.freeze([
-  'gilded',
   'assembly',
   'congregation',
   'lamplighter',
