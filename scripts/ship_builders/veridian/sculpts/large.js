@@ -202,23 +202,29 @@ function drive(p, x, y, z, r, keepBell = false) {
   }
 }
 // Orbital launch / short-range ore tug. Same scale in the bay and at the mill.
-function skiff(p) {
-  loft(p, green, [
+function skiff(p, dock) {
+  const body = loft(p, green, [
     [-1.82, 0.73, 0.46, 0.03],
     [-1.17, 1.34, 0.82],
     [0.97, 1.49, 0.78],
     [1.47, 1.15, 0.69],
   ]);
-  b(p, alloy, 0, 0, 0.55, 1.44, 0.91, 1.15, 0.17, 0.047);
+  const keel = b(p, alloy, 0, 0, 0.55, 1.44, 0.91, 1.15, 0.17, 0.047);
   b(p, steel, 0, -0.19, -1.26, 1.01, 0.31, 1.08, 0.08, 0.027);
-  b(p, optic, 0, 0.209, -1.12, 1.04, 0.51, 0.82, 0.13, 0.028);
-  b(p, hull, 0, 0.49, -0.98, 0.94, 0.109, 0.66, 0.04, 0.027);
+  const glass = b(p, optic, 0, 0.209, -1.12, 1.04, 0.51, 0.82, 0.13, 0.028);
+  const roof = b(p, hull, 0, 0.49, -0.98, 0.94, 0.109, 0.66, 0.04, 0.027);
+  if (dock) {
+    // Freighter tugs stay parked against the ceiling or deck until culled.
+    p.userData.maxLod = 1;
+    const supports = dock === 'ceiling' ? [body, glass, roof] : [body, keel];
+    for (const part of supports) part.userData.structuralFrom = 1;
+  }
   q(p, mint, 0, 0.24, -1.544, 0.81, 0.101, 0.048);
   b(p, brass, 0, 0, 1.135, 1.43, 0.88, 0.12, 0.18, 0.025);
   for (const s of sides) {
     b(p, hull, s * 0.81, 0, 0.41, 0.52, 0.52, 1.93, 0.12, 0.025);
     b(p, alloy, s * 0.81, 0, -0.185, 0.55, 0.55, 0.69, 0.13, 0.026);
-    disk(p, dark, s * 0.81, 0, 1.36, 0.268, 0.248);
+    mount(disk(p, dark, s * 0.81, 0, 1.36, 0.268, 0.248));
     disk(p, engine, s * 0.81, 0, 1.49, 0.186, 0.03);
     q(p, amber, s * 0.79, 0.12, -0.531, 0.15, 0.067, 0.045);
     q(p, steel, s * 0.821, 0.25, 0.832, 0.27, 0.048, 0.956);
@@ -670,7 +676,7 @@ function frigate(p) {
     cabin(p, [s * 2.267, -2.653, -9.691], side(s), 6);
     b(p, green, s * 2.252, -2.534, -9.682, 0.08, 0.585, 2.831, 0.019, 0.015);
     b(p, hull, s * 1.447, -2.436, -12.471, 1.446, 1.663, 0.826, 0.368, 0.072);
-    opticBench(p, [s * 1.449, -2.284, -12.882], 1.134, 0.639, 2, front);
+    mount(opticBench(p, [s * 1.449, -2.284, -12.882], 1.134, 0.639, 2, front));
     b(p, steel, s * 1.573, -2.819, -12.819, 0.914, 0.317, 0.358, 0.082, 0.038);
     const fa = group(p, [s * 2.713, 0.551, -14.648], [0, pi - s * 0.577, 0]);
     b(fa, hull, 0, 0.223, 0, 2.45, 0.984, 0.579, 0.19, 0.057);
@@ -806,7 +812,8 @@ function frigate(p) {
       [5.501, 0.359, 3.754, 4.116],
     ]) {
       b(p, dark, s * x, y, z, 1.236, 1.484, 1.657, 0.319, 0.086);
-      cyl(p, brass, [s * (x + 0.629), y, z], 0.494, 0.234, 'x', 12);
+      // Both the fixed collar and rotating shaft bridge the gap to the hull.
+      mount(cyl(p, brass, [s * (x + 0.629), y, z], 0.494, 0.234, 'x', 12));
       const frame = group(p, [s * (x + 0.589), y, z], side(s));
       disk(frame, steel, 0, 0, 0, 0.619, 0.11, 12);
       disk(frame, dark, 0, 0, 0.087, 0.579, 0.073, 12);
@@ -852,7 +859,7 @@ function frigate(p) {
   b(race, steel, 0, 0.927, 0, 5.321, 0.413, 0.729, 0.121, 0.051);
   for (const s of sides) {
     b(race, hull, 1.887 * s, 0.97, 0, 1.516, 0.61, 0.921, 0.166, 0.054);
-    opticBench(race, [1.884 * s, 0.984, -0.463], 1.273, 0.29, 4, front, false);
+    mount(opticBench(race, [1.884 * s, 0.984, -0.463], 1.273, 0.29, 4, front, false));
   }
   spire(p, 0.928, 5.609, 2.968, 0.807);
   // Offset uplink tower lives aft of the rotating radio baseline.
@@ -1144,7 +1151,7 @@ function freighter(p) {
     [-19.28, 8.423, 4.428, 1.612],
     [-16.807, 8.493, 4.44, 1.611],
   ]);
-  opticBench(p, [0, 1.781, -23.566], 3.896, 1.082, 5, front);
+  mount(opticBench(p, [0, 1.781, -23.566], 3.896, 1.082, 5, front));
   b(p, green, 0, 2.762, -22.746, 5.066, 0.418, 2.127, 0.146, 0.068);
   b(p, hull, 0, 0.497, -22.681, 4.823, 0.711, 2.179, 0.214, 0.065);
   cabin(p, [0, 0.496, -23.77], front, 12);
@@ -1158,7 +1165,7 @@ function freighter(p) {
   b(p, hull, 0, -4.196, -18.567, 6.291, 0.977, 6.177, 0.277, 0.103);
   b(p, black, 0, -4.731, -18.714, 4.386, 0.357, 5.503, 0.081, 0.037);
   const tender = group(p, [0, -5.377, -18.891]);
-  skiff(tender);
+  skiff(tender, 'ceiling');
   for (const s of sides) {
     b(p, steel, 1.47 * s, -4.996, -18.702, 0.714, 0.914, 4.594, 0.18, 0.063);
     q(p, green, 1.461 * s, -5.432, -18.713, 0.663, 0.211, 4.318);
@@ -1243,7 +1250,7 @@ function freighter(p) {
 // rail rather than the power plant. Keep exhaust lanes clear below the apron.
 function aftDeck(p) {
   const tug = group(p, [-0.729, 5.861, 16.117]);
-  skiff(tug);
+  skiff(tug, 'deck');
   mount(b(p, dark, -0.73, 4.913, 16.192, 3.941, 0.576, 4.024, 0.206, 0.053));
   mount(b(p, steel, -0.73, 5.164, 16.164, 3.598, 0.323, 3.91, 0.118, 0.044));
   b(p, optic, -0.732, 5.333, 16.157, 2.597, 0.209, 3.669, 0.106, 0.027);
