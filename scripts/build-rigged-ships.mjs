@@ -16,7 +16,7 @@ const io = new NodeIO()
 const clamp = (v) => Math.min(1, Math.max(0, v));
 const byte = (v) => Math.round(clamp(v) * 255);
 
-function prepare(id, { ships, poseJoint, slots, splitEngines, centerline }) {
+function prepare(id, { ships, poseJoint, slots, splitEngines, centerline, minDriveZ }) {
   const [build, targetLength] = ships[id];
   const root = build(id);
   const counts = {},
@@ -76,7 +76,7 @@ function prepare(id, { ships, poseJoint, slots, splitEngines, centerline }) {
     const surface = m.transparent || m.name === 'optic' ? 2 : m.emissive.getHex() ? 1 : 0;
     if (m.name === 'engine') {
       const disk = g.boundingBox.clone().applyMatrix4(transform);
-      if (disk.min.z > (splitEngines ? 0.8 : 0.72)) {
+      if (disk.min.z > (minDriveZ ?? (splitEngines ? 0.8 : 0.72))) {
         nozzles.union(disk);
         if (splitEngines) {
           const position = disk
@@ -203,7 +203,7 @@ function collect(parts) {
     n = new T.Vector3();
   for (const { geo, m, transform, joint, surface } of parts) {
     const dir = new T.Matrix3().getNormalMatrix(transform);
-    const { position, normal, uv } = geo.attributes;
+    const { position, normal, uv, color } = geo.attributes;
     const shade = m.color.toArray().map(byte);
     const values = [
       joint,
@@ -222,13 +222,17 @@ function collect(parts) {
       const pos = v.toArray().map((x) => Math.round(T.MathUtils.clamp(x, -1, 1) * 32767));
       const norm = n.toArray().map((x) => Math.round(x * 127));
       const st = [clamp(uv?.getX(i) || 0), clamp(uv?.getY(i) || 0)].map((x) => Math.round(x * 65535));
-      const key = [...pos, ...norm, ...st].join(',');
+      // Imported Blender paint varies per corner, including at panel seams.
+      const pigment = m.vertexColors && color
+        ? [byte(color.getX(i)), byte(color.getY(i)), byte(color.getZ(i))]
+        : shade;
+      const key = [...pos, ...norm, ...st, ...pigment].join(',');
       if (!unique.has(key)) {
         unique.set(key, out.pos.length / 3);
         out.pos.push(...pos);
         out.normal.push(...norm);
         out.uv.push(...st);
-        out.color.push(...shade);
+        out.color.push(...pigment);
         out.rig.push(...values);
       }
       remap.push(unique.get(key));
@@ -334,7 +338,7 @@ export async function buildRiggedShips(config) {
     const model = prepare(key, config);
     if (!values.check) await mkdir(join(output, key), { recursive: true });
     for (let lod = 0; lod < (key === 'freighter' ? 4 : 3); lod++) {
-      const parts = select(model, lod);
+      const parts = (config.selectParts ?? select)(model, lod, limits[lod]);
       if (!lod && sourceDir)
         await io.write(join(sourceDir, key + '.glb'), buildDocument(model, parts, true, title));
       const bytes = await io.writeBinary(buildDocument(model, parts, false, title));

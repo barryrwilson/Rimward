@@ -4,6 +4,7 @@ import { createRig as createVeridianRig } from '../game/veridian-motion.js';
 import { createRig as createRedLedgerRig } from '../game/redledger-motion.js';
 import { createRig as createAssemblyRig } from '../game/assembly-motion.js';
 import { createRig as createGuildRig } from '../game/lamplighter-motion.js';
+import { createRig as createIndependentRig } from '../game/independent-motion.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { freeholdPaintMap } from './freehold-paint.js';
 import { veridianPaintMap, veridianOpticMap } from './veridian-paint.js';
@@ -13,6 +14,7 @@ import { gildedPaintMap } from './gilded-paint.js';
 import { congregationPaintMap } from './congregation-paint.js';
 import { assemblyPaintMap } from './assembly-paint.js';
 import { lamplighterPaintMap } from './lamplighter-paint.js';
+import { independentPaintMap } from './independent-paint.js';
 
 // Rigid fleets share packed finishes and drive sockets. Everything
 // including the nozzles is bolted to slot zero, the identity transform.
@@ -29,6 +31,7 @@ const builders = {
   congregation: [fixedFrame, congregationPaintMap],
   assembly: [createAssemblyRig, assemblyPaintMap],
   lamplighter: [createGuildRig, lamplighterPaintMap],
+  independent: [createIndependentRig, independentPaintMap],
 };
 export function hasMechanicalRig(faction) {
   return Object.hasOwn(builders, faction);
@@ -77,6 +80,7 @@ if (vShipFinish.z > 0.0) {
 let seed = 0x46524545;
 export function createMechanicalShip(spec, faction, role) {
   const veridian = faction === 'veridian';
+  const tinted = faction === 'independent';
   const [createRig, paintMap] = builders[faction];
   const rig = createRig(spec);
   const pirate = role === 'pirate';
@@ -101,8 +105,10 @@ export function createMechanicalShip(spec, faction, role) {
       color: pirate ? 0xff835b : 0xffffff,
     });
     materials.glassVC = finish('RIMWARD_GLASS', {
-      transparent: true, opacity: veridian ? 0.31 : 0.35,
-      depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+      // The civilian canopies are dark, reflective pressure shields.
+      // Showing the deck plates through them makes the cabins look empty.
+      transparent: !tinted, opacity: tinted ? 1 : veridian ? 0.31 : 0.35,
+      depthWrite: tinted, side: THREE.DoubleSide, forceSinglePass: true,
       clearcoat: veridian ? 1 : 0.95, clearcoatRoughness: veridian ? 0.075 : 0.08,
       ...(veridian && { map: veridianOpticMap(), emissive: 0x08674c }),
     }, veridian);

@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 
 const THREE = await import('three');
 const {
+  NPC_FACTIONS, NPC_SHIP_ASSETS,
   configureShipAssetFileReader,
   primeShipAsset,
   buildShipAsset,
@@ -174,8 +175,13 @@ try {
     && clonesOf(shipE).every((material) => disposesOf(materialDisposes, material) === 0));
 
   // ---- Ordinary faction: shared materials, no private clones ---------------
-  await primeShipAsset('independent', 'light', 'trader');
-  const shipF = buildShipAsset('light', 'independent', 'trader');
+  // Independent now owns private rig uniforms. Exercise the shared atlas
+  // contract on a non-animated, non-mechanical ship.
+  const { hasMechanicalRig } = await import('../src/systems/mechanical-ships.js');
+  const atlasFaction = NPC_FACTIONS.find(f => !hasMechanicalRig(f) && !NPC_SHIP_ASSETS[f + ':light'].idleClip);
+  if (!atlasFaction) throw new Error('No shared-atlas ship available for the release test');
+  await primeShipAsset(atlasFaction, 'light', 'trader');
+  const shipF = buildShipAsset('light', atlasFaction, 'trader');
   holder.add(shipF);
   await waitFor(() => shipF.userData.loadedLods.size === 3, 'ordinary faction lower LODs');
   // The thruster plume (thruster-fx.js) is the one instance-owned material
@@ -193,7 +199,7 @@ try {
     sharedF.every((material) => disposesOf(materialDisposes, material) === 0));
   pin('ordinary faction release disposes its plume materials exactly once',
     plumeF.every((material) => disposesOf(materialDisposes, material) === 1));
-  const shipG = buildShipAsset('light', 'independent', 'trader');
+  const shipG = buildShipAsset('light', atlasFaction, 'trader');
   holder.add(shipG);
   pin('ordinary faction shared materials still usable', !!shipG.userData.shipVisual);
 
