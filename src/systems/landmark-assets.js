@@ -16,6 +16,7 @@
  *    render synchronously without throwing or hanging
  */
 import * as THREE from 'three';
+import { buildHollowPlace } from './hollow-places.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
@@ -75,15 +76,26 @@ export function hasLandmarkGlb(id) {
   return typeof id === 'string' && HERO_GLB_IDS.has(id);
 }
 
-const independentKinds = new Set(['wreck', 'beacon', 'monument', 'anomaly']);
+const packedKinds = new Set(['wreck', 'beacon', 'monument', 'anomaly']);
 
 export function independentLandmarkTemplate(kind) {
   return templates.get(`independent:${kind}`);
 }
 
 export function primeIndependentLandmark(kind) {
-  if (!independentKinds.has(kind) || !canLoadLandmarkAssets()) return null;
+  if (!packedKinds.has(kind) || !canLoadLandmarkAssets()) return null;
   return loadTemplate('independent', kind);
+}
+
+const hollowHeroes = new Map([['hr_first_wreck', 'wreck'], ['hr_quiet_beacon', 'beacon']]);
+
+export function hollowLandmarkTemplate(kind) {
+  return templates.get(`hollow:${kind}`);
+}
+
+export function primeHollowLandmark(kind) {
+  if (!packedKinds.has(kind) || !canLoadLandmarkAssets()) return null;
+  return loadTemplate('hollow', kind);
 }
 
 export function canLoadLandmarkAssets() {
@@ -167,6 +179,7 @@ async function loadTemplate(id, lod) {
 
 export async function primeLandmarkAsset(id) {
   if (!hasLandmarkGlb(id) || !canLoadLandmarkAssets()) return null;
+  if (hollowHeroes.has(id)) return primeHollowLandmark(hollowHeroes.get(id));
   return loadTemplate(id, 'lod0');
 }
 
@@ -391,6 +404,7 @@ function extractPartsFromTemplate(gltf, materials) {
 export function applyGlbDim(materials, discovered) {
   if (!materials) return;
   const factor = discovered ? DIM_FACTOR : 1.0;
+  if (materials.place) materials.place.power.value = factor;
   const list = Array.isArray(materials)
     ? materials
     : (Array.isArray(materials.list) ? materials.list : [materials.hull, materials.emissive, materials.glaze, materials.field]);
@@ -447,7 +461,8 @@ export function createLandmarkGlbGroup(id, opts = {}) {
   group.userData.landmarkId = id;
   group.userData.boundingRadius = boundingRadius;
 
-  const materials = createInstanceMaterials(id, opts);
+  const hollowKind = hollowHeroes.get(id);
+  const materials = hollowKind ? { list: [] } : createInstanceMaterials(id, opts);
   const spinGroups = [];
   const spinMap = new Map();
   const fxAnchors = {};
@@ -464,6 +479,41 @@ export function createLandmarkGlbGroup(id, opts = {}) {
   placeholder.visible = false;
   placeholder.scale.setScalar(boundingRadius * 0.58);
   group.add(placeholder);
+
+  // The two Hollow Reach heroes share their packed tiers with Models.
+  // Keep the authored position, placeholder, dim and FX lifetimes intact.
+  if (hollowKind) {
+    function attach(template) {
+      if (disposed) return null;
+      const place = buildHollowPlace(hollowKind, template);
+      materials.place = place;
+      group.remove(placeholder);
+      group.add(place.group);
+      group.userData.previewDirection = hollowKind === 'wreck' ? [.34, .35, 1] : [.55, .24, 1];
+      return { group, materials, spinGroups, fxAnchors };
+    }
+    const cached = hollowLandmarkTemplate(hollowKind);
+    const readyPromise = cached ? Promise.resolve(attach(cached))
+      : primeHollowLandmark(hollowKind).then(attach).catch(err => {
+        if (!disposed) console.error(`Hollow Reach landmark failed to load: ${id}`, err);
+        return null;
+      });
+    return {
+      group, materials, spinGroups, fxAnchors, readyPromise,
+      animate: (time, reduced) => materials.place?.animate(time, reduced),
+      updateLod: camera => materials.place?.updateLod(camera),
+      dispose() {
+        if (disposed) return;
+        disposed = true;
+        group.remove(placeholder);
+        const place = materials.place;
+        if (!place) return;
+        for (const mat of place.materials.values()) mat.dispose();
+        place.group.traverse(part => part.geometry?.dispose());
+        materials.place = null;
+      },
+    };
+  }
 
   const attachLod0 = (gltf) => {
     if (disposed) return null;

@@ -9018,6 +9018,18 @@ const w45merged = (parent) => (parent ? parent.children.filter((c) => c.isMesh
   && c.geometry?.type === 'BufferGeometry' && !!c.geometry.attributes.color) : []);
 // Pin the approved sRGB swatches independently of the sculpt's paint definitions.
 const w45riggedPalettes = {
+  hollow: {
+    fixed: [0x323545, 0x323542, 0x4d3d58, 0x536073, 0x162638],
+    moving: [0x222635, 0x262a38, 0x262638, 0x262a3b, 0x4d3d58],
+    lights: [0xf9d9ad, 0xcfb5ff, 0x96d8da],
+    // Sorted sRGB swatches in fixed/moving order on the near, then far tier.
+    shades: [
+      'bcdf68c4b1df69473302c42bc000250d7e49fe98584015e82070920b9fd8485f',
+      '3bbb4a624852b1c218c2a94ed4076dbe0d74ff4b66a59e5ea9f76bcf149a6b0b',
+      'a1f6121197d31801469407f73cbf4dfa4e08777409cbd1447b4fe201ce7296a6',
+      '38389c3a69c16cfd57bdd75587a40069438e2b2ac3c05bbd47e7ad4ff45b2e1b',
+    ],
+  },
   independent: {
     fixed: [0x494d53, 0x51555c, 0x262a2e, 0x72787c, 0x493b35],
     moving: [0x4b4f55, 0x404549, 0x62686a, 0x9ea0a3, 0x7e4738],
@@ -9087,17 +9099,27 @@ const w45yardPalette = (mesh) => {
   for (let i = 0; i < attr?.count; i++) colors.add(probe.fromBufferAttribute(attr, i).getHex());
   return colors;
 };
-const w45independentPaint = (hull, i) => {
-  const palette = w45riggedPalettes.independent;
+const w45seededPaint = (faction, hull, i) => {
+  const palette = w45riggedPalettes[faction];
   const colors = w45yardPalette(hull);
   const required = i % 2 ? palette.moving : palette.fixed;
   const shades = [...colors].sort((a, b) => a - b).join(',');
   const { uv, position } = hull?.geometry.attributes ?? {};
   return hull?.material.isMeshStandardMaterial && hull.material.vertexColors
     && hull.material.color.getHex() === 0xffffff
-    && uv?.count === position.count && uv.array.some(v => v > 0)
+    && (faction === 'hollow' || (uv?.count === position.count && uv.array.some(v => v > 0)))
     && required.every(hex => colors.has(hex))
     && createHash('sha256').update(shades).digest('hex') === palette.shades[i];
+};
+// The listening post has discrete indicators instead of the Independent
+// yard's window banks. Pin every indexed lamp batch, including the ring.
+const w45hollowLamps = (mesh, i) => {
+  const [vertices, indices] = [[2880, 5400], [144, 240], [2148, 3588], [96, 144]][i];
+  const lights = i % 2 ? [0x96d8da] : w45riggedPalettes.hollow.lights;
+  const colors = w45yardPalette(mesh);
+  return mesh?.geometry.attributes.position.count === vertices
+    && mesh.geometry.index?.count === indices
+    && colors.size === lights.length && lights.every(hex => colors.has(hex));
 };
 const w45census = [];
 for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
@@ -9192,7 +9214,8 @@ for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
   // Compare indexed triangles with the original unindexed window stream.
   const glowVerts = yard ? glowMesh?.geometry.index?.count : glowMesh?.geometry.attributes.position.count;
   w38stationChecks[`${f}WindowDensity`] = glowVerts >= (isGlb ? 400 : 30000)
-    && (!yard || glowMesh.geometry.attributes.position.count >= 18000);
+    && (!yard || (f === 'hollow' ? w45hollowLamps(glowMesh, 0)
+      : glowMesh.geometry.attributes.position.count >= 18000));
   // Envelope: U.DOCK_RANGE is 45, so the SOLID silhouette must stay compact.
   // Measured over MESH geometry only — the stationRecord halo Sprites are
   // 150- and 30-unit billboards and would swamp a setFromObject() box.
@@ -10478,9 +10501,9 @@ removeLiveShip(w42indyCtx, w42indy);
     const probe = new THREE.Color();
     let paletteOk = !!hullA;
     let paletteStray = 'none';
-    if (f === 'independent') {
-      paletteOk = yard.every((frame, i) => w45independentPaint(w45yardChannel(frame, 'paint'), i));
-      if (!paletteOk) paletteStray = 'weathered paint mismatch';
+    if (f === 'independent' || f === 'hollow') {
+      paletteOk = yard.every((frame, i) => w45seededPaint(f, w45yardChannel(frame, 'paint'), i));
+      if (!paletteOk) paletteStray = 'baked paint mismatch';
     } else if (w45rigged(f)) {
       const palette = w45riggedPalettes[f];
       const paints = new Set([...palette.required, ...palette.accents]);
@@ -10555,6 +10578,7 @@ removeLiveShip(w42indyCtx, w42indy);
         const colors = w45yardPalette(lamp);
         if (!lamp?.material.isMeshBasicMaterial || lamp.material.color.getHex() !== 0xffffff
           || [...colors].some(hex => !lights.has(hex))) return false;
+        if (f === 'hollow') return w45hollowLamps(lamp, i);
         if (f === 'lamplighter' && i % 2) {
           // The drum carries warm running lights. Blue glass stays on the fixed cabins.
           return colors.size === 2 && colors.has(0xfff3c9) && colors.has(0xffbe54);
@@ -10919,8 +10943,10 @@ removeLiveShip(w42indyCtx, w42indy);
         // Apply the close-up budget to the visible tier alone.
         for (const mesh of [hull, glow, ringHull, ringGlow]) verts += mesh.geometry.attributes.position.count;
         if (verts < 120000) allDense = false;
-        // Indexed windows must also cover the original 32k unindexed stream.
-        if (glow.geometry.attributes.position.count < 18000 || glow.geometry.index.count < 32000) allGlow = false;
+        // The Independent windows must cover the original 32k unindexed
+        // stream. The listening post's four batches are checked below.
+        if (faction === 'independent'
+          && (glow.geometry.attributes.position.count < 18000 || glow.geometry.index.count < 32000)) allGlow = false;
       } else g.traverse((o) => { if (o.geometry) verts += o.geometry.attributes?.position?.count ?? 0; });
       if (verts < (isGlb ? 4000 : 120000)) allDense = false;
       if (!glow || glow.geometry.attributes.position.count < (isGlb ? 300 : 32000)) allGlow = false;
@@ -10946,13 +10972,15 @@ removeLiveShip(w42indyCtx, w42indy);
       // Seated detail and packing, per system — a seed can only vary dressing.
       if (yard) {
         for (const [i, part] of yard.entries()) {
-          if (!w45independentPaint(part.hull, i)) allPaint = false;
-          const lights = w45riggedPalettes.independent.lights;
+          if (!w45seededPaint(faction, part.hull, i)) allPaint = false;
+          const lights = w45riggedPalettes[faction].lights;
           const colors = w45yardPalette(part.glow);
           const mat = part.glow.material;
+          const population = faction === 'hollow' ? w45hollowLamps(part.glow, i)
+            : colors.size === lights.length && lights.every(hex => colors.has(hex))
+              && part.glow.geometry.attributes.position.count >= 300;
           if (!mat.isMeshBasicMaterial || !mat.vertexColors || mat.color.getHex() !== 0xffffff
-            || colors.size !== lights.length || !lights.every(hex => colors.has(hex))
-            || part.glow.geometry.attributes.position.count < 300) allGlow = false;
+            || !population) allGlow = false;
           if (w46orphanPct(part.hull, part.glow) > 1) allSeated = false;
         }
       } else if (!isGlb) {
@@ -10966,7 +10994,7 @@ removeLiveShip(w42indyCtx, w42indy);
         const cell = 4 * Math.max(1, g.scale?.x || 1);
         const p = body.geometry.attributes.position;
         const cells = new Set();
-        // Measure actual cargo and trolley dressing on each fixed tier. Use
+        // Measure cargo/trolley dressing or antennae on each fixed tier. Use
         // occupied 1/8-unit bins in model space so yaw, seed tags, vertex
         // ordering and world placement cannot manufacture distinct yards.
         const dressing = yard && frame % 2 === 0 ? new Set() : null;
@@ -11024,12 +11052,11 @@ removeLiveShip(w42indyCtx, w42indy);
     w46checks[`${faction}EverySystemSingleMass`] = allSingleMass;
     // Variation is real: one distinct hull signature per system, not one shared.
     w46checks[`${faction}SeedVaries`] = ids.length > 1 && sigs.size === ids.length;
-    if (faction === 'independent') {
-      w46checks.independentEverySystemPaint = allPaint;
-      w46checks.independentFarSeedVaries = ids.length >= 13 && farSigs.size === ids.length;
-    }
+    w46checks[`${faction}EverySystemPaint`] = allPaint;
+    w46checks[`${faction}FarSeedVaries`] = ids.length >= (faction === 'hollow' ? 3 : 13)
+      && farSigs.size === ids.length;
     w46notes.push(`wave46 ${faction}: systems=${ids.length} distinctHulls=${sigs.size}`
-      + (faction === 'independent' ? ` distinctFarHulls=${farSigs.size}` : '')
+      + ` distinctFarHulls=${farSigs.size}`
       + ` worstVerts=${worstVerts} worstGlow=${worstGlow} worstFloor=${worstFloor.toFixed(1)}`
       + ` worstSingleMass=${(100 * worstMass).toFixed(1)}%`);
   }

@@ -53,6 +53,7 @@ function prepare(id, { ships, poseJoint, slots, splitEngines, centerline, minDri
     return {
       name,
       phase,
+      ...(obj.userData.joint.motion && { motion: obj.userData.joint.motion }),
       position: obj.position.toArray(),
       parent: slot(obj.parent),
       base: normalize.clone().multiply(obj.parent.matrixWorld).toArray(),

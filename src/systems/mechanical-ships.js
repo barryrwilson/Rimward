@@ -5,6 +5,7 @@ import { createRig as createRedLedgerRig } from '../game/redledger-motion.js';
 import { createRig as createAssemblyRig } from '../game/assembly-motion.js';
 import { createRig as createGuildRig } from '../game/lamplighter-motion.js';
 import { createRig as createIndependentRig } from '../game/independent-motion.js';
+import { createRig as createHollowRig } from '../game/hollow-motion.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { freeholdPaintMap } from './freehold-paint.js';
 import { veridianPaintMap, veridianOpticMap } from './veridian-paint.js';
@@ -32,6 +33,7 @@ const builders = {
   assembly: [createAssemblyRig, assemblyPaintMap],
   lamplighter: [createGuildRig, lamplighterPaintMap],
   independent: [createIndependentRig, independentPaintMap],
+  hollow: [createHollowRig, () => null], // Ceramic finish baked into the vertex colors.
 };
 export function hasMechanicalRig(faction) {
   return Object.hasOwn(builders, faction);
@@ -80,7 +82,7 @@ if (vShipFinish.z > 0.0) {
 let seed = 0x46524545;
 export function createMechanicalShip(spec, faction, role) {
   const veridian = faction === 'veridian';
-  const tinted = faction === 'independent';
+  const tinted = faction === 'independent' || faction === 'hollow';
   const [createRig, paintMap] = builders[faction];
   const rig = createRig(spec);
   const pirate = role === 'pirate';

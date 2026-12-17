@@ -45,6 +45,7 @@ function mountGlbLandmark(def, kind, h, authoredBuilder) {
     glb.dispose();
   });
   h.addLod(glb.updateLod);
+  if (glb.animate) h.addAnimation(glb.animate);
 
   const d = h.registerDimmable(def.id, 'visited', [], []);
   d.onDim.push((discovered) => applyGlbDim(glb.materials, discovered));

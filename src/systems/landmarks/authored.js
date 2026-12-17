@@ -512,17 +512,17 @@ buildQuietBeacon.fx = (def, h, _glb, d) => {
   const g = new THREE.Group();
   const beam = makeBeaconBeam(h, def, 'beacon', {
     color: 0xc6a8f0, length: 78, radiusTop: 1.4, radiusBottom: 12, opacity: 0.32,
-    sweepSpeed: 0.22, pos: [5.96, 43.54, -1.60], tilt: 1.25, dimRef: d,
+    sweepSpeed: 0.22, pos: [-5.282, 40.781, 0], tilt: 1.25, dimRef: d,
   });
   g.add(beam.object);
-  attachHaloFx(g, h, def, 'beacon', industrialGlow().violet, 14, new THREE.Vector3(5.27, 38.79, -1.42), 0.65, d);
+  attachHaloFx(g, h, def, 'beacon', industrialGlow().violet, 14, new THREE.Vector3(-5.282, 40.781, 0), 0.65, d);
   return g;
 };
 
 buildFirstWreck.glbOpts = { boundingRadius: 36, emissiveIntensity: 2.0 };
 buildFirstWreck.fx = (def, h, _glb, d) => {
   const g = new THREE.Group();
-  attachHaloFx(g, h, def, 'wreck', industrialGlow().violet, 16, new THREE.Vector3(0.64, 1.27, 0.53), 0.45, d);
+  attachHaloFx(g, h, def, 'wreck', industrialGlow().violet, 16, new THREE.Vector3(0, 0.1, 0), 0.45, d);
   return g;
 };
 

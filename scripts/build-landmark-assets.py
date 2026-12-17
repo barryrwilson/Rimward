@@ -257,6 +257,9 @@ if __name__ == '__main__':
         )
         sys.exit(0)
     for hero_id in targets:
+        if hero_id in ('hr_first_wreck', 'hr_quiet_beacon'):
+            print('Skipping Hollow Reach. Use export-hollow.py and build-hollow-places.mjs.')
+            continue
         for lod in ('lod0', 'lod1', 'lod2'):
             build_landmark(hero_id, lod)
             out_glb = DELIVERY_ROOT / hero_id / f'{lod}.glb'
