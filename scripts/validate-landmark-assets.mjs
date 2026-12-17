@@ -176,10 +176,89 @@ async function validateLandmarkLod(heroId, lod) {
   checked++;
 }
 
-const { ids: heroes, explicit } = await discoverHeroes();
-if (heroes.length === 0 && !explicit) {
-  console.log('No landmark hero GLB directories yet under public/assets/landmarks/; validation skipped (0 checked).');
-  process.exit(0);
+// Independent landmarks share a directory. Each has its own source and a
+// packed scene with two tiers. The runtime assigns materials by channel.
+const independentJoints = {
+  wreck: ['Debris'], beacon: ['PortDish', 'StarboardDish'],
+  monument: [], anomaly: ['Crystal', 'FieldLines'],
+};
+
+function validateIndependentTier(tier, kind, names, rel) {
+  const label = `${rel}/${tier.getName()}`;
+  const joints = tier.getExtras().joints;
+  expect(joints && Object.keys(joints).length === names.length && names.every((name, i) =>
+    Object.keys(joints)[i] === name && joints[name]?.length === 3 && joints[name].every(Number.isFinite)), `Invalid joints in ${label}`);
+  expect(tier.getScale().every(v => Math.abs(v - 1) < 1e-4), `Non-unit tier scale in ${label}`);
+  const channels = ['still-paint', 'still-light'];
+  if (names.length) channels.push('rigged-paint');
+  if (kind === 'anomaly') channels.push('rigged-light');
+  const nodes = tier.listChildren();
+  expect(nodes.length === channels.length, `Unexpected draw count in ${label}`);
+  let triangles = 0;
+  const used = new Set();
+  for (const channel of channels) {
+    const node = nodes.find(n => n.getName() === `${tier.getName()}-${channel}`);
+    const primitives = node?.getMesh()?.listPrimitives();
+    const id = `${label}/${channel}`;
+    expect(primitives?.length === 1 && channel.endsWith('-' + node.getExtras().channel), `Invalid mesh/channel ${id}`);
+    if (!primitives?.length) continue;
+    const [prim] = primitives;
+    const count = prim.getAttribute('POSITION')?.getCount();
+    const indices = prim.getIndices()?.getArray();
+    const tris = primitiveTriangles(prim);
+    expect(count && indices && tris > 0 && Number.isInteger(tris) && indices.every(i => i < count), `Invalid geometry in ${id}`);
+    triangles += tris;
+    for (const attr of ['NORMAL', 'COLOR_0', 'TEXCOORD_0']) {
+      expect(prim.getAttribute(attr)?.getCount() === count, `Missing or invalid ${attr} in ${id}`);
+    }
+    if (channel.endsWith('-paint')) expect(!isColorUniform(prim), `Uniform COLOR_0 in ${id}`);
+    expect(!firstBadUv(prim), `Out-of-range UV in ${id}`);
+    const rig = prim.getAttribute('_RIG');
+    expect(Boolean(rig) === channel.startsWith('rigged-'), `Wrong rig channel in ${id}`);
+    if (rig) {
+      expect(rig.getCount() === count && rig.getType() === 'VEC4', `Invalid _RIG in ${id}`);
+      const data = rig.getArray();
+      for (let i = 0; i < data.length; i += 4) used.add(data[i]);
+    }
+  }
+  expect(used.size === names.length && names.every((_, i) => used.has(i)), `Invalid joint indices in ${label}`);
+  const budget = tier.getName() === 'near' ? MAX_TRIANGLES.lod0 : MAX_TRIANGLES.lod2;
+  expect(triangles > 0 && triangles <= budget, `Triangle count ${triangles} out of (0, ${budget}] in ${label}`);
+  return triangles;
+}
+
+async function validateIndependentLandmark(kind, names) {
+  const blend = join(sourceRoot, `independent_${kind}.blend`);
+  expect(await exists(blend), `Missing source blend ${relative(root, blend)}`);
+  const path = join(landmarkRoot, 'independent', `${kind}.glb`);
+  const rel = relative(root, path);
+  if (!(await exists(path))) {
+    failures.push(`Missing landmark ${rel}`);
+    return;
+  }
+  const doc = (await io.readBinary(await readFile(path))).getRoot();
+  const extensions = doc.listExtensionsRequired().map(e => e.extensionName);
+  for (const name of ['EXT_meshopt_compression', 'KHR_mesh_quantization']) {
+    expect(extensions.includes(name), `Missing ${name} in ${rel}`);
+  }
+  expect(doc.listMaterials().length <= MAX_MATERIAL_SLOTS, `Too many materials in ${rel}`);
+  const scene = doc.getDefaultScene();
+  expect(scene?.getName() === kind && scene.listChildren().length === 2, `Invalid scene in ${rel}`);
+  const [near, far] = ['near', 'far'].map(name => {
+    const tier = scene?.listChildren().find(n => n.getName() === name);
+    expect(tier, `Missing ${name} in ${rel}`);
+    return tier && validateIndependentTier(tier, kind, names, rel);
+  });
+  if (near && far) expect(far < near / 2, `Insufficient distant detail reduction in ${rel}`);
+  console.log(`  independent/${kind}: near=${near} far=${far} triangles`);
+  checked++;
+}
+
+const { ids, explicit } = await discoverHeroes();
+const heroes = ids.filter(id => id !== 'independent');
+const independent = !explicit || ids.includes('independent');
+if (independent) {
+  for (const [kind, names] of Object.entries(independentJoints)) await validateIndependentLandmark(kind, names);
 }
 
 for (const heroId of heroes) {
@@ -195,4 +274,4 @@ if (failures.length > 0) {
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log(`LANDMARK VALIDATION PASS (${heroes.length} hero(es), ${checked} LOD GLBs checked).`);
+console.log(`LANDMARK VALIDATION PASS (${heroes.length} hero(es), ${independent ? Object.keys(independentJoints).length : 0} Independent landmarks, ${checked} GLBs checked).`);
