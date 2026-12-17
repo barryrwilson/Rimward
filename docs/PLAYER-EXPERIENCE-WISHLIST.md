@@ -1,5 +1,9 @@
 # RIMWARD Player-Experience Wishlist
 
+## Nearby combat sounds
+
+Implemented locally (#531). Gunfire and explosions from other ships fade as you fly away. You still hear your own weapons, hits, mining laser and pod pickups.
+
 ## Hollow Reach ships and objects
 
 Implemented locally (#526). Search **Hollow Reach** in **Models** to compare the six ships, then switch on **Pirate livery**. Look for the Ace’s low receiver between the vanes and the Freighter’s four shielded holds. In flight, approach the Quiet Beacon from below to see how its mast grips a broken asteroid. Reduced motion holds the receivers and gate shutters still.
