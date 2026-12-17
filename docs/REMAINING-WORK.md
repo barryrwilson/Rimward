@@ -50,7 +50,7 @@ Run `npm run test:redledger-ships` and `npm run test:redledger-places` for the f
 
 Implemented. The six ships share their animated parts across 19 detail levels in flight, Models and the shipyard. Each engine has a matching flare and plume. The station, jump gate, wreck, beacon, monument and anomaly use the same builders in flight and in Models. Authored landmarks keep their original designs and locations. Reduced motion holds the mechanisms still.
 
-Run `npm run test:veridian-ships` and `npm run test:veridian-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for the rebuild commands.
+Run `npm run test:veridian-ships` and `npm run test:veridian-places` for the focused checks. Run `node scripts/issue-519-veridian-fittings-test.mjs` to check attachments at every Frigate, Heavy and Freighter detail level. See [Ship asset pipeline](ShipAssetPipeline.md) for the rebuild commands.
 
 ## Freehold Compact fleet and scenery
 
