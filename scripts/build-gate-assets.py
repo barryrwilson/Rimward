@@ -332,6 +332,10 @@ def parse_targets(argv):
 if __name__ == '__main__':
     targets = parse_targets(sys.argv[1:])
     for faction in targets:
+        if faction == 'independent':
+            # Its editable Blender scene is now the source of truth.
+            print('Skipping Independent. Use export-independent.py and build-independent-places.mjs.')
+            continue
         for lod in ('lod0', 'lod1', 'lod2'):
             build_gate(faction, lod)
             out_glb = DELIVERY_ROOT / faction / f'{lod}.glb'

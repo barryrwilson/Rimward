@@ -15,6 +15,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { getSharedKtx2Loader } from './ship-assets.js';
+import { buildIndependentPlace, dressIndependentYard } from './independent-places.js';
 
 export const STATION_GLB_FACTIONS = Object.freeze([
   'independent',
@@ -422,11 +423,13 @@ export function configureStationAssetFileReader(nextReader = null) {
 
 export async function primeStationAsset(faction) {
   if (!isStationGlbFaction(faction)) return;
+  if (faction === 'independent') return loadTemplate(faction, 'yard');
   await Promise.all([loadTemplate(faction, 'lod0'), loadMaterials(faction)]);
   attachLowerLods(faction);
 }
 
 export function isStationAssetReady(faction) {
+  if (faction === 'independent') return templates.has('independent:yard');
   return isStationGlbFaction(faction)
     && templates.has(`${faction}:lod0`)
     && materialSets.has(faction);
@@ -460,6 +463,23 @@ export function buildStationAsset(faction, systemId = faction) {
     group.userData.glbStation = true;
     group.userData.stationFaction = faction;
     group.userData.systemSeed = hashSystemId(systemId);
+
+    if (faction === 'independent') {
+      const field = buildIndependentPlace('station', templates.get('independent:yard'));
+      field.group.name = 'transfer-yard';
+      group.userData.previewDirection = [.52, .31, 1];
+      if (systemId !== faction) {
+        dressIndependentYard(field.group, group.userData.systemSeed);
+        field.group.rotation.y = (group.userData.systemSeed & 3) * Math.PI / 2;
+      }
+      group.add(field.group);
+      out = {
+        group, field, ringGroup: field.group.getObjectByName('Centrifuge'),
+        lightMat: field.materials.get('light'), beaconY: 31,
+        updateLod: field.updateLod,
+      };
+      return;
+    }
 
     const emissiveMat = makeInstanceEmissiveMaterial(faction, sharedMats.tissue);
     const { staticHolder, ringHolder, ringY, beaconY } = extractPartsFromTemplate(template, sharedMats, emissiveMat);

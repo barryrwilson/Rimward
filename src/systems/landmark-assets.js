@@ -75,6 +75,17 @@ export function hasLandmarkGlb(id) {
   return typeof id === 'string' && HERO_GLB_IDS.has(id);
 }
 
+const independentKinds = new Set(['wreck', 'beacon', 'monument', 'anomaly']);
+
+export function independentLandmarkTemplate(kind) {
+  return templates.get(`independent:${kind}`);
+}
+
+export function primeIndependentLandmark(kind) {
+  if (!independentKinds.has(kind) || !canLoadLandmarkAssets()) return null;
+  return loadTemplate('independent', kind);
+}
+
 export function canLoadLandmarkAssets() {
   if (assetFileReader) return true;
   return typeof globalThis.window !== 'undefined'

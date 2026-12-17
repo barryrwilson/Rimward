@@ -9,6 +9,11 @@
 
 ## 1. File Layout
 
+**Independent (#525).** Edit `assets-source/landmarks/independent_{wreck,beacon,monument,anomaly}.blend`. Keep the crystal together with its warning frame.
+Flight and Models use the four GLBs in `public/assets/landmarks/independent/`.
+Follow the [Independent rebuild steps](ShipAssetPipeline.md#independent-fleet-and-orbitals-525)
+and run `npm run test:independent-places`.
+
 ```
 scripts/landmark_kit.py                 Blender 5.2 architectural/monolith/dish/truss kit
 scripts/landmark_builders/__init__.py   Registry of authored hero GLB builders (LANDMARK_BUILDERS)

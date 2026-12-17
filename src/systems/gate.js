@@ -467,6 +467,7 @@ function buildAssembly(gateDef, faction, beautiful) {
 
   if (isGateGlbFaction(faction) && isGateAssetReady(faction)) {
     const mounted = mountGateAsset(group, faction);
+    field = mounted.field ?? null;
     ring = mounted.hull;
     chevrons = mounted.shutter;
     emissiveMat = mounted.emissiveMat;
@@ -475,7 +476,7 @@ function buildAssembly(gateDef, faction, beautiful) {
     releaseAsset = mounted.release;
     beaconPos = mounted.beaconPos;
     isGlbGate = true;
-    disposeMats = [mounted.emissiveMat];
+    disposeMats = mounted.disposeMats ?? [mounted.emissiveMat];
     disposeGeos = [];
   } else {
     const spec = Object.hasOwn(GATE_BUILDERS, faction) ? GATE_BUILDERS[faction] : GATE_BUILDERS.independent;

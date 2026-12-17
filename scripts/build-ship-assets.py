@@ -4,6 +4,7 @@ Run with Blender in background mode. This script creates original geometry only.
 The Player ship and all runtime systems remain outside this production step.
 """
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import math
@@ -566,6 +567,15 @@ def create_sculpt_sources(faction, classes):
 
 def create_source_and_delivery(factions=None, classes=None):
     for faction in (factions or FACTIONS):
+        if faction == 'independent':
+            # These are hand-authored Blender sources. Read them in place,
+            # then use the rigged fleet packer without replacing the .blends.
+            keys = list(dict.fromkeys(classes or CLASSES))
+            export = runpy.run_path(str(ROOT / 'scripts' / 'export-independent.py'))['export']
+            for key in keys:
+                export(key)
+            subprocess.run(['node', 'scripts/build-independent-ships.mjs', *keys], cwd=ROOT, check=True)
+            continue
         if faction in ('beautiful', 'freehold', 'veridian', 'redledger', 'ferrous', 'gilded', 'congregation', 'assembly', 'lamplighter'):
             create_sculpt_sources(faction, classes or CLASSES)
             continue
@@ -816,6 +826,8 @@ def write_pbr_atlas(base_path, skin, role):
 
 def create_texture_inputs(factions=None):
     for faction in (factions or FACTIONS):
+        if faction == 'independent':
+            continue  # Packed paint and wear are exported from the models above.
         skin = SKINS[faction]
         for role in ('trader', 'pirate'):
             base_path = MATERIAL_ROOT / faction / role / 'basecolor.png'

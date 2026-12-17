@@ -9,6 +9,11 @@
 
 ## 1. File Layout
 
+**Independent (#525).** Edit the gate in `assets-source/gates/independent.blend`. Keep the bore clear.
+Flight and Models use `public/assets/gates/independent/track.glb`.
+Follow the [Independent rebuild steps](ShipAssetPipeline.md#independent-fleet-and-orbitals-525)
+and run `npm run test:independent-places`.
+
 **Lamplighter Guild.** Flight and Models use the animated gate in
 `src/systems/lamplighter-sculpts.js`. The Blender scene and gate GLBs below
 describe the earlier static design. Hub junctions carry the Guild’s route

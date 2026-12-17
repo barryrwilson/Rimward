@@ -1,4 +1,6 @@
 import { buildAssemblyPlace } from '../assembly-places.js';
+import { buildIndependentPlace } from '../independent-places.js';
+import { independentLandmarkTemplate } from '../landmark-assets.js';
 import { buildCongregationPlace } from '../congregation-places.js';
 import * as THREE from 'three';
 import { makePlaceField, withPlaceRandom } from '../unknowable-places.js';
@@ -863,6 +865,13 @@ export function buildRimFactionLandmark(faction, kind, def, h) {
   if (!Object.hasOwn(RIM_BUILDERS, faction)) return null;
   const byKind = RIM_BUILDERS[faction];
   if (!Object.hasOwn(byKind, kind)) return null;
+  if (faction === 'independent') {
+    const template = independentLandmarkTemplate(kind);
+    if (template) {
+      const direction = kind === 'anomaly' ? [.19, .14, 1] : [.5, .27, 1];
+      return animatedLandmark(kind, k => buildIndependentPlace(k, template), 1, direction)(def, h);
+    }
+  }
   return byKind[kind](def, h);
 }
 
