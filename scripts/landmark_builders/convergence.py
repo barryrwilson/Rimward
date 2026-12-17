@@ -7,7 +7,7 @@ Lore:
 
 Sculptural signature:
   - Ceremonial diagonal heading line (~52 u span):
-      1. Carved Redmarch-style iron-and-copper tally slab on a dark slate plinth.
+      1. Carved Redmarch-style iron-and-copper tally slab with a split slate tip.
       2. Floating curved torn hull-plate of pre-colonial First Wreck alloy with
          sheared jagged edges, internal keel ribs, and a violet crystal seam.
       3. Ancient tilted garden monolith with wakeglass root-shard & rune slit.
@@ -24,7 +24,7 @@ from mathutils import Vector, Matrix, Euler
 from landmark_kit import (
     bloc, brot_y, brot_xyz, rng, weather_hex, weather_ladder,
     apply_box_uv, fx_anchor,
-    box, prism, oct_prism, carved_monolith,
+    box, prism, oct_prism, carved_monolith, fractured_spur,
     torus_arc, ring_tube, strut, crystal_shard,
 )
 
@@ -255,16 +255,6 @@ def build(buckets, mats, detail):
     # 1. BREADCRUMB 1 — CARVED REDMARCH IRON-AND-COPPER TALLY SLAB (~16 u tall)
     # =========================================================================
     tx, ty, tz = tally_loc
-    # Stepped dark slate plinth base
-    box(
-        hull, 'conv-tally-base0', (tx, ty + 0.85, tz), (6.4, 1.7, 4.4), hull_mat,
-        color=slate_ladder['recess'], role='recess', bevel=0.14,
-        segments=2 if detail >= 2 else 1, rot_y=heading_yaw, ao_grad=0.28,
-    )
-    box(
-        hull, 'conv-tally-base1', (tx, ty + 2.05, tz), (5.2, 0.85, 3.3), hull_mat,
-        color=IRON_DARK, role='worn', bevel=0.08, segments=1, rot_y=heading_yaw,
-    )
     # Tall iron-copper Redmarch ledger slab leaning gently forward along heading line
     tally_rot = (Euler(brot_y(heading_yaw), 'XYZ').to_matrix() @ Euler((0.08, 0.0, 0.0), 'XYZ').to_matrix()).to_euler('XYZ')
     tally_m = Euler(tally_rot, 'XYZ').to_matrix()
@@ -274,6 +264,13 @@ def build(buckets, mats, detail):
         p = tally_orig_b + tally_m @ Vector(local_b)
         return (p.x, p.z, -p.y)
 
+    # Miniature echo of the two exposed Tithe Stone fractures.
+    for i, x in enumerate((-1.0, 1.0)):
+        fractured_spur(hull, f'conv-tally-split-{i}', _tally_lm((x, 0, .25)),
+                       2.34, 1.87, 5.7 if i == 0 else 3.6, hull_mat,
+                       slate_col if i == 0 else IRON_DARK, 44620 + i, rot_euler=tally_rot)
+    box(hull, 'conv-tally-clamp', _tally_lm((0, 0, .2)), (4.48, .54, 2.08),
+        hull_mat, color=gold_col, bevel=.06, segments=1, rot_euler=tally_rot)
     box(
         hull, 'conv-tally-slab', _tally_lm((0.0, 0.0, 6.4)),
         (4.1, 13.0, 1.75), hull_mat, color=IRON_COPPER, role='hull',
@@ -342,6 +339,8 @@ def build(buckets, mats, detail):
         p = g_orig_b + gm @ Vector(local_b)
         return (p.x, p.z, -p.y)
 
+    fractured_spur(hull, 'conv-garden-root', _garden_lm((0, 0, .2)),
+                   3.45, 2.64, 4.8, hull_mat, slate_col, 44625, rot_euler=garden_rot)
     box(
         emissive, 'conv-garden-rune', _garden_lm((0.0, -1.08, 7.6)),
         (0.22, 8.8, 0.16), emit_mat, color=emit_col, role='emissive',

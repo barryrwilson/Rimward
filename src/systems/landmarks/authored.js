@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { withoutGlobalRandom } from '../../game/random-scope.js';
 import {
   TAU, EMPTY, poiRand, tagPiece, makeAssembler, hullMat, emitMat,
   factionPalette, makeHalo, attachMerged, markAuthored, industrialGlow,
@@ -117,6 +118,12 @@ function addRefineryHulk(as, pal, x) {
   const dark = pal.hullDark;
   const trim = pal.trim;
   as.add('hull', box(14, 3.6, 5.4), hull, { x, y: 0.2, z: 0 });
+  // Scope additional detail to the temporary assembly geometry so its
+  // Three.js UUIDs never shift the seeded gameplay sequence.
+  withoutGlobalRandom(() => {
+    as.add('hull', cyl(2.75, 0.35, 1.8, 8), dark, { x, y: -2.2, sx: 2.55 });
+    as.add('trim', cyl(0.28, 0.28, 9, 6), trim, { x, y: -2.92, rz: Math.PI / 2 });
+  });
   as.add('hull', box(10, 2.8, 4.6), dark, { x: x - 1.2, y: 2.4, z: 0 });
   as.add('trim', cyl(1.3, 1.5, 8.5, 8), trim, { x: x - 4.2, y: 5.4, z: 1.4 });
   as.add('trim', cyl(1.3, 1.5, 8.5, 8), trim, { x: x - 4.2, y: 5.4, z: -1.4 });
@@ -151,8 +158,11 @@ function buildHulkRow(def, h) {
 function buildTitheStone(def, h) {
   const pal = factionPalette('redledger');
   const as = makeAssembler();
-  as.add('stone', box(10, 2.2, 8), pal.hullDark, { y: 0.6 });
-  as.add('trim', box(10.4, 0.28, 8.4), pal.trim, { y: 1.75 });
+  as.add('stone', cyl(2.2, 0.08, 9.4, 6), pal.hullDark, { x: -1.45, y: -2.1, rz: 0.08 });
+  withoutGlobalRandom(() => {
+    as.add('stone', cyl(2.15, 0.14, 6.1, 5), pal.hull, { x: 1.5, y: -0.6, rz: -0.1 });
+  });
+  as.add('trim', box(7.2, 0.4, 4.1), pal.trim, { y: 2.35 });
   as.add('stone', box(6.2, 38, 3.4), pal.hull, { y: 21 });
   as.add('trim', box(6.5, 0.22, 3.6), pal.accent, { y: 40.2 });
 
@@ -177,7 +187,7 @@ function buildTitheStone(def, h) {
       }
     }
   }
-  as.add('trim', box(2.4, 0.18, 1.2), pal.trim, { x: 4.6, y: 3.4, z: 0 });
+  as.add('trim', box(2.9, 0.18, 1.2), pal.trim, { x: 4.45, y: 3.4, z: 0 });
   const geos = as.build();
   const root = markAuthored(new THREE.Group(), def, 'monument');
   const mats = matsFor(h, pal);
@@ -276,9 +286,16 @@ function addMenhir(as, pal, x, z, hgt, lean, thin = false) {
   as.add('stone', box(w, hgt, d), pal.weather(pal.hull, 1), {
     x, y: hgt * 0.5, z, rz: lean, rx: lean * 0.4,
   });
-  as.add('stone', box(w * 1.15, 0.45, d * 1.15), pal.hullDark, {
-    x, y: 0.2, z, rz: lean,
-  });
+  const baseX = x + Math.sin(lean) * hgt / 2;
+  const baseZ = z - Math.sin(lean * 0.4) * hgt / 2;
+  const length = thin ? 9 - hgt * 0.25 : hgt * 0.46;
+  function tine(side, depth) {
+    as.add('stone', cyl(w * (thin ? 0.34 : 0.49), 0.035, depth, 5), pal.hullDark, {
+      x: baseX + side * w * 0.29, y: 0.25 - depth / 2, z: baseZ, rz: lean,
+    });
+  }
+  tine(1, length);
+  withoutGlobalRandom(() => tine(-1, length * 0.68));
 }
 
 function buildFirstGarden(def, h) {
@@ -289,7 +306,10 @@ function buildFirstGarden(def, h) {
     const a = (i / count) * TAU;
     addMenhir(as, pal, Math.cos(a) * 9.5, Math.sin(a) * 9.5, 7 + (i % 3) * 1.6, Math.sin(a) * 0.08);
   }
-  as.add('stone', sph(3.2, 10, 8), pal.weather(pal.hullDark, 1), { y: -0.4, sy: 0.45 });
+  as.add('stone', cyl(2.8, 0.3, 4.7, 7), pal.weather(pal.hullDark, 1), { y: -1.8 });
+  withoutGlobalRandom(() => {
+    as.add('hull', cyl(0.86, 0.04, 2.4, 7), pal.accent, { y: -4.2 });
+  });
   as.add('hull', cone(0.9, 3.4, 6), pal.weather(pal.accent, 2), { y: 2.1 });
   as.add('hull', sph(0.7, 8, 6), pal.weather(pal.hull, 2), { y: 3.6, sx: 1.3, sy: 0.7, sz: 1.3 });
   const geos = as.build();
@@ -306,6 +326,11 @@ function buildFirstGarden(def, h) {
 function buildChoirStones(def, h) {
   const pal = factionPalette('hollow');
   const as = makeAssembler();
+  withoutGlobalRandom(() => {
+    for (let i = 0; i < 3; i++) {
+      as.add('stone', torus(4.2 - i * 1.05, 0.22, 5, 16), pal.trim, { y: -1.55 * i, rx: Math.PI / 2 });
+    }
+  });
   const heights = [14, 10, 17, 12, 19, 9, 15, 11];
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * TAU;
@@ -334,8 +359,11 @@ function buildChoirStones(def, h) {
 function buildUnfinished(def, h) {
   const pal = factionPalette('hollow');
   const as = makeAssembler();
-  as.add('stone', box(8.5, 2.0, 8.5), pal.hullDark, { y: 0.5 });
-  as.add('stone', box(5.2, 3.4, 5.2), pal.hull, { y: 2.6 });
+  as.add('stone', cyl(2.65, 0.35, 5.1, 8), pal.hullDark, { y: -1.4 });
+  as.add('stone', cyl(3.2, 2.6, 3.4, 8), pal.hull, { y: 2.6 });
+  withoutGlobalRandom(() => {
+    as.add('trim', torus(4.2, 0.28, 6, 18, Math.PI * 1.6), pal.trim, { y: 0.45, rx: Math.PI / 2 });
+  });
   as.add('trim', torus(7.2, 0.28, 6, 20, Math.PI * 1.15), pal.trim, {
     y: 6.4, rx: Math.PI / 2, ry: 0.35,
   });
@@ -371,6 +399,10 @@ function buildConvergence(def, h) {
   const pal = factionPalette('hollow');
   const as = makeAssembler();
   // Heading line: tally, plate, garden stone, then void.
+  withoutGlobalRandom(() => {
+    as.add('stone', cyl(0.48, 0.02, 1.35, 5), pal.hullDark, { x: -7.85, y: -0.45, z: 4, sz: 2.25 });
+    as.add('stone', cyl(0.75, 0.04, 1.1, 6), pal.hullDark, { x: 1.06, y: -0.49, z: -0.8 });
+  });
   as.add('stone', box(0.7, 3.4, 2.2), pal.weather(pal.hull, 1), { x: -8, y: 1.8, z: 4, rz: 0.08 });
   as.add('trim', box(0.08, 2.4, 1.6), pal.accent, { x: -7.55, y: 1.9, z: 4 });
   as.add('hull', box(3.2, 0.18, 2.1), pal.hull, { x: -3.2, y: 0.6, z: 1.6, ry: 0.4, rx: 0.3 });
