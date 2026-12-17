@@ -77,7 +77,9 @@ const FLARE_FRAGMENT = /* glsl */ `
 uniform vec3 uColor;
 varying float vFacing;
 void main() {
-  float f = max(vFacing, 0.001);
+  // MSAA can extrapolate vFacing above 1 at triangle edges. The powers
+  // below would turn a single outlier into a bright bloom flash (#530).
+  float f = clamp(vFacing, 0.001, 1.0);
   float halo = pow(f, 2.4);
   float hot = pow(f, 5.0);
   vec3 col = mix(uColor, vec3(1.0), hot * 0.72) * (halo * 1.85);
