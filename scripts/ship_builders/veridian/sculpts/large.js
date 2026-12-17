@@ -31,6 +31,9 @@ const q = (p, m, x, y, z, w, h, d, r) => box(p, m, [x, y, z], [w, h, d], 0, r);
 const b = (p, m, x, y, z, w, h, d, c = Math.min(w, h) * 0.2, t = 0.025, r) =>
   block(p, m, [x, y, z], [w, h, d], c, t, r);
 const disk = (p, m, x, y, z, r, t, n = 12, end = r) => cyl(p, m, [x, y, z], r, t, 'z', n, end);
+function mount(obj) {
+  obj.userData.structuralFrom = 2;
+}
 function motion(p, n, pos = [0, 0, 0], rot) {
   const g = group(p, pos, rot);
   g.userData.joint = { name: n };
@@ -89,7 +92,7 @@ function panel(p, m, at, w, h, rot, finish = 0) {
 function opticBench(p, at, w, h, n, rot, detail = true) {
   const g = group(p, at, rot),
     s = w / n;
-  b(g, black, 0, 0, 0, w + 0.1, h + 0.12, 0.16, h * 0.2, 0.02);
+  const base = b(g, black, 0, 0, 0, w + 0.1, h + 0.12, 0.16, h * 0.2, 0.02);
   b(g, optic, 0, 0, 0.082, w, h, 0.055, h * 0.18, 0.012);
   for (let i = 0; i < n; i++) {
     const x = (i - (n - 1) / 2) * s,
@@ -110,6 +113,7 @@ function opticBench(p, at, w, h, n, rot, detail = true) {
     q(g, hull, 0, j * (h / 2 + 0.012), 0.105, w - 0.1, 0.11, 0.26);
     q(g, steel, 0, j * (h / 2 + 0.012), 0.239, w - 0.21, 0.025, 0.012);
   }
+  return base;
 }
 function cabin(p, at, rot, n, ax = 0) {
   const g = group(p, at, rot);
@@ -175,12 +179,17 @@ function spire(p, x, y, z, h) {
   q(g, brass, 0, 0.53 * h, 0, 0.34, 0.045, 0.078);
 }
 // Plated throat, serrated dark inner wall and a recessed twenty-sided core.
-function drive(p, x, y, z, r) {
+function drive(p, x, y, z, r, keepBell = false) {
   const g = group(p, [x, y, z]);
   g.scale.setScalar(r);
-  disk(g, dark, 0, 0, -0.2, 1.17, 1, 16, 1.01);
-  disk(g, brass, 0, 0, 0.3, 1.02, 0.09, 16);
-  disk(g, black, 0, 0, 0.395, 1.01, 0.15, 16, 0.89);
+  const bell = disk(g, dark, 0, 0, -0.2, 1.17, 1, 16, 1.01);
+  const collar = disk(g, brass, 0, 0, 0.3, 1.02, 0.09, 16);
+  const rim = disk(g, black, 0, 0, 0.395, 1.01, 0.15, 16, 0.89);
+  if (keepBell) {
+    mount(bell);
+    mount(collar);
+    mount(rim);
+  }
   disk(g, engine, 0, 0, 0.47, 0.81, 0.04, 20);
   disk(g, mint, 0, 0, 0.496, 0.58, 0.027, 20);
   disk(g, light, 0, 0, 0.518, 0.34, 0.025, 20);
@@ -266,7 +275,7 @@ function heavy(p) {
     q(p, amber, s * 1.33, -1.24, -8.784, 0.29, 0.07, 0.052);
   }
   b(p, dark, 0, -1.49, -6.879, 1.07, 1.72, 3.42, 0.23, 0.036);
-  b(p, steel, 0, -1.34, -8.55, 0.926, 1.063, 0.238, 0.211, 0.036);
+  mount(b(p, steel, 0, -1.34, -8.55, 0.926, 1.063, 0.238, 0.211, 0.036));
   badge(p, [0, -1.37, -8.675], 0.54, front);
   // Single faceted command deck and astern archive hold.
   b(p, green, 0, 2.5, -2.53, 4.1, 1.08, 5.72, 0.29, 0.092);
@@ -325,7 +334,7 @@ function heavy(p) {
         disk(g, black, 0.32 * k, j * 0.633, -8.691, 0.117, 0.041, 10);
       }
     }
-    opticBench(g, [0, 0, -8.62], 1.241, 0.259, 3, front, false);
+    mount(opticBench(g, [0, 0, -8.62], 1.241, 0.259, 3, front, false));
     panel(g, steel, [0, 2.797, -6.76], 1.576, 3.161, deck, 2);
     // Three overlaid courses. Hold the brass service runs in shadow under
     // a stone-colored shoulder and leave daylight at the aft end.
@@ -357,7 +366,7 @@ function heavy(p) {
       b(wall, dark, 2.031 * j, 0.042, 0.573, 0.169, 1.742, 0.156, 0.054, 0.023);
       for (const k of sides) q(wall, brass, 2.026 * j, 0.664 * k, 0.682, 0.161, 0.139, 0.128);
     }
-    b(wall, green, -s * 0.986, 1.19, 0.973, 1.984, 0.64, 0.126, 0.13, 0.022);
+    mount(b(wall, green, -s * 0.986, 1.19, 0.973, 1.984, 0.64, 0.126, 0.13, 0.022));
     registry(wall, [-s * 0.986, 1.194, 1.039], 1.398, [0, 0, 0], 'VC 27');
     // Shoulder fans slope towards the window band.
     const top = group(g, [s * 1.72, 2.291, -6.27], [0, 0, -s * 0.483]);
@@ -812,7 +821,7 @@ function frigate(p) {
         y,
         z,
       ]);
-      cyl(fin, dark, [s * 0.347, 0, 0], 0.367, 0.817, 'x', 12);
+      mount(cyl(fin, dark, [s * 0.347, 0, 0], 0.367, 0.817, 'x', 12));
       b(fin, steel, s * l * 0.481, 0, 0, l * 0.875, 0.391, 1.272, 0.134, 0.052);
       b(fin, hull, s * l * 0.568, 0, -0.243, l * 0.769, 0.431, 0.537, 0.127, 0.041);
       b(fin, green, s * l * 0.625, 0, 0.572, l * 0.601, 0.383, 0.561, 0.119, 0.035);
@@ -935,6 +944,7 @@ function payload(p, idx, s, square = false) {
   function drum(y, r, h, m, n = 12, top = r) {
     const o = cyl(p, m, [0, y, 0], r, h, 'y', n, top);
     o.rotation.y = pi / n;
+    return o;
   }
   if (!square) {
     drum(0, w, 8.38, dark);
@@ -945,14 +955,16 @@ function payload(p, idx, s, square = false) {
       drum(1.257 * j, w + 0.166, 0.156, steel);
       drum(3.853 * j, w + 0.175, 0.43, hull);
       drum(4.469 * j, 2.041, 0.281, brass);
-      drum(j * 4.079, j > 0 ? 2.33 : 1.886, 0.952, steel, 12, j > 0 ? 1.886 : 2.33);
+      const cap = drum(j * 4.079, j > 0 ? 2.33 : 1.886, 0.952, steel, 12, j > 0 ? 1.886 : 2.33);
+      if (j > 0) mount(cap); // Upper lip gripped by the loader jaws.
       drum(j * 4.336, 1.892, 0.761, green);
       drum(j * 4.691, 1.677, 0.215, dark);
       drum(j * 4.793, 1.057, 0.204, hull);
       drum(j * 4.997, 0.735, 0.26, steel);
       drum(j * 5.122, 0.556, 0.07, black);
-      drum(j * 5.159, 0.396, 0.056, optic);
-      drum(j * 5.191, 0.153, 0.046, mint);
+      // The end lights lose their small steel pedestals beyond the close tier.
+      drum(j * 5.159, 0.396, 0.056, optic).userData.closeOnly = true;
+      drum(j * 5.191, 0.153, 0.046, mint).userData.closeOnly = true;
     }
     for (let i = 0; i < 12; i++) {
       const f = group(p, [0, 0, 0], [0, (i * tau) / 12, 0]);
@@ -976,7 +988,7 @@ function payload(p, idx, s, square = false) {
         q(f, amber, 0, -0.522, 2.349, 0.093, 0.102, 0.049);
       } else {
         for (const j of sides) q(f, brass, j * 0.389, 0, 2.259, 0.067, 1.789, 0.028);
-        if ((i + 2) % 3 === 0) badge(f, [0, 0.01, 2.269], 0.601, [0, 0, 0]);
+        if ((i + 2) % 3 === 0) badge(f, [0, 0.01, 2.269], 0.601, [0, 0, 0]).userData.maxLod = 1;
       }
     }
   } else {
@@ -1020,7 +1032,7 @@ function loader(p, i, s, z, canMove) {
   const rail = group(p, [0, 4.637, z]);
   const cradle = canMove ? motion(rail, s < 0 ? 'ExchangeFork1' : 'ExchangeFork2') : group(rail);
   const carriage = canMove ? motion(rail, s < 0 ? 'MiddleSlider1' : 'MiddleSlider2') : group(rail);
-  b(rail, dark, s * 5.222, 0, 0, 4.686, 1.329, 3.04, 0.234, 0.092);
+  mount(b(rail, dark, s * 5.222, 0, 0, 4.686, 1.329, 3.04, 0.234, 0.092));
   b(rail, hull, s * 5.263, 0.237, 0, 4.569, 1.203, 2.917, 0.274, 0.077);
   panel(rail, i === 1 ? green : steel, [s * 5.208, 0.847, 0], 4.141, 2.534, deck, 3);
   for (const j of sides) {
@@ -1028,9 +1040,13 @@ function loader(p, i, s, z, canMove) {
     q(rail, brass, s * 5.128, 0.22, j * 1.609, 4.302, 0.146, 0.083);
     for (let k = 0; k < 7; k++)
       q(rail, k % 3 ? steel : amber, s * (3.904 + k * 0.508), 0.204, j * 1.685, 0.158, 0.258, 0.101);
-    b(carriage, steel, s * 5.992, 0.091, j * 0.961, 5.477, 0.83, 0.526, 0.193, 0.021);
+    const slider = b(carriage, steel, s * 5.992, 0.091, j * 0.961, 5.477, 0.83, 0.526, 0.193, 0.021);
     q(carriage, brass, s * 6.094, 0.523, j * 0.958, 4.872, 0.096, 0.176);
-    b(cradle, dark, -s * 1.858, 0.031, j * 0.94, 4.715, 0.546, 0.595, 0.13, 0.033);
+    const fork = b(cradle, dark, -s * 1.858, 0.031, j * 0.94, 4.715, 0.546, 0.595, 0.13, 0.033);
+    if (canMove) {
+      mount(slider);
+      mount(fork);
+    }
     for (let k = 0; k < 6; k++)
       q(cradle, alloy, -s * (k * 0.401 + 0.631), 0.311, j * 0.94, 0.205, 0.044, 0.449);
   }
@@ -1038,7 +1054,7 @@ function loader(p, i, s, z, canMove) {
   cyl(cradle, hull, [0, -0.003, 0], 1.206, 0.86, 'y', 12);
   cyl(cradle, brass, [0, -0.449, 0], 1.084, 0.177, 'y', 12);
   cyl(cradle, dark, [0, -0.71, 0], 0.924, 0.574, 'y', 12);
-  b(cradle, green, 0, 0.449, 0, 2.741, 0.796, 2.631, 0.167, 0.066);
+  mount(b(cradle, green, 0, 0.449, 0, 2.741, 0.796, 2.631, 0.167, 0.066));
   b(cradle, steel, 0, 0.805, 0, 2.671, 0.488, 2.481, 0.161, 0.058);
   panel(cradle, dark, [0, 1.059, 0], 2.382, 2.057, deck, 1);
   const end = group(cradle, [s * 1.371, 0.313, 0], side(s));
@@ -1046,8 +1062,8 @@ function loader(p, i, s, z, canMove) {
   for (let k = 0; k < 7; k++)
     q(end, k === 5 ? amber : mint, (k - 3) * 0.257, 0.035, 0.111, 0.106, 0.096, 0.058);
   for (const j of sides) {
-    b(cradle, steel, 0, -0.34, 1.667 * j, 1.933, 1.327, 0.736, 0.248, 0.071);
-    b(cradle, dark, 0, -0.638, 2.047 * j, 1.779, 1.888, 0.411, 0.297, 0.034);
+    mount(b(cradle, steel, 0, -0.34, 1.667 * j, 1.933, 1.327, 0.736, 0.248, 0.071));
+    mount(b(cradle, dark, 0, -0.638, 2.047 * j, 1.779, 1.888, 0.411, 0.297, 0.034));
     b(cradle, brass, 0, -1.376, 2.061 * j, 1.186, 0.326, 0.489, 0.086, 0.021);
     disk(cradle, steel, 0, -0.691, 2.263 * j, 0.337, 0.15, 10);
     disk(cradle, hull, 0, -0.691, 2.333 * j, 0.208, 0.14, 10);
@@ -1074,6 +1090,8 @@ function mill(p, z) {
   }
   for (let i = 0; i < 16; i++) {
     const f = group(r, [0, 0, 0], [0, 0, ((i + 0.5) * tau) / 16]);
+    // The coarser drum facets no longer reach every bed around the circumference.
+    f.userData.maxLod = 1;
     q(f, i % 5 === 0 ? alloy : hull, 0, 2.369, 0, 0.642, 0.244, 8.654);
     q(f, black, 0, 2.492, 0, 0.51, 0.037, 6.611);
     for (let j = 0; j < 12; j++)
@@ -1095,7 +1113,7 @@ function freighter(p) {
   for (let j = 0; j < 5; j++) {
     const z = (j - 2) * 5.067 - 0.941;
     for (const s of sides) {
-      b(p, hull, s * 3.469, 2.673, z, 1.194, 4.755, 2.964, 0.346, 0.111);
+      mount(b(p, hull, s * 3.469, 2.673, z, 1.194, 4.755, 2.964, 0.346, 0.111));
       b(p, steel, s * 3.544, 2.916, z, 1.306, 4.211, 0.872, 0.406, 0.056);
       const moving = (j === 1 && s < 0) || (j === 3 && s > 0);
       loader(p, j, s, z, moving);
@@ -1209,8 +1227,8 @@ function freighter(p) {
     spire(g, -0.049 * s, 4.982, 14.489, 1.432);
     for (const j of sides) {
       radiator(g, [0, j * 4.312, 19.341], 2.444, 3.644, j === 1 ? deck : under);
-      drive(g, 0, j * 1.939, 22.724, 1.621);
-      if (s === 1) drive(p, 0, j * 1.545, 22.773, 1.274);
+      drive(g, 0, j * 1.939, 22.724, 1.621, true);
+      if (s === 1) drive(p, 0, j * 1.545, 22.773, 1.274, true);
       const f = group(g, [s * 2.118, j * 3.79, 18.25], [0, 0, (-s * j * pi) / 4]);
       b(f, hull, 0, 0, 0, 4.737, 0.879, 5.961, 0.186, 0.118);
       radiator(f, [0, j * 0.445, 0], 4.352, 5.451, j === 1 ? deck : under);
@@ -1226,8 +1244,8 @@ function freighter(p) {
 function aftDeck(p) {
   const tug = group(p, [-0.729, 5.861, 16.117]);
   skiff(tug);
-  b(p, dark, -0.73, 4.913, 16.192, 3.941, 0.576, 4.024, 0.206, 0.053);
-  b(p, steel, -0.73, 5.164, 16.164, 3.598, 0.323, 3.91, 0.118, 0.044);
+  mount(b(p, dark, -0.73, 4.913, 16.192, 3.941, 0.576, 4.024, 0.206, 0.053));
+  mount(b(p, steel, -0.73, 5.164, 16.164, 3.598, 0.323, 3.91, 0.118, 0.044));
   b(p, optic, -0.732, 5.333, 16.157, 2.597, 0.209, 3.669, 0.106, 0.027);
   for (const s of sides) {
     const x = -0.729 + s * 1.295;

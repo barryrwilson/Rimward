@@ -92,13 +92,17 @@ function prepare(id, { ships, poseJoint, slots, splitEngines, centerline, minDri
       }
     }
     const weight = dims[0] * (dims[1] + 0.1 * dims[0]);
-    let structural = false,
-      closeOnly = false;
+    // Inherit a group's cutoff so an entire fitting goes away with its backing.
+    // Reserve mounts only at tiers where scoring alone would discard them.
+    let structuralFrom = Infinity,
+      maxLod = Infinity;
     for (let up = o; up; up = up.parent) {
-      if (up.userData.structural) structural = true;
-      if (up.userData.closeOnly) closeOnly = true;
+      const data = up.userData;
+      structuralFrom = Math.min(structuralFrom, data.structural ? 0 : data.structuralFrom ?? Infinity);
+      maxLod = Math.min(maxLod, data.closeOnly ? 0 : data.maxLod ?? Infinity);
     }
-    pieces.push({ g, m, joint, transform, dims, surface, weight, structural, closeOnly });
+    const structural = structuralFrom === 0; // Also consumed by custom part selectors.
+    pieces.push({ g, m, joint, transform, dims, surface, weight, structural, structuralFrom, maxLod });
   });
   if (nozzles.isEmpty()) throw Error('Missing aft drive faces on ' + id);
   const socket = nozzles
@@ -162,7 +166,7 @@ function geometry({ g, dims }, lod) {
 
 function select({ id, pieces }, lod) {
   const options = pieces
-    .filter((p) => !lod || !p.closeOnly)
+    .filter((p) => lod <= p.maxLod)
     .map((part) => {
       // The freighter has thousands of separate solids. Spend its triangle
       // budget on the town and cargo bays before rounding small fittings.
@@ -176,7 +180,7 @@ function select({ id, pieces }, lod) {
       if (part.surface === 2) score *= part.m.transparent ? 100 : 6;
       if (part.m.name === 'Hallmark') score *= 20;
       if (part.g.type === 'ShapeGeometry') score *= lod ? 0 : 1000;
-      return { ...part, geo, cost, score };
+      return { ...part, geo, cost, score, structural: lod >= part.structuralFrom };
     });
   options.sort((a, b) => b.score - a.score);
   let left = limits[lod];
