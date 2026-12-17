@@ -321,8 +321,9 @@ try {
   assert.ok(uniqueFps.size >= 15, `expected highly distinct weapon signatures, got ${uniqueFps.size}/${WEAPON_SFX_FAMILIES.length}`);
 
   // Test NPC fire across weapon families (thinner amplitude).
+  const nearShip = { object: { position: { x: 0, y: 30, z: 40 } } };
   const npcOscBefore = ac.oscillators.length;
-  ctx.lastEvents = [{ type: 'npcFire', weapon: 'turret', target: 'player' }];
+  ctx.lastEvents = [{ type: 'npcFire', weapon: 'turret', target: 'player', ship: nearShip }];
   ac.advance(0.15);
   song.update(0.05);
   ctx.lastEvents = [];
@@ -355,7 +356,7 @@ try {
   }
 
   const exp0 = ac.oscillators.length;
-  ctx.lastEvents = [{ type: 'npcDestroyed' }];
+  ctx.lastEvents = [{ type: 'npcDestroyed', ship: nearShip }];
   ac.advance(0.2);
   song.update(0.05);
   ctx.lastEvents = [];
@@ -490,7 +491,7 @@ try {
   }
   const shot = { type: 'playerFire', family: 'energy' };
   const burstStart = ac.bufferSources.length;
-  assert.equal(play([{ ...shot, type: 'npcFire' }, shot, shot], 1), 2,
+  assert.equal(play([{ ...shot, type: 'npcFire', ship: nearShip }, shot, shot], 1), 2,
     'coincident NPC fire leaves one player shot audible, duplicates throttled');
   assert.equal(play([shot], 1), 1);
   assert.equal(play([shot], 1), 1);
@@ -499,10 +500,10 @@ try {
   for (const g of grains) {
     assert.ok(g.offset >= 0 && g.offset + g.stoppedAt - g.startedAt <= g.buffer.length / g.buffer.sampleRate);
   }
-  assert.equal(play(Array(25).fill({ type: 'npcDestroyed' }), 1), 1, 'simultaneous blasts coalesce');
+  assert.equal(play(Array(25).fill({ type: 'npcDestroyed', ship: nearShip }), 1), 1, 'simultaneous blasts coalesce');
   assert.equal(play([], 1.2), 1, 'the delayed debris still holds the voice slot');
   assert.equal(play([], 1), 0);
-  const shell = { type: 'shieldDown', layer: 'shell' };
+  const shell = { type: 'shieldDown', layer: 'shell', ship: nearShip };
   assert.equal(play(Array(24).fill(shell), 1), 1, 'simultaneous shell ruptures coalesce');
   for (let n = 0; n < 8; n++) play([shell, { ...shell, layer: 'screen' }], 0.08);
   assert.equal(ctx.songApi.getState().sfx.activeVoices, 14, 'NPCs leave capacity for pilot cues');
@@ -510,6 +511,72 @@ try {
   assert.equal(play(volley, 0.01), 18, 'bounded total voices');
   assert.equal(play([], 3), 0, 'every voice slot released');
   assert.ok(grains.every((n) => n.disconnected), 'transient grain sources disconnected');
+
+  // #531. Inspect the actual sends at the effects bus, independent of
+  // event counters, music scheduling and the random per-layer pitch.
+  const listener = ctx.ship.object.position;
+  const farShip = { object: { position: { x: 5000, y: 0, z: 0 } } };
+  const remote = { type: 'npcFire', weapon: 'cannon', ship: farShip, target: nearShip };
+  const fire = { ...remote, ship: nearShip, target: farShip };
+  function effectSends(events) {
+    const start = ac.gains.length;
+    play(events, 2);
+    return ac.gains.slice(start).filter((g) => g.connections.has(effectsGainNode));
+  }
+  for (const event of [
+    fire, { ...fire, weapon: 'missile' }, { ...fire, weapon: 'turret' },
+    { type: 'npcHit', ship: nearShip, attackerId: 'raider' }, shell,
+    ...['engineOut', 'npcDisabled', 'npcSurrendered', 'npcDestroyed'].map((type) => ({ type, ship: nearShip })),
+  ]) {
+    for (const d of [50, 300, 600, 800, 5000]) {
+      listener.x = d;
+      const sends = effectSends([event]);
+      const label = event.type + ' at x=' + d;
+      if (d >= 800) assert.equal(sends.length, 0, label);
+      else {
+        assert.ok(sends.length > 0, label);
+        const x = Math.min(1, (800 - Math.hypot(d, 30, 40)) / 700);
+        assert.ok(sends.every((g) => Math.abs(g.gain.value - x * x * (3 - 2 * x)) < 1e-6), label);
+      }
+    }
+  }
+
+  listener.x = 0;
+  assert.equal(effectSends([remote, { ...remote, ship: null }]).length, 0);
+  assert.equal(play([...Array(20).fill(remote), fire], 2), 1, 'far shots cannot starve a nearby volley');
+  const blast = effectSends([{ type: 'npcDestroyed', ship: nearShip }]);
+  assert.equal(blast.length, 2, 'both dry and reverberant explosion layers');
+  assert.ok(blast.some((g) => g.connections.has(ac.gains[8])), 'wet effects send shares attenuation');
+  listener.x = 450;
+  play([], 0.05);
+  assert.ok(blast.every((g) => g.gain.value > 0 && g.gain.value < 0.5));
+  listener.x = 0;
+  play([], 0.05);
+  assert.ok(blast.every((g) => g.gain.value === 1), 'approach restores level');
+  listener.x = 800;
+  play([], 0.05);
+  assert.ok(blast.every((g) => g.gain.value === 0), 'leaving range fades delayed layers');
+  listener.x = 0;
+  const tail = effectSends([shell]);
+  assert.ok(blast.every((g) => g.disconnected), 'last layer releases the distance gains');
+  play([{ type: 'systemLoaded', to: ctx.world.currentSystem }], 0.05);
+  assert.ok(tail.length && tail.every((g) => g.gain.value === 0), 'new system silences prior tails');
+
+  for (const ship of [nearShip, farShip]) {
+    const point = ship.object.position;
+    const pod = { mesh: { position: point } };
+    assert.equal(effectSends([{ type: 'mineHit', actor: 'npc', point },
+      { type: 'podSpawned', pod }, { type: 'npcPodCollected', ship, pod }]).length, 0);
+    assert.equal(ctx.songApi.getState().sfx.miningMode, 'off');
+    for (const event of [shot, { type: 'playerHit' }, { type: 'shieldDown', player: true },
+      { type: 'engineOut', player: true }, { type: 'npcHit', ship, attackerId: 'player' },
+      { type: 'npcSurrendered', ship, causer: 'player' },
+      { type: 'mineHit', actor: 'player', point }, { type: 'podCollected', pod }]) {
+      assert.ok(effectSends([event]).length, 'pilot feedback for ' + event.type);
+    }
+  }
+  assert.equal(play([{ type: 'npcHit', ship: nearShip },
+    { type: 'npcHit', ship: farShip, attackerId: 'player' }], 2), 2, 'independent hit feedback');
 
   console.log('issue-455 weapon SFX & living voices test: PASS', {
     weaponFamilies: uniqueFps.size,
