@@ -7,6 +7,32 @@
 > paired at runtime with custom volumetric/lensing shader FX overlays and seamless
 > procedural fallbacks.
 
+## Hollow Reach (#526)
+
+Edit the packed scenes under `assets-source/landmarks/`. Keep the two authored
+identities `hr_first_wreck.blend` and `hr_quiet_beacon.blend` for Hollow Reach.
+Their signal and light overlays use the same points of interest. The four
+generic Models entries use these two scenes plus `hr_monument.blend` and
+`hr_anomaly.blend`. The Hush, Verge and mystery sites keep their own designs.
+
+Rebuild the six orbitals from the repository root using Blender 5.2 and Node.
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P scripts/export-hollow.py -- station gate wreck beacon monument anomaly
+npm run build:hollow-places
+npm run build:hollow-places -- --check
+npm run landmarks:validate
+npm run test:hollow-places
+```
+
+The mesh data in `out/hollow/` is temporary. Commit the six packed sources
+and the six Meshopt files (station array, gate track and four files under
+`public/assets/landmarks/hollow/`). Each has near and far tiers. The runtime
+shares the ceramic vertex colours and binds motion to the authored pivots.
+The old `lod0/1/2` files remain as legacy baselines. Legacy Blender generators
+skip these sources. Check both distance tiers and reduced motion in Models
+and in flight after edits.
+
 ## 1. File Layout
 
 **Independent (#525).** Edit `assets-source/landmarks/independent_{wreck,beacon,monument,anomaly}.blend`. Keep the crystal together with its warning frame.

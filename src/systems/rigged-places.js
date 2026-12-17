@@ -5,6 +5,39 @@ import * as T from 'three';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { batch } from './freehold-kit.js';
 
+export function readPlaceTier(layer) {
+  const joints = Object.entries(layer.userData.joints).map(([name, position]) => ({
+    name, parent: -1, position: new T.Vector3().fromArray(position), offset: new T.Matrix4(),
+  }));
+  const still = [], rigged = [];
+  for (const mesh of layer.children) {
+    const geometry = mesh.geometry.clone();
+    // GLTFLoader marks the original template shared. Only station and gate
+    // instances share these derived buffers (handled by rigged-places).
+    geometry.userData = { fittings: mesh.userData.fittings };
+    const { position, _rig } = geometry.attributes;
+    // Expand signed-normalized positions to model units before skinning.
+    // Every channel has the same quantization range in both tiers.
+    const vertices = new T.BufferAttribute(new Float32Array(position.count * 3), 3);
+    const scale = mesh.scale.x;
+    for (let i = 0; i < position.count; i++) {
+      vertices.setXYZ(i, position.getX(i)*scale, position.getY(i)*scale, position.getZ(i)*scale);
+    }
+    geometry.setAttribute('position', vertices);
+    geometry.computeBoundingSphere();
+    geometry.computeBoundingBox();
+    if (_rig) {
+      const weights = new Uint8Array(position.count * 4);
+      for (let i = 0; i < weights.length; i += 4) weights[i] = 1;
+      geometry.setAttribute('skinIndex', _rig);
+      geometry.setAttribute('skinWeight', new T.BufferAttribute(weights, 4));
+      geometry.deleteAttribute('_rig');
+    }
+    (_rig ? rigged : still).push([mesh.userData.channel, geometry]);
+  }
+  return { still, rigged, joints };
+}
+
 const templates = new Map();
 const defaultRadii = { station: 13, gate: 11, wreck: 10, beacon: 8, monument: 6, anomaly: 7 };
 

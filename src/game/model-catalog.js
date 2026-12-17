@@ -18,7 +18,7 @@ import { buildShipMesh, animateShipMesh } from '../systems/npc.js';
 import { primeShipAsset } from '../systems/ship-assets.js';
 import { isStationGlbFaction, primeStationAsset } from '../systems/station-assets.js';
 import { isGateGlbFaction, primeGateAsset } from '../systems/gate-assets.js';
-import { hasLandmarkGlb, primeLandmarkAsset, primeIndependentLandmark } from '../systems/landmark-assets.js';
+import { hasLandmarkGlb, primeLandmarkAsset, primeIndependentLandmark, primeHollowLandmark } from '../systems/landmark-assets.js';
 import { makeLivingHull, makeVeinTexture } from '../systems/ship.js';
 import { buildStationModel } from '../systems/station.js';
 import { buildGateModel } from '../systems/gate.js';
@@ -233,9 +233,10 @@ for (const kind of LANDMARK_KINDS) {
       category: 'Landmarks',
       faction,
       build: () => buildLandmarkModel(kind, faction),
-      ...(faction === 'independent' ? {
+      ...(faction === 'independent' || faction === 'hollow' ? {
         load: async () => {
-          await primeIndependentLandmark(kind);
+          if (faction === 'hollow') await primeHollowLandmark(kind);
+          else await primeIndependentLandmark(kind);
           return buildLandmarkModel(kind, faction);
         },
       } : {}),

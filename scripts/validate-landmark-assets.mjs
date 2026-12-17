@@ -176,14 +176,18 @@ async function validateLandmarkLod(heroId, lod) {
   checked++;
 }
 
-// Independent landmarks share a directory. Each has its own source and a
+// Packed landmarks share a faction directory. Each has its own source and a
 // packed scene with two tiers. The runtime assigns materials by channel.
 const independentJoints = {
   wreck: ['Debris'], beacon: ['PortDish', 'StarboardDish'],
   monument: [], anomaly: ['Crystal', 'FieldLines'],
 };
 
-function validateIndependentTier(tier, kind, names, rel) {
+const hollowJoints = {
+  wreck: [], beacon: ['Receiver'], monument: [], anomaly: ['Stones'],
+};
+
+function validatePackedTier(tier, kind, names, rel, hollow) {
   const label = `${rel}/${tier.getName()}`;
   const joints = tier.getExtras().joints;
   expect(joints && Object.keys(joints).length === names.length && names.every((name, i) =>
@@ -191,7 +195,14 @@ function validateIndependentTier(tier, kind, names, rel) {
   expect(tier.getScale().every(v => Math.abs(v - 1) < 1e-4), `Non-unit tier scale in ${label}`);
   const channels = ['still-paint', 'still-light'];
   if (names.length) channels.push('rigged-paint');
-  if (kind === 'anomaly') channels.push('rigged-light');
+  if (kind === 'anomaly' || (hollow && kind === 'beacon')) channels.push('rigged-light');
+  if (hollow && kind === 'anomaly') channels.push('still-field');
+  if (hollow && names.length) {
+    const motion = tier.getExtras().movement;
+    expect(motion?.axis?.length === 3 && motion.axis.every(Number.isFinite) &&
+      (kind === 'anomaly' ? motion.speed === .055 && motion.frames === 2742
+        : motion.degrees === 4 && motion.frames === 480), `Invalid movement in ${label}`);
+  }
   const nodes = tier.listChildren();
   expect(nodes.length === channels.length, `Unexpected draw count in ${label}`);
   let triangles = 0;
@@ -208,7 +219,7 @@ function validateIndependentTier(tier, kind, names, rel) {
     const tris = primitiveTriangles(prim);
     expect(count && indices && tris > 0 && Number.isInteger(tris) && indices.every(i => i < count), `Invalid geometry in ${id}`);
     triangles += tris;
-    for (const attr of ['NORMAL', 'COLOR_0', 'TEXCOORD_0']) {
+    for (const attr of hollow ? ['NORMAL', 'COLOR_0'] : ['NORMAL', 'COLOR_0', 'TEXCOORD_0']) {
       expect(prim.getAttribute(attr)?.getCount() === count, `Missing or invalid ${attr} in ${id}`);
     }
     if (channel.endsWith('-paint')) expect(!isColorUniform(prim), `Uniform COLOR_0 in ${id}`);
@@ -227,10 +238,12 @@ function validateIndependentTier(tier, kind, names, rel) {
   return triangles;
 }
 
-async function validateIndependentLandmark(kind, names) {
-  const blend = join(sourceRoot, `independent_${kind}.blend`);
+async function validatePackedLandmark(faction, kind, names) {
+  const hollow = faction === 'hollow';
+  const sources = { wreck: 'hr_first_wreck', beacon: 'hr_quiet_beacon', monument: 'hr_monument', anomaly: 'hr_anomaly' };
+  const blend = join(sourceRoot, hollow ? sources[kind] + '.blend' : `independent_${kind}.blend`);
   expect(await exists(blend), `Missing source blend ${relative(root, blend)}`);
-  const path = join(landmarkRoot, 'independent', `${kind}.glb`);
+  const path = join(landmarkRoot, faction, `${kind}.glb`);
   const rel = relative(root, path);
   if (!(await exists(path))) {
     failures.push(`Missing landmark ${rel}`);
@@ -247,19 +260,21 @@ async function validateIndependentLandmark(kind, names) {
   const [near, far] = ['near', 'far'].map(name => {
     const tier = scene?.listChildren().find(n => n.getName() === name);
     expect(tier, `Missing ${name} in ${rel}`);
-    return tier && validateIndependentTier(tier, kind, names, rel);
+    return tier && validatePackedTier(tier, kind, names, rel, hollow);
   });
   if (near && far) expect(far < near / 2, `Insufficient distant detail reduction in ${rel}`);
-  console.log(`  independent/${kind}: near=${near} far=${far} triangles`);
+  console.log(`  ${faction}/${kind}: near=${near} far=${far} triangles`);
   checked++;
 }
 
 const { ids, explicit } = await discoverHeroes();
-const heroes = ids.filter(id => id !== 'independent');
-const independent = !explicit || ids.includes('independent');
-if (independent) {
-  for (const [kind, names] of Object.entries(independentJoints)) await validateIndependentLandmark(kind, names);
+const packed = new Map([['independent', independentJoints], ['hollow', hollowJoints]]);
+const heroes = ids.filter(id => !packed.has(id));
+for (const [faction, joints] of packed) {
+  if (explicit && !ids.includes(faction)) continue;
+  for (const [kind, names] of Object.entries(joints)) await validatePackedLandmark(faction, kind, names);
 }
+const packedCount = checked;
 
 for (const heroId of heroes) {
   const blendPath = join(sourceRoot, `${heroId}.blend`);
@@ -274,4 +289,4 @@ if (failures.length > 0) {
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log(`LANDMARK VALIDATION PASS (${heroes.length} hero(es), ${independent ? Object.keys(independentJoints).length : 0} Independent landmarks, ${checked} GLBs checked).`);
+console.log(`LANDMARK VALIDATION PASS (${heroes.length} hero(es), ${packedCount} packed landmarks, ${checked} GLBs checked).`);
