@@ -336,10 +336,15 @@ lod0 60 000 triangles, lod1 24 000, lod2 8 000, lod3 4 000 (freighter only class
 with lod3); ≤ 3 material slots, ≤ 3 draw calls, non-uniform hull `COLOR_0`,
 TEXCOORD_0 inside [0, 1], engine glow present and at the stern.
 
-`scripts/probe-ship-islands.mjs` voxelises at 0.06 and demands ONE 26-connected
-component. This is the gate that catches bad authoring, and it reports each
-floating group's cell count and bounding box — POST-CENTRING, because
-`centre_parts` shifts every object before export. Read those boxes as the bug
+`scripts/probe-ship-islands.mjs` voxelises at 0.06 and demands one 26-connected
+component per check. The Veridian Cutter exports `Custody_Inspector_L` deployed
+and the Frigate exports `SurveyLaunch` deployed. For each carrier the probe
+checks the main hull and deployed craft separately, then checks that they
+form one body when stowed. Run `node scripts/issue-517-ship-islands-test.mjs`
+to verify that loose fittings and a gap in the stowed assembly still fail.
+
+The probe reports each floating group's cell count and bounding box after
+centring by `centre_parts` during export. Read those boxes as the bug
 report they are: full-beam paper-thin groups are seam strips or panel lines
 placed at a typed `y`; tiny groups in pairs are window or lamp rows; one medium
 group is a pod, panel or docked craft with no strut and no overlap.
