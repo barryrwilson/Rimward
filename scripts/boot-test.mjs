@@ -112,6 +112,7 @@
 // station object survives, gates/landmarks rebuild with the overgrowth
 // stable).
 import * as THREE from 'three';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { spawn, spawnSync } from 'node:child_process';
@@ -9017,6 +9018,19 @@ const w45merged = (parent) => (parent ? parent.children.filter((c) => c.isMesh
   && c.geometry?.type === 'BufferGeometry' && !!c.geometry.attributes.color) : []);
 // Pin the approved sRGB swatches independently of the sculpt's paint definitions.
 const w45riggedPalettes = {
+  independent: {
+    fixed: [0x494d53, 0x51555c, 0x262a2e, 0x72787c, 0x493b35],
+    moving: [0x4b4f55, 0x404549, 0x62686a, 0x9ea0a3, 0x7e4738],
+    lights: [0xe18d42, 0xffd7a0],
+    // Pin the complete weathered palette as well as the main swatches.
+    // SHA-256 of sorted, comma-separated sRGB integers in w45yardFrames order.
+    shades: [
+      '2e4cd9aab44f607fa1d376cfdc507660f103ccb2d21f73f49c7730f12d89d144', // 365 near
+      '57b8611d20ba3f8922cb666b5e1b0f6bc8be39a641837aacb70cf75ca9513e53', // 221 near moving
+      'bb48af63de7f6524acf523ddd8fa9ce9b8382afa341af558f13e98ed5277ce44', // 241 far
+      'da48a81ff0eecb5a8d0f4aeca2f1ae1d07f66a8586f2241950c1833a775de376', // 118 far moving
+    ],
+  },
   lamplighter: {
     required: [0xffbf2b, 0x222630, 0x637483, 0xe48916, 0xeee5cc, 0x10141c],
     accents: [0x2963b4, 0xb8c0c4, 0xb85d28],
@@ -9066,6 +9080,25 @@ function w45yardFrames(station, faction) {
 }
 const w45channels = (f) => w45rigged(f) ? ['paint', 'light'] : ['paint', 'light', 'glass'];
 const w45yardChannel = (frame, name) => frame?.children.find((c) => c.isMesh && c.name === 'station-' + name);
+const w45yardPalette = (mesh) => {
+  const colors = new Set();
+  const probe = new THREE.Color();
+  const attr = mesh?.geometry.attributes.color;
+  for (let i = 0; i < attr?.count; i++) colors.add(probe.fromBufferAttribute(attr, i).getHex());
+  return colors;
+};
+const w45independentPaint = (hull, i) => {
+  const palette = w45riggedPalettes.independent;
+  const colors = w45yardPalette(hull);
+  const required = i % 2 ? palette.moving : palette.fixed;
+  const shades = [...colors].sort((a, b) => a - b).join(',');
+  const { uv, position } = hull?.geometry.attributes ?? {};
+  return hull?.material.isMeshStandardMaterial && hull.material.vertexColors
+    && hull.material.color.getHex() === 0xffffff
+    && uv?.count === position.count && uv.array.some(v => v > 0)
+    && required.every(hex => colors.has(hex))
+    && createHash('sha256').update(shades).digest('hex') === palette.shades[i];
+};
 const w45census = [];
 for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
   const ctxS = w38scopedCtx(sysId);
@@ -10445,18 +10478,15 @@ removeLiveShip(w42indyCtx, w42indy);
     const probe = new THREE.Color();
     let paletteOk = !!hullA;
     let paletteStray = 'none';
-    const yardPalette = (mesh) => {
-      const colors = new Set();
-      const attr = mesh?.geometry.attributes.color;
-      for (let i = 0; i < attr?.count; i++) colors.add(probe.fromBufferAttribute(attr, i).getHex());
-      return colors;
-    };
-    if (w45rigged(f)) {
+    if (f === 'independent') {
+      paletteOk = yard.every((frame, i) => w45independentPaint(w45yardChannel(frame, 'paint'), i));
+      if (!paletteOk) paletteStray = 'weathered paint mismatch';
+    } else if (w45rigged(f)) {
       const palette = w45riggedPalettes[f];
       const paints = new Set([...palette.required, ...palette.accents]);
       paletteOk = yard.every((frame, i) => {
         const hull = w45yardChannel(frame, 'paint');
-        const colors = yardPalette(hull);
+        const colors = w45yardPalette(hull);
         const required = [...palette.required];
         if (f === 'veridian') required.push(i % 2 ? 0x205547 : 0xc59b55);
         if (f === 'lamplighter') required.push(i % 2 ? 0xb85d28 : 0x2963b4);
@@ -10471,7 +10501,7 @@ removeLiveShip(w42indyCtx, w42indy);
         0x141f29, 0x171c21, 0xe5982d, 0xc48948, 0x827869, 0xa9c954, 0x498741]);
       paletteOk = yard.every((frame, i) => {
         const hull = w45yardChannel(frame, 'paint');
-        const colors = yardPalette(hull);
+        const colors = w45yardPalette(hull);
         const required = [0xa94131, 0xe3cda8, 0x8a9394, 0x498741];
         if (i % 2 === 0) required.push(0x517897);
         const stray = [...colors].find((color) => !paints.has(color));
@@ -10522,7 +10552,7 @@ removeLiveShip(w42indyCtx, w42indy);
       const lights = new Set(w45riggedPalettes[f].lights);
       glowOk = yard.every((frame, i) => {
         const lamp = w45yardChannel(frame, 'light');
-        const colors = yardPalette(lamp);
+        const colors = w45yardPalette(lamp);
         if (!lamp?.material.isMeshBasicMaterial || lamp.material.color.getHex() !== 0xffffff
           || [...colors].some(hex => !lights.has(hex))) return false;
         if (f === 'lamplighter' && i % 2) {
@@ -10547,12 +10577,12 @@ removeLiveShip(w42indyCtx, w42indy);
       glowOk = yard.every((frame, i) => {
         const lamp = w45yardChannel(frame, 'light');
         const glass = w45yardChannel(frame, 'glass');
-        const colors = yardPalette(lamp);
+        const colors = w45yardPalette(lamp);
         return lamp?.material.isMeshBasicMaterial && lamp.material.color.getHex() === 0xffffff
           && colors.has(0xffac48) && [...colors].every(hex => lights.has(hex))
           && (i !== 0 || colors.size === lights.size)
           && glass?.material.transparent && glass.material.opacity > 0 && glass.material.opacity < 1
-          && yardPalette(glass).has(0x8bcbd3);
+          && w45yardPalette(glass).has(0x8bcbd3);
       });
       glowWorst = 'white multiplier, vertex lamps';
     } else if (isGlb45) {
@@ -10784,7 +10814,7 @@ removeLiveShip(w42indyCtx, w42indy);
 }
 
 // ---- Wave 46: the seeded factions, EVERY live system -----------------------
-// independent (12 systems) and hollow (3) used to share one placeholder sculpt;
+// independent (13 systems) and hollow (3) used to share one placeholder sculpt;
 // wave 46 gave them detail sculpts that vary their dressing per system off
 // station.js's seedForSystem (FNV-1a of the system id). A per-faction
 // representative is no longer enough coverage: the wave-46 bring-up shipped an
@@ -10834,6 +10864,8 @@ removeLiveShip(w42indyCtx, w42indy);
   for (const faction of ['independent', 'hollow']) {
     const ids = Object.keys(SYSTEMS).filter((id) => SYSTEMS[id].faction === faction);
     const sigs = new Set();
+    const farSigs = new Set();
+    let allPaint = true;
     let allDense = true;
     let allGlow = true;
     let allEnvelope = true;
@@ -10851,11 +10883,20 @@ removeLiveShip(w42indyCtx, w42indy);
       if (!g || g.name !== `${faction}-station`) { allDense = false; continue; }
       const ring = g.children.find((c) => c.isGroup) ?? null;
       const isGlb = g.userData?.glbStation === true;
+      const yard = w45yardFrames(g, faction)?.map(frame => ({
+        hull: w45yardChannel(frame, 'paint'), glow: w45yardChannel(frame, 'light'),
+      }));
       let hull = null;
       let glow = null;
       let ringHull = null;
       let ringGlow = null;
-      if (isGlb) {
+      if (yard) {
+        if (!isGlb || yard.some(part => !part.hull || !part.glow)) {
+          allDense = allGlow = allSeated = allPaint = false;
+          continue;
+        }
+        [{ hull, glow }, { hull: ringHull, glow: ringGlow }] = yard;
+      } else if (isGlb) {
         g.traverse((o) => {
           if (!o.isMesh) return;
           if (o.name === 'RIMWARD_HULL') hull = o;
@@ -10874,7 +10915,13 @@ removeLiveShip(w42indyCtx, w42indy);
           && c.material.color.getHex() === FACTION_STYLE[faction].glow) ?? null;
       }
       let verts = 0;
-      g.traverse((o) => { if (o.geometry) verts += o.geometry.attributes?.position?.count ?? 0; });
+      if (yard) {
+        // Apply the close-up budget to the visible tier alone.
+        for (const mesh of [hull, glow, ringHull, ringGlow]) verts += mesh.geometry.attributes.position.count;
+        if (verts < 120000) allDense = false;
+        // Indexed windows must also cover the original 32k unindexed stream.
+        if (glow.geometry.attributes.position.count < 18000 || glow.geometry.index.count < 32000) allGlow = false;
+      } else g.traverse((o) => { if (o.geometry) verts += o.geometry.attributes?.position?.count ?? 0; });
       if (verts < (isGlb ? 4000 : 120000)) allDense = false;
       if (!glow || glow.geometry.attributes.position.count < (isGlb ? 300 : 32000)) allGlow = false;
       worstVerts = Math.min(worstVerts, verts);
@@ -10897,22 +10944,39 @@ removeLiveShip(w42indyCtx, w42indy);
         || bb.min.y < PHY.STATION_CYL_Y0 || bb.max.y > PHY.STATION_CYL_Y1) allEnvelope = false;
       worstFloor = Math.min(worstFloor, bb.min.y);
       // Seated detail and packing, per system — a seed can only vary dressing.
-      if (!isGlb) {
+      if (yard) {
+        for (const [i, part] of yard.entries()) {
+          if (!w45independentPaint(part.hull, i)) allPaint = false;
+          const lights = w45riggedPalettes.independent.lights;
+          const colors = w45yardPalette(part.glow);
+          const mat = part.glow.material;
+          if (!mat.isMeshBasicMaterial || !mat.vertexColors || mat.color.getHex() !== 0xffffff
+            || colors.size !== lights.length || !lights.every(hex => colors.has(hex))
+            || part.glow.geometry.attributes.position.count < 300) allGlow = false;
+          if (w46orphanPct(part.hull, part.glow) > 1) allSeated = false;
+        }
+      } else if (!isGlb) {
         if (w46orphanPct(hull, glow) > 1) allSeated = false;
         if (w46orphanPct(ringHull, ringGlow) > 1) allSeated = false;
       } else {
         if (!hull || !glow || !ringHull || !ringGlow) allSeated = false;
       }
-      if (hull) {
+      const bodies = yard ? yard.map(part => part.hull) : (hull ? [hull] : []);
+      for (const [frame, body] of bodies.entries()) {
         const cell = 4 * Math.max(1, g.scale?.x || 1);
-        const p = hull.geometry.attributes.position;
+        const p = body.geometry.attributes.position;
         const cells = new Set();
+        // Measure actual cargo and trolley dressing on each fixed tier. Use
+        // occupied 1/8-unit bins in model space so yaw, seed tags, vertex
+        // ordering and world placement cannot manufacture distinct yards.
+        const dressing = yard && frame % 2 === 0 ? new Set() : null;
         let sig = 0;
         const v3 = new THREE.Vector3();
-        hull.updateMatrixWorld(true);
+        body.updateMatrixWorld(true);
         for (let i = 0; i < p.count; i++) {
           v3.fromBufferAttribute(p, i);
-          if (isGlb) v3.applyMatrix4(hull.matrixWorld).sub(g.position);
+          if (dressing) dressing.add(`${Math.round(v3.x * 8)},${Math.round(v3.y * 8)},${Math.round(v3.z * 8)}`);
+          if (isGlb) v3.applyMatrix4(body.matrixWorld).sub(g.position);
           cells.add(`${Math.floor(v3.x / cell)},${Math.floor(v3.y / cell)},${Math.floor(v3.z / cell)}`);
           if (i % 97 === 0) sig = (sig + Math.round(v3.x * 31 + v3.y * 17 + v3.z * 7)) | 0;
         }
@@ -10943,8 +11007,13 @@ removeLiveShip(w42indyCtx, w42indy);
         }
         if (largest < cells.size * 0.97) allSingleMass = false;
         worstMass = Math.min(worstMass, largest / cells.size);
-        const seedTag = isGlb ? `:${g.userData.systemSeed}:${ring?.rotation.y.toFixed(4)}` : '';
-        sigs.add(`${p.count}:${sig}${seedTag}`);
+        if (dressing) {
+          const signature = createHash('sha256').update([...dressing].sort().join('|')).digest('hex');
+          (frame === 0 ? sigs : farSigs).add(signature);
+        } else if (!yard) {
+          const seedTag = isGlb ? `:${g.userData.systemSeed}:${ring?.rotation.y.toFixed(4)}` : '';
+          sigs.add(`${p.count}:${sig}${seedTag}`);
+        }
       }
     }
     w46checks[`${faction}EverySystemDense`] = allDense;
@@ -10955,7 +11024,12 @@ removeLiveShip(w42indyCtx, w42indy);
     w46checks[`${faction}EverySystemSingleMass`] = allSingleMass;
     // Variation is real: one distinct hull signature per system, not one shared.
     w46checks[`${faction}SeedVaries`] = ids.length > 1 && sigs.size === ids.length;
+    if (faction === 'independent') {
+      w46checks.independentEverySystemPaint = allPaint;
+      w46checks.independentFarSeedVaries = ids.length >= 13 && farSigs.size === ids.length;
+    }
     w46notes.push(`wave46 ${faction}: systems=${ids.length} distinctHulls=${sigs.size}`
+      + (faction === 'independent' ? ` distinctFarHulls=${farSigs.size}` : '')
       + ` worstVerts=${worstVerts} worstGlow=${worstGlow} worstFloor=${worstFloor.toFixed(1)}`
       + ` worstSingleMass=${(100 * worstMass).toFixed(1)}%`);
   }
