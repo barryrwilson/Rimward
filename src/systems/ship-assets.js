@@ -77,7 +77,9 @@ const FLARE_FRAGMENT = /* glsl */ `
 uniform vec3 uColor;
 varying float vFacing;
 void main() {
-  float f = max(vFacing, 0.001);
+  // MSAA can extrapolate vFacing above 1 at triangle edges. The powers
+  // below would turn a single outlier into a bright bloom flash (#530).
+  float f = clamp(vFacing, 0.001, 1.0);
   float halo = pow(f, 2.4);
   float hot = pow(f, 5.0);
   vec3 col = mix(uColor, vec3(1.0), hot * 0.72) * (halo * 1.85);
@@ -523,7 +525,7 @@ async function loadTemplate(faction, classKey, lod) {
   return templatePromises.get(key);
 }
 
-function bindMaterials(root, materials) {
+function bindMaterials(root, materials, mechanical) {
   root.traverse((object) => {
     if (!object.isMesh) return;
     const material = Array.isArray(object.material) ? object.material[0] : object.material;
@@ -532,6 +534,7 @@ function bindMaterials(root, materials) {
     else if (material?.name === 'RIMWARD_EMISSIVE') object.material = hasVC ? materials.emissiveVC : materials.emissive;
     else if (material?.name === 'RIMWARD_FIELD') object.material = hasVC ? materials.fieldVC : materials.field;
     else if (material?.name === 'RIMWARD_GLASS') object.material = materials.glassVC;
+    mechanical?.bindBounds(object);
   });
 }
 
@@ -555,7 +558,7 @@ const LOD_PIXEL_BANDS = [Infinity, 240, 80, 24];
 function addLevel(instance, lod, template, materials) {
   const visual = cloneSkinned(template.scene);
   const { mechanical, swimUniforms, privateMaterials } = instance.userData;
-  bindMaterials(visual, mechanical?.materials ?? materialsForInstance(materials, swimUniforms, privateMaterials));
+  bindMaterials(visual, mechanical?.materials ?? materialsForInstance(materials, swimUniforms, privateMaterials), mechanical);
   removeEngineNode(visual);
   // THREE.LOD inserts by distance. An earlier level may have already been
   // projected to camera units by the time a second download completes.
@@ -726,7 +729,7 @@ export function buildShipAsset(classKey, faction, role = 'trader') {
     ? new Set(Object.values(mechanical.materials))
     : swimUniforms ? new Set() : null;
   const boundMaterials = mechanical?.materials ?? materialsForInstance(resolvedMaterials, swimUniforms, privateMaterials);
-  bindMaterials(visual, boundMaterials);
+  bindMaterials(visual, boundMaterials, mechanical);
   const engine = removeEngineNode(visual);
   lod.addLevel(visual, 0, 0.1);
   root.add(lod);

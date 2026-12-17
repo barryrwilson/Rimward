@@ -1,3 +1,7 @@
+## Local combat sounds (#531)
+
+Implemented locally. NPC combat effects play at full level within 100 units, then fade to silence at 800 units. NPC mining and pod collection produced no sound in the baseline and remain silent. Run `npm run test:weapon-sfx-bio` for distance, moving listener and player feedback checks.
+
 ## Hollow Reach fleet and scenery (#526)
 
 The six ships use 19 levels of detail across the fleet, shared by both liveries. The stations and gates serve Hollow Reach, The Hush and The Verge. The Quiet Beacon and The First Wreck occupy their original sites. The faction’s generic monument and anomaly are available in Models. Named story landmarks in The Hush and The Verge keep their own designs.

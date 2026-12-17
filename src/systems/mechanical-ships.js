@@ -77,6 +77,34 @@ if (vShipFinish.z > 0.0) {
   };
 }
 
+// Each vertex follows exactly one joint. Cache its joint's rest box once per
+// shared batch, then transform only the boxes when the shader pose changes.
+const restBoxes = new WeakMap();
+function jointBoxes(geometry) {
+  if (restBoxes.has(geometry)) return restBoxes.get(geometry);
+  const { position, _rig } = geometry.attributes;
+  const boxes = [];
+  const point = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    const joint = Math.round(_rig.getX(i) * 255);
+    const box = boxes[joint] ??= new THREE.Box3();
+    box.expandByPoint(point.fromBufferAttribute(position, i));
+  }
+  restBoxes.set(geometry, boxes);
+  return boxes;
+}
+
+const posed = new THREE.Box3();
+const part = new THREE.Box3();
+function updateBounds({ boxes, sphere }, matrices) {
+  posed.makeEmpty();
+  if (boxes[0]) posed.copy(boxes[0]);
+  for (let i = 1; i < boxes.length; i++) {
+    if (boxes[i]) posed.union(part.copy(boxes[i]).applyMatrix4(matrices[i]));
+  }
+  posed.getBoundingSphere(sphere);
+}
+
 // Only the surface maps are shared with the scenery. The livery and joint
 // transforms belong to the individual ship and are reused by all its LODs.
 let seed = 0x46524545;
@@ -115,16 +143,29 @@ export function createMechanicalShip(spec, faction, role) {
       ...(veridian && { map: veridianOpticMap(), emissive: 0x08674c }),
     }, veridian);
   }, ++seed);
+  const batches = [];
   let last;
   let time = 0;
   return {
     rig, materials,
+    bindBounds(mesh) {
+      if (!rig.update) return;
+      const boxes = jointBoxes(mesh.geometry);
+      if (boxes.length <= 1) return;
+      // Three prefers a mesh's own sphere for frustum culling. Keep the
+      // shared geometry and the rest boxes used for gameplay untouched.
+      mesh.boundingSphere = new THREE.Sphere();
+      const batch = { boxes, sphere: mesh.boundingSphere };
+      batches.push(batch);
+      updateBounds(batch, rig.matrices); // A tier can stream in mid-animation.
+    },
     update(elapsed, reducedMotion) {
       if (!rig.update || !Number.isFinite(elapsed)) return;
       if (!reducedMotion && elapsed > (last ?? 0)) {
         time += elapsed - (last ?? 0);
         rig.update(time);
         for (let i = 1; i <= spec.length; i++) normals[i].getNormalMatrix(rig.matrices[i]);
+        for (const batch of batches) updateBounds(batch, rig.matrices);
       }
       last = elapsed;
     },

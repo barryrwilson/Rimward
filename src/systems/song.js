@@ -1,4 +1,4 @@
-import { BANDS, SHIP_CLASSES, subsystemStatus } from '../game/state.js';
+import { BANDS, SHIP_CLASSES, U, subsystemStatus } from '../game/state.js';
 import {
   FACTION_THEMES,
   bandPadScale,
@@ -145,6 +145,7 @@ export const HUD_ALERT_TYPES = new Set([
 const VOLLEY_GAP = 0.015;
 const VOLLEY_MAX = 8;
 const MAX_SFX_VOICES = 18;
+const SFX_NEAR = 100; // Full level nearby, smooth fade to the edge of an encounter.
 
 // Sparse station-ambience clank spec (module-scope: no per-frame alloc).
 const CLANK = ['square', 300, 300, 0.05, 0.03, 800, 0];
@@ -319,8 +320,82 @@ export function initSong(ctx) {
     return (activeTheme.chordBeats || 8) * beatSec * (1 + activeBand * 0.25);
   }
 
+  // #531. Each transient belongs to the point of the action. Ship positions
+  // move, so snapshot them until the tail ends.
+  const localSounds = new Set();
+
+  function distanceGain(point) {
+    const listener = ctx.ship?.object?.position;
+    if (!listener || !point) return 0;
+    const d = Math.hypot(listener.x - point.x, listener.y - point.y, listener.z - point.z);
+    if (!Number.isFinite(d) || d >= U.ENCOUNTER_BUBBLE) return 0;
+    if (d <= SFX_NEAR) return 1;
+    const x = (U.ENCOUNTER_BUBBLE - d) / (U.ENCOUNTER_BUBBLE - SFX_NEAR);
+    return x * x * (3 - 2 * x);
+  }
+
+  function soundAt(point) {
+    const level = distanceGain(point);
+    return level > 0 ? { x: point.x, y: point.y, z: point.z, level } : null;
+  }
+
+  // undefined keeps normal pilot/UI routing. null skips a remote or unknown
+  // NPC source before it can take a volley slot or start a cooldown.
+  function cueOrigin(ev) {
+    switch (ev.type) {
+      case 'npcHit':
+        if (ev.attackerId === 'player') return;
+        break;
+      case 'npcSurrendered':
+        if (ev.causer === 'player') return;
+        break;
+      case 'shieldDown':
+      case 'engineOut':
+        if (ev.player || ev.actor === 'player' || (!ev.ship && ev.actor !== 'npc')) return;
+        break;
+      case 'npcFire':
+      case 'npcDestroyed':
+      case 'npcDisabled':
+        break;
+      default: return;
+    }
+    return soundAt(ev.ship?.object?.position);
+  }
+
+  function updateLocalSounds(t, reset) {
+    for (const origin of localSounds) {
+      const level = reset ? 0 : distanceGain(origin);
+      if (level === origin.level) continue;
+      origin.level = level;
+      origin.dry?.gain.setTargetAtTime(level, t, 0.012);
+      origin.wet?.gain.setTargetAtTime(level, t, 0.012);
+      if (!level) localSounds.delete(origin);
+    }
+  }
+
+  function releaseOrigin(origin) {
+    if (!origin) return;
+    localSounds.delete(origin);
+    safeDisconnect(origin.dry);
+    safeDisconnect(origin.wet);
+  }
+
   /** source → busGain → master; wet sources also → busWet → convolver. */
-  function route(node, name, wet) {
+  function route(node, name, wet, origin) {
+    // Share one distance gain across the layers with the same sends.
+    if (origin) {
+      const key = wet ? 'wet' : 'dry';
+      if (origin[key]) {
+        node.connect(origin[key]);
+        return;
+      }
+      const gain = ac.createGain();
+      gain.gain.setValueAtTime(origin.level, ac.currentTime);
+      node.connect(gain);
+      origin[key] = gain;
+      localSounds.add(origin);
+      node = gain;
+    }
     const b = (buses && buses[name]) || buses?.effects;
     if (!b) return;
     node.connect(b);
@@ -1666,7 +1741,7 @@ export function initSong(ctx) {
   // Reserve four slots for pilot feedback when the NPC mix is saturated.
   let attackAt = -99;
   let attackLoad = 0;
-  function beginSfx(t, level, { bus = 'effects', background = false, pitch = 1 } = {}) {
+  function beginSfx(t, level, { bus = 'effects', background = false, pitch = 1, origin } = {}) {
     if (activeSfxVoices >= MAX_SFX_VOICES - (background ? 4 : 0)) return null;
     // Several simultaneous low-frequency strikes can add in phase before
     // the master compressor catches them. Ease in the additional layers
@@ -1677,7 +1752,7 @@ export function initSong(ctx) {
         attackLoad = 0;
       }
       const trim = 1 / (1 + attackLoad * 0.65);
-      attackLoad += level * level;
+      attackLoad += (level * (origin?.level ?? 1)) ** 2;
       level *= trim;
     }
     const tuning = pitch * (0.97 + 0.06 * scatter());
@@ -1741,10 +1816,13 @@ export function initSong(ctx) {
         (shape || source).connect(env);
         if (pan) panner = makePanner(pan);
         if (panner) env.connect(panner);
-        route(panner || env, bus, wet);
+        route(panner || env, bus, wet, origin);
         source.onended = () => {
           disconnect();
-          if (--layers === 0) activeSfxVoices--;
+          if (--layers === 0) {
+            activeSfxVoices--;
+            releaseOrigin(origin);
+          }
         };
         if (mod) {
           mod.start(start);
@@ -1757,6 +1835,7 @@ export function initSong(ctx) {
       } catch {
         if (source) source.onended = null;
         disconnect();
+        if (!layers) releaseOrigin(origin);
       }
     }
     return {
@@ -1766,12 +1845,12 @@ export function initSong(ctx) {
     };
   }
 
-  function playWeaponSfx(family, isPlayer, ev, t) {
+  function playWeaponSfx(family, isPlayer, ev, t, origin) {
     // An enemy bolt must not take the player's lockout in the same frame.
     const key = isPlayer ? family : 'npc_' + family;
     const minGap = MIN_GAP_BY_FAMILY[family] ?? 0.055;
     if (t < (lastFireByFamily[key] ?? -99) + minGap) return;
-    const fx = beginSfx(t, isPlayer ? 1 : 0.38, { pitch: sizeScaleForMod(ev?.modId), background: !isPlayer });
+    const fx = beginSfx(t, isPlayer ? 1 : 0.38, { pitch: sizeScaleForMod(ev?.modId), background: !isPlayer, origin });
     if (!fx) return;
     lastFireByFamily[key] = t;
 
@@ -1865,14 +1944,15 @@ export function initSong(ctx) {
   }
 
   const lastImpactAt = Object.create(null);
-  function playImpactSfx(kind, ev, t) {
+  function playImpactSfx(kind, ev, t, origin) {
     const local = kind === 'player_hull' || kind === 'player_shield';
-    if (t < (lastImpactAt[kind] ?? -99) + (local ? 0.045 : 0.07)) return;
+    const key = ev.attackerId === 'player' ? 'pilot_' + kind : kind;
+    if (t < (lastImpactAt[key] ?? -99) + (local ? 0.045 : 0.07)) return;
     const damage = Number.isFinite(ev.damage) ? Math.max(0, ev.damage) : 15;
     const weight = 0.68 + Math.min(0.42, Math.sqrt(damage) * 0.07);
-    const fx = beginSfx(t, weight * (local ? 1 : 0.41), { background: !local });
+    const fx = beginSfx(t, weight * (local ? 1 : 0.41), { background: !!origin, origin });
     if (!fx) return;
-    lastImpactAt[kind] = t;
+    lastImpactAt[key] = t;
     if (kind === 'player_shield' || kind === 'npc_shield') {
       fx.air(4900, 890, 0.15, 0.41);
       fx.thump(74, 0.31, 0.36);
@@ -1886,11 +1966,11 @@ export function initSong(ctx) {
     }
   }
 
-  function playShieldBreakSfx(ev, t) {
+  function playShieldBreakSfx(ev, t, origin) {
     const { layer, isPlayer } = resolveShieldBreakKind(ev);
     const key = (isPlayer ? 'player_' : 'npc_') + layer;
     if (t < (lastImpactAt[key] ?? -99) + 0.075) return;
-    const fx = beginSfx(t, isPlayer ? 1 : 0.55, { background: !isPlayer });
+    const fx = beginSfx(t, isPlayer ? 1 : 0.55, { background: !isPlayer, origin });
     if (!fx) return;
     lastImpactAt[key] = t;
     if (layer === 'screen') {
@@ -1910,10 +1990,10 @@ export function initSong(ctx) {
   }
 
   let lastBlastAt = -99;
-  function playExplosionSfx(t) {
+  function playExplosionSfx(t, origin) {
     // A chain reaction within one attack reads as a single rupture.
     if (t < lastBlastAt + 0.09) return;
-    const fx = beginSfx(t, 1, { background: true });
+    const fx = beginSfx(t, 1, { background: true, origin });
     if (!fx) return;
     lastBlastAt = t;
     // Initial rupture, pressure wave, then a staggered collapse in the distance.
@@ -1926,8 +2006,8 @@ export function initSong(ctx) {
     fx.air(920, 280, 0.68, 0.45, { delay: 0.37 + scatter() * 0.18 });
   }
 
-  function playShipCue(typ, t, bus) {
-    const fx = beginSfx(t, 1, { bus });
+  function playShipCue(typ, t, bus, origin) {
+    const fx = beginSfx(t, 1, { bus, origin, background: !!origin });
     if (!fx) return;
     if (typ === 'docked' || typ === 'undocked' || typ === 'podCollected') {
       const release = typ === 'undocked';
@@ -2026,7 +2106,7 @@ export function initSong(ctx) {
   }
 
   /** Short synth cue. Allocates only on (rare) events. spec[7]=1 taps wet after the bus. */
-  function tone(spec, t, bus) {
+  function tone(spec, t, bus, origin) {
     const [type, f0, f1, dur, gain, lpf, delay] = spec;
     try {
       const t0 = t + delay;
@@ -2049,16 +2129,17 @@ export function initSong(ctx) {
         out = f;
       }
       const resolved = bus === 'music' || bus === 'voice' || bus === 'ui' || bus === 'effects' ? bus : 'effects';
-      route(out, resolved, !!spec[7]);
+      route(out, resolved, !!spec[7], origin);
       o.onended = () => {
         safeDisconnect(o);
         safeDisconnect(g);
         if (f) safeDisconnect(f);
+        releaseOrigin(origin);
       };
       o.start(t0);
       o.stop(t0 + dur + 0.05);
     } catch {
-      /* never crash */
+      releaseOrigin(origin);
     }
   }
 
@@ -2241,12 +2322,14 @@ export function initSong(ctx) {
       const evs = Array.isArray(ctx?.lastEvents) ? ctx.lastEvents : [];
       const audioActive = unlocked && ac && ac.state === 'running';
       const t = audioActive ? ac.currentTime : 0;
+      if (localSounds.size) updateLocalSounds(t, ctx.world?.currentSystem !== activeSystemId);
 
       for (let i = 0; i < evs.length; i++) {
         const ev = evs[i];
         if (!ev) continue;
         const typ = ev.type;
         if (typ === 'systemLoaded') {
+          updateLocalSounds(t, true);
           loadedTo = typeof ev.to === 'string' && ev.to ? ev.to : (ctx?.world?.currentSystem || activeSystemId);
         } else if (typ === 'playerHit') {
           eventPulse.hit = true;
@@ -2277,6 +2360,8 @@ export function initSong(ctx) {
           const famOk = !needFam || document.getElementById('hud')?.dataset.family === needFam;
           const alertOk = !HUD_ALERT_TYPES.has(typ) || ctx.settings?.hudAlerts === true;
           if (famOk && alertOk) {
+            const origin = cueOrigin(ev);
+            if (origin === null) continue;
             const bus = cueBus(cueKey);
             let at = t;
             if (typ === 'playerFire') {
@@ -2286,25 +2371,27 @@ export function initSong(ctx) {
               if (at < t) at = t;
               if (at <= t + VOLLEY_GAP * (VOLLEY_MAX - 1)) {
                 lastNpcFireAt = at;
-                playWeaponSfx(resolveWeaponSfxFamily(ev), false, ev, at);
+                playWeaponSfx(resolveWeaponSfxFamily(ev), false, ev, at, origin);
               }
             } else if (typ === 'playerHit') {
               playImpactSfx(resolveImpactKind(ev, true), ev, at);
+            } else if (typ === 'npcHit' && !origin) {
+              playImpactSfx(resolveImpactKind(ev, false), ev, at);
             } else if (typ === 'npcHit') {
               at = lastNpcHitAt + VOLLEY_GAP;
               if (at < t) at = t;
               if (at <= t + VOLLEY_GAP * (VOLLEY_MAX - 1)) {
                 lastNpcHitAt = at;
-                playImpactSfx(resolveImpactKind(ev, false), ev, at);
+                playImpactSfx(resolveImpactKind(ev, false), ev, at, origin);
               }
             } else if (typ === 'shieldDown') {
-              playShieldBreakSfx(ev, at);
+              playShieldBreakSfx(ev, at, origin);
             } else if (typ === 'npcDestroyed') {
-              playExplosionSfx(at);
+              playExplosionSfx(at, origin);
             } else if (cue === LAYERED) {
-              playShipCue(typ, at, bus);
+              playShipCue(typ, at, bus, origin);
             } else {
-              for (let j = 0; j < cue.length; j++) tone(cue[j], at, bus);
+              for (let j = 0; j < cue.length; j++) tone(cue[j], at, bus, origin);
             }
           }
         } else if (audioActive && !pausedOn && !dockedOn) {

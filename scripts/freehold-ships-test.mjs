@@ -81,6 +81,8 @@ for (const key of NPC_CLASSES) {
   assert.equal(materials.glassVC.depthWrite, false);
   assert.equal(materials.glassVC.transparent, true);
   assert.equal(glow.getObjectByName('RIMWARD_ENGINE_GLOW'), thruster.bead);
+  assert.match(thruster.bead.material.fragmentShader, /clamp\s*\(\s*vFacing\s*,\s*0?\.001\s*,\s*1\.0\s*\)/,
+    '#530: bound the interpolated facing before the drive flare powers');
   const nozzle = thruster.bead.getWorldPosition(new THREE.Vector3());
   assert.ok(thruster.bead.isMesh && nozzle.z > 0);
   for (const pulse of [0.3, 1.7, 1]) {
