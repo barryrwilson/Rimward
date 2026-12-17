@@ -1,11 +1,49 @@
 // Check the emitted geometry with the same 0.06-voxel probe used for authoring.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { BufferAttribute, Vector3 } from 'three';
+import { Box3, BufferAttribute, Ray, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createRig } from '../src/game/veridian-motion.js';
 import { probeShipIslands } from './probe-ship-islands.mjs';
+
+// Without the collar, a 0.031-unit shaft-to-hull gap passed the 0.06-voxel check.
+// Require a real edge/face intersection with the fixed hull for each array.
+function detachedArrays(root, names) {
+  const hull = [];
+  const arrays = new Map([...names].map(name => [name, []]));
+  root.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    const { index, attributes: { position, _rig } } = mesh.geometry;
+    for (let i = 0; i < index.count; i += 3) {
+      const slot = Math.round(_rig.getX(index.getX(i)) * 255);
+      const array = arrays.get(root.userData.rig[slot - 1]?.name);
+      if (slot && !array) continue;
+      const face = [i, i + 1, i + 2].map(j =>
+        new Vector3().fromBufferAttribute(position, index.getX(j)).applyMatrix4(mesh.matrixWorld));
+      if (array) array.push(face);
+      else hull.push({ face, box: new Box3().setFromPoints(face) });
+    }
+  });
+
+  const ray = new Ray(), hit = new Vector3(), bounds = new Box3();
+  function crosses(edges, face) {
+    for (let i = 0; i < 3; i++) {
+      ray.origin.copy(edges[i]);
+      ray.direction.subVectors(edges[(i + 1) % 3], ray.origin);
+      const lengthSq = ray.direction.lengthSq();
+      ray.direction.normalize();
+      if (ray.intersectTriangle(...face, false, hit) && hit.distanceToSquared(ray.origin) <= lengthSq) return true;
+    }
+    return false;
+  }
+  function touchesHull(triangle) {
+    bounds.setFromPoints(triangle);
+    return hull.some(({ face, box }) =>
+      bounds.intersectsBox(box) && (crosses(triangle, face) || crosses(face, triangle)));
+  }
+  return [...names].filter(name => !arrays.get(name).some(touchesHull));
+}
 
 function checkArrays(scene) {
   const root = scene.getObjectByName('RIMWARD_SHIP_ROOT');
@@ -13,6 +51,7 @@ function checkArrays(scene) {
   const rig = createRig(spec);
   rig.update(2);
   const arrays = new Set(['PortForwardArray', 'PortAftArray', 'StarboardForwardArray', 'StarboardAftArray']);
+  const bind = detachedArrays(root, arrays);
   const moved = new Set();
   const portForward = [];
   const point = new Vector3();
@@ -37,11 +76,14 @@ function checkArrays(scene) {
     mesh.geometry.setAttribute('position', posed);
   });
   assert.deepEqual(moved, arrays);
+  assert.deepEqual({ bind, turned: detachedArrays(root, arrays) }, { bind: [], turned: [] },
+    'Frigate LOD2 arrays without a physical connection to the hull');
   assert.equal(probeShipIslands(scene, 'veridian', 'frigate', 'lod2'), 0, 'turned arrays');
 
   // Negative control. Lift one complete array away from the hull in memory.
   console.log('Expecting a detached PortForwardArray on the next probe');
   for (const [position, i] of portForward) position.setY(i, position.getY(i) + 0.6);
+  assert.deepEqual(detachedArrays(root, arrays), ['PortForwardArray']);
   assert.equal(probeShipIslands(scene, 'veridian', 'frigate', 'lod2'), 1, 'detached array escaped detection');
 }
 

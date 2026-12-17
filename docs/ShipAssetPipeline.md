@@ -344,8 +344,10 @@ form one body when stowed. Run `node scripts/issue-517-ship-islands-test.mjs`
 to verify that loose fittings and a gap in the stowed assembly still fail.
 
 Run `node scripts/issue-519-veridian-fittings-test.mjs` to check every Veridian
-Frigate, Heavy and Freighter tier. It also turns all four Frigate LOD2 arrays
-and verifies that lifting one away from the hull in memory fails the probe.
+Frigate, Heavy and Freighter tier. A gap smaller than a voxel can pass the
+probe, so the test also checks that each Frigate LOD2 array intersects the
+fixed hull at rest and after rotation. Lifting one array away from the hull
+in memory must fail both checks.
 
 The probe reports each floating group's cell count and bounding box after
 centring by `centre_parts` during export. Read those boxes as the bug
