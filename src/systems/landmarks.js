@@ -9,6 +9,7 @@ import { buildKind, glazeKind } from './landmarks/kinds.js';
 import { AUTHORED } from './landmarks/authored.js';
 import {
   hasLandmarkGlb, canLoadLandmarkAssets, createLandmarkGlbGroup, applyGlbDim,
+  independentLandmarkTemplate, primeIndependentLandmark,
 } from './landmark-assets.js';
 
 /**
@@ -130,6 +131,14 @@ export function initLandmarks(ctx) {
     const beautiful = isBeautiful(def.faction);
     for (let i = 0; i < landmarks.length; i++) {
       const lm = landmarks[i];
+      // Keep the existing procedural landmark visible on a cold load.
+      // A late response must not rebuild a different system or session.
+      if (def.faction === 'independent' && !AUTHORED[lm.id] && !independentLandmarkTemplate(lm.kind)) {
+        const current = session;
+        primeIndependentLandmark(lm.kind)?.then(() => {
+          if (session === current && ctx.world.currentSystem === systemId) rebuild(systemId);
+        }).catch(err => console.error(`Independent ${lm.kind} load failed`, err));
+      }
       const dimStart = session.dimmables.length;
       const obj = dispatchLandmark(lm, h, { faction: def.faction, beautiful });
       if (!obj) continue;

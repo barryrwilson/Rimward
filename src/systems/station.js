@@ -557,13 +557,15 @@ function buildGlbStation(ctx, systemId, def) {
         if (child.position.y > 1) child.scale.setScalar(18);
         else child.scale.setScalar(110);
       } else if (child.isMesh && child.material === beaconMat) {
-        child.scale.setScalar(0.75);
+        // Fit the yard beacon inside the lantern cage on its mast.
+        child.scale.setScalar(built.field ? .32 : .75);
       }
     }
     // Per-part emissive hues live in COLOR_0 on GLB stations; pulse white scalar
     // so multi-color windows/bays/greenhouses breathe without tint squaring.
     rec.lightColor = new THREE.Color(0xffffff);
     rec.isGlbStation = true;
+    rec.field = built.field;
     rec.updateLod = built.updateLod;
     rec.releaseAsset = built.release;
     // The Beautiful Ones sanctuary is a living xenobiology organism: give its
