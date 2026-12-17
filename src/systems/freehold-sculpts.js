@@ -1011,13 +1011,20 @@ function beacon(p) {
   drum(p, -10, 7.37, 4.81, 12, null, 4);
   cy(p, steel, -7.62, 6.31, 0.38, 24);
   rail(p, -7.39, 5.99, 24, 0.069);
-  cy(p, red, -14.25, 4.31, 1.83, 12, 6.02);
-  cy(p, pewter, -15.66, 2.13, 1.04, 12, 4.51);
+  // A slung keel light below the tank braces keeps the buoy legible
+  // from the opposite approach, even with the fresnel stopped.
+  const keel = group(p, [0, -14, 0], [pi, 0, 0]);
+  cy(keel, red, 0.48, 4.63, 1.03, 12, 3.92);
+  cy(keel, steel, 1.12, 3.93, 0.29, 12);
+  lantern(keel, 0, 1.33, 0, 1.66);
   for (let i = 0; i < 4; i++) {
     const a = around(p, (tau * (i + 0.5)) / 4);
-    girder(a, [0, -12, 5], [0, -12, 9.79], 1.34, 6);
-    tank(a, 0, -11.66, 9.89, 1.18, 3.56, cream, blue);
-    beam(a, steel, [0, -9.13, 9.89], [0, 0.36, 3.3], 0.15);
+    const y = i % 2 ? -10.8 : -7.9;
+    girder(a, [0, -12, 5], [0, y, 9.79], 1.34, 6);
+    tank(group(a, [0, y, 9.89], [0.36, 0, 0]), 0, 0, 0, 1.18, 3.56, cream, blue);
+    beam(a, steel, [0, y + 2.29, 10.75], [0, 0.36, 3.3], 0.15);
+    beam(a, brass, [0, -13.75, 5.64], [0, -17.21, 1.43], 0.21);
+    if (!p.far) beam(a, pewter, [0, -12.42, 6.31], [0, -16.63, 1.44], 0.11);
     beam(a, red, [0, -7.66, 4.1], [0, 10.52, 2.36], 0.31);
     beam(a, pewter, [0, -7.66, 3.43], [0, 10.52, 1.76], 0.19);
     for (let j = 0; j < 6; j++) {
@@ -1069,26 +1076,33 @@ function stone(p, pos, size, i, m) {
   return o;
 }
 function monument(p) {
-  // The stones are held by a bronze salvage cradle, alongside individual family nameplates.
-  const plinth = group(p, [0, -12, 0]);
-  cy(plinth, steel, 0, 8.97, 1.47, 12, 10.44);
-  cy(plinth, dark, 1.04, 10.48, 0.91, 12);
-  cy(plinth, brass, 1.46, 10.52, 0.22, 12);
-  cy(plinth, pewter, 1.97, 9.66, 1.06, 12, 8.94);
-  cy(plinth, red2, -1.16, 7.29, 1.07, 12, 8.99);
-  cy(plinth, dark, -1.94, 6.66, 0.49, 12);
-  ry(plinth, brass, 2.52, 8.65, 0.106);
-  if (!p.far)
-    for (let i = 0; i < 12; i++) {
-      const q = around(plinth, ((i + 0.5) * pi) / 6, 9.91, 1);
-      bx(q, brass, 0, 0, 0.12, 3.81, 1.01, 0.3, 0.073);
-      bx(q, red2, 0, 0, 0.28, 3.61, 0.84, 0.12, 0.041);
+  // The arch continues underneath as an open salvage cradle. Each
+  // curved rib carries a family plaque and a clutch of smaller stones.
+  stone(p, [-0.44, -10.36, 0], [5.38, 2.77, 4.91], 7);
+  stone(p, [0.59, -12.37, 0], [3.17, 1.74, 3.28], 9);
+  ry(p, brass, -10.45, 5.06, 0.218);
+  ry(p, steel, -12.27, 3.17, 0.205);
+  const hub = group(p, [0, -14.48, 0], [pi, 0, 0]);
+  cy(hub, red2, 0, 1.89, 1.24, 12, 1.32);
+  lantern(hub, 0, 0.72, 0, 0.82);
+  for (let i = 0; i < 12; i++) {
+    const angle = ((i + 0.5) * pi) / 6;
+    const rib = around(p, angle);
+    const r = 7.33 + 2.12 * Math.abs(sin(angle)), y = -10.55 + 1.42 * cos(2 * angle + pi);
+    girder(rib, [0, -7.58, 5.66], [0, y, r], 0.97, 4, steel);
+    girder(rib, [0, y, r], [0, -14.38, 1.29], 0.86, 6, i % 3 ? brass : red2);
+    const q = group(rib, [0, y, r], [0.43, 0, 0]);
+    bx(q, brass, 0, 0, 0.12, 3.42, 1.14, 0.3, 0.073);
+    bx(q, red2, 0, 0, 0.28, 3.24, 0.94, 0.12, 0.041);
+    if (!p.far) {
       for (let j = 0; j < 4; j++)
         bx(q, cream, 0, 0.21 - 0.14 * j, 0.354, 2.4 - 0.32 * seed(i + j), 0.059, 0.052, 0);
       for (const s of both) cz(group(q, [s * 1.49, 0, 0.33]), gold, 0.036, 0.117, 0.082, 8);
       for (let j = 0; j < 3; j++)
-        stone(q, [(j - 1) * 1.31, 1.89, -2.52 - 0.56 * seed(j + i)], [0.57 + 0.4 * seed(i), 0.667, 0.71], i + j);
+        stone(q, [(j - 1) * 1.1, 0.33, -0.68 - 0.36 * seed(j + i)], [0.57 + 0.4 * seed(i), 0.667, 0.71], i + j);
     }
+    if (i % 3 === 1) lantern(rib, 0, y + 0.45, r - 0.85, 0.66);
+  }
   const strata = [
     [-7.63, 6.62, 3.51],
     [-4.01, 5.46, 3.21],
@@ -1162,10 +1176,6 @@ function monument(p) {
   cy(lamp, pewter, -0.87, 0.138, 2.05, 10);
   lantern(lamp, 0, -4.88, 0, 1.55);
   cy(lamp, brass, -5.32, 0.061, 0.72, 8, 0.56);
-  for (let i = 0; i < 4; i++) {
-    const a = around(plinth, i * pi * 0.5 + 0.48, 7.83, 2.53);
-    lantern(a, 0, 0, 0, 0.66);
-  }
 }
 function anomaly(p) {
   const axis = group(p, [0, 0, 0], [-0.22, 0.13, -0.19]);

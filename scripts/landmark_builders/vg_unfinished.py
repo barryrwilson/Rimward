@@ -7,7 +7,7 @@ Lore:
 
 Sculptural signature:
   - Awe-inspiring half-formed impossible megastructure spanning ~64 u.
-  - Stepped monolithic ancient carved stone foundation fusing via warm antique
+  - Split ancient stone armature fusing via warm antique
     bronze transition brackets into colossal incomplete cantilevered dark
     unknown alloy arcs that trail off into open space-frame lattice girders.
   - Suspended floating assembly pylons & armored hull cassettes frozen mid-
@@ -25,7 +25,7 @@ from mathutils import Vector, Matrix, Euler
 from landmark_kit import (
     bloc, brot_y, brot_xyz, rng, weather_hex, weather_ladder,
     apply_box_uv, fx_anchor,
-    box, prism, oct_prism, carved_monolith,
+    box, prism, oct_prism, carved_monolith, fractured_spur, ring_tube,
     torus_arc, strut, truss_span, crystal_shard,
 )
 
@@ -274,23 +274,22 @@ def build(buckets, mats, detail):
     core_loc = (0.0, 18.5, 0.0)
 
     # =========================================================================
-    # 1. STEPPED MONOLITHIC STONE FOUNDATION (y = -4..11, ~28 u diameter)
+    # 1. OPEN STONE ARMATURE. The bronze return spars stop partway around
+    # an exposed assembly spindle, mirroring the unfinished arc above.
     # =========================================================================
-    oct_prism(
-        hull, 'unf-base-0', (0.0, -1.6, 0.0), 14.5, 13.2, 4.6, hull_mat,
-        color=stone_ladder['recess'], role='recess', bevel=0.26,
-        segments=2 if detail >= 2 else 1, ao_grad=0.28,
-    )
-    oct_prism(
-        hull, 'unf-base-1', (0.0, 2.4, 0.0), 11.4, 9.8, 4.2, hull_mat,
-        color=stone_col, role='hull', bevel=0.22,
-        segments=2 if detail >= 2 else 1, ao_grad=0.24,
-    )
-    oct_prism(
-        hull, 'unf-base-2', (0.0, 5.8, 0.0), 8.2, 6.8, 3.2, hull_mat,
-        color=stone_ladder['worn'], role='worn', bevel=0.18,
-        segments=2 if detail >= 2 else 1, ao_grad=0.20,
-    )
+    oct_prism(hull, 'unf-well', (0, 4.05, 0), 4.7, 7.15, 6.45, hull_mat,
+              color=stone_col, bevel=.18, segments=1)
+    oct_prism(hull, 'unf-spindle', (0, -2.7, 0), 2.1, 4.7, 7.25, hull_mat,
+              color=alloy_col, bevel=.14, segments=1)
+    ring_tube(hull, 'unf-spindle-brace', (0, -5.68, 0), 2.58, .95, .91,
+              hull_mat, color=bronze_col, segs=12, bevel=.12)
+    crystal_shard(glaze, 'unf-exposed-glass', (0, -8.6, 0), 2.3, 10.8,
+                  glaze_mat, color=VIOLET_PALE)
+    crystal_shard(emissive, 'unf-exposed-feed', (0, -8.6, 0), .85, 9.4,
+                  emit_mat, color=VIOLET_DEEP, role='emissive')
+    torus_arc(hull, 'unf-lower-girder', (0, -.5, 0), 11.3, .9, hull_mat,
+              arc_rad=math.pi * 1.62, major_segs=30 if detail >= 2 else 18,
+              minor_segs=8, color=bronze_col, rot_y=.3)
     # Antique bronze fusion collar where ancient stone gives way to unknown alloy
     oct_prism(
         hull, 'unf-bronze-collar', (0.0, 7.6, 0.0), 7.2, 7.4, 1.05, hull_mat,
@@ -309,6 +308,20 @@ def build(buckets, mats, detail):
             bands=3 if detail >= 2 else 1, chisel=0.12, seed=44500 + i * 19,
             rot_y=-ang, detail=detail,
         )
+        # Extend each stone along its grain; tie the opposite intact pair
+        # back to the spindle. The other two have exposed sockets.
+        fractured_spur(hull, f'unf-pier-fracture-{i}', (c * 11.2, -.7, s * 11.2),
+                       4.86, 4.12, (8.2, 4.4, 10.6, 6.1)[i], hull_mat,
+                       stone_ladder['worn'], 44561 + i * 13, rot_y=-ang)
+        truss_span(hull, f'unf-span-{i}', (c * 4.6, 3.7, s * 4.6),
+                   (c * 10.5, 1.15, s * 10.5), 1.42, 1.4,
+                   4 if detail >= 2 else 2, .28, hull_mat, color=bronze_col, detail=detail)
+        if i in (0, 2):
+            for j in (-1, 1):
+                strut(hull, f'unf-under-tie-{i}-{j}',
+                      (c * 9.95 - s * j, -1.2, s * 9.95 + c * j),
+                      (c * 2.56 - s * j, -5.72, s * 2.56 + c * j),
+                      .47, hull_mat, color=BRONZE_BRIGHT, sides=4)
         # Alloy transition shoe bolted onto each stone pier
         box(
             hull, f'unf-pier-shoe-{i}', (c * 11.0, pier_h - 1.0, s * 11.0),

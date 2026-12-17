@@ -94,8 +94,14 @@ export function addBeaconRig(as, pal, ox, oy, oz, {
   const hull = pal.hull;
   const dark = pal.hullDark;
   const trim = pal.trim;
-  as.add('hull', cyl(2.4, 3.1, 1.8, 8), dark, { x: ox, y: oy + 0.4, z: oz });
-  as.add('hull', box(5.2, 0.55, 5.2), hull, { x: ox, y: oy - 0.35, z: oz });
+  // Model the drum and spindle as a single shell. Keeping the original
+  // geometry count matters here because Three UUIDs advance the boot RNG.
+  const shell = new THREE.LatheGeometry([
+    new THREE.Vector2(1.05, -3.35), new THREE.Vector2(3.1, -0.5),
+    new THREE.Vector2(2.4, 1.3), new THREE.Vector2(0, 1.3),
+  ], 8);
+  as.add('hull', shell, dark, { x: ox, y: oy, z: oz });
+  as.add('trim', cyl(1.15, 0.15, 1.8, 8), trim, { x: ox, y: oy - 4.2, z: oz });
   as.add('trim', box(1.4, 0.18, 0.9), trim, { x: ox + 1.6, y: oy + 0.15, z: oz + 2.1 });
 
   as.add('trim', cyl(0.28, 0.34, height, 6), trim, { x: ox, y: oy + height * 0.5, z: oz });
@@ -133,8 +139,16 @@ export function addBeaconRig(as, pal, ox, oy, oz, {
   });
 
   if (frost) {
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * TAU;
+    for (let i = 0; i < 5; i++) {
+      const a = TAU * i / 5;
+      const length = 3.6 + (i % 3) * 0.9;
+      as.add('trim', cyl(0.65, 0.04, length, 5), pal.weather(trim, 1), {
+        x: ox + 1.5 * Math.cos(a), y: oy - length / 2, z: oz + 1.5 * Math.sin(a),
+        rz: -0.3 * Math.cos(a), rx: 0.3 * Math.sin(a),
+      });
+    }
+    for (let i = 0; i < 2; i++) {
+      const a = i * Math.PI;
       as.add('hull', box(0.55, 0.08, 1.4), pal.weather(hull, 2), {
         x: ox + Math.cos(a) * 0.45, y: oy + 6 + (i % 3) * 3.2, z: oz + Math.sin(a) * 0.45,
         ry: a, rz: 0.4,
@@ -173,8 +187,13 @@ function addMonumentShaft(as, pal, ox, oy, oz, lean, tall = 30) {
   const stone = pal.hullDark;
   const face = pal.hull;
   const band = pal.trim;
-  as.add('stone', box(6.4, 1.6, 6.4), stone, { x: ox, y: oy + 0.4, z: oz, rz: lean });
-  as.add('stone', box(4.6, 1.1, 4.6), pal.weather(stone, 1), { x: ox, y: oy + 1.4, z: oz, rz: lean });
+  const joint = ox + Math.sin(lean * 0.7) * tall / 2;
+  as.add('stone', cyl(1.5, 0.06, 7.2, 5), stone, {
+    x: joint - 0.7, y: oy - 1.1, z: oz, rz: lean + 0.07,
+  });
+  as.add('stone', cyl(1.16, 0.1, 4.45, 6), pal.weather(stone, 1), {
+    x: joint + 0.92, y: oy + 0.25, z: oz, rz: lean - 0.12,
+  });
   as.add('stone', box(3.4, tall, 2.2), face, { x: ox, y: oy + 2.1 + tall * 0.5, z: oz, rz: lean * 0.7 });
   const bands = 5;
   for (let i = 0; i < bands; i++) {

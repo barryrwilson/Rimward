@@ -10,8 +10,7 @@ Sculptural signature:
   - Each stone is sculpted with vertical concave acoustic flute grooves, beveled
     dorsal ridges, a bifurcated tuning-fork cleft crown, crystal glaze tuning
     ribs, and fine recessed harmonic light-channels (cyan-violet emissive).
-  - Fractured dark abyssal slate plinth rings and a sunken concentric
-    acoustic amphitheater basin at center.
+  - Hanging cloven resonators and an open concentric acoustic chamber.
   - Runtime FX anchors: RIMWARD_FX_ANCHOR_CHORD_0..4 for floating harmonic halos.
 """
 import math
@@ -22,7 +21,7 @@ from mathutils import Vector, Matrix, Euler
 from landmark_kit import (
     bloc, brot_y, brot_xyz, rng, weather_hex, weather_ladder,
     apply_box_uv, fx_anchor,
-    box, prism, hex_prism, oct_prism, torus_arc, crystal_shard,
+    box, prism, hex_prism, oct_prism, torus_arc, crystal_shard, ring_tube, strut,
 )
 
 PALETTE = {
@@ -241,62 +240,27 @@ def build(buckets, mats, detail):
     anchors = {}
 
     # =========================================================================
-    # 1. FRACTURED DARK PLINTH RINGS & CENTRAL ACOUSTIC AMPHITHEATER (~36 u)
+    # 1. OPEN ACOUSTIC CHAMBER. The suspended wave rings continue below
+    # the stones, narrowing around a split spindle rather than a solid disk.
     # =========================================================================
     ring_r = 17.6
-
-    # 16 fractured dark abyssal slate foundation segments forming broken concentric rings
-    n_arc_blocks = 16 if detail >= 2 else 8
-    for i in range(n_arc_blocks):
-        ang = math.tau * (i / float(n_arc_blocks)) + 0.10
-        r_j = ring_r + (rand() - 0.5) * 1.4
-        bw = 5.4 + rand() * 1.6
-        bh = 1.6 + (i % 3) * 0.55
-        bd = 3.8 + rand() * 1.1
-        bx = math.cos(ang) * r_j
-        bz = math.sin(ang) * r_j
-        tilt_x = (rand() - 0.5) * 0.10
-        tilt_z = (rand() - 0.5) * 0.10
-        box(
-            hull, f'cs-plinth-ring-{i}', (bx, bh * 0.35 - 0.4, bz),
-            (bw, bh, bd), hull_mat,
-            color=ladder['recess'] if i % 2 == 0 else base_col, role='hull',
-            bevel=0.14, segments=2 if detail >= 3 else 1,
-            rot_euler=brot_xyz(rx=tilt_x, ry=-(ang + math.pi * 0.5), rz=tilt_z),
-            ao_grad=0.28,
-        )
-        # Fine luminous harmonic floor veins threading select plinth fissures
-        if detail >= 2 and i % 2 == 0:
-            box(
-                emissive, f'cs-floor-vein-{i}',
-                (math.cos(ang + 0.19) * (ring_r - 1.1), 0.22, math.sin(ang + 0.19) * (ring_r - 1.1)),
-                (2.2, 0.12, 0.18), emit_mat,
-                color=CHORD_CYAN if i % 4 == 0 else CHORD_VIOLET, role='emissive',
-                bevel=0.02, segments=1, rot_y=-(ang + 0.19 + math.pi * 0.5),
-            )
-
-    # Central sunken acoustic amphitheater stone disk with concentric wave steps
-    oct_prism(
-        hull, 'cs-center-disk-0', (0.0, -0.35, 0.0), 9.6, 9.0, 1.1, hull_mat,
-        color=ladder['recess'], role='recess', bevel=0.12, segments=1, ao_grad=0.24,
-    )
-    oct_prism(
-        hull, 'cs-center-disk-1', (0.0, 0.45, 0.0), 6.2, 5.6, 0.85, hull_mat,
-        color=base_col, role='hull', bevel=0.10, segments=1, ao_grad=0.18,
-    )
-    oct_prism(
-        hull, 'cs-center-focal', (0.0, 1.15, 0.0), 2.5, 2.1, 0.9, hull_mat,
-        color=panel_col, role='panel', bevel=0.08, segments=1,
-    )
-    # Faint concentric acoustic wave rings inlaid on the sanctuary floor
-    if detail >= 2:
-        for ri, (rr, col) in enumerate([(7.6, CHORD_VIOLET), (4.2, CHORD_CYAN)]):
-            torus_arc(
-                emissive, f'cs-floor-ring-{ri}', (0.0, 0.88 if ri == 1 else 0.25, 0.0),
-                rr, 0.08, emit_mat, arc_rad=math.tau,
-                major_segs=28 if detail >= 3 else 18, minor_segs=5,
-                color=col, role='emissive',
-            )
+    for i, (y, radius, col) in enumerate(((.1, 9.2, CHORD_VIOLET),
+                                          (-3.6, 6.72, CHORD_CYAN),
+                                          (-7.65, 4.15, CHORD_VIOLET))):
+        ring_tube(hull, f'cs-bell-{i}', (0, y, 0), radius, 1.12, .92, hull_mat,
+                  color=panel_col, segs=24 if detail >= 2 else 16, bevel=.08)
+        torus_arc(emissive, f'cs-wave-{i}', (0, y - .4, 0), radius - .55, .11,
+                  emit_mat, major_segs=24 if detail >= 2 else 16, minor_segs=5,
+                  color=col, role='emissive')
+    crystal_shard(glaze, 'cs-lens', (0, -4.5, 0), 2.48, 15.8, glaze_mat,
+                  sides=8, color=GLAZE_CRYSTAL)
+    crystal_shard(emissive, 'cs-focal', (0, -4.5, 0), .95, 13.1, emit_mat,
+                  sides=8, color=CHORD_CYAN, role='emissive')
+    for i in range(8):
+        a = math.tau * i / 8
+        c, s = math.cos(a), math.sin(a)
+        strut(hull, f'cs-reed-{i}', (c * 9.4, .26, s * 9.4),
+              (c * 3.95, -8, s * 3.95), .58, hull_mat, color=trim_col, sides=4)
 
     # =========================================================================
     # 2. 8 TALL, SLENDER, VARIED-HEIGHT TUNING-FORK STANDING STONES (26..48 u)
@@ -321,12 +285,26 @@ def build(buckets, mats, detail):
         glow_col = CHORD_CYAN if i % 2 == 0 else CHORD_VIOLET
         stone_col = base_col if i % 2 == 0 else weather_hex(base_col, 1)
 
-        # Stepped fractured basalt socket under each standing stone
-        hex_prism(
-            hull, f'cs-sock-{i}', (sx, 0.9, sz), widths[i] * 0.92, widths[i] * 0.78,
-            2.2, hull_mat, color=ladder['recess'], role='recess',
-            bevel=0.10, segments=1, rot_y=inward_yaw, ao_grad=0.25,
-        )
+        # Each instrument ends in two counter-tuned prongs below its
+        # narrow collar. Shorter stones carry longer, unequal resonators.
+        length = (9.2, 15.7, 7.5, 11.2, 8.1, 17.8, 10.6, 13.5)[i]
+        width = widths[i]
+        hex_prism(hull, f'cs-waist-{i}', (sx, .8, sz), width * .7, width * .88,
+                  2.25, hull_mat, color=panel_col, bevel=.1, segments=1, rot_y=inward_yaw)
+        for side in (-1, 1):
+            extent = length if side > 0 else length * .72
+            dx = -math.sin(ang) * width * .34 * side
+            dz = math.cos(ang) * width * .34 * side
+            prism(hull, f'cs-tine-{i}-{side}', (sx + dx, .36 - extent * .5, sz + dz),
+                  width * .06, width * .42, extent, 5, hull_mat,
+                  color=stone_col if side > 0 else panel_col, rot_y=inward_yaw,
+                  bevel=.05, segments=1)
+            if detail >= 2:
+                prism(hull, f'cs-ferrule-{i}-{side}', (sx + dx, -extent * .37, sz + dz),
+                      width * .315, width * .34, .45, 5, hull_mat, color=trim_col,
+                      rot_y=inward_yaw, bevel=.045, segments=1)
+        crystal_shard(emissive, f'cs-tongue-{i}', (sx, -length * .41, sz),
+                      .28, length * .62, emit_mat, color=glow_col, role='emissive')
 
         _fluted_tuning_stone(
             hull, emissive, glaze, f'cs-stone-{i}', (sx, 0.6, sz),

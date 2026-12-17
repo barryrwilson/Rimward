@@ -517,8 +517,21 @@ function beacon(p) {
 function monument(p) {
   // A physical lineage chart. The first probe turns in its museum cradle.
   // Smaller and smaller descendants retain the eye but drift out of register.
-  cell(p,[0,-4.36,0],1.96,0);
-  cell(p,[0,-3.06,0],1.33,1);
+  cell(p,[0,-3.56,0],1.56,1);
+  cyl(p,steel,[0,-2.52,0],.61,.52,'y',10,.45);
+  // The root of the family tree is another observer. Five armoured gores
+  // surround its recessed optic and leave the copying seams exposed.
+  turn(p,carbon,[[.65,-5.57],[.91,-5.57],[1.31,-4.25],[1.04,-4.01],[.65,-4.01]],10);
+  radial(p,5,(q,i) => {
+    turn(q,i ? ivory : sand,[[.91,-5.36],[1.08,-5.26],[1.47,-4.24],[1.27,-4.2]],6,1.05);
+    beam(q,orange,[0,-4.14,1.49],[0,-5.37,1.02],.072);
+    if (!p.far) {
+      for (const side of sides) {
+        beam(q,steel,[side*.34,-4.34,1.39],[side*.26,-5.04,1.11],.041);
+      }
+    }
+  });
+  eye(p,[0,-5.62,0],.98,[right,0,0]);
   const founder = moving(group(p,[0,-2.34,0]),'Ancestor');
   cyl(founder,steel,[0,.54,0],.41,1.21);
   const core = group(founder,[0,1.92,0]);

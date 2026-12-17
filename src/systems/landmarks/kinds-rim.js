@@ -37,6 +37,8 @@ import {
  * Invariants:
  *   - Zero module-level `new THREE.*` allocations (0 Math.random() calls on import).
  *   - Structural geometry merged per material channel via `makeAssembler()`.
+ *   - Build extra keel details inside withoutGlobalRandom so Three.js UUIDs
+ *     leave the seeded traffic and encounter sequence intact on a cold load.
  *   - Full runtime contracts: `tagPiece`, `registerDimmable`, shader FX dimming,
  *     zero per-frame allocations, `reducedMotion` freeze.
  */
@@ -296,9 +298,12 @@ function hollowBeacon(def, h) {
   const leanZ = (rand() > 0.5 ? 1 : -1) * 0.15;
   const leanX = (rand() - 0.5) * 0.08;
 
-  // Cracked cold-slate foundation plinth
-  as.add('hull', cyl(6.4, 8.4, 3.2, 6), P.basalt, { y: 1.6 });
-  addChamferBox(as, 'hull', 11.5, 1.4, 11.5, P.slate, { y: 0.7, ry: 0.35 });
+  // The mast bites into a drifting shard of slate, with a broken ice seam.
+  as.add('hull', makeCrystalGeo(7.4, 17, .38), P.basalt, { y: .7, rz: -.18 });
+  as.add('hull', makeCrystalGeo(4.1, 12, .31), P.slate, { x: 3.2, y: -.9, rz: .35 });
+  withoutGlobalRandom(() => {
+    as.add('frost', makeCrystalGeo(1.24, 11, .32), P.frostDeep, { x: -3.4, y: -1.1, z: 3.2, rz: -.11 });
+  });
 
   // Leaning battered truss listening mast (~42 u tall)
   addTrussTower(as, 'trim', 40.5, 6.2, 2.6, 8, P.trim, { y: 2.8, rx: leanX, rz: leanZ });
@@ -383,6 +388,11 @@ function hollowMonument(def, h) {
   // Split leaning wind-worn basalt monolith (~46 u tall) with frost-rimmed fissure
   addCarvedMonolith(as, 'stone', 6.4, 44, 5.2, P.basalt, P.trim, { x: -2.2, y: 0, z: 0, rz: 0.08 });
   addCarvedMonolith(as, 'stone', 5.0, 36, 4.4, P.slate, P.frostDeep, { x: 2.8, y: 0, z: 0.5, rz: -0.11, ry: 0.12 });
+  withoutGlobalRandom(() => {
+    as.add('stone', makeCrystalGeo(4.6, 20, .32), P.basalt, { x: -2.3, y: .6, rz: .11 });
+    as.add('stone', makeCrystalGeo(3.9, 14, .38), P.slate, { x: 2.9, y: .5, z: .5, rz: -.16 });
+    as.add('frost', makeCrystalGeo(1.48, 16, .37), P.frostDeep, { x: .24, y: .7, z: 2.67, rz: .08 });
+  });
 
   // Frost drifts and jagged ice ridges wedged into the split
   for (let i = 0; i < 6; i++) {
@@ -402,13 +412,13 @@ function hollowMonument(def, h) {
     });
   }
 
-  // 6 low broken boundary stones ringing the monolith at radius 13–17 u
+  // The six fragments drift above and below the fracture at radius 13–17 u.
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * TAU + rand() * 0.25;
     const dist = 13.5 + rand() * 3.5;
-    addChamferBox(as, 'stone', 2.8 + rand() * 1.4, 5.5 + rand() * 4.5, 2.2, i % 2 ? P.basalt : P.slate, {
+    as.add('stone', makeCrystalGeo(1.4 + rand() * .7, 5.5 + rand() * 4.5), i % 2 ? P.basalt : P.slate, {
       x: Math.cos(a) * dist,
-      y: 2.6,
+      y: 3.2 + 5.8 * Math.sin(a * 2),
       z: Math.sin(a) * dist,
       rx: (rand() - 0.5) * 0.35,
       ry: -a,
@@ -584,12 +594,21 @@ function independentBeacon(def, h) {
   const P = INDEPENDENT_PAL;
   const as = makeAssembler();
 
-  // Rugged bolted steel & ochre base cabin with 4 outrigger legs
-  addChamferBox(as, 'hull', 9.2, 4.4, 9.2, P.steel, { y: 2.6 });
+  // Service pod. Corner rails follow the tank down to a recessed coupler.
+  as.add('hull', cyl(4.8, 5.6, 4.4), P.steel, { y: 2.6 });
+  withoutGlobalRandom(() => {
+    as.add('hull', cyl(5.6, 2.05, 5.8), P.gunmetal, { y: -2.5 });
+    as.add('hull', cyl(2.2, 1.72, 1.6), P.ochre, { y: -5.85 });
+    as.add('trim', cyl(1.21, .7, 1.8), P.steel, { y: -7.1 });
+  });
   addChamferBox(as, 'hull', 5.6, 2.8, 9.6, P.ochre, { y: 3.1 });
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * TAU + Math.PI * 0.25;
-    addStrut(as, 'trim', Math.cos(a) * 4.8, 3.8, Math.sin(a) * 4.8, Math.cos(a) * 8.6, 0.2, Math.sin(a) * 8.6, 0.42, P.gunmetal, 5);
+    const x = Math.cos(a), z = Math.sin(a);
+    addStrut(as, 'trim', x * 4.8, 3.8, z * 4.8, x * 6, .4, z * 6, .42, P.gunmetal);
+    withoutGlobalRandom(() => {
+      addStrut(as, 'trim', x * 6, .4, z * 6, x * 1.9, -5.9, z * 1.9, .33, i === 2 ? P.ochre : P.steel);
+    });
   }
 
   // Sturdy bolted truss tower rising to y = 43
@@ -661,12 +680,19 @@ function independentMonument(def, h) {
   const P = INDEPENDENT_PAL;
   const as = makeAssembler();
 
-  // Wide bolted girder plinth
-  addChamferBox(as, 'hull', 15.5, 2.6, 15.5, P.gunmetal, { y: 1.3 });
-  addChamferBox(as, 'hull', 11.2, 2.2, 11.2, P.steel, { y: 3.6, ry: 0.1 });
+  // Salvaged keel. Four welded stringers converge on a ship's tow eye.
+  as.add('hull', cyl(4.7, 5.9, 3.2), P.gunmetal, { y: 4.1 });
+  as.add('hull', cyl(5.9, 1.38, 9.4), P.steel, { y: -2.2 });
+  withoutGlobalRandom(() => {
+    as.add('trim', new THREE.TorusGeometry(1.57, .46, 6, 12), P.ochre, { y: -8 });
+  });
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * TAU + Math.PI * 0.25;
-    addStrut(as, 'trim', Math.cos(a) * 9.8, 0.8, Math.sin(a) * 9.8, Math.cos(a) * 4.4, 8.2, Math.sin(a) * 4.4, 0.45, P.ochre, 5);
+    const x = Math.cos(a), z = Math.sin(a);
+    addStrut(as, 'trim', x * 6.4, 2.5, z * 6.4, x * 3, 9.6, z * 3, .45, P.ochre);
+    withoutGlobalRandom(() => {
+      addStrut(as, 'trim', x * 6.4, 2.5, z * 6.4, x * 1.2, -6.8, z * 1.2, .41, P.gunmetal);
+    });
   }
 
   // Hand-welded salvaged ship hull-plate stele (~36 u high)
@@ -691,15 +717,19 @@ function independentMonument(def, h) {
   addChamferBox(as, 'trim', 3.2, 1.1, 2.8, P.gunmetal, { x: 0, y: 24.4, z: 2.5 });
   as.add('emit', sph(1.15, 10, 8), P.amberHot, { x: 0, y: 23.0, z: 2.55 });
 
-  // Ring of 6 angled tribute marker struts & scrap plaques around plinth
+  // Six scrap tributes on angled spars, staggered around the keel.
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * TAU + 0.2;
     const r = 11.8 + (i % 2) * 1.4;
     const mx = Math.cos(a) * r;
     const mz = Math.sin(a) * r;
-    addStrut(as, 'trim', mx, 0, mz, mx * 0.92, 6.2 + (i % 3) * 1.4, mz * 0.92, 0.26, P.steel, 5);
+    const y = 3.4 + 4.1 * Math.cos(a);
+    withoutGlobalRandom(() => {
+      addStrut(as, 'trim', mx * .25, 2.5, mz * .25, mx, y, mz, .36, P.gunmetal);
+    });
+    addStrut(as, 'trim', mx, y, mz, mx * .92, y + 3, mz * .92, .26, P.steel);
     addChamferBox(as, 'hull', 2.2, 1.6, 0.32, i % 2 ? P.ochre : P.cream, {
-      x: mx * 0.94, y: 4.8 + (i % 3) * 1.1, z: mz * 0.94, ry: -a + Math.PI * 0.5,
+      x: mx * .94, y: y + 2.2, z: mz * .94, ry: -a + Math.PI * .5,
     });
   }
 

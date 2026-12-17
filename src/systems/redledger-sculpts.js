@@ -645,15 +645,25 @@ function beacon(p) {
     }
   }
   exchange(mast, -0.43, -1.639, 0, 2.874, 0.941, 2.341);
-  deck(mast, -0.26, -2.046, 0.651, 3.83, 2.81, '5');
+  // The arrestors sweep back around a ventral transmitter. Their live
+  // ends follow different arcs, well clear of the spinning reflectors.
   for (let i = 0; i < 3; i++) {
-    const arm = group(mast, [0,-3.26,0],[0, tau * i / 3, 0]);
-    const len = 3.493 - 0.631 * i;
-    beam(arm, dark, [0,0,0], [len,-0.686,0], 0.237);
-    beam(arm, steel, [0,-0.864,0], [len,-0.69,0], 0.099);
-    plate(arm, red, len, -0.424, 0, 0.46, 1.054, 0.613, 0.18, [0,0,-0.326]);
-    slab(arm, signal, len + 0.094, 0.082, 0, 0.286, 0.147, 0.361);
+    const arm = group(mast, [0,-2.23,0], [0,tau * i / 3,0]);
+    const reach = 2.58 - 0.42 * i, drop = 0.61 + i * 0.48;
+    const knuckle = [reach,-drop,0];
+    beam(arm, iron, [0.37,0,0], knuckle, 0.205);
+    beam(arm, copper, [0.47,-1.56,0], knuckle, 0.073);
+    const hook = group(arm, knuckle, [0,0,-0.79]);
+    plate(hook, red, 0, 0, 0, 0.52, 1.372, 0.55, 0.25);
+    cyl(hook, black, [0,0,0], 0.197, 0.625, 'z', 8);
+    cyl(hook, brass, [0,0,0], 0.122, 0.67, 'z', 8);
+    slab(hook, signal, 0, 0.672, 0, 0.245, 0.099, 0.339);
+    if (!p.far) lights(hook, 0, -0.42, 0.281, 0.376, 3, 0.056);
   }
+  const tail = group(mast, [0,-4.08,0], [P,0,0]);
+  cyl(tail, oxide, [0,0.23,0], 0.82, 0.549, 'y', 8, 0.48);
+  cyl(tail, brass, [0,0.517,0], 0.471, 0.092, 'y', 8);
+  aerial(tail, 0, 0.517, 0, 1.42);
   const receiver = pivot(mast, 'Receiver', 0, 1.326, 0);
   cyl(receiver, black, [0,0,0], 1.224, 0.76, 'y', 12);
   cyl(receiver, red, [0,0,0], 1.26, 0.32, 'y', 12);
@@ -688,16 +698,27 @@ function beacon(p) {
 // A debt never balanced. The beam tips about its axle and carries two
 // independently suspended vaults on copper chains.
 function monument(p) {
-  for (const [y, r, h, m] of [[-4.83,2.96,0.63,dark],[-4.47,2.753,0.183,copper],
-    [-4.12,2.398,0.682,iron],[-3.72,2.496,0.146,black],[-3.466,1.805,0.535,oxide]]) {
-    cyl(p, m, [0,y,0], r, h, 'y', 10);
+  // A pierced seal hangs in a pair of scarlet chevrons beneath the ledger.
+  const seal = group(p, [0,-4.223,0]);
+  ring(seal, iron, [0,0,0], 0.817, 0.202);
+  for (const s of sides) {
+    ring(seal, brass, [0,0,s * 0.176], 0.792, 0.076);
+    ring(seal, lamp, [0,0,s * 0.107], 0.661, 0.036);
+    const clasp = group(seal, null, [0,s === 1 ? 0 : P,0]);
+    beam(clasp, iron, [0.41,1.37,0], [1.72,0.16,0], 0.26);
+    beam(clasp, red, [1.72,0.16,0], [0,-1.58,0], 0.194);
+    beam(clasp, copper, [1.63,0.116,0], [0.804,0.116,0], 0.09);
+    cyl(clasp, oxide, [1.68,0.16,0], 0.357, 0.666, 'z', 8);
+    cyl(clasp, brass, [1.68,0.16,0], 0.206, 0.718, 'z', 8);
+    if (!p.far) {
+      const edge = group(clasp, [0.91,-0.671,0], [0,0,P / 4]);
+      for (const face of sides) {
+        slab(edge, dark, 0, 0, face * 0.197, 1.677, 0.214, 0.053);
+        lights(edge, 0, 0, face * 0.229, 1.488, 9, 0.091, hot);
+      }
+    }
   }
-  for (let i = 0; i < 10; i++) {
-    const b = group(p, null, [0,tau * i / 10,0]);
-    slab(b, copper, 0, -4.158, 2.275, 0.643, 0.485, 0.26);
-    lights(b, 0, -4.239, 2.412, 0.453, 5, 0.076, hot);
-    slab(b, red, 0, -4.821, 2.783, 0.92, 0.361, 0.188);
-  }
+  plate(seal, brass, 0, -1.566, 0, 0.635, 0.635, 0.542, 0.08, [0,0,P / 4]);
   plate(p, dark, 0, -0.36, 0, 1.454, 6.287, 1.352);
   for (const s of sides) {
     const b = group(p, null, [0, s === 1 ? 0 : P, 0]);

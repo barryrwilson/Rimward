@@ -58,14 +58,14 @@ HULK_XS = (-48.0, -24.0, 0.0, 24.0, 48.0)
 def _chamfer_hull_section(parts, name, loc, width, height, length, mat,
                           color=GRAPHITE, chamfer=0.22, bevel=0.14,
                           detail=3, ao_grad=0.20):
-    """Beveled chamfered octagonal horizontal refinery hull section along Z."""
+    """Chamfered horizontal refinery hull with a deep ventral ridge along Z."""
     w, h, d = float(width), float(height), float(length)
     ch_x = w * float(chamfer)
     ch_y = h * float(chamfer)
     hw, hh, hd = w * 0.5, h * 0.5, d * 0.5
-    # 8-vertex octagonal cross-section in Blender (X, Z) extruded along Blender Y (-Z in Three)
+    # Chined cross-section in Blender (X, Z) extruded along Blender Y (-Z in Three)
     prof = [
-        (-hw + ch_x, -hh), (hw - ch_x, -hh),
+        (-hw + ch_x, -hh), (0.0, -hh - .35 * h), (hw - ch_x, -hh),
         (hw, -hh + ch_y), (hw, hh - ch_y),
         (hw - ch_x, hh), (-hw + ch_x, hh),
         (-hw, hh - ch_y), (-hw, -hh + ch_y),
@@ -249,6 +249,21 @@ def _build_refinery_hulk(buckets, mats, idx, hx, detail):
                            (side * (beam * 0.505), 0.10, mid_z),
                            (0.24, depth_y * 0.44, 2.4), hmat, color=col,
                            bevel=0.04, segments=1)
+
+        # Armoured frames wrap over the chined belly, interrupted where
+        # salvagers have cut through a rib to the ore pipe.
+        for side in (-1, 1):
+            if side == 1 and ri == idx:
+                continue
+            lk.strut(hull, f'{tag}-chine-{ri}-{side}', (side * beam * .29, -depth_y * .475, rz),
+                     (0, -depth_y * .86, rz), .48, hmat, color=SLATE, sides=4)
+
+    lk.cyl_z(hull, f'{tag}-ore-pipe', (0, -depth_y * .84, 0), .55, hull_len * .7,
+             8, hmat, color=GRAPH_DARK, bevel=.04)
+    if detail >= 2:
+        for j in (-1, 0, 1):
+            lk.cyl_z(hull, f'{tag}-valve-{j}', (0, -depth_y * .84, j * hull_len * .27),
+                     .72, .55, 8, hmat, color=RUST_STREAK if j else PALE_ALLOY)
 
     # --- 3. Cracked Dorsal Spine Frame & Aft Command Citadel ---
     spine_y = depth_y * 0.5 + 0.65

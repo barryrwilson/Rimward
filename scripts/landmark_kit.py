@@ -868,6 +868,38 @@ def dome(parts, name, loc, radius, height, mat, color=None, role='hull',
     return _tag(parts, obj, name, mat, color, role)
 
 
+def fractured_spur(parts, name, loc, width, depth, length, mat, color,
+                   seed, rot_y=0.0, rot_euler=None):
+    """Downward continuation of a cut stone. The shoulder fits a carved seat;
+    below it the fracture planes split at different heights and converge off axis.
+    Coordinates are relative to the upper joint, in the same frame as carved_monolith.
+    """
+    rand = rng(seed)
+    bm = bmesh.new()
+    profile = [(-.67, -1), (.72, -1), (1, -.6), (1, .65),
+               (.64, 1), (-.55, 1), (-1, .65), (-1, -.58)]
+    w, d = width * .5, depth * .5
+    dx, dz = rand() - .5, rand() - .5
+    tip = bm.verts.new(bloc((dx * w, -length, dz * d)))
+    shoulder, cleft = [], []
+    for x, z in profile:
+        shoulder.append(bm.verts.new(bloc((x * w, 0, z * d))))
+        scale = .48 + .33 * rand()
+        cleft.append(bm.verts.new(bloc((
+            (x * scale + dx * .42) * w, -length * (.25 + .41 * rand()),
+            (z * scale + dz * .42) * d,
+        ))))
+    bm.faces.new(shoulder)
+    for i in range(len(profile)):
+        bm.faces.new((shoulder[i - 1], shoulder[i], cleft[i]))
+        bm.faces.new((shoulder[i - 1], cleft[i], cleft[i - 1]))
+        bm.faces.new((cleft[i - 1], cleft[i], tip))
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    obj = _make_mesh_obj(name, bm, loc, rot_euler if rot_euler is not None else brot_y(rot_y))
+    apply_box_uv(obj)
+    return _tag(parts, obj, name, mat, color)
+
+
 def crystal_shard(parts, name, loc, radius, height, mat, sides=6, color=None,
                   role='glaze', rot_y=0.0, rot_euler=None):
     """Faceted double-terminated crystal / wakeglass shard."""

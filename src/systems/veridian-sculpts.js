@@ -1265,7 +1265,7 @@ function beacon(far) {
 }
 
 // A charter cut into a single black stone. Its polished faces and fine gold
-// inscriptions stand in contrast to the untouched aggregate beneath the base.
+// inscriptions stand in contrast to the exposed, fractured end of the vein.
 function monument(far) {
   const root = group();
   root.far = far;
@@ -1273,22 +1273,36 @@ function monument(far) {
   const basalt = 0x182526;
   const basaltRough = 0x373a37;
   const lettering = basic(0xe5c482);
-  stone(root, basaltRough, [0, -3.549, 0], [2.321, 1.354, 2.436], 4, 2);
-  radial(root, 21, (a, i) => {
-    const r = 0.441 + random() * 0.402;
-    const rock = stone(
-      a,
-      basaltRough,
-      [0, -3.059 - r * 0.554, 1.817 + random() * 0.32],
-      [r, r * (random() + 0.556), r * 0.841],
-      i + 5,
-    );
-    rock.rotation.y = 2 * random();
-    if (i % 3) stone(a, scorched, [0.142, -3.312, 2.258], [r * 0.617, r * 0.38, r * 0.618], i + 2, 0);
+  // Offset the long cleavage from the polished axis. Six survey clamps
+  // grip individual splinters, leaving negative space between the tips.
+  const seam = g(root, [0.17, -2.78, -0.07], [H, 0.21, -0.17]);
+  loft(seam, basaltRough, [
+    [-0.41, 3.64, 3.15, 0.02, 0.21],
+    [0.51, 3.13, 2.84, -0.11, 0.29, 0.11],
+    [1.34, 1.81, 1.74, 0.08, 0.28, -0.04],
+    [2.37, 0.29, 0.46, -0.27, 0.17, 0.36],
+    [2.64, 0.064, 0.058, -0.31, 0.14, 0.39],
+  ]);
+  radial(root, 6, (a, i) => {
+    const reach = [1.59, 0.84, 2.04, 1.23, 1.81, 1.08][i];
+    const face = g(a, [0, -2.75, 1.85], [H + 0.26, 0.19 * cos(i * 4), 0]);
+    loft(face, i % 2 ? basalt : scorched, [
+      [-0.26, 1.52, 0.63, 0.13],
+      [0.29, 1.43, 0.83, 0, 0.24, -0.08],
+      [reach * 0.78, 0.78, 0.54, 0.07, 0.12, 0.08],
+      [reach, 0.083, 0.14, 0.22, 0.24, 0.34],
+    ]);
+    slim(face, M.green, 0, 0.392, 0.364, 0.368, 0.177, 0.99);
+    slim(face, bronze, 0, 0.487, 0.322, 0.189, 0.032, 0.787);
+    slim(face, M.mint, 0, 0.507, 0.554, 0.137, 0.031, 0.106);
+    for (let j = 0; j < 3; j++) {
+      const r = 0.18 + random() * 0.207;
+      if (!far) stone(face, basaltRough, [-0.68, 0, reach * (0.1 + j * 0.2)], [r, r, 1.37 * r], i + j, 0);
+    }
   });
   for (const [m, y, r, h, t] of [
-    [M.dark, -3.016, 2.798, 0.328, 2.657],
-    [pewter, -2.822, 2.719, 0.101, 2.687],
+    [M.dark, -2.941, 1.896, 0.328, 2.542],
+    [pewter, -2.787, 2.561, 0.076, 2.523],
     [basalt, -2.595, 2.549, 0.371, 2.373],
     [bronze, -2.363, 2.371, 0.114, 2.381],
     [basalt, -2.232, 2.243, 0.176, 2.103],

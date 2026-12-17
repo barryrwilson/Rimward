@@ -505,32 +505,36 @@ function beacon(p) {
 // The Unshriven Vow-Stone. Lines of tiny inset dedications follow the
 // shoulders of the dark tablet. Leave open sky between stone and arch.
 function monument(p) {
-  const plinth = group(p,[0,-4.36,0]);
-  plinth.scale.z = .52;
-  turn(plinth,slate,[[.14,-1.07],[4.13,-1.07],[4.54,-.8],[4.45,-.49],
-    [3.79,-.11],[3.51,.17],[.14,.17]],32);
-  band(plinth,midnight,4.6,-.616,.29,.226,32);
-  band(plinth,rim,4.59,-.501,.28,.06,32);
-  windows(plinth,4.61,-.66,48,.074);
+  // Two continuous ribs sweep under the vow-stone to a pendant shrine.
+  shrine(group(p,[0,-6.23,0],[PI,0,0]),.51,1.39);
   for (const s of sides) {
     const arch = group(p,null,[0,s*right,0]);
-    rib(arch,navy,[[-4.38,3.24,.83,.59],[-3.25,3.33,.66,.472],
+    rib(arch,navy,[[-6.29,.01,.36,.25],[-5.62,1.55,.53,.32],
+      [-4.52,2.77,.76,.45],[-3.25,3.33,.66,.472],
       [.76,3.12,.49,.312],[2.68,2.54,.46,.27],[4.07,1.56,.386,.313],[5.46,.012,.34,.237]]);
-    rib(arch,silver,[[-4.35,3.81,.28,.104],[-3.19,3.8,.21,.111],
+    rib(arch,silver,[[-6.53,.08,.12,.09],[-5.64,1.91,.21,.09],
+      [-4.52,3.24,.28,.104],[-3.19,3.8,.21,.111],
       [.74,3.43,.178,.078],[2.76,2.807,.128,.087],[4.23,1.76,.097,.092],[5.65,.06,.071,.074]]);
     shrine(group(arch,[0,-3.1,3.84]),.48,3.986);
     for (const side of sides) {
       const face = group(arch,[side*.106,0,0]);
-      rib(face,rim,[[-4.18,2.72,.091,.07],[.72,2.8,.062,.068],[2.58,2.27,.067,.074],
+      rib(face,rim,[[-6.02,.03,.081,.07],[-5.43,1.26,.086,.065],
+        [-4.35,2.36,.091,.07],[-3.21,2.85,.091,.07],[.72,2.8,.062,.068],[2.58,2.27,.067,.074],
         [3.87,1.32,.051,.074],[5.1,.003,.065,.124]]);
+      if (!p.far) for (let i=0; i<8; i++) {
+        const t = (i+.5)/8;
+        box(face,i%3 ? amber : candle,[side*(.42+.23*t),-5.62+1.1*t,1.55+1.22*t],
+          [.074,.069,.116],0,[-.73,0,0]);
+      }
     }
   }
-  rib(p,midnight,[[-4.3,0,1.78,.96],[-3.59,0,1.45,.71],[1.87,0,1.45,.69],[3.26,0,.03,.17]]);
+  rib(p,midnight,[[-5.17,0,.04,.12],[-3.59,0,1.45,.71],[1.87,0,1.45,.69],[3.26,0,.03,.17]]);
   for (const s of sides) {
     const face = group(p,null,[0,s<0 ? PI : 0,0]);
-    rib(face,iris,[[-3.68,.59,.77,.23],[1.76,.56,.79,.191],[2.59,.46,.027,.096]]);
+    rib(face,iris,[[-4.76,.22,.03,.081],[-3.68,.59,.77,.23],[1.76,.56,.79,.191],[2.59,.46,.027,.096]]);
     for (const k of sides) {
       beam(face,silver,[k*.886,-3.81,.57],[k*.886,1.75,.51],.058);
+      beam(face,rim,[k*.886,-3.81,.57],[0,-4.92,.203],.046);
       beam(face,rim,[k*.889,1.75,.51],[0,2.66,.507],.046);
     }
     // Cut a double column of dedicatory strokes into the sloping face.
