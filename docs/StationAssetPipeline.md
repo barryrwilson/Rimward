@@ -8,6 +8,11 @@
 
 ## 1. File Layout
 
+**Independent (#525).** Edit the service yard in `assets-source/stations/independent.blend`.
+Flight and Models use `public/assets/stations/independent/yard.glb`.
+Follow the [Independent rebuild steps](ShipAssetPipeline.md#independent-fleet-and-orbitals-525)
+and run `npm run test:independent-places`.
+
 **Lamplighter Guild.** The Last Beacon now uses the animated station in
 `src/systems/lamplighter-sculpts.js` in both flight and Models. The Blender
 scene and station GLBs below describe the earlier static design. Run

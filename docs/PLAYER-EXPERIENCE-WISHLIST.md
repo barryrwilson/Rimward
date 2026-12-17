@@ -1,5 +1,9 @@
 # RIMWARD Player-Experience Wishlist
 
+## Independent ships and objects
+
+Implemented locally (#525). Search **Independent** in **Models** to compare six civilian hulls and their secondhand repairs. Switch on **Pirate livery** to see the alternate paint. Look for the Cutter’s recessed salvage jaws, the Freighter’s cargo lift and the patched service yard. Reduced motion holds the machinery still.
+
 ## Lamplighter Guild ships and objects
 
 Implemented. Search **Lamplighter** in **Models** to inspect all six service ships, the station, jump gate and four landmarks. Select **Pirate livery** to compare ship colors or **Hub junction** on the gate to see its route lamps. Watch the clamps work and the cable drums turn. Reduced motion holds the machinery still.

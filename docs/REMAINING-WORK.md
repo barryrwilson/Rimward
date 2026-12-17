@@ -1,3 +1,9 @@
+## Independent fleet and scenery (#525)
+
+Implemented locally. The six hulls share 19 compressed ship models across both liveries. The station, gate, wreck, beacon, monument and anomaly use the same weathered finishes. Existing routes, landmark placements and ship balance remain unchanged.
+
+Run `npm run test:independent-ships` and `npm run test:independent-places` for focused checks. See [Independent rebuild steps](ShipAssetPipeline.md#independent-fleet-and-orbitals-525).
+
 ## Lamplighter Guild fleet and scenery
 
 The six hulls share 19 compressed models across flight, the shipyard and Models. Both liveries carry articulated clamps and cable drums. At The Last Beacon, look for the station, the three jump gates and the wreck **Way Hull**. The beacon, monument, anomaly and hub gate variant are available in Models.

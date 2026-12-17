@@ -49,6 +49,46 @@ a re-authoring round while every gate stayed green.
 
 ## 1. What builds a ship now
 
+### Independent fleet and orbitals (#525)
+
+Edit the six scenes in `assets-source/ships/independent/`, the station and
+gate in `assets-source/{stations,gates}/independent.blend` and the four
+`assets-source/landmarks/independent_*.blend` scenes in Blender 5.2. The
+packed paint maps, named assemblies, raised markings and Cutter pivot empties
+belong to the sources. Preserve their names when editing moving parts.
+The older Independent Python sculpts document the previous fleet.
+
+From the repository root, with Blender 5.2 on PATH, run
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P scripts/export-independent.py
+npm run build:independent-ships
+npm run build:independent-places
+npm run test:independent-ships
+npm run test:independent-places
+```
+
+The exporter turns Blender +Y forward and +Z up into game −Z forward and
++Y up. It keeps model units and produces temporary, indexed meshes in
+`out/independent/`. To refresh specific intermediates, append e.g. `-- cutter gate`
+to the Blender command. Export `light` to rebuild the shared diffuse tile
+`public/assets/independent-wear.png` from its packed wear and abrasion masks.
+Plate colors and service age are stored in the vertices. The renderer uses this
+tile and the box projection UVs to approximate the full studio paint shader.
+
+`scripts/build-independent-ships.mjs` packs 19 GLBs under
+`public/assets/ships/independent/`. The target flight lengths from Light to
+Freighter are 6.93645, 7.42595, 11.04935, 17.17329, 32.36090 and 47.52548.
+The ship packer divides the Freighter length by `CLASS_RENDER_SCALE.freighter`
+before export so flight applies the 0.6 scale exactly once. Rebuild the ships
+after changing pivot names or bind poses in `src/game/independent-motion.js`.
+`scripts/build-independent-places.mjs` writes `stations/independent/yard.glb`,
+`gates/independent/track.glb` and the four `landmarks/independent/*.glb` files
+under `public/assets/`. Run both packers after shared paint edits. Append
+`-- --check` to either npm build command to compare output with disk.
+
+### Other fleets
+
 The Lamplighter Guild uses the six service craft in
 `scripts/ship_builders/lamplighter/sculpts/`. Run
 `node scripts/build-lamplighter-ships.mjs` to regenerate all 19 compressed
@@ -218,7 +258,7 @@ look like a toy.
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b \
   -P scripts/build-ship-assets.py -- freehold --class=heavy,frigate
 
-# 2. compress the paths you rebuilt (Lamplighter, Assembly, Congregation, Gilded, Ferrous, Red Ledger, Freehold, Veridian and Beautiful are already compressed
+# 2. compress the paths you rebuilt (Independent, Lamplighter, Assembly, Congregation, Gilded, Ferrous, Red Ledger, Freehold, Veridian and Beautiful are already compressed
 #    by their own generators and the compressor skips them)
 node scripts/compress-ship-assets.mjs freehold/heavy freehold/frigate
 
