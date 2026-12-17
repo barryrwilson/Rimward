@@ -43,6 +43,49 @@ async function waitForTiers(ship, n) {
   assert.equal(ship.userData.lod.levels.length, n);
 }
 
+// #518: the left plane grazes the deployed Cutter at x = 2.5.
+function edgeCamera(x) {
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
+  camera.position.set(x, 0, 10);
+  camera.rotation.y = -Math.atan(Math.tan(Math.PI / 6) * camera.aspect);
+  camera.updateMatrixWorld();
+  return camera;
+}
+const frustum = camera => new THREE.Frustum().setFromProjectionMatrix(
+  new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+const edge = edgeCamera(2.5);
+const offscreen = frustum(edgeCamera(100));
+const renderBound = mesh => mesh.boundingSphere ?? mesh.geometry.boundingSphere;
+
+// Mirror rigShader's packed joint lookup, including vertices on hidden tiers.
+function checkBounds(ship, view = null) {
+  const { lod, mechanical } = ship.userData;
+  const point = new THREE.Vector3();
+  ship.updateMatrixWorld(true);
+  if (view) assert.equal(lod.getCurrentLevel(), 0);
+  for (const [tier, { object }] of lod.levels.entries()) {
+    object.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      const { position, _rig } = mesh.geometry.attributes;
+      const sphere = renderBound(mesh);
+      let inside = 0, farthest = 0;
+      for (let i = 0; i < position.count; i++) {
+        const joint = Math.round(_rig.getX(i) * 255);
+        point.fromBufferAttribute(position, i).applyMatrix4(mechanical.rig.matrices[joint]);
+        farthest = Math.max(farthest, sphere.center.distanceToSquared(point));
+        if (view && tier === 0 && view.containsPoint(point.applyMatrix4(mesh.matrixWorld))) inside++;
+      }
+      const label = ship.userData.assetInstanceKey + ' LOD' + tier + ' ' + mesh.name;
+      if (view && tier === 0) {
+        assert.ok(inside > 0, label + ' must intersect the edge camera');
+        assert.ok(view.intersectsObject(mesh), label + ' culled with ' + inside + ' vertices in view');
+      }
+      assert.ok(Math.sqrt(farthest) <= sphere.radius + 1e-6, label + ' outside render bound');
+      assert.ok(mesh.frustumCulled && !offscreen.intersectsObject(mesh), label + ' offscreen');
+    });
+  }
+}
+
 const pose = ship => ship.userData.veridian.rig.matrices.map(m => m.toArray());
 function instance(mesh, i) {
   const matrix = new THREE.Matrix4();
@@ -189,11 +232,15 @@ for (const key of NPC_CLASSES) {
     if (tier) assert.deepEqual(pose(ship), before);
   }
 
+  const peerGlass = player.userData.lod.levels[0].object.getObjectByName('RIMWARD_GLASS');
+  const restingGlass = renderBound(peerGlass).clone();
   const moving = new Set();
-  for (const t of [2, 4, 7, 11]) {
+  for (const t of [2, 4, 6.5, 7, 11]) {
     glow.scale.setScalar(t === 2 ? 0.3 : 1.7);
-    animateShipMesh(ship, t, false, null, 30);
-    ship.updateMatrixWorld(true);
+    const atEdge = key === 'cutter' && t === 6.5;
+    animateShipMesh(ship, t, false, atEdge ? edge : null, 30);
+    checkBounds(ship, atEdge ? frustum(edge) : null);
+    assert.ok(renderBound(peerGlass).equals(restingGlass), 'NPC pose changed player bounds');
     checkDrives(ship, key);
     pose(ship).forEach((m, i) => {
       assert.ok(m.every(Number.isFinite));
@@ -206,11 +253,16 @@ for (const key of NPC_CLASSES) {
   animateShipMesh(ship, 95, true);
   assert.deepEqual(pose(ship), frozen);
   assert.deepEqual(pose(player), rest);
+  checkBounds(ship);
+  checkBounds(player);
   animateShipMesh(ship, 96);
   animateShipMesh(player, 12);
   preview.update(12, false);
   pirate.update(12, false);
-  for (const peer of peers) assert.deepEqual(pose(peer), pose(ship), 'no catch-up after reduced motion');
+  for (const peer of peers) {
+    assert.deepEqual(pose(peer), pose(ship), 'no catch-up after reduced motion');
+    checkBounds(peer);
+  }
   checkBurner(player, key);
 
   let disposed = 0;
@@ -227,5 +279,17 @@ for (const key of NPC_CLASSES) {
   scene.remove(ship, stale, ...peers);
   console.log(key, spec.length, 'joints,', driveCount[key], 'drives, triangles', costs.join(' / '));
 }
+
+// Freehold uses the same shader, with a non-uniformly stretching cable.
+await primeShipAsset('freehold', 'cutter');
+const cutter = buildShipMesh('cutter', 'freehold');
+scene.add(cutter);
+animateShipMesh(cutter, 0.9);
+await waitForTiers(cutter, 3);
+checkBounds(cutter);
+animateShipMesh(cutter, 3.4);
+checkBounds(cutter);
+releaseShipAsset(cutter);
+scene.remove(cutter);
 configureShipAssetFileReader(null);
 console.log('Veridian ships, survey cycles, detail levels, drive sockets and disposal passed.');
