@@ -30,7 +30,7 @@ function readTier(layer) {
     const geometry = mesh.geometry.clone();
     // GLTFLoader marks the original template shared. Only station and gate
     // instances share these derived buffers (handled by rigged-places).
-    geometry.userData = {};
+    geometry.userData = { fittings: mesh.userData.fittings };
     const { position, _rig } = geometry.attributes;
     // Expand signed-normalized positions to model units before skinning.
     // Every channel has the same quantization range in both tiers.
@@ -52,6 +52,44 @@ function readTier(layer) {
     (_rig ? rigged : still).push([mesh.userData.channel, geometry]);
   }
   return { still, rigged, joints };
+}
+
+// Visiting a different yard changes the containers under the hoist, from
+// low equipment bins to full-height crates. Scale each complete load off
+// its bottom rail, including latches and repairs. Leave the traffic deck,
+// machinery and all other instances of the cached GLB untouched.
+export function dressIndependentYard(group, seed) {
+  const heights = {
+    port: .52 + .48 * ((seed >>> 8) & 255) / 255,
+    starboard: .52 + .48 * ((seed >>> 16) & 255) / 255,
+  };
+  const trolley = 7.5 * ((seed >>> 24) / 255 - .5);
+  const bottom = 7.32 + 1.65; // Blender rack seat plus station origin correction.
+  const n = new T.Vector3();
+  for (const tier of group.children) {
+    const paint = tier.children.find(m => m.name === 'station-paint');
+    const geometry = paint.geometry.clone();
+    const { position, normal } = geometry.attributes;
+    for (const [name, ranges] of Object.entries(geometry.userData.fittings)) {
+      for (const [start,end] of ranges) {
+        for (let i = start; i < end; i++) {
+          if (name === 'trolley') {
+            position.setX(i, position.getX(i) - 2.71 + trolley);
+          } else {
+            position.setY(i, bottom + (position.getY(i) - bottom) * heights[name]);
+            n.fromBufferAttribute(normal, i);
+            n.y /= heights[name];
+            n.normalize();
+            normal.setXYZ(i, n.x, n.y, n.z);
+          }
+        }
+      }
+    }
+    geometry.userData = { fittings: geometry.userData.fittings };
+    geometry.computeBoundingSphere();
+    geometry.computeBoundingBox();
+    paint.geometry = geometry;
+  }
 }
 
 function poseFor(kind, p) {

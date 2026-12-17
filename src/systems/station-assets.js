@@ -15,7 +15,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { getSharedKtx2Loader } from './ship-assets.js';
-import { buildIndependentPlace } from './independent-places.js';
+import { buildIndependentPlace, dressIndependentYard } from './independent-places.js';
 
 export const STATION_GLB_FACTIONS = Object.freeze([
   'independent',
@@ -468,7 +468,10 @@ export function buildStationAsset(faction, systemId = faction) {
       const field = buildIndependentPlace('station', templates.get('independent:yard'));
       field.group.name = 'transfer-yard';
       group.userData.previewDirection = [.52, .31, 1];
-      if (systemId !== faction) field.group.rotation.y = (group.userData.systemSeed & 3) * Math.PI / 2;
+      if (systemId !== faction) {
+        dressIndependentYard(field.group, group.userData.systemSeed);
+        field.group.rotation.y = (group.userData.systemSeed & 3) * Math.PI / 2;
+      }
       group.add(field.group);
       out = {
         group, field, ringGroup: field.group.getObjectByName('Centrifuge'),

@@ -157,6 +157,30 @@ function visit(ctx, systems, id) {
   for (const system of systems) system.update(1/60);
 }
 
+// Measure the actual load and trolley vertices in yard coordinates. A
+// different root orientation or seed label cannot manufacture variation.
+function quayLayout(tier) {
+  const geometry = tier.getObjectByName('station-paint').geometry;
+  const p = geometry.attributes.position;
+  const point = new T.Vector3();
+  function bounds(name) {
+    const box = new T.Box3();
+    for (const [start,end] of geometry.userData.fittings[name]) {
+      for (let i = start; i < end; i++) box.expandByPoint(point.fromBufferAttribute(p, i));
+    }
+    return box;
+  }
+  const left = bounds('port'), right = bounds('starboard'), hoist = bounds('trolley');
+  assert.ok(left.max.x < -1.4 && right.min.x > 1.4);
+  assert.ok(hoist.min.x >= -4.6 && hoist.max.x <= 4.6 && hoist.min.y > 13);
+  for (const box of [left,right]) {
+    assert.ok(Math.abs(box.min.y - 8.97) < .02, 'cargo seated on rack');
+    assert.ok(box.max.y < hoist.min.y && box.max.y > 10.5, 'crane clearance');
+    assert.ok(box.min.z > 10 && box.max.z < 19, 'lead-in clear');
+  }
+  return [left.max.y, right.max.y, hoist.min.x];
+}
+const layouts = [new Set(),new Set()];
 const ctx = context('blackstation');
 const systems = [initStation(ctx), initGate(ctx), initLandmarks(ctx)];
 const places = Object.entries(SYSTEMS).filter(([,s]) => s.faction === 'independent');
@@ -166,6 +190,10 @@ for (const [id, def] of places) {
   ctx.world.mystery = { visited: [site.id] };
   visit(ctx, systems, id);
   const station = ctx.scene.getObjectByName('independent-station');
+  const [near, far] = station.getObjectByName('transfer-yard').children.map(quayLayout);
+  near.forEach((value,i) => assert.ok(Math.abs(value - far[i]) < .15, 'matching cargo at distance'));
+  layouts[0].add(near.join());
+  layouts[1].add(far.join());
   const gates = ctx.scene.getObjectsByProperty('name','independent-gate');
   const landmark = ctx.scene.getObjectByName('independent-' + site.kind);
   assert.deepEqual(station.position.toArray(), def.station.position);
@@ -176,6 +204,8 @@ for (const [id, def] of places) {
   assert.deepEqual(landmark.position.toArray(), site.position);
   assert.equal(landmark.getObjectByName(site.kind + '-light').material.color.r, DIM);
 }
+for (const tier of layouts) assert.equal(tier.size, places.length);
+console.log('Distinct local yard layouts, near/far', layouts.map(t => t.size));
 const disposed = new Map();
 for (const name of ['transfer-yard', 'guild-track', 'independent-wreck']) {
   ctx.scene.getObjectByName(name).traverse(o => {
