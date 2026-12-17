@@ -1,3 +1,9 @@
+## Hollow Reach fleet and scenery (#526)
+
+The six ships use 19 levels of detail across the fleet, shared by both liveries. The stations and gates serve Hollow Reach, The Hush and The Verge. The Quiet Beacon and The First Wreck occupy their original sites. The faction’s generic monument and anomaly are available in Models. Named story landmarks in The Hush and The Verge keep their own designs.
+
+Run `npm run test:hollow-ships` and `npm run test:hollow-places` for the fleet and orbital checks. See the [ship](ShipAssetPipeline.md), [station](StationAssetPipeline.md), [gate](GateAssetPipeline.md) and [landmark](LandmarkAssetPipeline.md) guides for rebuild steps.
+
 ## Independent fleet and scenery (#525)
 
 Implemented locally. The six hulls share 19 compressed ship models across both liveries. The station, gate, wreck, beacon, monument and anomaly use the same weathered finishes. Existing routes, landmark placements and ship balance remain unchanged.

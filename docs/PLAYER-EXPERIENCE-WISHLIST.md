@@ -1,5 +1,9 @@
 # RIMWARD Player-Experience Wishlist
 
+## Hollow Reach ships and objects
+
+Implemented locally (#526). Search **Hollow Reach** in **Models** to compare the six ships, then switch on **Pirate livery**. Look for the Ace’s low receiver between the vanes and the Freighter’s four shielded holds. In flight, approach the Quiet Beacon from below to see how its mast grips a broken asteroid. Reduced motion holds the receivers and gate shutters still.
+
 ## Independent ships and objects
 
 Implemented locally (#525). Search **Independent** in **Models** to compare six civilian hulls and their secondhand repairs. Switch on **Pirate livery** to see the alternate paint. Look for the Cutter’s recessed salvage jaws, the Freighter’s cargo lift and the patched service yard. Reduced motion holds the machinery still.
