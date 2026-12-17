@@ -49,6 +49,41 @@ a re-authoring round while every gate stayed green.
 
 ## 1. What builds a ship now
 
+### Hollow Reach (#526)
+
+The six packed Blender 5.2 scenes in `assets-source/ships/hollow/` are
+the editable masters. The compact dishes include the revised upright
+Ace mount. Its swept vanes move while its dish stays fixed. Keep the
+named drive core meshes, parenting and bearing properties intact. The
+exporter samples the original rotation axes and reads the frame periods
+and angles from the saved scene. Frame 1 holds the rest pose at 24 fps.
+
+From the repository root, with Blender 5.2 on PATH, run
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P scripts/export-hollow.py
+npm run build:hollow-ships
+npm run build:hollow-ships -- --check
+npm run test:hollow-ships
+npm run ships:measure -- hollow
+npm run ships:validate
+```
+
+The exporter writes ignored intermediates to `out/hollow/` for ships
+and orbital models. Append `-- light ace` to the Blender command to
+refresh only those two scenes. The generic ship builder dispatches
+to the same exporter. The old Python sculpts document Wave 14.
+
+The ship packer bakes ceramic variation into vertex color. All 19 GLBs
+use the three mechanical surface batches, per-instance livery and shared
+joint layout across levels. Keep each drive attached to its own core.
+Check the mast supports at distance, especially the forward receiver
+pair on the Freighter. The original flight lengths in class order are
+7.04230, 7.54595, 11.06382, 17.54303, 32.61461 and 47.44911 units.
+The Freighter is already authored at flight scale. The packer compensates
+for the existing 0.6 runtime multiplier exactly once. Collision proxies
+follow the changed widths and heights through the regular bounds path.
+
 ### Independent fleet and orbitals (#525)
 
 Edit the six scenes in `assets-source/ships/independent/`, the station and
@@ -258,7 +293,7 @@ look like a toy.
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b \
   -P scripts/build-ship-assets.py -- freehold --class=heavy,frigate
 
-# 2. compress the paths you rebuilt (Independent, Lamplighter, Assembly, Congregation, Gilded, Ferrous, Red Ledger, Freehold, Veridian and Beautiful are already compressed
+# 2. compress the paths you rebuilt (Hollow Reach, Independent, Lamplighter, Assembly, Congregation, Gilded, Ferrous, Red Ledger, Freehold, Veridian and Beautiful are already compressed
 #    by their own generators and the compressor skips them)
 node scripts/compress-ship-assets.mjs freehold/heavy freehold/frigate
 

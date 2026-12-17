@@ -3,11 +3,11 @@
 // loaded LOD levels (including clone slots never bound to a mesh), while
 // shared templates, geometries, textures, base material sets, and active
 // sibling ships stay untouched.
+import { registerHooks } from 'node:module';
 import { readFile } from 'node:fs/promises';
 
 const THREE = await import('three');
 const {
-  NPC_FACTIONS, NPC_SHIP_ASSETS,
   configureShipAssetFileReader,
   primeShipAsset,
   buildShipAsset,
@@ -175,13 +175,31 @@ try {
     && clonesOf(shipE).every((material) => disposesOf(materialDisposes, material) === 0));
 
   // ---- Ordinary faction: shared materials, no private clones ---------------
-  // Independent now owns private rig uniforms. Exercise the shared atlas
-  // contract on a non-animated, non-mechanical ship.
-  const { hasMechanicalRig } = await import('../src/systems/mechanical-ships.js');
-  const atlasFaction = NPC_FACTIONS.find(f => !hasMechanicalRig(f) && !NPC_SHIP_ASSETS[f + ':light'].idleClip);
-  if (!atlasFaction) throw new Error('No shared-atlas ship available for the release test');
-  await primeShipAsset(atlasFaction, 'light', 'trader');
-  const shipF = buildShipAsset('light', atlasFaction, 'trader');
+  // Hollow Reach was the last static fleet. Exercise the shared-atlas
+  // contract with the legacy field GLBs, which still carry the three old
+  // slots and a physical drive mesh. Scope the empty rig registry to a
+  // second test-only module instance, never the live fleet or app loader.
+  const fixture = new URL('../src/systems/ship-assets.js?static-test', import.meta.url);
+  const hook = registerHooks({
+    resolve(specifier, context, next) {
+      if (context.parentURL === fixture.href && specifier === './mechanical-ships.js') {
+        return {
+          shortCircuit: true,
+          url: 'data:text/javascript,export const hasMechanicalRig=()=>false,createMechanicalShip=()=>{throw Error()}',
+        };
+      }
+      return next(specifier, context);
+    },
+  });
+  let atlas;
+  try {
+    atlas = await import(fixture.href);
+  } finally {
+    hook.deregister();
+  }
+  atlas.configureShipAssetFileReader(path => readAsset(path.replace('/hollow/', '/unknowables/')));
+  await atlas.primeShipAsset('hollow', 'light', 'trader');
+  const shipF = atlas.buildShipAsset('light', 'hollow', 'trader');
   holder.add(shipF);
   await waitFor(() => shipF.userData.loadedLods.size === 3, 'ordinary faction lower LODs');
   // The thruster plume (thruster-fx.js) is the one instance-owned material
@@ -194,14 +212,18 @@ try {
   const sharedF = allF.filter((material) => !isPlume(material));
   pin('ordinary faction ship owns no private clone set', !shipF.userData.privateMaterials);
   pin('ordinary faction ship carries its plume material pair', plumeF.length === 2 && sharedF.length > 0);
-  releaseShipAsset(shipF);
+  atlas.releaseShipAsset(shipF);
   pin('ordinary faction release disposes no shared materials',
     sharedF.every((material) => disposesOf(materialDisposes, material) === 0));
   pin('ordinary faction release disposes its plume materials exactly once',
     plumeF.every((material) => disposesOf(materialDisposes, material) === 1));
-  const shipG = buildShipAsset('light', atlasFaction, 'trader');
+  const shipG = atlas.buildShipAsset('light', 'hollow', 'trader');
   holder.add(shipG);
   pin('ordinary faction shared materials still usable', !!shipG.userData.shipVisual);
+
+  pin('ordinary faction shares its actual surface instances',
+    sharedF.every(m => attachedMaterials(shipG).includes(m)));
+  atlas.releaseShipAsset(shipG);
 
   pin('no geometry disposed across all scenarios', geometryDisposes.size === 0);
   pin('no texture disposed across all scenarios', textureDisposes.size === 0);

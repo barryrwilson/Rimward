@@ -6,7 +6,8 @@ import { MeshoptSimplifier } from 'meshoptimizer';
 function simplify({ g, dims }, level) {
   const cost = g.index.count / 3;
 
-  const target = Math.max(12, Math.ceil(dims[0] * [850, 260, 98, 54][level]));
+  const density = g.userData.fineDetail ? [280, 130, 78, 54] : [850, 260, 98, 54];
+  const target = Math.max(12, Math.ceil(dims[0] * density[level]));
   if (target >= cost) return g;
   const { position, normal } = g.attributes;
   // The three stacked crane bearings have shallow overlap. Preserve four
@@ -21,7 +22,7 @@ function simplify({ g, dims }, level) {
   }
   const [index] = MeshoptSimplifier.simplifyWithAttributes(
     new Uint32Array(g.index.array), position.array, 3, normal.array, 3, [.006, .006, .006],
-    lock, target * 3, [.005, .025, .09, .18][level], ['Permissive'],
+    lock, target * 3, [g.userData.fineDetail ? .016 : .005, .025, .09, .18][level], ['Permissive'],
   );
   if (!index.length || index.length >= g.index.count) return g;
   const [remap, count] = MeshoptSimplifier.compactMesh(index);
@@ -118,6 +119,7 @@ export function selectParts({ pieces, length }, lod, limit) {
     if (p.joint) score *= 4;
     if (p.surface) score *= 8;
     if (p.structural) score += 1000;
+    if (p.g.userData.priority) score += p.g.userData.priority;
     if (/^(Standby arc|Ignition collar|Radiator hinge|Survey arm|Radar bearing|King pin|Lifting line|Hoist)/.test(p.g.name)) score += 20;
     if (!lod && /^(IN-\d+|[A-Z] +\d+|K18|Argo|Mistral|A06|Donor door)/.test(p.g.name)) score += 10;
     if (/^Retainer\.00[23]$/.test(p.g.name)) score += 1;
@@ -143,7 +145,7 @@ export function selectParts({ pieces, length }, lod, limit) {
   const packed = [...keep];
   const joints = new Set(packed.map(p => p.joint));
   if (pieces.some(p => !joints.has(p.joint)) || options.some(p => p.structural && !keep.has(p))) {
-    throw Error('Missing Independent drive attachment or mechanism at LOD ' + lod);
+    throw Error('Missing drive attachment or mechanism at LOD ' + lod);
   }
   return packed;
 }
