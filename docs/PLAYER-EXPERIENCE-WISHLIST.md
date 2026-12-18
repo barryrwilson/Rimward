@@ -4,7 +4,7 @@
 
 Implemented locally (#537). Turn on **Show FPS** in **Settings** to see your frame rate in a corner during play. The game remembers your choice.
 
-In progress (#545). Make flight smoother at 1080p while preserving the sky, ship detail, antialiasing and simulation. The first goal is 30 FPS in ordinary flight on the reference RTX 3050 laptop.
+Verified locally (#545). At native 1080p with 4× antialiasing, quiet flight on the reference laptop exceeded the 30 FPS goal on both Intel UHD and the RTX 3050. Combat and jumps can still stutter.
 
 ## Nearby combat sounds
 

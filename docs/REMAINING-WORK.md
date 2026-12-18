@@ -1,6 +1,8 @@
 ## Gameplay frame time (#545)
 
-In progress locally. The renderer caches the smooth sky per system and skips unused depth copies between passes. Fine stardust still renders at native resolution. Run `npm run test:celestial-profiles` for cache recovery and 4× MSAA checks. The 30 FPS target in ordinary flight on the reference RTX 3050 still needs verification.
+Verified locally. The renderer caches the smooth sky per system and skips unused depth copies. Fine stardust still renders at native resolution. Run `npm run test:celestial-profiles` for cache recovery and 4× MSAA checks.
+
+In 60-second Chrome samples at native 1080p with **Show FPS** on, the reference laptop’s default Intel UHD improved from 12.0 to 52.6 FPS in quiet flight and from 11.0 to 38.0 near the station. With Chrome using the RTX 3050 Laptop GPU, the same views averaged 144.0 and 141.1 FPS. Slow frames still occur, especially in combat and during jumps.
 
 ## Optional FPS counter (#537)
 
