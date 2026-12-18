@@ -26,6 +26,7 @@ import { formatRoleSummaryBadge, renderDrydockTabs } from './outfitting-desk.js'
 /** Desk panes. Digit 1 Hangar, Digit 2 Yard. Not dock services. */
 export const SHIPYARD_PANE_HANGAR = 'hangar';
 export const SHIPYARD_PANE_BUY = 'buy';
+export const HANGAR_RENAME_ID = 'shipyard-rename-name';
 
 export const SWITCH_REFUSE_LINES = Object.freeze({
   'not-docked': 'Dock first to switch hulls.',
@@ -772,12 +773,26 @@ function renderHangarPane(h, btn, panel, ctx, ui, redraw) {
       if (ui.renamePendingId === row.id) {
         const rBox = h('div', 'shipyard-rename-row', card);
         const inp = document.createElement('input');
+        inp.id = HANGAR_RENAME_ID;
         inp.type = 'text';
         inp.maxLength = NAME_MAX;
         inp.className = 'drydock-text-input';
         inp.value = typeof ui.renameDraft === 'string' ? ui.renameDraft : name;
         inp.setAttribute('aria-label', `Rename ${name}`);
         inp.addEventListener('input', () => { ui.renameDraft = inp.value; });
+        const cancel = () => {
+          cancelRenamePending(ui);
+          redraw();
+        };
+        inp.addEventListener('keydown', (e) => {
+          // Keep native editing, including Space and selection. Let keyup
+          // bubble so controls can release keys held before focus moved here.
+          e.stopPropagation();
+          if (e.key === 'Escape' && !e.isComposing && !e.repeat) {
+            e.preventDefault();
+            cancel();
+          }
+        });
         rBox.appendChild(inp);
         btn(rBox, 'Save name', () => {
           const res = renameHangarHull(ctx, row.id, ui.renameDraft ?? inp.value);
@@ -786,15 +801,15 @@ function renderHangarPane(h, btn, panel, ctx, ui, redraw) {
           ui.notice = res.ok ? `Renamed hull to "${res.name}".` : 'Enter a valid hull name.';
           redraw();
         }, 'drydock-mini-btn');
-        btn(rBox, 'Cancel', () => {
-          cancelRenamePending(ui);
-          redraw();
-        }, 'drydock-mini-btn');
+        btn(rBox, 'Cancel', cancel, 'drydock-mini-btn');
       } else {
         btn(card, 'Rename', () => {
           ui.renamePendingId = row.id;
           ui.renameDraft = name;
           redraw();
+          const input = document.getElementById(HANGAR_RENAME_ID);
+          input?.focus();
+          input?.select();
         }, 'drydock-mini-btn shipyard-rename-btn');
       }
     }

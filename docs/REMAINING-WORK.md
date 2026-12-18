@@ -1,3 +1,7 @@
+## Hangar rename shortcuts (#547)
+
+Implemented locally. Rename focuses the selected hull’s name and keeps the selection across station redraws. Editing leaves keyboard shortcuts idle and still releases held controls. Run `npm run test:outfitting-phase2` for the two-hull regression.
+
 ## Gameplay frame time (#545)
 
 Verified locally. The renderer caches the smooth sky per system and skips unused depth copies. Fine stardust still renders at native resolution. Run `npm run test:celestial-profiles` for cache recovery and 4× MSAA checks.

@@ -43,7 +43,7 @@ import { lamplighterStation } from './stations/lamplighter.js';
 import { independentStation } from './stations/independent.js'; // wave 46: the placeholder loses its live sites
 import { hollowStation } from './stations/hollow.js';
 import { isBeautiful, ORGANIC, organicMaterials, makeStarfishArmGeometry, makeWebGeometry, makeOrganicVeinTexture, makeOrganicGlowTexture, tagSway, tagBreath, tagPulse, collectOrganic, animateOrganic } from './organic.js'; // wave 27: Beautiful Ones grown station
-import { renderShipyardDesk, handleShipyardDigit, setShipyardPane, cancelYardPending, cancelGraftPending, cancelTrainPending, cancelSellPending, cancelClaimPending, cancelRenamePending, claimedDockNotice, resetShipyardSale, SHIPYARD_PANE_HANGAR, SHIPYARD_PANE_BUY } from './shipyard-desk.js';
+import { renderShipyardDesk, handleShipyardDigit, setShipyardPane, cancelYardPending, cancelGraftPending, cancelTrainPending, cancelSellPending, cancelClaimPending, cancelRenamePending, claimedDockNotice, resetShipyardSale, HANGAR_RENAME_ID, SHIPYARD_PANE_HANGAR, SHIPYARD_PANE_BUY } from './shipyard-desk.js';
 import {
   DRYDOCK_TABS,
   renderOutfittingDesk,
@@ -11032,8 +11032,9 @@ export function initStation(ctx) {
     releaseJobsPress();
     if (ui.service !== 'market' || !ctx.flags.docked) ui.bulk = null;
     const focused = document.activeElement;
-    const focusId = focused?.id?.startsWith('market-bulk-') || focused?.id === 'market-memory-toggle' ? focused.id : null;
-    const range = focused?.id === 'market-bulk-quantity'
+    const focusId = focused?.id === HANGAR_RENAME_ID || focused?.id?.startsWith('market-bulk-')
+      || focused?.id === 'market-memory-toggle' ? focused.id : null;
+    const range = focusId === HANGAR_RENAME_ID || focusId === 'market-bulk-quantity'
       ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
     const oldPanel = renderedPanel;
     const sameView = !!oldPanel && renderedView === view;

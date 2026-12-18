@@ -1,5 +1,9 @@
 # RIMWARD Player-Experience Wishlist
 
+## Renaming owned ships
+
+Implemented locally (#547). In **Drydock → Hangar**, choose **Rename** to select the current name and start typing. **Save name** changes only that ship. **Cancel** or **Esc** keeps its old name.
+
 ## In-flight frame rate
 
 Implemented locally (#537). Turn on **Show FPS** in **Settings** to see your frame rate in a corner during play. The game remembers your choice.
