@@ -1,3 +1,7 @@
+## Optional FPS counter (#537)
+
+Implemented locally. **Show FPS** defaults off and persists with the other client settings. The counter measures completed main scene renders over at least half a second and starts fresh after a pause, tab switch or graphics context loss. The sampling and settings tests run in `npm run test:boot`.
+
 ## Local combat sounds (#531)
 
 Implemented locally. NPC combat effects play at full level within 100 units, then fade to silence at 800 units. NPC mining and pod collection produced no sound in the baseline and remain silent. Run `npm run test:weapon-sfx-bio` for distance, moving listener and player feedback checks.

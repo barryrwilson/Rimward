@@ -316,6 +316,7 @@ export function createCtx({ scene, camera, renderer }) {
       muted: false, // song.js runs silent when true
       hudAlerts: false, // optional HUD ticks + reticleLock; mute still zeros master
       hints: true, // onboarding.js one-time hint overlays on/off
+      showFps: false, // corner readout of completed gameplay renders
       mouseSensitivity: 1, // helm gain after reticle clamp; 1 = live feel
       mouseDeadzone: DEFAULT_MOUSE_DEADZONE, // 0..0.20 radial center deadzone
       mouseCurve: DEFAULT_MOUSE_CURVE, // 1.0..2.5 power curve past deadzone
