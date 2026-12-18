@@ -4,6 +4,8 @@
 
 Implemented locally (#537). Turn on **Show FPS** in **Settings** to see your frame rate in a corner during play. The game remembers your choice.
 
+In progress (#545). Make flight smoother at 1080p while preserving the sky, ship detail, antialiasing and simulation. The first goal is 30 FPS in ordinary flight on the reference RTX 3050 laptop.
+
 ## Nearby combat sounds
 
 Implemented locally (#531). Gunfire and explosions from other ships fade as you fly away. You still hear your own weapons, hits, mining laser and pod pickups.

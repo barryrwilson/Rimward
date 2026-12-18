@@ -13,6 +13,7 @@ import { createCtx } from '../src/core/ctx.js';
 import { SYSTEMS } from '../src/game/state.js';
 import { AUTHORED_SYSTEMS } from '../src/game/authored-systems.js';
 import { createCosmicSkyDome } from '../src/systems/celestial-sky.js';
+import { createPostFx } from '../src/systems/postfx.js';
 import {
   resolveCelestialProfile,
   AUTHORED_PROFILES,
@@ -486,6 +487,33 @@ try {
   } finally {
     Math.random = realRandom;
   }
+}
+
+// #545: instantiate Three's composer, including its cloned second target.
+{
+  const renderer = {
+    capabilities: { isWebGL2: true },
+    getSize: size => size.set(1920, 1080),
+    getPixelRatio: () => 1,
+  };
+  const fx = createPostFx(renderer, new THREE.Scene(), new THREE.PerspectiveCamera(), {
+    bgScene: new THREE.Scene(),
+    bgCamera: new THREE.PerspectiveCamera(),
+  });
+  assert.ok(fx.enabled);
+  const { composer } = fx;
+  const [sky, world] = composer.passes;
+  check(sky.clearDepth && world.clearDepth && !world.clear,
+    'world starts with fresh depth while retaining sky color');
+  for (const [w, h] of [[1920, 1080], [1280, 720]]) {
+    fx.setSize(w, h);
+    for (const t of [composer.readBuffer, composer.writeBuffer]) {
+      check(t.width === w && t.height === h && t.samples === 4 && t.texture.type === THREE.HalfFloatType &&
+        t.depthBuffer && !t.depthTexture && t.resolveDepthBuffer === false,
+        'HDR composer retains full resolution and 4x depth testing with color-only resolve');
+    }
+  }
+  fx.dispose();
 }
 
 console.log('');

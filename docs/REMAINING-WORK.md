@@ -1,3 +1,7 @@
+## Gameplay frame time (#545)
+
+In progress locally. The renderer caches the smooth sky per system and skips unused depth copies between passes. Fine stardust still renders at native resolution. Run `npm run test:celestial-profiles` for cache recovery and 4× MSAA checks. The 30 FPS target in ordinary flight on the reference RTX 3050 still needs verification.
+
 ## Optional FPS counter (#537)
 
 Implemented locally. **Show FPS** defaults off and persists with the other client settings. The counter measures completed main scene renders over at least half a second and starts fresh after a pause, tab switch or graphics context loss. The sampling and settings tests run in `npm run test:boot`.

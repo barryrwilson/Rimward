@@ -96,6 +96,10 @@ export function createPostFx(renderer, scene, camera, opts = {}) {
         {
           type: THREE.HalfFloatType,
           samples: 4,
+          // Each scene uses its own depth test and clears depth before drawing.
+          // Transit, bloom and output sample only color. Keep MSAA depth in the
+          // renderbuffer and skip its unused single-sample copy on both targets.
+          resolveDepthBuffer: false,
         },
       );
 
