@@ -12,6 +12,8 @@ import { installDomStubs } from './lib/boot-harness.mjs';
 import { createCtx } from '../src/core/ctx.js';
 import { SYSTEMS } from '../src/game/state.js';
 import { AUTHORED_SYSTEMS } from '../src/game/authored-systems.js';
+import { createCosmicSkyDome } from '../src/systems/celestial-sky.js';
+import { createPostFx } from '../src/systems/postfx.js';
 import {
   resolveCelestialProfile,
   AUTHORED_PROFILES,
@@ -402,6 +404,116 @@ try {
   THREE.BufferGeometry.prototype.dispose = origGeoDispose;
   THREE.Material.prototype.dispose = origMatDispose;
   THREE.Texture.prototype.dispose = origTexDispose;
+}
+
+// #545: exercise the actual CubeCamera with a recording renderer. Pixel parity
+// and seamless sampling still require a real WebGL run.
+{
+  const outer = {};
+  let target = outer, face = 3, level = 1;
+  const draws = [];
+  const gl = {
+    FRAMEBUFFER_COMPLETE: 1,
+    checkFramebufferStatus: () => 1,
+    isContextLost: () => false,
+  };
+  const renderer = {
+    capabilities: { isWebGL2: true },
+    extensions: { has: () => true },
+    coordinateSystem: THREE.WebGLCoordinateSystem,
+    xr: { enabled: true },
+    getContext: () => gl,
+    getRenderTarget: () => target,
+    getActiveCubeFace: () => face,
+    getActiveMipmapLevel: () => level,
+    setRenderTarget(t, f = 0, l = 0) { target = t; face = f; level = l; },
+    render(sphere) { draws.push({ target, face, sphere }); },
+  };
+  const restored = () => target === outer && face === 3 && level === 1 && renderer.xr.enabled;
+  Math.random = () => { throw Error('sky cache consumed gameplay randomness'); };
+  try {
+    const dome = createCosmicSkyDome();
+    const { mesh } = dome;
+    const { uniforms, defines } = mesh.material;
+    dome.applyProfile(pass1.get('freehold').sky);
+    mesh.onBeforeRender(renderer);
+    const { target: cube, sphere } = draws[0];
+    assert.deepEqual(draws.map(d => d.face), [0, 1, 2, 3, 4, 5]);
+    check(restored(), 'sky capture restores render target, cube face, mip level and XR');
+    check(cube.texture.type === THREE.HalfFloatType && !cube.depthBuffer &&
+      uniforms.uSkyMap.value === cube.texture && defines.SKY_CACHED, 'sky reads the HDR capture');
+    check(sphere !== mesh && sphere.geometry === mesh.geometry && sphere.material.defines.SKY_BAKE,
+      'only an isolated sphere renders to the cube');
+    mesh.rotation.y += 0.5;
+    mesh.onBeforeRender(renderer);
+    check(draws.length === 6 && sphere.rotation.y === 0, 'drift does not invalidate or rotate the capture');
+    dome.applyProfile(pass1.get('veil').sky);
+    mesh.onBeforeRender(renderer);
+    check(draws.length === 12 && draws[11].target === cube &&
+      sphere.material.uniforms.uNebulaPrimary.value.getHex() === pass1.get('veil').sky.nebulaPrimary,
+      'system change refreshes radiance in place with the destination palette');
+
+    gl.checkFramebufferStatus = () => 0;
+    dome.applyProfile(pass1.get('freehold').sky);
+    mesh.onBeforeRender(renderer);
+    check(restored() && !defines.SKY_CACHED && !uniforms.uSkyMap.value && draws.length === 12,
+      'incomplete framebuffer falls back without sampling stale sky');
+    gl.checkFramebufferStatus = () => 1;
+    renderer.capabilities = { isWebGL2: true };
+    mesh.onBeforeRender(renderer);
+    check(draws.length === 18 && uniforms.uSkyMap.value !== cube.texture && defines.SKY_CACHED,
+      'context recovery rebakes before the next draw, even while paused');
+    let freed = 0;
+    for (const obj of [draws[17].target, draws[17].sphere.material, mesh.geometry, mesh.material]) {
+      obj.addEventListener('dispose', () => freed++);
+    }
+    dome.dispose();
+    check(freed === 4, 'disposal releases the cache, both materials and shared geometry exactly once');
+
+    const fallback = createCosmicSkyDome();
+    renderer.extensions.has = () => false;
+    fallback.mesh.onBeforeRender(renderer);
+    check(draws.length === 18 && !fallback.mesh.material.defines.SKY_CACHED,
+      'no float color buffer uses the procedural shader');
+    renderer.capabilities = { isWebGL2: true };
+    renderer.extensions.has = () => true;
+    let attempts = 0;
+    renderer.render = () => { attempts++; throw Error('interrupted draw'); };
+    fallback.mesh.onBeforeRender(renderer);
+    fallback.mesh.onBeforeRender(renderer);
+    check(restored() && attempts === 1 && !fallback.mesh.material.defines.SKY_CACHED,
+      'interrupted capture restores renderer state and avoids a per-frame retry');
+    fallback.dispose();
+  } finally {
+    Math.random = realRandom;
+  }
+}
+
+// #545: instantiate Three's composer, including its cloned second target.
+{
+  const renderer = {
+    capabilities: { isWebGL2: true },
+    getSize: size => size.set(1920, 1080),
+    getPixelRatio: () => 1,
+  };
+  const fx = createPostFx(renderer, new THREE.Scene(), new THREE.PerspectiveCamera(), {
+    bgScene: new THREE.Scene(),
+    bgCamera: new THREE.PerspectiveCamera(),
+  });
+  assert.ok(fx.enabled);
+  const { composer } = fx;
+  const [sky, world] = composer.passes;
+  check(sky.clearDepth && world.clearDepth && !world.clear,
+    'world starts with fresh depth while retaining sky color');
+  for (const [w, h] of [[1920, 1080], [1280, 720]]) {
+    fx.setSize(w, h);
+    for (const t of [composer.readBuffer, composer.writeBuffer]) {
+      check(t.width === w && t.height === h && t.samples === 4 && t.texture.type === THREE.HalfFloatType &&
+        t.depthBuffer && !t.depthTexture && t.resolveDepthBuffer === false,
+        'HDR composer retains full resolution and 4x depth testing with color-only resolve');
+    }
+  }
+  fx.dispose();
 }
 
 console.log('');

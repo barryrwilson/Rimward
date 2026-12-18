@@ -4,6 +4,8 @@
 
 Implemented locally (#537). Turn on **Show FPS** in **Settings** to see your frame rate in a corner during play. The game remembers your choice.
 
+Verified locally (#545). At native 1080p with 4× antialiasing, quiet flight on the reference laptop exceeded the 30 FPS goal on both Intel UHD and the RTX 3050. Combat and jumps can still stutter.
+
 ## Nearby combat sounds
 
 Implemented locally (#531). Gunfire and explosions from other ships fade as you fly away. You still hear your own weapons, hits, mining laser and pod pickups.
