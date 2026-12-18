@@ -275,6 +275,7 @@ function frameLoop() {
 
   if (lastPausedState !== ctx.flags.paused) {
     lastPausedState = ctx.flags.paused;
+    if (lastPausedState) ctx.settingsApi.resetFps();
     needsRender = true;
   }
 
@@ -322,6 +323,10 @@ function frameLoop() {
   lastRenderWallMs = frameWallMs;
   if (!contextLost && isRendererContextLost()) {
     onContextLost(null);
+  }
+  // Time completed composites once, excluding paused warmup and idle heartbeats.
+  if (ctx.settings.showFps && !ctx.flags.paused && !contextLost) {
+    ctx.settingsApi.recordFrame(performance.now());
   }
 }
 renderer.setAnimationLoop(frameLoop);
@@ -652,6 +657,7 @@ function onContextLost(e) {
     return;
   }
   contextLost = true;
+  ctx.settingsApi.resetFps();
   recoveryAttempts = 0;
   // Hide the dead canvas immediately so Chrome never paints its white broken-canvas
   // surface + corner icon over the dark #000 page background.
@@ -767,7 +773,11 @@ function handleWakeOrFocus() {
 }
 
 attachCanvasListeners(renderer.domElement);
-document.addEventListener('visibilitychange', handleWakeOrFocus);
+document.addEventListener('visibilitychange', () => {
+  // A hidden tab can suspend the animation loop without another callback.
+  ctx.settingsApi.resetFps();
+  handleWakeOrFocus();
+});
 window.addEventListener('focus', handleWakeOrFocus);
 
 // Fatal trap (index.html): errors after this flag are mid-session, not startup.

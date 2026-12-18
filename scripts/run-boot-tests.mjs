@@ -150,6 +150,8 @@ const BOOT_TESTS = [
   ['--import', CSS_STUB, 'scripts/issue-504-war-lockout-restitution-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-505-war-quarry-traffic-markers-test.mjs'],
   ['--import', CSS_STUB, 'scripts/issue-506-war-economy-balance-test.mjs'],
+  ['scripts/issue-537-fps-test.mjs'],
+  ['--import', CSS_STUB, 'scripts/issue-537-fps-settings-test.mjs'],
 ];
 
 for (let i = 0; i < BOOT_TESTS.length; i++) {
