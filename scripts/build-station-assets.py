@@ -38,6 +38,10 @@ LOD_FEATURES = {'lod0': 3, 'lod1': 2, 'lod2': 1}
 MAX_RADIUS_XZ = 31.8
 MIN_Y = -25.8
 MAX_Y = 32.5
+# Unified X4 mega-station envelope (scaled 8x at runtime -> ~1,340 u / ~4.9 km across)
+MEGA_RADIUS_XZ = 84.0
+MEGA_MIN_Y = -48.0
+MEGA_MAX_Y = 54.0
 
 
 def rgba(hex_value, alpha=1.0):
@@ -164,7 +168,7 @@ def join_parts(parts, name, parent, weighted_normals=False, smooth_angle=None):
     return merged
 
 
-def clamp_envelope_check(faction, lod, meshes):
+def clamp_envelope_check(faction, lod, meshes, mega=False):
     """Fail build loudly if any station mesh breaches the docking envelope."""
     bpy.context.view_layer.update()
     lo = Vector((math.inf, math.inf, math.inf))
@@ -184,11 +188,14 @@ def clamp_envelope_check(faction, lod, meshes):
             hi.y = max(hi.y, ty)
             hi.z = max(hi.z, tz)
     max_xz = max(abs(lo.x), abs(hi.x), abs(lo.z), abs(hi.z))
+    lim_xz = MEGA_RADIUS_XZ if mega else MAX_RADIUS_XZ
+    lim_y0 = MEGA_MIN_Y if mega else MIN_Y
+    lim_y1 = MEGA_MAX_Y if mega else MAX_Y
     print(f'  [{faction}/{lod}] bounds: x[{lo.x:.2f},{hi.x:.2f}] y[{lo.y:.2f},{hi.y:.2f}] z[{lo.z:.2f},{hi.z:.2f}]', flush=True)
-    if max_xz > MAX_RADIUS_XZ or lo.y < MIN_Y or hi.y > MAX_Y:
+    if max_xz > lim_xz or lo.y < lim_y0 or hi.y > lim_y1:
         raise RuntimeError(
             f'{faction}/{lod} exceeds station envelope! '
-            f'max_xz={max_xz:.2f} (<= {MAX_RADIUS_XZ}), y=[{lo.y:.2f},{hi.y:.2f}] (in [{MIN_Y},{MAX_Y}])'
+            f'max_xz={max_xz:.2f} (<= {lim_xz}), y=[{lo.y:.2f},{hi.y:.2f}] (in [{lim_y0},{lim_y1}])'
         )
 
 
@@ -245,7 +252,11 @@ def build_station(faction, lod):
 
     meta = builder.build(buckets, mats, detail) or {}
     ring_y = float(meta.get('ring_y', 0.0))
-    beacon_y = float(meta.get('beacon_y', 31.0))
+    beacon_pos = meta.get('beacon_pos')
+    if beacon_pos is not None:
+        bx, by, bz = (float(beacon_pos[0]), float(beacon_pos[1]), float(beacon_pos[2]))
+    else:
+        bx, by, bz = (0.0, float(meta.get('beacon_y', 31.0)), 0.0)
 
     # Paint vertex colors before joining
     paint_station_parts(buckets['hull'], skin, is_glow=False)
@@ -268,7 +279,8 @@ def build_station(faction, lod):
 
     beacon = bpy.data.objects.new('RIMWARD_BEACON', None)
     bpy.context.collection.objects.link(beacon)
-    beacon.location = (0.0, 0.0, beacon_y)
+    # Station Three.js Y-up (bx, by, bz) -> Blender Z-up (bx, -bz, by)
+    beacon.location = (bx, -bz, by)
     beacon.parent = root
 
     use_wn = not (is_organic or is_field)
@@ -285,7 +297,7 @@ def build_station(faction, lod):
     merged_meshes.append(join_parts(buckets['ring_glaze'], 'RIMWARD_RING_GLAZE', ring_group, weighted_normals=False, smooth_angle=org_smooth))
     merged_meshes.append(join_parts(buckets['ring_field'], 'RIMWARD_RING_FIELD', ring_group, weighted_normals=False))
 
-    clamp_envelope_check(faction, lod, merged_meshes)
+    clamp_envelope_check(faction, lod, merged_meshes, mega=bool(meta.get('mega', False)))
     tris = sum(len(m.data.polygons) for m in merged_meshes if m is not None)
     verts = sum(len(m.data.vertices) for m in merged_meshes if m is not None)
     print(f'  [{faction}/{lod}] verts={verts} polys={tris}', flush=True)
