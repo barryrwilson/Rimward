@@ -5,6 +5,11 @@
 
 import * as THREE from 'three';
 import { ORE_TYPES, ORE_KEYS, COMMODITIES, U, miningLaserFor } from './state.js';
+import { PHY } from './physics.js';
+import { collectBodies } from './collision.js';
+import { planApPath, sphereChordHit } from './ap-path.js';
+import { isTravelActive, stationProximityBrake } from './travel-drive.js';
+import { applyAvoidBias, appendSunBody } from '../systems/npc.js';
 import {
   hasAutomineInstalled,
   bestFittedMiningMod,
@@ -21,9 +26,17 @@ const ALIGN_FULL = 0.92;
 const BRAKE_SPAN = 260;
 const HOLD_PAD = 8;
 const SCOOP_DWELL_MAX = 4.5;
+const TRANSIT_PLAN_DIST = 420;
+const TRAVEL_ENGAGE_MIN = 1200;
+const TRAVEL_HYSTERESIS = 450;
+const TRAVEL_HOLD_PAD = 650;
+const TRAVEL_COAST_DAMP = 1.15;
+const TRAVEL_ALIGN_ENGAGE = 0.94;
+const TRAVEL_ALIGN_HOLD = 0.90;
+const LOCAL_AVOID_CAP = 240;
 
 const CHANNEL_KEYS = Object.freeze([
-  'engaged', 'yaw', 'pitch', 'throttle', 'wantMine', 'reason', 'ore', 'phase',
+  'engaged', 'yaw', 'pitch', 'throttle', 'wantMine', 'wantTravel', 'reason', 'ore', 'phase',
 ]);
 
 export const AM_LINES = Object.freeze({
@@ -69,6 +82,8 @@ const BREAK_LINE = Object.freeze({
 });
 
 const _aim = new THREE.Vector3();
+const _rawAim = new THREE.Vector3();
+const _localAim = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _local = new THREE.Vector3();
 const _inv = new THREE.Quaternion();
@@ -78,11 +93,25 @@ const _hold = new THREE.Vector3();
 const _radial = new THREE.Vector3();
 const _toRock = new THREE.Vector3();
 const _scoopAnchor = new THREE.Vector3();
+const _amBodies = { count: 0, items: [] };
+const _amAvoidBodies = { count: 0, items: [] };
+const _playerLive = {
+  role: 'player',
+  id: -1,
+  object: null,
+  ai: { target: null },
+  avoidHits: 0,
+  state: { classKey: 'light' },
+};
 
 let steerArmed = true;
 let scoopWaitLeft = 0;
 let scoopWaiting = false;
 let scoopAnchorValid = false;
+let megaBypass = null;
+let megaBypassKey = '';
+let pathRockKey = '';
+let pathSign = 0;
 
 const consumedHostileFire = new WeakSet();
 
@@ -93,6 +122,7 @@ function emptyChannel() {
     pitch: 0,
     throttle: 0,
     wantMine: false,
+    wantTravel: false,
     reason: '',
     ore: 'all',
     phase: '',
@@ -118,6 +148,7 @@ function bindChannel(ctx) {
   }
   if (!Object.hasOwn(cur, 'reason')) cur.reason = '';
   if (!Object.hasOwn(cur, 'wantMine')) cur.wantMine = false;
+  if (!Object.hasOwn(cur, 'wantTravel')) cur.wantTravel = false;
   const normOre = normalizeAutomineOre(cur.ore);
   cur.ore = normOre || 'all';
   if (!Object.hasOwn(cur, 'phase') || typeof cur.phase !== 'string') cur.phase = '';
@@ -129,12 +160,148 @@ function zeroCmd(am) {
   am.pitch = 0;
   am.throttle = 0;
   am.wantMine = false;
+  am.wantTravel = false;
 }
 
 function resetScoopWait() {
   scoopWaitLeft = 0;
   scoopWaiting = false;
   scoopAnchorValid = false;
+}
+
+function resetTransitPath() {
+  megaBypass = null;
+  megaBypassKey = '';
+  pathRockKey = '';
+  pathSign = 0;
+}
+
+function filterAvoidBodies(src, dst, skipStation, targetRockId) {
+  let n = 0;
+  for (let i = 0; i < src.count; i++) {
+    const b = src.items[i];
+    if (!b) continue;
+    if (skipStation && (b.kind === 'station' || b.kind === 'station-box' || b.kind === 'station-ring')) continue;
+    if (b.kind === 'asteroid' && targetRockId !== undefined && b.id === targetRockId) continue;
+    dst.items[n++] = b;
+  }
+  dst.count = n;
+  return dst;
+}
+
+/**
+ * Clean 3D orbital bypass around mega-stations during inter-belt automine
+ * transit so the ship clears the 490 u halo rings + 600 u piers before
+ * engaging Travel Drive (or brakes smoothly to round a mid-sector station).
+ */
+function stepMegaStationBypass(p, gx, gy, gz, stPos, goalKey) {
+  if (!stPos || !posOk(stPos)) {
+    megaBypass = null;
+    megaBypassKey = '';
+    return null;
+  }
+  const clearR = Math.max(420, PHY.STATION_CYL_RADIUS * 2.7);
+  const arcR = clearR + 280;
+  const goalDistFromSt = Math.hypot(gx - stPos.x, gy - stPos.y, gz - stPos.z);
+  if (goalDistFromSt <= clearR + 80) {
+    megaBypass = null;
+    megaBypassKey = '';
+    return null;
+  }
+  if (megaBypassKey !== goalKey) {
+    megaBypass = null;
+    megaBypassKey = goalKey;
+  }
+
+  const sx = p.x - stPos.x;
+  const sy = p.y - stPos.y;
+  const sz = p.z - stPos.z;
+  const stDist = Math.hypot(sx, sy, sz);
+  const chordBlocked = sphereChordHit(
+    p.x, p.y, p.z, gx, gy, gz,
+    stPos.x, stPos.y, stPos.z, clearR,
+  ).hit;
+
+  if (megaBypass && megaBypass.length <= 1 && stDist >= clearR + 30 && !chordBlocked) {
+    megaBypass = null;
+    return null;
+  }
+
+  if (megaBypass) {
+    while (megaBypass.length > 0) {
+      const cur = megaBypass[0];
+      if (Math.hypot(p.x - cur.x, p.y - cur.y, p.z - cur.z) <= cur.r) {
+        megaBypass.shift();
+      } else {
+        break;
+      }
+    }
+    if (megaBypass.length === 0) megaBypass = null;
+  }
+
+  if (!megaBypass && chordBlocked) {
+    const pts = [];
+    if (sx > 120 && sx < 580 && Math.abs(sz) < 190 && Math.abs(sy) < 120) {
+      pts.push({ x: stPos.x + 820, y: stPos.y + 45, z: stPos.z, r: 190 });
+    }
+    const anchor = pts.length ? pts[0] : p;
+    let usx = anchor.x - stPos.x;
+    let usy = anchor.y - stPos.y;
+    let usz = anchor.z - stPos.z;
+    const usLen = Math.hypot(usx, usy, usz);
+    if (usLen > 1e-4) {
+      usx /= usLen; usy /= usLen; usz /= usLen;
+    } else {
+      usx = 1; usy = 0; usz = 0;
+    }
+
+    let ugx = gx - stPos.x;
+    let ugy = gy - stPos.y;
+    let ugz = gz - stPos.z;
+    const ugLen = Math.hypot(ugx, ugy, ugz) || 1;
+    ugx /= ugLen; ugy /= ugLen; ugz /= ugLen;
+
+    const dotSG = ugx * usx + ugy * usy + ugz * usz;
+    let px = ugx - dotSG * usx;
+    let py = ugy - dotSG * usy;
+    let pz = ugz - dotSG * usz;
+    const pLen = Math.hypot(px, py, pz);
+    if (pLen >= 0.2) {
+      px /= pLen; py /= pLen; pz /= pLen;
+    } else {
+      px = 0; py = 1; pz = 0;
+    }
+
+    let c1x = usx * 0.45 + px * 0.85;
+    let c1y = usy * 0.45 + py * 0.85 + 0.28;
+    let c1z = usz * 0.45 + pz * 0.85;
+    const c1Len = Math.hypot(c1x, c1y, c1z) || 1;
+    c1x /= c1Len; c1y /= c1Len; c1z /= c1Len;
+    const b1 = {
+      x: stPos.x + c1x * arcR,
+      y: stPos.y + c1y * arcR,
+      z: stPos.z + c1z * arcR,
+      r: 220,
+    };
+    pts.push(b1);
+
+    if (sphereChordHit(b1.x, b1.y, b1.z, gx, gy, gz, stPos.x, stPos.y, stPos.z, clearR).hit) {
+      let c2x = px * 0.88 + ugx * 0.42;
+      let c2y = py * 0.88 + ugy * 0.42 + 0.25;
+      let c2z = pz * 0.88 + ugz * 0.42;
+      const c2Len = Math.hypot(c2x, c2y, c2z) || 1;
+      c2x /= c2Len; c2y /= c2Len; c2z /= c2Len;
+      pts.push({
+        x: stPos.x + c2x * arcR,
+        y: stPos.y + c2y * arcR,
+        z: stPos.z + c2z * arcR,
+        r: 220,
+      });
+    }
+    megaBypass = pts;
+  }
+
+  return megaBypass && megaBypass.length ? megaBypass[0] : null;
 }
 
 function sayLine(ctx, text) {
@@ -402,6 +569,7 @@ export function setAutomineOre(ctx, ore) {
   am.ore = norm;
   if (am.engaged) {
     resetScoopWait();
+    resetTransitPath();
     const laser = fittedMiningLaser(ctx);
     const cur = lockedRock(ctx);
     if (!laser) {
@@ -514,6 +682,7 @@ export function disengageAutomine(ctx, reason) {
   am.phase = '';
   zeroCmd(am);
   resetScoopWait();
+  resetTransitPath();
   am.reason = reason || '';
   if (!was) return;
   if (reason && reason !== 'restore') {
@@ -540,6 +709,7 @@ export function tryEngageAutomine(ctx, opts) {
     if (rock && ctx.targets) ctx.targets.current = rock;
   }
   resetScoopWait();
+  resetTransitPath();
   am.engaged = true;
   am.reason = '';
   am.phase = 'approach';
@@ -579,45 +749,155 @@ function flyAim(ctx, am, laser, rock) {
   const distRock = obj.position.distanceTo(_rockPos);
   const inRange = distRock <= range;
 
-  // Point cleanly at the rock so steering never flip-flops across the hold shell.
-  _aim.copy(_rockPos);
+  _fwd.set(0, 0, -1).applyQuaternion(obj.quaternion);
+
+  const sysKey = (ctx.world && ctx.world.currentSystem) || '';
+  const rockKey = `${sysKey}:${rock.id ?? ''}:${Math.round(_rockPos.x)}:${Math.round(_rockPos.z)}`;
+  const bypassPt = stepMegaStationBypass(
+    obj.position, _rockPos.x, _rockPos.y, _rockPos.z, ctx.station?.position, rockKey,
+  );
+
+  let detouring = false;
+  let rawAimDist = distRock;
+  _playerLive.avoidHits = 0;
+
+  if (bypassPt || distRock > TRANSIT_PLAN_DIST) {
+    _playerLive.object = obj;
+    _playerLive.state.classKey = (ctx.player && ctx.player.classKey) || 'light';
+    collectBodies(ctx, _amBodies);
+    appendSunBody(ctx, _amBodies);
+
+    if (bypassPt) {
+      _rawAim.set(bypassPt.x, bypassPt.y, bypassPt.z);
+      rawAimDist = obj.position.distanceTo(_rawAim);
+    } else {
+      const classKey = (ctx.player && ctx.player.classKey) || 'light';
+      const speedNow = ctx.ship && Number.isFinite(ctx.ship.speed) ? ctx.ship.speed : 0;
+      const planned = planApPath({
+        px: obj.position.x, py: obj.position.y, pz: obj.position.z,
+        gx: _rockPos.x, gy: _rockPos.y, gz: _rockPos.z,
+        hx: _fwd.x, hy: _fwd.y, hz: _fwd.z,
+        bodies: _amBodies,
+        shipR: PHY.PLAYER_RADIUS,
+        classKey,
+        speed: speedNow,
+        zone: Math.max(120, stand),
+        sideHint: rockKey === pathRockKey ? pathSign : 0,
+      });
+      if (planned.ok && Number.isFinite(planned.ax) && Number.isFinite(planned.ay) && Number.isFinite(planned.az)) {
+        if (planned.hold === 'detour' || planned.hold === 'widen') {
+          pathRockKey = rockKey;
+          if (planned.sign) pathSign = planned.sign;
+          detouring = planned.hold === 'detour';
+        } else {
+          pathSign = 0;
+          pathRockKey = rockKey;
+        }
+        _rawAim.set(planned.ax, planned.ay, planned.az);
+        rawAimDist = obj.position.distanceTo(_rawAim);
+      } else {
+        pathSign = 0;
+        pathRockKey = rockKey;
+        _rawAim.copy(_rockPos);
+        rawAimDist = distRock;
+      }
+    }
+
+    _dir.copy(_rawAim).sub(obj.position);
+    const rawLen = _dir.length();
+    if (rawLen > 1e-4) {
+      const cap = Math.min(rawLen, LOCAL_AVOID_CAP);
+      _localAim.copy(obj.position).addScaledVector(_dir, cap / rawLen);
+    } else {
+      _localAim.copy(_rawAim);
+    }
+    applyAvoidBias(
+      _playerLive,
+      _localAim,
+      _aim,
+      filterAvoidBodies(_amBodies, _amAvoidBodies, !!bypassPt, rock.id),
+    );
+  } else {
+    pathSign = 0;
+    pathRockKey = rockKey;
+    // Point cleanly at the rock so steering never flip-flops across the hold shell.
+    _aim.copy(_rockPos);
+  }
 
   _inv.copy(obj.quaternion).invert();
   _dir.copy(_aim).sub(obj.position);
   _local.copy(_dir).applyQuaternion(_inv);
-  const yawErr = Math.atan2(_local.x, -_local.z);
+  let yawErr = Math.atan2(_local.x, -_local.z);
+  if (Math.abs(yawErr) > 3.05) yawErr = pathSign === -1 ? -Math.PI : Math.PI;
   const pitchErr = Math.atan2(_local.y, Math.hypot(_local.x, _local.z) || 1e-8);
   am.yaw = clamp(yawErr * STEER_GAIN, -1, 1);
   am.pitch = clamp(pitchErr * STEER_GAIN, -1, 1);
 
-  _fwd.set(0, 0, -1).applyQuaternion(obj.quaternion);
+  const aimLen = _dir.length();
+  const aimAlign = aimLen > 1e-8 ? _fwd.dot(_dir) / aimLen : 0;
   _toRock.copy(_rockPos).sub(obj.position);
   const toLen = _toRock.length();
-  const facing = toLen > 1e-8 ? _fwd.dot(_toRock) / toLen : 0;
+  const rockFacing = toLen > 1e-8 ? _fwd.dot(_toRock) / toLen : 0;
 
   // Alignment-gated braking approach: cut throttle to 0 when off-nose so the
   // ship pivots cleanly in place instead of circling at full cruise speed,
   // then brake smoothly into standoff range and hold station to cut.
-  const gap = distRock - stand;
-  const alignScale = clamp((facing - ALIGN_MIN) / (ALIGN_FULL - ALIGN_MIN), 0, 1);
+  const alignScale = clamp((aimAlign - ALIGN_MIN) / (ALIGN_FULL - ALIGN_MIN), 0, 1);
   let throttle = 0;
-  if (gap <= 0 || (inRange && gap <= HOLD_PAD && facing > 0.88)) {
-    throttle = 0;
-  } else if (alignScale > 0) {
-    throttle = clamp((gap / BRAKE_SPAN) * alignScale, 0, 1);
-    if (gap > 4 && alignScale > 0.5 && throttle < 0.03) throttle = 0.03;
+  if (bypassPt || detouring) {
+    if (aimAlign > 0.65) throttle = 1;
+    else if (alignScale > 0) throttle = Math.max(0.25, alignScale);
+  } else {
+    const gap = distRock - stand;
+    if (gap <= 0 || (inRange && gap <= HOLD_PAD && rockFacing > 0.88)) {
+      throttle = 0;
+    } else if (alignScale > 0) {
+      throttle = clamp((gap / BRAKE_SPAN) * alignScale, 0, 1);
+      if (gap > 4 && alignScale > 0.5 && throttle < 0.03) throttle = 0.03;
+    }
   }
   am.throttle = throttle;
+
+  // X4 Travel Drive for inter-belt automining: spool up on long clear transit
+  // legs between mining locations and drop out with live coast-down headroom
+  // so the ship glides smoothly into the target cluster at local maneuvering speed.
+  const travelActive = isTravelActive(ctx);
+  const speed = ctx.ship && Number.isFinite(ctx.ship.speed) ? ctx.ship.speed : 0;
+  const maxSpd = Number.isFinite(ctx.config?.ship?.maxSpeed) && ctx.config.ship.maxSpeed > 0
+    ? ctx.config.ship.maxSpeed
+    : 95;
+  const coastDist = speed > maxSpd ? (speed - maxSpd) / TRAVEL_COAST_DAMP : 0;
+  const brakeMargin = Math.max(260, maxSpd * 3.0);
+  const arrivalPad = bypassPt ? (bypassPt.r || 220) : (detouring ? 260 : stand);
+  const dropDist = arrivalPad + coastDist + brakeMargin;
+  const holdDist = Math.max(arrivalPad + TRAVEL_HOLD_PAD, dropDist);
+  const engageDist = Math.max(TRAVEL_ENGAGE_MIN, dropDist + TRAVEL_HYSTERESIS);
+  const travelDist = bypassPt ? rawAimDist : (detouring ? Math.min(distRock, rawAimDist) : distRock);
+  const stationBrake = stationProximityBrake(ctx, obj.position, ctx.ship?.velocity);
+  const alignFloor = travelActive ? TRAVEL_ALIGN_HOLD : TRAVEL_ALIGN_ENGAGE;
+  const clearAhead = travelActive || _playerLive.avoidHits === 0;
+  am.wantTravel = !inRange
+    && !stationBrake
+    && clearAhead
+    && aimAlign > alignFloor
+    && am.throttle > 0.5
+    && travelDist > (travelActive ? holdDist : engageDist);
 
   const outside = distRock > radius + INSIDE_PAD;
   am.wantMine = !!(
     inRange
     && outside
-    && facing > FACE_DOT
+    && !travelActive
+    && !am.wantTravel
+    && rockFacing > FACE_DOT
     && !rockEmpty(rock)
     && !overheated(ctx)
   );
-  am.phase = am.wantMine ? 'cutting' : 'approach';
+  am.phase = am.wantMine
+    ? 'cutting'
+    : (am.wantTravel
+      ? 'travel'
+      : (bypassPt ? 'bypass' : 'approach'));
 }
 
 function flyTick(ctx, dt) {
@@ -696,6 +976,7 @@ export function initAutomine(ctx) {
   am.phase = '';
   zeroCmd(am);
   resetScoopWait();
+  resetTransitPath();
   if (!Object.hasOwn(am, 'reason')) am.reason = '';
   steerArmed = true;
   return {

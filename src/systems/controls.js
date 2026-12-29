@@ -85,7 +85,7 @@ import { effectiveTargetRange, activeGroupHasMining } from '../game/ship-fit.js'
 const TRACKED = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyF',
   'KeyQ', 'KeyE',
-  'KeyT', 'KeyH', 'KeyC', 'KeyX', 'KeyV', 'KeyN', 'KeyK', 'KeyJ',
+  'KeyT', 'KeyH', 'KeyC', 'KeyX', 'KeyV', 'KeyN', 'KeyK', 'KeyJ', 'KeyZ',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'Backquote', 'Slash',
   'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5',
@@ -100,7 +100,7 @@ const CONTROLS_OWNED = Object.freeze([
   'pitchUp', 'pitchDown', 'yawLeft', 'yawRight', 'centerReticle',
   'strafeUp', 'strafeDown', 'strafeLeft', 'strafeRight',
   'rollLeft', 'rollRight', 'throttleUp', 'throttleDown',
-  'afterburner', 'drift', 'fire', 'fireAlt',
+  'afterburner', 'travelDrive', 'drift', 'fire', 'fireAlt',
   'wpn1', 'wpn2', 'wpn3', 'wpn4', 'wpn5',
   'targetCycle', 'reticleLock', 'automine', 'enginePart',
   'hail', 'dock', 'camera', 'matchSpeed',
@@ -123,6 +123,7 @@ const snap = {
   throttleUp: 'KeyR',
   throttleDown: 'KeyF',
   afterburner: 'Space',
+  travelDrive: 'KeyZ',
   drift: 'ShiftLeft',
   fire: 'Mouse0',
   fireAlt: 'Slash',
@@ -889,6 +890,7 @@ let pendingHail = false;
 let pendingDock = false;
 let pendingReticleLock = false;
 let pendingAfterburner = false; // physical Space
+let pendingTravelDrive = false; // physical KeyZ or Shift+1 (X4 Travel Drive)
 // Issue #171: keep pulse provenance until the same-frame dock helm reads it.
 // A simultaneous physical edge wins so an agent cannot mask human cancellation.
 let pendingAgentAfterburner = false;
@@ -1516,6 +1518,7 @@ export function initControls(ctx) {
   syncPairedPxnHid().catch(() => {});
   physicalFireReleases.set(ctx, releaseFire);
   let hailWasOpen = ctx.flags.hailOpen === true;
+  let chartWasOpen = ctx.flags.chartOpen === true;
   const syncFireOwnership = () => {
     const hailOpen = ctx.flags.hailOpen === true;
     // Hail is a flight-live card: discard the incoming hold, but a fresh
@@ -1617,8 +1620,9 @@ export function initControls(ctx) {
     // issue #61). Release physical holds without discarding the active pilot.
     if (lease?.combat) { mouseX = mouseY = null; expireCombat(ctx); return; }
     dropLease(ctx, 'blur');
-    pendingAfterburner = pendingAgentAfterburner = pendingTarget = pendingHail = pendingDock = pendingCamera = pendingMatchSpeed = pendingReticleLock = pendingAutomine = pendingEnginePart = false;
+    pendingAfterburner = pendingAgentAfterburner = pendingTravelDrive = pendingTarget = pendingHail = pendingDock = pendingCamera = pendingMatchSpeed = pendingReticleLock = pendingAutomine = pendingEnginePart = false;
     input.agentAfterburnerPressed = false;
+    input.travelDrivePressed = false;
     input.matchSpeedPressed = false;
     input.reticleLockPressed = false;
     input.throttleHeld = false;
@@ -1677,7 +1681,7 @@ export function initControls(ctx) {
     lastMouseMoveY = null;
     lastFTapAt = -Infinity;
     dropLease(ctx, 'berth');
-    pendingAfterburner = pendingAgentAfterburner = pendingTarget = pendingHail = pendingDock = pendingCamera = pendingMatchSpeed = pendingReticleLock = pendingAutomine = pendingEnginePart = false;
+    pendingAfterburner = pendingAgentAfterburner = pendingTravelDrive = pendingTarget = pendingHail = pendingDock = pendingCamera = pendingMatchSpeed = pendingReticleLock = pendingAutomine = pendingEnginePart = false;
     input.steerX = 0;
     input.steerY = 0;
     input.strafeX = 0;
@@ -1688,6 +1692,7 @@ export function initControls(ctx) {
     input.fireHeld = false;
     input.driftHeld = false;
     input.afterburnerPressed = input.agentAfterburnerPressed = false;
+    input.travelDrivePressed = false;
     input.targetPressed = false;
     input.hailPressed = false;
     input.dockPressed = false;
@@ -1776,6 +1781,7 @@ export function initControls(ctx) {
     } else if (isCenterReticle) {
       centerReticle();
     } else if (id === 'afterburner') pendingAfterburner = true;
+    else if (id === 'travelDrive') pendingTravelDrive = true;
     else if (id === 'targetCycle') pendingTarget = true;
     else if (id === 'hail') pendingHail = true;
     else if (id === 'dock') {
@@ -1793,7 +1799,10 @@ export function initControls(ctx) {
       }
       lastFTapAt = now;
     } else if (id === 'wpn1' || id === 'wpn2' || id === 'wpn3' || id === 'wpn4' || id === 'wpn5') {
-      if (!(isMenuDigitCode(code) && shouldSkipWeaponGroupDigits(ctx))) {
+      if (id === 'wpn1' && e.shiftKey && !stationOrHailOwns(ctx)) {
+        // X4 muscle memory: Shift+1 toggles Travel Drive.
+        pendingTravelDrive = true;
+      } else if (!(isMenuDigitCode(code) && shouldSkipWeaponGroupDigits(ctx))) {
         input.weaponGroup = id.charCodeAt(3) - 48;
       }
     }
@@ -1811,6 +1820,15 @@ export function initControls(ctx) {
     const cx = e.clientX;
     const cy = e.clientY;
     if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
+    // While the Galaxy/System Map is open, pointer movement belongs strictly
+    // to map interaction and must never steer the ship.
+    if (ctx.flags?.chartOpen === true && !agentOwnsShip(ctx)) {
+      relLastX = cx;
+      relLastY = cy;
+      lastMouseMoveX = cx;
+      lastMouseMoveY = cy;
+      return;
+    }
     const overHud = isInteractiveHudTarget(e.target);
     const mode = sanitizeSteeringMode(ctx.settings && ctx.settings.steeringMode);
     if (overHud && !holdSteerDown && !agentOwnsShip(ctx)) {
@@ -2095,6 +2113,7 @@ export function initControls(ctx) {
       // Agent act({ name:'dock' }) sets pendingDock; this publish is the next update.
       input.afterburnerPressed = pendingAfterburner || pendingAgentAfterburner;
       input.agentAfterburnerPressed = pendingAgentAfterburner && !pendingAfterburner;
+      input.travelDrivePressed = pendingTravelDrive;
       input.targetPressed = pendingTarget;
       input.hailPressed = pendingHail;
       input.dockPressed = pendingDock;
@@ -2105,7 +2124,7 @@ export function initControls(ctx) {
       const enginePartTap = pendingEnginePart;
       input.throttleHeld = has(snap.throttleUp) || has(snap.throttleDown) || pendingScrollThrottle;
       pendingScrollThrottle = false;
-      pendingAfterburner = pendingAgentAfterburner = pendingTarget = pendingHail = pendingDock = pendingCamera = pendingMatchSpeed = pendingReticleLock = pendingAutomine = pendingEnginePart = false;
+      pendingAfterburner = pendingAgentAfterburner = pendingTravelDrive = pendingTarget = pendingHail = pendingDock = pendingCamera = pendingMatchSpeed = pendingReticleLock = pendingAutomine = pendingEnginePart = false;
 
       if (input.cameraPressed) {
         const order = ['chase', 'third', 'first'];
@@ -2203,6 +2222,11 @@ export function initControls(ctx) {
         relSteerY = 0;
       }
 
+      const chartOpenNow = ctx.flags?.chartOpen === true;
+      if (chartOpenNow !== chartWasOpen) {
+        chartWasOpen = chartOpenNow;
+        if (!agentOwnsShip(ctx)) centerReticle();
+      }
       if (joyBlocked && holdSteerDown) {
         holdSteerDown = false;
         holdSteerAnchorX = null;
@@ -2240,7 +2264,7 @@ export function initControls(ctx) {
           ox = shaped.rx;
           oy = shaped.ry;
         }
-      } else {
+      } else if (!chartOpenNow) {
         const rawOx = (mouseX ?? cx) - cx;
         const rawOy = (mouseY ?? cy) - cy;
         const shaped = shapeVirtualStick(rawOx, rawOy, radius, deadzone, curve, gain, invX, invY);

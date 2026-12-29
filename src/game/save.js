@@ -1,5 +1,6 @@
 import '../ui/screens.css';
 import { createShipState, SHIP_CLASSES, SYSTEMS, FACTIONS, U, JUMP, COMMODITIES, ORE_TYPES, DEFENSE, SUBSYSTEM_KEYS } from './state.js';
+import { PHY } from './physics.js';
 import { COURIER_SHADOW } from './state.js';
 import { sanitizeShadowState, isShadowRecordId, shadowRecordId, shadowConflictJobValid } from './courier-shadow.js';
 import {
@@ -27,6 +28,7 @@ import {
 import { sanitizeDerelictRecord, applyDerelictLive, sanitizeClaimedHulls } from './derelict.js';
 import { sanitizeHaulRecord } from './pirate-haul.js';
 import { sanitizePrizeRecord } from './prize.js';
+import { asteroidMinableCount, ASTEROID_MINABLE_CAP } from './asteroid-fields.js';
 // The re-entry hydration both paths share (issue #68). npc.js does not import
 // save.js, so this direction adds no cycle.
 import { applyEscapeMotion, applyEscapeIntent } from '../systems/npc.js';
@@ -205,7 +207,7 @@ const RESERVED_IDS = new Set([
 ]);
 const FIELD_ORE_INDEX = /^(0|[1-9][0-9]*)$/;
 const FIELD_ORE_SYS_CAP = 32;
-const FIELD_ORE_MAX_COUNT = 160;
+const FIELD_ORE_MAX_COUNT = Math.max(360, ASTEROID_MINABLE_CAP);
 const FIELD_ORE_MAX_REMAINING = 64;
 const MINING_SLOTS_PER_SYSTEM = 2;
 const TRADE_SLOTS_PER_SYSTEM = 2;
@@ -308,8 +310,12 @@ function sanitizeFieldOre(ctx) {
     if (child == null || typeof child !== 'object' || Array.isArray(child)) return;
     const def = SYSTEMS[k];
     let maxIdx = FIELD_ORE_MAX_COUNT;
-    if (def && def.field && Number.isFinite(def.field.count)) {
-      maxIdx = Math.min(Math.max(0, def.field.count | 0), FIELD_ORE_MAX_COUNT);
+    if (def && def.field) {
+      const cap = Math.max(
+        Number.isFinite(def.field.count) ? (def.field.count | 0) : 0,
+        asteroidMinableCount(def),
+      );
+      maxIdx = Math.min(Math.max(0, cap), FIELD_ORE_MAX_COUNT);
     }
     const childOut = {};
     const ck = Object.keys(child);
@@ -355,8 +361,12 @@ function sanitizeFieldRespawn(ctx) {
     if (child == null || typeof child !== 'object' || Array.isArray(child)) continue;
     const def = SYSTEMS[k];
     let maxIdx = FIELD_ORE_MAX_COUNT;
-    if (def && def.field && Number.isFinite(def.field.count)) {
-      maxIdx = Math.min(Math.max(0, def.field.count | 0), FIELD_ORE_MAX_COUNT);
+    if (def && def.field) {
+      const cap = Math.max(
+        Number.isFinite(def.field.count) ? (def.field.count | 0) : 0,
+        asteroidMinableCount(def),
+      );
+      maxIdx = Math.min(Math.max(0, cap), FIELD_ORE_MAX_COUNT);
     }
     const childOut = {};
     const ck = Object.keys(child);
@@ -1973,10 +1983,17 @@ function freshStart(ctx) {
     bio.speedFactor = 1;
     bio.turnFactor = 1;
   }
-  const home = ctx.systems?.freehold?.station?.position ?? [120, 20, 620];
+  const home = ctx.systems?.freehold?.station?.position ?? [1200, 20, 2400];
   if (ctx.ship.object) {
-    ctx.ship.object.position.set(home[0], home[1] + 10, home[2] + 60);
-    // Issue #307: the pad offset is outward from the sun, so face that way
+    // Keep fresh respawn safely outside the 8x mega-station exterior along the
+    // anti-sunward radial (matching origins.js parkShip) so ordinary flight
+    // clears both the station superstructure and the star.
+    const standOff = Math.max((PHY.STATION_EXTERIOR_RADIUS || 0) + 132, PHY.STATION_CYL_RADIUS + 560);
+    const rLen = Math.hypot(home[0], home[2]);
+    const ux = rLen > 1e-3 ? home[0] / rLen : 0;
+    const uz = rLen > 1e-3 ? home[2] / rLen : 1;
+    ctx.ship.object.position.set(home[0] + ux * standOff, home[1] + 10, home[2] + uz * standOff);
+    // Issue #307: the pad standoff is outward from the sun, so face that way
     // instead of leaving the identity heading pointed back into the star.
     faceAwayFromSun(ctx);
     ctx.ship.velocity.set(0, 0, 0);

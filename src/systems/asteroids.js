@@ -8,7 +8,7 @@ import { applyRockSurface } from './rock-surface.js';
 import { PLANET_SLOT_COUNT } from './solarsystem.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
-import { asteroidSceneryLayout } from '../game/asteroid-fields.js';
+import { asteroidSceneryLayout, minableAsteroidGroups, ASTEROID_MINABLE_CAP } from '../game/asteroid-fields.js';
 import { resolveMountedFit } from '../game/ship-fit.js';
 
 /**
@@ -2352,37 +2352,28 @@ export function initAsteroids(ctx) {
    * 0 matrix writes, deterministic per system seed, disposed on jump).
    */
   function buildBeltDust(def, band) {
-    const field = def && def.field;
-    if (!field || !field.center) return;
+    const groups = minableAsteroidGroups(def);
+    if (!groups.length) return;
     withoutGlobalRandom(() => {
       const rng = makeRng(0xd057000 + ((def.worldSeed | 0) >>> 0));
-      const [cx, cy, cz] = field.center;
-      const radius = Math.max(40, field.radius || 120);
-      const kind = kindFromDef(def);
-      const beltR = Math.hypot(cx, cz);
       const oreKeys = oreKeysForBand(band);
       const sunTint = new THREE.Color(def.sunColor ?? 0xffe6c0);
       const oreTint = new THREE.Color();
-      const positions = new Float32Array(BELT_DUST_COUNT * 3);
-      const colors = new Float32Array(BELT_DUST_COUNT * 3);
-      const meta = new Float32Array(BELT_DUST_COUNT * 3);
-      const localCount = Math.floor(BELT_DUST_COUNT * 0.78);
-      const vSpread = kind === 'cloud' ? radius * 0.55 : Math.max(24, radius * 0.24);
-      for (let i = 0; i < BELT_DUST_COUNT; i++) {
-        if (i < localCount || beltR < 40) {
-          const a = rng() * Math.PI * 2;
-          const r = Math.sqrt(rng()) * radius * 1.18;
-          positions[i * 3 + 0] = cx + Math.cos(a) * r;
-          positions[i * 3 + 1] = cy + (rng() - 0.5) * 2 * vSpread;
-          positions[i * 3 + 2] = cz + Math.sin(a) * r;
-        } else {
-          const a = rng() * Math.PI * 2;
-          const r = Math.max(30, beltR + (rng() - 0.5) * 2 * radius);
-          positions[i * 3 + 0] = Math.cos(a) * r;
-          positions[i * 3 + 1] = cy + (rng() - 0.5) * 2 * vSpread;
-          positions[i * 3 + 2] = Math.sin(a) * r;
-        }
-        const isGlint = rng() < 0.24;
+      const dustCount = Math.min(420, Math.max(BELT_DUST_COUNT, groups.length * 60));
+      const positions = new Float32Array(dustCount * 3);
+      const colors = new Float32Array(dustCount * 3);
+      const meta = new Float32Array(dustCount * 3);
+      for (let i = 0; i < dustCount; i++) {
+        const grp = groups[i % groups.length];
+        const [cx, cy, cz] = grp.center;
+        const radius = Math.max(80, grp.radius || 240);
+        const vSpread = Math.max(36, radius * 0.42);
+        const a = rng() * Math.PI * 2;
+        const r = Math.sqrt(rng()) * radius * 1.25;
+        positions[i * 3 + 0] = cx + Math.cos(a) * r;
+        positions[i * 3 + 1] = cy + (rng() - 0.5) * 2 * vSpread;
+        positions[i * 3 + 2] = cz + Math.sin(a) * r;
+        const isGlint = rng() < 0.28;
         const oreKey = oreKeys[i % oreKeys.length] ?? 'rawOre';
         const ore = ORE_TYPES[oreKey];
         oreTint.set(ore ? ore.sparkColor : 0xffd2a0);
@@ -2563,28 +2554,15 @@ export function initAsteroids(ctx) {
     disposeFarLayer();
     disposeBeltDust();
     const field = def.field;
-    const count = Math.min(Math.max(0, field.count | 0), 160);
-    const [cx, cy, cz] = field.center;
+    const groups = minableAsteroidGroups(def);
+    let count = 0;
+    for (let g = 0; g < groups.length; g++) count += groups[g].count;
+    count = Math.min(Math.max(0, count | 0), ASTEROID_MINABLE_CAP);
     const oreMult = field.oreMult ?? 1;
     const band = def.band ?? 0; // §15 band drives composition (wave 51)
     const rng = makeRng(0xa57e000 + def.worldSeed);
-    const kind = kindFromDef(def);
-    let workFrac = field.workFrac;
-    if (!Number.isFinite(workFrac)) workFrac = kind === 'cloud' ? 0.50 : 0.60;
-    if (workFrac < 0) workFrac = 0;
-    if (workFrac > 1) workFrac = 1;
-    const workN = Math.ceil(workFrac * count);
-    const az0 = Math.atan2(cz, cx);
-    const beltR = Math.hypot(cx, cz);
-    const halfW = field.radius;
-    const rLo = Math.max(0, beltR - halfW);
-    const rHi = beltR + halfW;
-    const incAmp = kind === 'cloud' ? 0.55 : 0.12;
-    let tNow = ctx.world.time;
-    if (!Number.isFinite(tNow) || tNow < 0) tNow = 0;
     let sunR = ctx.config.world.sunRadius;
     if (!Number.isFinite(sunR) || sunR <= 0) sunR = def.sunRadius || 0;
-    const planetCount = Math.min(def.planetCount | 0, PLANET_SLOT_COUNT, PLANET_SLOTS.length);
     let sx = ctx.config.world.stationPosition.x;
     let sy = ctx.config.world.stationPosition.y;
     let sz = ctx.config.world.stationPosition.z;
@@ -2657,243 +2635,183 @@ export function initAsteroids(ctx) {
       fieldMeshes.push(mesh);
     }
 
-    // SECOND PASS — flat rocks/list arrays; index i IS the asteroidId.
+    // SECOND PASS — consolidate rocks tightly inside each of the 3–8 minable
+    // asteroid groups so every cluster is dense, navigable, and right where
+    // the System Map marks it. Flat index i IS the asteroidId (id === index).
     rocks = [];
     list = [];
-    for (let i = 0; i < count; i++) {
-      const oreKey = draws[i];
-      const ore = ORE_TYPES[oreKey];
-      const profile = ore.rock;
-      const bundle = bundleByOre.get(oreKey);
-      // Five orbit-element draws (replaces theta, r, xz/y jitter). Next draw is radius.
-      const uR = rng();
-      const uInc = rng();
-      const uNode = rng();
-      const uPhase = rng();
-      const uY = rng();
-      const rFrac = kind === 'sparse' ? uR : Math.pow(uR, 0.7);
-      let orbitR = rLo + (rHi - rLo) * rFrac;
-      const inc = (uInc - 0.5) * 2 * incAmp;
-      const node = uNode * Math.PI * 2;
-      const y0 = cy + (uY - 0.5) * (kind === 'cloud' ? 20 : 8);
-      const inWork = i < workN;
-      const sectorOff = inWork ? (uPhase - 0.5) * 2 * WORK_HALF : uPhase * Math.PI * 2;
-      let omega = omegaForR(orbitR);
-      let phase0 = inWork ? az0 + sectorOff - node : sectorOff;
-      const position = new THREE.Vector3();
-      // scaleMult sizes the ore's rocks (wakeglass small, slagIron chunky).
-      const radius = (2 + Math.pow(rng(), 1.6) * 12) * profile.scaleMult;
-      const baseColor = new THREE.Color().setHSL(
-        profile.hue[0] + rng() * profile.hue[1],
-        profile.sat[0] + rng() * profile.sat[1],
-        profile.light[0] + rng() * profile.light[1],
-      );
+    const stationClearFloor = Math.max(STATION_ROCK_CLEARANCE, PHY.STATION_CYL_RADIUS * 2.75);
+    let idx = 0;
+    for (let gi = 0; gi < groups.length && idx < count; gi++) {
+      const grp = groups[gi];
+      const [gx, gy, gz] = grp.center;
+      const gR = Math.max(120, grp.radius || 240);
+      const vSpan = Math.max(42, gR * 0.34);
+      const groupPlaced = [];
+      const groupTarget = Math.min(grp.count, count - idx);
 
-      // Per-rock axis ratios + static tilt (real-rock pilot): one shared
-      // geometry per ore would otherwise render as a crowd of clones.
-      // Gated on profile.axisJitter — absent or 0 draws NOTHING, so the
-      // other ores keep the exact old uniform (1,1,1) scale and identity
-      // tilt, and their rng stream is untouched. The draws sit at ONE
-      // fixed point (after baseColor, before the rock literal) so the
-      // existing draw order for position/radius/colour/axis/spin/ore is
-      // preserved. Ratios fall in [1 - axisJitter, 1] and are normalised
-      // so the LARGEST component is exactly 1: rock.radius is the mining
-      // raycast's bounding sphere, so no axis may ever scale past it.
-      const scaleVec = new THREE.Vector3(1, 1, 1);
-      const tilt = new THREE.Quaternion();
-      const jitter = profile.axisJitter ?? 0;
-      if (jitter > 0) {
-        const rx = 1 - rng() * jitter;
-        const ry = 1 - rng() * jitter;
-        const rz = 1 - rng() * jitter;
-        const maxR = Math.max(rx, ry, rz);
-        scaleVec.set(rx / maxR, ry / maxR, rz / maxR);
-        tilt.setFromEuler(new THREE.Euler(
-          rng() * Math.PI * 2,
-          rng() * Math.PI * 2,
-          rng() * Math.PI * 2,
-        ));
-      }
+      for (let k = 0; k < groupTarget; k++) {
+        const i = idx++;
+        const oreKey = draws[i];
+        const ore = ORE_TYPES[oreKey];
+        const profile = ore.rock;
+        const bundle = bundleByOre.get(oreKey);
 
-      const rock = {
-        position,
-        radius,
-        baseScale: radius, // geometry radius is ~1 → scale == world radius
-        scaleVec, // per-rock axis ratios; max component exactly 1 (above)
-        tilt, // per-rock static tilt, composed under the tumble quaternion
-        axis: new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5).normalize(),
-        spin: (0.1 + rng() * 0.35) * (rng() < 0.5 ? -1 : 1), // rad/s, slow tumble
-        angle: rng() * Math.PI * 2,
-        // oreMult rounds up: Veridian's 1.5 yields visibly richer rock;
-        // unitsMult thins the exotics (wakeglass 0.35 — precious, not bulk).
-        ore: Math.max(1, Math.ceil((4 + Math.floor(rng() * 9)) * oreMult * ore.unitsMult)),
-        orbitR,
-        inc,
-        node,
-        phase0,
-        omega,
-        y0,
-        oreKey,
-        commodity: oreKey,
-        bundle,
-        mesh: bundle.mesh,
-        instanceIndex: bundle.nextSlot++,
-        hotColor: bundle.hot, // shared per-ore, read-only
-        rawRate: WEAPONS.mining.extractPerSec, // until a mineHit names the head
-        extract: 0, // fractional extraction accumulator
-        depleted: false,
-        hitThisFrame: false,
-        playerHitThisFrame: false,
-        hitLaserTier: 1,
-        heatedThisFrame: false,
-        hitPoint: null, // last mineHit point (borrowed ref, cloned on pod spawn)
-        baseColor,
-        heat: 0, // 0..1 heat-glow amount
-        heatListed: false, // in activeHeat[]
-        collapseT: -1, // <0 = not collapsing
-        collapseListed: false, // in collapseList[]
-        growT: -1, // <0 = not growing in (issue #149)
-        growListed: false, // in growList[]
-        genKey: '', // '' = the built generation; else ore:seed of the respawn record
-      };
-      rock.seedOre = rock.ore;
-      // Issue #149: the built generation, kept so a restore to a timeline
-      // with no respawn record can put the field's own rock back.
-      rock.built = {
-        oreKey,
-        bundle,
-        radius,
-        baseColor: baseColor.clone(),
-        scaleVec: scaleVec.clone(),
-        tilt: tilt.clone(),
-        axis: rock.axis.clone(),
-        spin: rock.spin,
-        angle: rock.angle,
-        units: rock.ore,
-      };
-      // Keep-out mutates r/phase0 only — no extra rng after the look stream.
-      const pad = radius + 20;
-      const sunMin = sunR * PHY.SUN_HEAT_MULT + pad;
-      const bumpR = (r) => {
-        let next = r < sunMin ? sunMin : r + Math.max(8, pad * 0.25);
-        if (next < sunMin) next = sunMin;
-        for (let s = 0; s < planetCount; s++) {
-          const orb = PLANET_SLOTS[s].orbitRadius;
-          const bandW = PLANET_SLOTS[s].radius + 40;
-          if (Math.abs(next - orb) < bandW) next = orb + bandW;
-        }
-        return next;
-      };
-      const radialHit = (r) => {
-        if (r < sunMin) return true;
-        for (let s = 0; s < planetCount; s++) {
-          if (Math.abs(r - PLANET_SLOTS[s].orbitRadius) < PLANET_SLOTS[s].radius + 40) return true;
-        }
-        return false;
-      };
-      const planetTorusHit = () => {
-        const hx = Math.hypot(position.x, position.z);
-        for (let s = 0; s < planetCount; s++) {
-          if (Math.abs(hx - PLANET_SLOTS[s].orbitRadius) < PLANET_SLOTS[s].radius + 40) return true;
-        }
-        return false;
-      };
-      const stationClearR = STATION_ROCK_CLEARANCE + Math.max(radius, MAX_ROCK_RADIUS);
-      const stationClearR2 = stationClearR * stationClearR;
-      const stationHit = () => {
-        const dx = position.x - sx;
-        const dy = position.y - sy;
-        const dz = position.z - sz;
-        if (dx * dx + dy * dy + dz * dz < stationClearR2) return true;
-        cylinderOverlap(
-          position.x, position.y, position.z, radius + 20,
-          sx, sy, sz, PHY.STATION_CYL_RADIUS, PHY.STATION_CYL_Y0, PHY.STATION_CYL_Y1,
-          _keepOut,
+        // Chunky, satisfyingly visible boulders (radius ~4.5 to ~16 u)
+        const radius = (4.2 + Math.pow(rng(), 1.45) * 11.5) * profile.scaleMult;
+        const baseColor = new THREE.Color().setHSL(
+          profile.hue[0] + rng() * profile.hue[1],
+          profile.sat[0] + rng() * profile.sat[1],
+          profile.light[0] + rng() * profile.light[1],
         );
-        return _keepOut.hit;
-      };
-      const gateHit = () => {
-        const pr = radius + 20;
-        for (let g = 0; g < gateList.length; g++) {
-          const gp = gateList[g];
-          torusOverlap(
-            position.x, position.y, position.z, pr,
-            gp[0], gp[1], gp[2], PHY.GATE_BORE, PHY.GATE_TUBE,
-            _keepOut,
-          );
-          if (_keepOut.hit) return true;
-        }
-        return false;
-      };
-      const bodyHit = () => stationHit() || gateHit();
-      const reanchor = () => {
-        rock.omega = omegaForR(rock.orbitR);
-        if (inWork) rock.phase0 = az0 + sectorOff - node;
-        // Keep-out at t=0 so orbit elements do not depend on world.time.
-        writeOrbitPose(position, rock.orbitR, inc, node, rock.phase0, rock.omega, y0, 0);
-      };
-      const stAz = Math.atan2(sz, sx);
-      const pushAwayFromStation = () => {
-        if (!inWork) {
-          const rockAz = Math.atan2(position.z, position.x);
-          let diff = rockAz - stAz;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          rock.phase0 += (diff >= 0 ? 1 : -1) * 0.25;
-        } else {
-          rock.orbitR = bumpR(rock.orbitR);
-        }
-      };
-      reanchor();
-      for (let k = 0; k < KEEP_TRIES; k++) {
-        const rad = radialHit(rock.orbitR) || planetTorusHit();
-        const stHit = stationHit();
-        const gHit = gateHit();
-        if (!rad && !stHit && !gHit) break;
-        if (stHit && !rad && !gHit) {
-          pushAwayFromStation();
-        } else {
-          rock.orbitR = bumpR(rock.orbitR);
-          if ((gHit || stHit) && !inWork) rock.phase0 += 0.37;
-        }
-        reanchor();
-      }
-      let guard = 0;
-      while (guard < 96) {
-        const rad = radialHit(rock.orbitR) || planetTorusHit();
-        const stHit = stationHit();
-        const gHit = gateHit();
-        if (!rad && !stHit && !gHit) break;
-        if (stHit && !rad && !gHit && guard < 12) {
-          pushAwayFromStation();
-        } else {
-          rock.orbitR = bumpR(rock.orbitR);
-        }
-        reanchor();
-        guard += 1;
-      }
-      writeOrbitPose(position, rock.orbitR, inc, node, rock.phase0, rock.omega, y0, tNow);
-      rocks.push(rock);
-      list.push({
-        id: i,
-        position,
-        radius,
-        ore: rock.ore,
-        commodity: oreKey,
-        oreKey,
-        hardness: ore.hardness,
-      });
 
-      // Initial instance transform + colour, into the rock's OWN mesh slot.
-      // Tilt is pre-multiplied under the tumble so the shared geometry's
-      // canonical orientation differs per rock; scaleVec keeps every axis
-      // at or under the radius bounding sphere.
-      _quat.setFromAxisAngle(rock.axis, rock.angle).multiply(rock.tilt);
-      _scale.copy(rock.scaleVec).multiplyScalar(radius);
-      _mat4.compose(position, _quat, _scale);
-      bundle.mesh.setMatrixAt(rock.instanceIndex, _mat4);
-      matrixWritesFrame += 1;
-      bundle.mesh.setColorAt(rock.instanceIndex, baseColor);
+        const scaleVec = new THREE.Vector3(1, 1, 1);
+        const tilt = new THREE.Quaternion();
+        const jitter = profile.axisJitter ?? 0;
+        if (jitter > 0) {
+          const rx = 1 - rng() * jitter;
+          const ry = 1 - rng() * jitter;
+          const rz = 1 - rng() * jitter;
+          const maxR = Math.max(rx, ry, rz);
+          scaleVec.set(rx / maxR, ry / maxR, rz / maxR);
+          tilt.setFromEuler(new THREE.Euler(
+            rng() * Math.PI * 2,
+            rng() * Math.PI * 2,
+            rng() * Math.PI * 2,
+          ));
+        }
+
+        const sunMin = sunR * PHY.SUN_HEAT_MULT + radius + 30;
+        const stClear = stationClearFloor + Math.max(radius, MAX_ROCK_RADIUS);
+        const stClear2 = stClear * stClear;
+        let rx = gx;
+        let ry = gy;
+        let rz = gz;
+        for (let attempt = 0; attempt < 18; attempt++) {
+          const radial = Math.pow(rng(), 0.54) * gR;
+          const ang = rng() * Math.PI * 2;
+          const cx = gx + Math.cos(ang) * radial;
+          const cy = gy + (rng() - 0.5) * 2 * vSpan;
+          const cz = gz + Math.sin(ang) * radial;
+
+          if (Math.hypot(cx, cy, cz) < sunMin) continue;
+          const sdx = cx - sx;
+          const sdy = cy - sy;
+          const sdz = cz - sz;
+          if (sdx * sdx + sdy * sdy + sdz * sdz < stClear2) continue;
+
+          let blocked = false;
+          for (let g = 0; g < gateList.length; g++) {
+            const gp = gateList[g];
+            torusOverlap(
+              cx, cy, cz, radius + 24,
+              gp[0], gp[1], gp[2], PHY.GATE_BORE, PHY.GATE_TUBE,
+              _keepOut,
+            );
+            if (_keepOut.hit) { blocked = true; break; }
+          }
+          if (blocked) continue;
+
+          // Keep boulders comfortably spaced so they never clip inside each other.
+          for (let p = 0; p < groupPlaced.length; p++) {
+            const o = groupPlaced[p];
+            const minSep = radius + o.r + 18;
+            const dx = cx - o.x;
+            const dy = cy - o.y;
+            const dz = cz - o.z;
+            if (dx * dx + dy * dy + dz * dz < minSep * minSep) {
+              blocked = true;
+              break;
+            }
+          }
+          if (!blocked || attempt === 17) {
+            rx = cx;
+            ry = cy;
+            rz = cz;
+            break;
+          }
+        }
+        groupPlaced.push({ x: rx, y: ry, z: rz, r: radius });
+
+        const position = new THREE.Vector3(rx, ry, rz);
+        const orbitR = Math.hypot(rx, rz);
+        const phase0 = Math.atan2(rz, rx);
+
+        const rock = {
+          position,
+          radius,
+          baseScale: radius,
+          scaleVec,
+          tilt,
+          axis: new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5).normalize(),
+          spin: (0.08 + rng() * 0.28) * (rng() < 0.5 ? -1 : 1),
+          angle: rng() * Math.PI * 2,
+          ore: Math.max(1, Math.ceil((5 + Math.floor(rng() * 9)) * oreMult * ore.unitsMult)),
+          orbitR,
+          inc: 0,
+          node: 0,
+          phase0,
+          omega: 0,
+          y0: ry,
+          oreKey,
+          commodity: oreKey,
+          groupId: grp.id,
+          groupName: grp.name,
+          bundle,
+          mesh: bundle.mesh,
+          instanceIndex: bundle.nextSlot++,
+          hotColor: bundle.hot,
+          rawRate: WEAPONS.mining.extractPerSec,
+          extract: 0,
+          depleted: false,
+          hitThisFrame: false,
+          playerHitThisFrame: false,
+          hitLaserTier: 1,
+          heatedThisFrame: false,
+          hitPoint: null,
+          baseColor,
+          heat: 0,
+          heatListed: false,
+          collapseT: -1,
+          collapseListed: false,
+          growT: -1,
+          growListed: false,
+          genKey: '',
+        };
+        rock.seedOre = rock.ore;
+        rock.built = {
+          oreKey,
+          bundle,
+          radius,
+          baseColor: baseColor.clone(),
+          scaleVec: scaleVec.clone(),
+          tilt: tilt.clone(),
+          axis: rock.axis.clone(),
+          spin: rock.spin,
+          angle: rock.angle,
+          units: rock.ore,
+        };
+
+        rocks.push(rock);
+        list.push({
+          id: i,
+          position,
+          radius,
+          ore: rock.ore,
+          commodity: oreKey,
+          oreKey,
+          hardness: ore.hardness,
+          groupId: grp.id,
+          groupName: grp.name,
+        });
+
+        _quat.setFromAxisAngle(rock.axis, rock.angle).multiply(rock.tilt);
+        _scale.copy(rock.scaleVec).multiplyScalar(radius);
+        _mat4.compose(position, _quat, _scale);
+        bundle.mesh.setMatrixAt(rock.instanceIndex, _mat4);
+        matrixWritesFrame += 1;
+        bundle.mesh.setColorAt(rock.instanceIndex, baseColor);
+      }
     }
     for (let b = 0; b < bundles.length; b++) {
       bundles[b].mesh.instanceMatrix.needsUpdate = true;
@@ -2904,7 +2822,7 @@ export function initAsteroids(ctx) {
     buildBeltDust(def, band);
 
     // Replace (never mutate) so combat.js drops stale entries immediately.
-    ctx.asteroids = { list };
+    ctx.asteroids = { list, groups };
     builtSys = def.id ?? ctx.world.currentSystem;
     builtSeed = def.worldSeed;
     fieldBand = band;
@@ -2919,7 +2837,7 @@ export function initAsteroids(ctx) {
 
     // Tumble budget: recompose ~1/4 of instances per frame (full sweep ≈
     // every 4 frames ≈ 15 Hz at 60 fps) — smooth motion, flat cost.
-    chunk = Math.ceil(count / 4);
+    chunk = Math.ceil(Math.max(1, count) / 4);
     cursor = 0;
     dirtyBundles.length = 0;
     activeHeat.length = 0;

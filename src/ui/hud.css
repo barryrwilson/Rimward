@@ -308,6 +308,29 @@ body.rw-reduced-motion .rw-hit-vignette.is-break {
 
 .rw-slow-lamp.is-hidden { display: none; }
 
+.rw-travel-lamp {
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: calc(9px * var(--rw-text-scale, 1));
+  letter-spacing: 0.12em;
+  border-radius: 2px;
+  color: var(--cyan);
+  background: rgba(111, 242, 224, 0.16);
+  border: 1px solid rgba(111, 242, 224, 0.45);
+  white-space: nowrap;
+}
+.rw-travel-lamp[data-mode="spool"] {
+  color: var(--amber);
+  background: rgba(255, 196, 102, 0.14);
+  border-color: rgba(255, 196, 102, 0.45);
+}
+.rw-travel-lamp[data-mode="highway"] {
+  color: #ffe885;
+  background: rgba(255, 228, 120, 0.18);
+  border-color: rgba(255, 228, 120, 0.55);
+}
+.rw-travel-lamp.is-hidden { display: none; }
+
 /* Wave C: FORE / AFT glance — fill vs hollow + the word. */
 .rw-facing {
   display: flex;
@@ -719,6 +742,7 @@ body.rw-colorblind .rw-facing-end.is-dim {
 #hud.in-combat .rw-chartmark { opacity: 0.14; }
 #hud.in-combat .rw-chartmark.is-recovery { opacity: 1; }
 #hud.in-combat .rw-chartmark.is-war-target { opacity: 1; }
+#hud.in-combat .rw-chartmark.is-waypoint { opacity: 1; }
 
 /* Active recovery flight marker: high-visibility beacon diamond + directional off-screen arrow */
 .rw-chartmark.is-recovery {
@@ -833,6 +857,49 @@ body.rw-colorblind .rw-facing-end.is-dim {
 }
 
 .rw-chartmark.is-war-target.is-edge-right .rw-chartmark-label {
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+/* Player-selected System Map waypoint flight marker: cyan-gold diamond + directional edge arrow */
+.rw-chartmark.is-waypoint {
+  z-index: 13;
+}
+
+.rw-chartmark.is-waypoint .rw-chartmark-glyph {
+  width: 20px;
+  height: 20px;
+  margin-left: -10px;
+  border: 2px solid #6ff2e0;
+  background: radial-gradient(circle, rgba(255, 210, 122, 0.72) 0%, rgba(111, 242, 224, 0.22) 55%, transparent 74%);
+  box-shadow: 0 0 12px rgba(111, 242, 224, 0.9), inset 0 0 6px rgba(255, 210, 122, 0.7);
+}
+
+.rw-chartmark.is-waypoint.is-offscreen .rw-chartmark-glyph {
+  display: none;
+}
+
+.rw-chartmark.is-waypoint .rw-chartmark-arrow::before {
+  border-bottom-color: #6ff2e0;
+  filter: drop-shadow(0 0 6px rgba(111, 242, 224, 0.9));
+}
+
+.rw-chartmark.is-waypoint .rw-chartmark-label {
+  position: relative;
+  font-size: calc(11px * var(--rw-text-scale, 1));
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  color: #e9fffc;
+  background: rgba(4, 12, 22, 0.92);
+  border: 1px solid #6ff2e0;
+  border-left: 3px solid #ffd27a;
+  padding: 2px 8px;
+  box-shadow: 0 0 10px rgba(111, 242, 224, 0.32);
+}
+
+.rw-chartmark.is-waypoint.is-edge-right .rw-chartmark-label {
   position: absolute;
   right: 18px;
   top: 50%;
@@ -3423,6 +3490,8 @@ body.rw-reduced-motion .rw-galaxy-chart * {
   min-height: 0;
   width: 100%;
   overflow: hidden;
+  cursor: crosshair;
+  user-select: none;
 }
 
 /* Strokes stay legible at any fitted viewBox scale. */
@@ -3431,6 +3500,15 @@ body.rw-reduced-motion .rw-galaxy-chart * {
 .rw-system-svg line,
 .rw-system-svg polygon {
   vector-effect: non-scaling-stroke;
+}
+
+.rw-system-traffic,
+.rw-system-label,
+.rw-system-ring,
+.rw-system-ring-label,
+.rw-system-orbit,
+.rw-system-field-rock {
+  pointer-events: none;
 }
 
 .rw-system-ring {
@@ -3474,14 +3552,29 @@ body.rw-reduced-motion .rw-galaxy-chart * {
 }
 
 .rw-system-field {
-  stroke: rgba(154, 167, 184, 0.5);
+  stroke: rgba(154, 167, 184, 0.45);
   stroke-width: 1;
   stroke-dasharray: 3 4;
+  fill: none;
+}
+
+.rw-system-field-primary {
+  stroke: #f2b857;
+  stroke-width: 2.2;
+  stroke-dasharray: 7 4;
+  fill: rgba(242, 184, 87, 0.14);
+}
+
+.rw-system-field-rock {
+  fill: rgba(245, 198, 112, 0.78);
+  stroke: rgba(255, 226, 168, 0.9);
+  stroke-width: 0.7;
 }
 
 .rw-system-field-far {
-  stroke: rgba(154, 167, 184, 0.28);
-  stroke-dasharray: 1 6;
+  stroke: rgba(154, 167, 184, 0.16);
+  stroke-dasharray: 2 7;
+  fill: none;
 }
 
 .rw-system-field-label {
@@ -3490,6 +3583,12 @@ body.rw-reduced-motion .rw-galaxy-chart * {
   stroke: rgba(4, 9, 18, 0.92);
   stroke-width: 0.24em;
   stroke-linejoin: round;
+}
+
+.rw-system-field-label-primary {
+  fill: #ffd482;
+  font-weight: 700;
+  letter-spacing: 0.08em;
 }
 
 .rw-system-gate {
@@ -3567,6 +3666,7 @@ body.rw-reduced-motion .rw-galaxy-chart * {
 .rw-system-traffic-near { fill: var(--rw-accent); }
 .rw-system-traffic-mid { fill: var(--rw-route); }
 .rw-system-traffic-far { fill: var(--dim); }
+.rw-system-traffic[data-role="miner"] { fill: #f5c670; }
 
 .rw-system-player {
   fill: rgba(255, 180, 84, 0.16);
@@ -3699,7 +3799,8 @@ body.rw-reduced-motion .rw-galaxy-chart * {
 .rw-system-legend-field::before {
   border-radius: 50%;
   border-style: dashed;
-  background: transparent;
+  border-color: #f2b857;
+  background: rgba(242, 184, 87, 0.25);
 }
 
 .rw-system-legend-found::before {
@@ -3811,6 +3912,118 @@ body.rw-reduced-motion .rw-galaxy-chart * {
   letter-spacing: 0.06em;
   color: var(--dim);
   flex-shrink: 0;
+}
+
+/* Interactive System Map Waypoint reticle, guidance line, and action bar */
+.rw-system-wpt-line {
+  stroke: rgba(111, 242, 224, 0.72);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 5;
+  pointer-events: none;
+}
+
+.rw-system-wpt-ring {
+  stroke: #6ff2e0;
+  stroke-width: 2;
+  filter: drop-shadow(0 0 6px rgba(111, 242, 224, 0.85));
+  pointer-events: none;
+}
+
+.rw-system-wpt-cross {
+  stroke: #ffd27a;
+  stroke-width: 1.6;
+  pointer-events: none;
+}
+
+.rw-system-wpt-core {
+  fill: rgba(255, 210, 122, 0.85);
+  stroke: #6ff2e0;
+  stroke-width: 1.2;
+  pointer-events: none;
+}
+
+.rw-system-wpt-label {
+  fill: #e9fffc;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: rgba(2, 6, 13, 0.92);
+  stroke-width: 3px;
+  pointer-events: none;
+}
+
+.rw-system-wpt-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px;
+  border: 1px solid rgba(111, 242, 224, 0.22);
+  border-radius: 3px;
+  background: rgba(5, 13, 24, 0.78);
+  flex-shrink: 0;
+}
+
+.rw-system-wpt-bar.has-waypoint {
+  border-color: rgba(111, 242, 224, 0.62);
+  background: rgba(7, 22, 34, 0.9);
+  box-shadow: 0 0 10px rgba(111, 242, 224, 0.16);
+}
+
+.rw-system-wpt-status {
+  font-size: calc(10px * var(--rw-text-scale, 1));
+  letter-spacing: 0.08em;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rw-system-wpt-bar.has-waypoint .rw-system-wpt-status {
+  color: #e9fffc;
+  font-weight: 600;
+}
+
+.rw-system-wpt-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.rw-system-wpt-actions.is-hidden {
+  display: none;
+}
+
+.rw-system-wpt-btn {
+  font-family: inherit;
+  font-size: calc(9.5px * var(--rw-text-scale, 1));
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 2px;
+  cursor: pointer;
+  background: rgba(111, 242, 224, 0.14);
+  border: 1px solid rgba(111, 242, 224, 0.65);
+  color: #e9fffc;
+}
+
+.rw-system-wpt-btn:hover,
+.rw-system-wpt-btn:focus-visible {
+  background: rgba(111, 242, 224, 0.28);
+  outline: none;
+}
+
+.rw-system-wpt-btn.rw-system-wpt-clear {
+  background: rgba(154, 167, 184, 0.1);
+  border-color: rgba(154, 167, 184, 0.45);
+  color: var(--dim);
+}
+
+.rw-system-wpt-btn.rw-system-wpt-clear:hover,
+.rw-system-wpt-btn.rw-system-wpt-clear:focus-visible {
+  background: rgba(255, 122, 107, 0.18);
+  border-color: rgba(255, 122, 107, 0.65);
+  color: #ffe6df;
 }
 
 .rw-system-chart-empty {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import '../ui/hud.css';
 import { WEAPONS, HEAT, POWER, U, FACTIONS, COMMODITIES, SYSTEMS, resolveBand, ORE_TYPES, ORE_KEYS, MINING_LASERS, miningLaserFor, SHIP_CLASSES, SUBSYSTEM_KEYS, subsystemStatus } from '../game/state.js';
+import { PHY } from '../game/physics.js';
 import { hailOffer } from '../game/hail-offer.js';
 import { escapeStatus } from '../game/npc-escape.js';
 import { consignedHoldUnits } from '../game/consignment.js'; // issue #177: fronted units are named in the CARGO meter
@@ -11,7 +12,9 @@ import { isBeautiful } from './organic.js';
 import {
   initNavGuidance, readNavGuidance, formatNavDist,
 } from './nav-guidance.js';
-import { disengage, guardAutopilotSpace, apDestName, apNextName, AP_LINES, DOCK_APPROACH_LINES } from '../game/autopilot.js';
+import { disengage, guardAutopilotSpace, apDestName, apNextName, AP_LINES, DOCK_APPROACH_LINES, waypointAutopilotActive } from '../game/autopilot.js';
+import { getActiveWaypoint, clearWaypoint } from '../game/waypoint.js';
+import { minableAsteroidGroups } from '../game/asteroid-fields.js';
 import {
   tryEngageAutomine, disengageAutomine, amRefuseToken, amLine, guardAutomineSpace,
   setAutomineOre, automineOreStatus, AM_LINES,
@@ -748,12 +751,20 @@ function padSlowLampOn(ctx, dist, speed) {
   const flags = ctx.flags;
   if (!flags || flags.docked) return false;
   if (flags.berthHold) return false;
+  if (ctx.ship && (ctx.ship.travelState === 'engaged' || ctx.ship.highwayActive === true)) return false;
+  if (ctx.autopilot && ctx.autopilot.engaged === true && (ctx.autopilot.mode === 'waypoint' || ctx.autopilot.mode === 'route')) return false;
   const gate = ctx.gate;
   if (gate && gate.jumping) return false;
   const station = ctx.station;
   if (gate && gate.inZone && !(station && station.inZone)) return false;
   if (!Number.isFinite(dist) || !Number.isFinite(speed)) return false;
   if (speed <= DOCK_SLOW_SPEED) return false;
+  const sp = station && station.position;
+  const pp = ctx.ship && ctx.ship.object && ctx.ship.object.position;
+  if (sp && pp) {
+    const bayDist = Math.hypot(pp.x - (sp.x + PHY.STATION_BAY_OFFSET_X), pp.y - sp.y, pp.z - sp.z);
+    return bayDist <= PHY.STATION_BAY_RADIUS * 1.85;
+  }
   const band = U.DOCK_RANGE * DOCK_SLOW_RANGE_MULT;
   if (!Number.isFinite(band) || dist > band) return false;
   return true;
@@ -980,39 +991,41 @@ function beltMineDist(ctx, shipPos) {
     let best = Infinity;
     let bestRock = null;
     if (list && list.length && shipPos) {
-      const def = SYSTEMS[ctx.world.currentSystem];
-      const field = def && def.field;
-      let workFrac = field && Number.isFinite(field.workFrac) ? field.workFrac : 0.6;
-      if (workFrac < 0) workFrac = 0;
-      if (workFrac > 1) workFrac = 1;
-      const workN = Math.min(list.length, Math.ceil(workFrac * list.length));
-      for (let pass = 0; pass < 2; pass++) {
-        const n = pass === 0 ? workN : list.length;
-        for (let i = 0; i < n; i++) {
-          const rock = list[i];
-          if (!rock || !(rock.ore > 0)) continue;
-          if (matchOn && !rockMatchesOreKeys(rock, keys)) continue;
-          const p = rock.position;
-          if (!p) continue;
-          const dx = p.x - shipPos.x;
-          const dy = p.y - shipPos.y;
-          const dz = p.z - shipPos.z;
-          const d2 = dx * dx + dy * dy + dz * dz;
-          if (d2 < best) {
-            best = d2;
-            bestRock = rock;
-          }
+      for (let i = 0; i < list.length; i++) {
+        const rock = list[i];
+        if (!rock || !(rock.ore > 0) || !(rock.radius > 0)) continue;
+        if (matchOn && !rockMatchesOreKeys(rock, keys)) continue;
+        const p = rock.position;
+        if (!p) continue;
+        const dx = p.x - shipPos.x;
+        const dy = p.y - shipPos.y;
+        const dz = p.z - shipPos.z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < best) {
+          best = d2;
+          bestRock = rock;
         }
-        if (best !== Infinity) {
-          const d = Math.round(Math.sqrt(best));
-          const n = Number.isFinite(d) ? d : 0;
-          const oreName = matchOn ? authoredOreName(bestRock && bestRock.commodity) : null;
-          return { n, oreName };
-        }
+      }
+      if (best !== Infinity) {
+        const d = Math.round(Math.sqrt(best));
+        const n = Number.isFinite(d) ? d : 0;
+        const oreName = matchOn ? authoredOreName(bestRock && bestRock.commodity) : null;
+        return { n, oreName };
       }
     }
     if (matchOn) return { n: NaN, oreName: null };
     const def = SYSTEMS[ctx.world.currentSystem];
+    const groups = def ? minableAsteroidGroups(def) : null;
+    if (groups && groups.length && shipPos) {
+      let bestG = Infinity;
+      for (let i = 0; i < groups.length; i++) {
+        const c = groups[i]?.center;
+        if (!c) continue;
+        const d = Math.hypot(c[0] - shipPos.x, (c[1] || 0) - shipPos.y, c[2] - shipPos.z);
+        if (d < bestG) bestG = d;
+      }
+      if (Number.isFinite(bestG)) return { n: Math.round(bestG), oreName: null };
+    }
     const c = def && def.field && def.field.center;
     if (c && shipPos) {
       const n = Math.round(Math.hypot(
@@ -1669,7 +1682,7 @@ export function initHud(ctx) {
     chartSlots.push({
       box, arrow, label, lmId: '', lmName: '', dist: 0, shown: null, x: -1, y: -1,
       textId: '', textBucket: -1, yield: false,
-      isRecovery: false, isWarTarget: false, offScreen: false, edgeRight: false, arrowAng: NaN, deadline: NaN, timeSec: -1, nearRange: false,
+      isRecovery: false, isWarTarget: false, isWaypoint: false, offScreen: false, edgeRight: false, arrowAng: NaN, deadline: NaN, timeSec: -1, nearRange: false,
     });
   }
 
@@ -1776,6 +1789,9 @@ export function initHud(ctx) {
   const selfSpeedVal = selfRail.querySelector('.rw-speed .rw-value');
   const selfSlowLamp = selfSpeedVal
     ? el('span', 'rw-slow-lamp is-hidden', selfSpeedVal, 'SLOW')
+    : null;
+  const selfTravelLamp = selfSpeedVal
+    ? el('span', 'rw-travel-lamp is-hidden', selfSpeedVal, 'TRAVEL')
     : null;
   const selfWpnRow = el('div', 'rw-meter rw-combat-wpn', selfRail);
   el('div', 'rw-label', selfWpnRow, 'WPN');
@@ -3023,7 +3039,7 @@ export function initHud(ctx) {
       const lockedRecId = isShipLock && target && target.record && typeof target.record.id === 'string'
         ? target.record.id : '';
       let cmSlot = 0;
-      const placeChartSlot = (s, isRecovery, isWarTarget) => {
+      const placeChartSlot = (s, isRecovery, isWarTarget, isWaypoint = false) => {
         s.dist = fromPos.distanceTo(chartProj);
         chartProj.project(cam);
         let mdx = chartProj.x, mdy = chartProj.y;
@@ -3060,7 +3076,7 @@ export function initHud(ctx) {
           s.box.style.transform = 'translate3d(' + mrx + 'px,' + mry + 'px,0)';
         }
         const offScreen = !onGlass;
-        const edgeRight = (isRecovery || isWarTarget) && mrx > vw * 0.62;
+        const edgeRight = (isRecovery || isWarTarget || isWaypoint) && mrx > vw * 0.62;
         if (s.isRecovery !== isRecovery) {
           s.isRecovery = isRecovery;
           s.box.classList.toggle('is-recovery', isRecovery);
@@ -3068,6 +3084,10 @@ export function initHud(ctx) {
         if (s.isWarTarget !== isWarTarget) {
           s.isWarTarget = isWarTarget;
           s.box.classList.toggle('is-war-target', isWarTarget);
+        }
+        if (s.isWaypoint !== isWaypoint) {
+          s.isWaypoint = isWaypoint;
+          s.box.classList.toggle('is-waypoint', isWaypoint);
         }
         if (s.offScreen !== offScreen) {
           s.offScreen = offScreen;
@@ -3077,7 +3097,7 @@ export function initHud(ctx) {
           s.edgeRight = edgeRight;
           s.box.classList.toggle('is-edge-right', edgeRight);
         }
-        const showArrow = (isRecovery || isWarTarget) && offScreen;
+        const showArrow = (isRecovery || isWarTarget || isWaypoint) && offScreen;
         s.arrow.classList.toggle('is-hidden', !showArrow);
         if (showArrow) {
           const qAng = Math.round(ang * 1000) / 1000;
@@ -3088,6 +3108,10 @@ export function initHud(ctx) {
         }
         if (s.shown !== true) { s.shown = true; s.box.classList.remove('is-hidden'); }
       };
+      if (ctx.flags.docked) {
+        const dockedWp = getActiveWaypoint(ctx);
+        if (dockedWp && dockedWp.kind === 'station') clearWaypoint(ctx, true);
+      }
       if (!ctx.flags.docked) {
         for (let i = 0; i < curLandmarks.length + recoveryJobs.length && cmSlot < CHARTMARK_SLOTS; i++) {
           const lm = curLandmarks[i];
@@ -3104,7 +3128,7 @@ export function initHud(ctx) {
           s.deadline = isRecovery && Number.isFinite(job.deadline) ? job.deadline : NaN;
           if (lm) chartProj.fromArray(lm.position);
           else chartProj.copy(pod.mesh.position);
-          placeChartSlot(s, isRecovery, false);
+          placeChartSlot(s, isRecovery, false, false);
         }
         // Issue #505: accepted war-contract quarries in the current system get
         // a persistent flight marker (on-screen diamond + off-screen directional
@@ -3117,7 +3141,24 @@ export function initHud(ctx) {
           s.lmName = 'TARGET · ' + stripHudText(wm.name);
           s.deadline = Number.isFinite(wm.deadline) ? wm.deadline : NaN;
           chartProj.set(wm.x, wm.y, wm.z);
-          placeChartSlot(s, false, true);
+          placeChartSlot(s, false, true, false);
+        }
+        // Player-selected System Map waypoint: live 3D diamond + edge arrow.
+        const activeWp = !jumping ? getActiveWaypoint(ctx) : null;
+        if (activeWp && cmSlot < CHARTMARK_SLOTS) {
+          chartProj.set(activeWp.x, activeWp.y, activeWp.z);
+          const wpDist = fromPos.distanceTo(chartProj);
+          const wpApFlying = waypointAutopilotActive(ctx);
+          if (!wpApFlying && !ctx.flags.chartOpen && activeWp.kind !== 'station' && wpDist <= activeWp.arrivalRadius) {
+            clearWaypoint(ctx, true);
+            ctx.emit('commLine', { text: 'Arrived at ' + activeWp.label + '.' });
+          } else {
+            const s = chartSlots[cmSlot++];
+            s.lmId = 'wpt:' + activeWp.system + ':' + activeWp.x + ':' + activeWp.z + ':' + activeWp.label;
+            s.lmName = 'WPT · ' + stripHudText(activeWp.label);
+            s.deadline = NaN;
+            placeChartSlot(s, false, false, true);
+          }
         }
       }
       for (let i = cmSlot; i < CHARTMARK_SLOTS; i++) {
@@ -3125,6 +3166,7 @@ export function initHud(ctx) {
         if (s.shown !== false) { s.shown = false; s.box.classList.add('is-hidden'); }
         if (s.isRecovery) { s.isRecovery = false; s.box.classList.remove('is-recovery'); }
         if (s.isWarTarget) { s.isWarTarget = false; s.box.classList.remove('is-war-target'); }
+        if (s.isWaypoint) { s.isWaypoint = false; s.box.classList.remove('is-waypoint'); }
         if (s.offScreen) { s.offScreen = false; s.box.classList.remove('is-offscreen'); }
         if (s.edgeRight) { s.edgeRight = false; s.box.classList.remove('is-edge-right'); }
         s.arrow.classList.add('is-hidden');
@@ -3198,7 +3240,10 @@ export function initHud(ctx) {
         }
       }
 
-      const apOnFrame = !!(ctx.world && ctx.world.nav && ctx.world.nav.autopilot === true);
+      const routeApOn = !!(ctx.world && ctx.world.nav && ctx.world.nav.autopilot === true);
+      const wpApOn = waypointAutopilotActive(ctx);
+      const dockApOn = !!(ctx.autopilot && ctx.autopilot.engaged === true && ctx.autopilot.mode === 'dock');
+      const apOnFrame = routeApOn || wpApOn || dockApOn;
       if (apOnFrame !== last.apShown) {
         last.apShown = apOnFrame;
         apChip.classList.toggle('is-hidden', !apOnFrame);
@@ -3219,7 +3264,13 @@ export function initHud(ctx) {
         const amState = amOnFrame
           ? (ctx.automine.phase === 'scooping'
             ? 'SCOOPING'
-            : (ctx.automine.wantMine ? 'CUTTING' : 'APPROACH'))
+            : (ctx.automine.wantMine
+              ? 'CUTTING'
+              : (ctx.ship?.travelState === 'engaged'
+                ? 'TRAVEL DRIVE'
+                : (ctx.ship?.travelState === 'spooling'
+                  ? 'SPOOLING'
+                  : (ctx.automine.phase === 'bypass' ? 'CLEARING STATION' : 'APPROACH')))))
           : 'STANDBY';
         if (amState !== last.amState) {
           last.amState = amState;
@@ -3403,7 +3454,7 @@ export function initHud(ctx) {
 
           for (let ci = 0; ci < CHARTMARK_SLOTS; ci++) {
             const s = chartSlots[ci];
-            if (s.isRecovery || s.isWarTarget) {
+            if (s.isRecovery || s.isWarTarget || s.isWaypoint) {
               applyChartYield(s, false);
               continue;
             }
@@ -3587,6 +3638,37 @@ export function initHud(ctx) {
         last.slowLamp = slowOn;
         selfSlowLamp.classList.toggle('is-hidden', !slowOn);
       }
+      if (selfTravelLamp) {
+        const hw = ctx.ship.highwayActive === true;
+        const ts = ctx.ship.travelState || 'off';
+        let tKey = '';
+        let tMode = '';
+        let tLabel = '';
+        if (hw) {
+          tKey = 'highway';
+          tMode = 'highway';
+          tLabel = 'HIGHWAY';
+        } else if (ts === 'spooling') {
+          const pct = Math.round(Math.max(0, Math.min(1, ctx.ship.travelSpool || 0)) * 100);
+          tKey = `spool:${pct}`;
+          tMode = 'spool';
+          tLabel = `SPOOL ${pct}%`;
+        } else if (ts === 'engaged') {
+          tKey = 'travel';
+          tMode = 'travel';
+          tLabel = 'TRAVEL';
+        }
+        if (tKey !== last.travelLamp) {
+          last.travelLamp = tKey;
+          if (!tKey) {
+            selfTravelLamp.classList.add('is-hidden');
+          } else {
+            selfTravelLamp.dataset.mode = tMode;
+            selfTravelLamp.textContent = tLabel;
+            selfTravelLamp.classList.remove('is-hidden');
+          }
+        }
+      }
       throttleBar.set(ctx.input.throttle * 100);
 
       const burnerCd = ctx.config.ship.afterburner.cooldown || 1;
@@ -3731,10 +3813,33 @@ export function initHud(ctx) {
         }
         if (navReroute && plotted) statusText = 'REROUTE';
         if (apOnFrame) {
-          const bag = ctx.world.nav;
-          const dName = apDestName(bag) || '—';
-          const nName = apNextName(bag) || '—';
-          const rem = bag && Number.isFinite(bag.remaining) ? String(Math.trunc(bag.remaining)) : '—';
+          let dName = '—';
+          let nName = '—';
+          let rem = '—';
+          if (wpApOn) {
+            const wp = getActiveWaypoint(ctx);
+            dName = wp ? ('WPT · ' + stripHudText(wp.label)) : 'WAYPOINT';
+            nName = ctx.ship?.travelState === 'engaged'
+              ? 'TRAVEL DRIVE'
+              : (ctx.ship?.travelState === 'spooling'
+                ? 'SPOOLING'
+                : (ctx.autopilot?.phase === 'bypass' ? 'CLEARING STATION' : 'APPROACH'));
+            rem = Number.isFinite(ctx.autopilot?.range) ? formatNavDist(ctx.autopilot.range) : '—';
+          } else if (dockApOn) {
+            const stName = stripHudText(ctx.station?.name) || 'STATION';
+            dName = 'DOCK · ' + stName;
+            nName = ctx.ship?.travelState === 'engaged'
+              ? 'TRAVEL DRIVE'
+              : (ctx.ship?.travelState === 'spooling'
+                ? 'SPOOLING'
+                : (ctx.autopilot?.phase === 'corridor' || ctx.autopilot?.phase === 'settle' ? 'FINAL APPROACH' : 'APPROACH'));
+            rem = Number.isFinite(ctx.autopilot?.range) ? formatNavDist(ctx.autopilot.range) : '—';
+          } else {
+            const bag = ctx.world.nav;
+            dName = apDestName(bag) || '—';
+            nName = apNextName(bag) || '—';
+            rem = bag && Number.isFinite(bag.remaining) ? String(Math.trunc(bag.remaining)) : '—';
+          }
           if (dName !== last.apDest) { last.apDest = dName; apChipDest.textContent = dName; }
           if (nName !== last.apNext) { last.apNext = nName; apChipNext.textContent = nName; }
           if (rem !== last.apRem) { last.apRem = rem; apChipRem.textContent = rem; }

@@ -22,11 +22,14 @@ import { styleFor, isUnknowable } from '../game/faction-style.js'; // wave 37: p
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import {
   isStationGlbFaction,
+  isMegaGlbFaction,
   isStationAssetReady,
   canLoadStationAssets,
   primeStationAsset,
   buildStationAsset,
+  updateStationShaderTime,
 } from './station-assets.js';
+import { buildMegaStationComplex } from './station-mega.js';
 import { assembleUnknowablesStation, UNKNOWABLES_STATION_PATH } from './stations/unknowables.js'; // wave 94: dedicated Unknowables origin dock
 import { detailBuilder } from './station-detail.js'; // waves 43-45: merged-geometry detail kit
 import { freeholdStation } from './stations/freehold.js'; // wave 45: one detail sculpt module per faction
@@ -342,8 +345,8 @@ import {
  * FACTION_STYLE record.
  */
 
-const RING_SPIN = 0.022; // rad/s — slow, massive inertia for 4x megastructure rings
-const STATION_VISUAL_SCALE = 4; // scales station silhouettes from 64 u -> 256 u diameter (matches PHY.STATION_CYL_RADIUS 128)
+const RING_SPIN = 0.018; // rad/s — slow, massive inertia for 8x megastructure core rings
+const STATION_VISUAL_SCALE = 8; // 8x core (512 u) inside 1,280 u (~4.66 km) X4 orbital complex
 export const DOCK_KEY_SERVICES = Object.freeze(['market', 'jobs', 'bar', 'feed', 'repair', 'outfitting', 'people', 'launch', 'epics', 'shipyard']);
 
 const RESTRICTED_REP_GATE = -25; // a burned Compact name opens the locker
@@ -541,12 +544,12 @@ function buildGlbStation(ctx, systemId, def) {
       group: built.group,
       lightMat: built.lightMat,
       beaconMat,
-    }, built.ringGroup, built.beaconY ?? DETAIL_BEACON_Y);
+    }, built.ringGroup, built.beaconPos ?? built.beaconY ?? DETAIL_BEACON_Y);
     // Keep GLB station silhouettes razor-crisp in close-ups while preserving
     // the soft distant atmospheric glow and blinking navigation beacon.
     for (const child of rec.group.children) {
       if (child.isSprite) {
-        if (child.position.y > 1) child.scale.setScalar(18);
+        if (child.position.lengthSq() > 1) child.scale.setScalar(18);
         else child.scale.setScalar(110);
       } else if (child.isMesh && child.material === beaconMat) {
         child.scale.setScalar(0.75);
@@ -556,6 +559,7 @@ function buildGlbStation(ctx, systemId, def) {
     // so multi-color windows/bays/greenhouses breathe without tint squaring.
     rec.lightColor = new THREE.Color(0xffffff);
     rec.isGlbStation = true;
+    rec.collider = built.collider || null;
     rec.updateLod = built.updateLod;
     rec.releaseAsset = built.release;
     // The Beautiful Ones sanctuary is a living xenobiology organism: give its
@@ -645,7 +649,12 @@ function buildStationMesh(ctx, systemId, def) {
   if (rec?.group) {
     rec.group.scale.setScalar(STATION_VISUAL_SCALE);
   }
-  rec.approachFunnel = buildApproachFunnel(ctx, def, schemeFor(def));
+  if (rec?.collider) {
+    rec.collider.scale = STATION_VISUAL_SCALE;
+  }
+  rec.megaComplex = buildMegaStationComplex(ctx, systemId, def, schemeFor(def), {
+    liveFxOnly: !!(rec?.isGlbStation && isMegaGlbFaction(def.faction)),
+  });
   return rec;
 }
 
@@ -766,10 +775,11 @@ function buildPlaceholderStation(ctx, systemId, def) {
 // The placeholder stays the fallback for independent/hollow/unknown.
 
 /** Mount the group, add the beacon + halo, return the update() record. */
-function stationRecord(ctx, kit, ringGroup, beaconY) {
+function stationRecord(ctx, kit, ringGroup, beaconAnchor) {
   const { group, scheme } = kit;
+  const [bx, by, bz] = Array.isArray(beaconAnchor) ? beaconAnchor : [0, beaconAnchor, 0];
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 8), kit.beaconMat);
-  beacon.position.set(0, beaconY, 0);
+  beacon.position.set(bx, by, bz);
   group.add(beacon);
   const glowMat = new THREE.SpriteMaterial({
     map: makeGlowTexture(scheme.glowInner, scheme.glowOuter),
@@ -784,7 +794,7 @@ function stationRecord(ctx, kit, ringGroup, beaconY) {
   });
   const beaconGlow = new THREE.Sprite(beaconGlowMat);
   beaconGlow.scale.setScalar(30);
-  beaconGlow.position.set(0, beaconY, 0);
+  beaconGlow.position.set(bx, by, bz);
   group.add(beaconGlow);
   ctx.scene.add(group);
   return {
@@ -1316,6 +1326,7 @@ export function buildStationModel(faction, systemId = faction) {
   return {
     object: record.group,
     update: (elapsed, reducedMotion, camera) => {
+      updateStationShaderTime(elapsed, reducedMotion);
       if (!reducedMotion) {
         record.ringGroup.rotation.y = RING_SPIN * elapsed;
         _pulse.copy(record.lightColor).multiplyScalar(0.72 + 0.28 * Math.sin(elapsed * 2));
@@ -1338,6 +1349,10 @@ export function buildStationModel(faction, systemId = faction) {
 /** Remove the station mesh and release every GPU resource it holds. */
 function teardownMesh(ctx, mesh) {
   mesh?.releaseAsset?.();
+  if (mesh?.megaComplex) {
+    mesh.megaComplex.dispose();
+    mesh.megaComplex = null;
+  }
   if (mesh?.approachFunnel) {
     ctx.scene.remove(mesh.approachFunnel);
     mesh.approachFunnel.geometry?.dispose?.();
@@ -7533,6 +7548,7 @@ export function initStation(ctx) {
       if (seq !== glbSwapSeq || currentId !== sysId || mesh?.isGlbStation) return;
       teardownMesh(ctx, mesh);
       mesh = buildStationMesh(ctx, currentId, currentDef);
+      if (ctx.station) ctx.station.collider = mesh?.collider || null;
     }).catch((err) => console.error(`Station GLB load failed for ${def.faction}`, err));
   }
   maybePrimeGlb(currentId, currentDef);
@@ -7553,6 +7569,7 @@ export function initStation(ctx) {
     inZone: false,
     fenceUnlocked: false, // mirror of ui.fenceUnlocked for external readers/tests
     keeperComp: false, // mirror of ui.keeperComp (wave 11)
+    collider: mesh?.collider || null,
   };
 
   /** Tear down and rebuild the station for a freshly loaded system. */
@@ -7568,6 +7585,7 @@ export function initStation(ctx) {
     stationPos.fromArray(currentDef.station.position);
     ctx.station.name = currentDef.station.name;
     ctx.station.systemName = currentDef.name;
+    ctx.station.collider = mesh?.collider || null;
     if (ui.open) render();
   }
 
@@ -12576,29 +12594,39 @@ export function initStation(ctx) {
       if (liveStation) stationPos.fromArray(liveStation);
       const shipObj = ctx.ship.object;
       let dist = Infinity;
+      let bayDist = Infinity;
       if (shipObj && liveStation && liveStation.length >= 3) {
         dist = Math.hypot(
           shipObj.position.x - liveStation[0],
           shipObj.position.y - liveStation[1],
           shipObj.position.z - liveStation[2],
         );
+        bayDist = Math.hypot(
+          shipObj.position.x - (liveStation[0] + PHY.STATION_BAY_OFFSET_X),
+          shipObj.position.y - liveStation[1],
+          shipObj.position.z - liveStation[2],
+        );
       } else if (shipObj) {
         dist = shipObj.position.distanceTo(stationPos);
       }
-      const inZone = dist <= U.DOCK_RANGE;
+      const inZone = dist <= U.DOCK_RANGE || bayDist <= PHY.STATION_BAY_RADIUS;
       ctx.station.inZone = inZone;
 
       if (ctx.input.dockPressed && shipObj && liveStation && liveStation.length >= 3) {
         if (liveSysId !== currentId) rebuild(liveSysId);
-        if (!inZone && dist <= U.DOCK_RANGE * 2) {
-          const snapOffset = PHY.STATION_CYL_RADIUS + 14;
-          shipObj.position.set(liveStation[0] + snapOffset, liveStation[1], liveStation[2]);
+        if (!inZone && (dist <= U.DOCK_RANGE * 2.2 || bayDist <= PHY.STATION_BAY_RADIUS * 2.4)) {
+          shipObj.position.set(
+            liveStation[0] + PHY.STATION_BAY_OFFSET_X,
+            liveStation[1],
+            liveStation[2],
+          );
           if (ctx.ship.velocity) ctx.ship.velocity.set(0, 0, 0);
           ctx.ship.speed = 0;
-          dist = snapOffset;
+          bayDist = 0;
+          dist = PHY.STATION_BAY_OFFSET_X;
         }
-        if (dist <= U.DOCK_RANGE && !ctx.flags.docked) dock();
-        if (dist <= U.DOCK_RANGE) ctx.input.dockPressed = false;
+        if ((dist <= U.DOCK_RANGE || bayDist <= PHY.STATION_BAY_RADIUS) && !ctx.flags.docked) dock();
+        if (dist <= U.DOCK_RANGE || bayDist <= PHY.STATION_BAY_RADIUS) ctx.input.dockPressed = false;
       }
       if (ctx.flags.docked) {
         // Periodic refresh so prices/jobs/credits stay live behind the panel.
@@ -12622,6 +12650,7 @@ export function initStation(ctx) {
       }
 
       const reducedMotion = ctx.settings?.reducedMotion === true;
+      updateStationShaderTime(ctx.elapsed, reducedMotion);
       if (mesh && mesh.ringGroup && mesh.lightMat && mesh.beaconMat) {
         if (!reducedMotion) {
           mesh.ringGroup.rotation.y += RING_SPIN * dt;
@@ -12637,6 +12666,7 @@ export function initStation(ctx) {
           if (mesh.beaconGlowMat) mesh.beaconGlowMat.opacity = 0.85;
         }
       }
+      if (mesh?.megaComplex) mesh.megaComplex.update(dt, ctx.elapsed, reducedMotion);
       if (mesh?.organicParts) animateOrganic(mesh.organicParts, ctx.elapsed, ctx.settings.reducedMotion);
       if (mesh?.updateLod && ctx.camera) mesh.updateLod(ctx.camera);
 

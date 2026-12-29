@@ -74,7 +74,8 @@ export function writeStationHold(out, stationPos, classKey, fromPos) {
   const sy = coordOf(stationPos, 'y', 1, 0);
   const sz = coordOf(stationPos, 'z', 2, 0);
   const hull = hullRadiusFor(classKey);
-  const hold = PHY.STATION_CYL_RADIUS + hull + STATION_HOLD_PAD + HOLD_OUT_EPS;
+  const baseR = Math.max(PHY.STATION_CYL_RADIUS, PHY.STATION_EXTERIOR_RADIUS || 0);
+  const hold = baseR + hull + STATION_HOLD_PAD + HOLD_OUT_EPS;
 
   let dx = coordOf(fromPos, 'x', 0, sx) - sx;
   let dz = coordOf(fromPos, 'z', 2, sz) - sz;

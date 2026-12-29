@@ -39,7 +39,8 @@ function bodyAt(bodies, i) {
 }
 
 function skipKeepBody(kind) {
-  return kind === 'gate' || kind === 'player' || kind === 'ship' || kind === 'asteroid';
+  return kind === 'gate' || kind === 'player' || kind === 'ship' || kind === 'asteroid'
+    || kind === 'station-box' || kind === 'station-ring';
 }
 
 /** Keep-out radius for a collected body. 0 = ignore. */

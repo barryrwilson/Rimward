@@ -206,9 +206,12 @@ const MAX_LAUNCH_CORRIDOR = (() => {
   }
   return creep * LAUNCH_SPEED_HEADROOM * LAUNCH_HOLD_SECONDS;
 })();
-/** Centred bounding SPHERE of the station body — every berth bearing, not the waist. */
-const STATION_BOUND = Math.hypot(PHY.STATION_CYL_RADIUS,
-  Math.max(Math.abs(PHY.STATION_CYL_Y0), Math.abs(PHY.STATION_CYL_Y1)));
+/** Centred bounding SPHERE of the station body — clears the full mega-station exterior. */
+const STATION_BOUND = Math.max(
+  PHY.STATION_EXTERIOR_RADIUS || 0,
+  Math.hypot(PHY.STATION_CYL_RADIUS,
+    Math.max(Math.abs(PHY.STATION_CYL_Y0), Math.abs(PHY.STATION_CYL_Y1))),
+);
 /** Furthest out the release march can legitimately place the departing hull. */
 const RELEASE_BOUND = Math.max(U.DOCK_RANGE,
   STATION_BOUND + PHY.PLAYER_RADIUS + LAUNCH_RELEASE_MARGIN + LAUNCH_STEP);

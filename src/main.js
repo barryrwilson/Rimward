@@ -11,6 +11,7 @@ import { initAsteroids } from './systems/asteroids.js';
 import { initStation } from './systems/station.js';
 import { initLandmarks } from './systems/landmarks.js';
 import { initShip } from './systems/ship.js';
+import { initSpaceDust } from './systems/space-dust.js';
 import { initHail } from './systems/hail.js';
 import { initHud } from './systems/hud.js';
 import { initPerf } from './systems/perf.js';
@@ -104,8 +105,8 @@ applyShipLighting(renderer, scene);
 const camera = new THREE.PerspectiveCamera(
   56,
   window.innerWidth / window.innerHeight,
-  0.5,
-  20000,
+  0.8,
+  140000,
 );
 
 // Dual-camera Scaled Space backdrop: starfield, hero planet, moons, rings, and
@@ -186,6 +187,7 @@ const systemDefs = [
   ['settings', initSettings],
   ['bio', initBio],
   ['ship', initShip],
+  ['spaceDust', initSpaceDust],
   ['world', initWorld],
   ['contacts', initContacts],
   ['mystery', initMystery],
@@ -259,6 +261,11 @@ window.addEventListener('resize', () => {
 });
 
 const clock = new THREE.Clock();
+// Render-frame floating origin scratch vectors (zero per-frame allocations).
+// Simulation stays in JS Float64 world coordinates; right before WebGL render we
+// rebase scene & camera to the live camera origin so 32-bit GPU matrices stay
+// jitter-free across 100-200 km X4-sized sectors.
+const _renderOrigin = new THREE.Vector3();
 function frameLoop() {
   if (!contextLost && isRendererContextLost()) {
     onContextLost(null);
@@ -311,12 +318,29 @@ function frameLoop() {
 
   syncCelestialCamera(ctx);
   if (transitTunnel.active) transitTunnel.syncLens(camera);
-  if (ctx.perf) {
-    ctx.perf.beginRender();
-    postfx.render();
-    ctx.perf.endRender();
-  } else {
-    postfx.render();
+  _renderOrigin.copy(camera.position);
+  const shiftOrigin = _renderOrigin.lengthSq() > 1;
+  if (shiftOrigin) {
+    scene.position.set(-_renderOrigin.x, -_renderOrigin.y, -_renderOrigin.z);
+    camera.position.set(0, 0, 0);
+    camera.updateMatrixWorld(true);
+    scene.updateMatrixWorld(true);
+  }
+  try {
+    if (ctx.perf) {
+      ctx.perf.beginRender();
+      postfx.render();
+      ctx.perf.endRender();
+    } else {
+      postfx.render();
+    }
+  } finally {
+    if (shiftOrigin) {
+      scene.position.set(0, 0, 0);
+      camera.position.copy(_renderOrigin);
+      camera.updateMatrixWorld(true);
+      scene.updateMatrixWorld(true);
+    }
   }
   needsRender = false;
   lastRenderWallMs = frameWallMs;

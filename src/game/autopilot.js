@@ -13,6 +13,7 @@ import { applyAvoidBias, appendSunBody } from '../systems/npc.js';
 import { resolveNavGatePos, navSystemName } from '../systems/nav-guidance.js';
 import { lookupLiveNavHopKind, GATE_BORE_TRIGGER_RADIUS, pointInGateBore } from '../systems/gate.js';
 import { planApPath, throttleForPath, keepRadius, sphereChordHit, AP_KEEP_PAD } from './ap-path.js';
+import { getActiveWaypoint, clearWaypoint } from './waypoint.js';
 import { berthHeld } from '../systems/overlay-policy.js';
 import {
   collectDockCruiseBodies,
@@ -72,7 +73,7 @@ const DOCK_TURN_NOISE = 1e-3;
 
 const CHANNEL_KEYS = Object.freeze([
   'engaged', 'mode', 'phase', 'yaw', 'pitch', 'throttle', 'idle',
-  'wantJump', 'wantDock', 'cycleHub', 'reason',
+  'wantJump', 'wantDock', 'wantTravel', 'cycleHub', 'reason',
   'startSystem', 'startRange', 'range', 'progress',
 ]);
 
@@ -97,6 +98,13 @@ export const AP_LINES = Object.freeze({
   dockApproach: 'Autopilot refused — dock approach is on.',
   routeRefused: 'Autopilot refused — gate passage refused.',
   jumpRefused: 'Autopilot disengaged — gate passage refused.',
+  noWaypoint: 'Autopilot refused — select a spot on the System Map first.',
+  waypointArrive: 'Arrived at waypoint — autopilot off.',
+  missingWaypoint: 'Autopilot cancelled — waypoint cleared.',
+  held: 'Autopilot refused — berth hold is active.',
+  drift: 'Autopilot refused — drift is active.',
+  automine: 'Autopilot refused — automine is on.',
+  flee: 'Autopilot refused — flee is active.',
 });
 
 export const DOCK_APPROACH_LINES = Object.freeze({
@@ -139,6 +147,8 @@ const BREAK_LINE = Object.freeze({
   arrive: AP_LINES.arrive,
   underFire: AP_LINES.underFire,
   jumpRefused: AP_LINES.jumpRefused,
+  waypointArrive: AP_LINES.waypointArrive,
+  missingWaypoint: AP_LINES.missingWaypoint,
 });
 
 const _aim = new THREE.Vector3();
@@ -170,6 +180,9 @@ let hubWrap = 0;
 let hubHop = '';
 let pathHop = '';
 let pathSign = 0;
+let megaBypass = null;
+let megaBypassKey = '';
+let dockBypassBestDist = Infinity;
 let dockStartRange = 0;
 let dockStartSystem = '';
 let dockStationName = '';
@@ -215,6 +228,7 @@ function emptyChannel() {
     idle: false,
     wantJump: false,
     wantDock: false,
+    wantTravel: false,
     cycleHub: false,
     reason: '',
     startSystem: '',
@@ -279,6 +293,7 @@ function zeroCmd(ap) {
   ap.idle = false;
   ap.wantJump = false;
   ap.wantDock = false;
+  ap.wantTravel = false;
   ap.cycleHub = false;
 }
 
@@ -287,6 +302,146 @@ function resetApproach() {
   hubHop = '';
   pathHop = '';
   pathSign = 0;
+  megaBypass = null;
+  megaBypassKey = '';
+}
+
+/**
+ * Clean, zero-oscillation 3D orbital bypass around mega-stations.
+ * Latches a 1-to-2-point sweeping flank/overpass curve outside the full
+ * superstructure (490 u halo rings + 600 u piers) and releases immediately
+ * once direct line-of-sight clears the station envelope.
+ */
+const _bypassBodies = { count: 0, items: [] };
+
+function filterNonStationBodies(src, dst) {
+  let n = 0;
+  for (let i = 0; i < src.count; i++) {
+    const b = src.items[i];
+    if (!b || b.kind === 'station' || b.kind === 'station-box' || b.kind === 'station-ring') continue;
+    dst.items[n++] = b;
+  }
+  dst.count = n;
+  return dst;
+}
+
+function stepMegaStationBypass(p, gx, gy, gz, stPos, goalKey, skipStation) {
+  if (skipStation || !stPos || !finitePose(stPos)) {
+    megaBypass = null;
+    megaBypassKey = '';
+    return null;
+  }
+  const clearR = Math.max(420, PHY.STATION_CYL_RADIUS * 2.7);
+  const arcR = clearR + 280;
+  const goalDistFromSt = Math.hypot(gx - stPos.x, gy - stPos.y, gz - stPos.z);
+  if (goalDistFromSt <= clearR + 80) {
+    megaBypass = null;
+    megaBypassKey = '';
+    return null;
+  }
+  if (megaBypassKey !== goalKey) {
+    megaBypass = null;
+    megaBypassKey = goalKey;
+  }
+
+  const sx = p.x - stPos.x;
+  const sy = p.y - stPos.y;
+  const sz = p.z - stPos.z;
+  const stDist = Math.hypot(sx, sy, sz);
+  const chordBlocked = sphereChordHit(
+    p.x, p.y, p.z, gx, gy, gz,
+    stPos.x, stPos.y, stPos.z, clearR,
+  ).hit;
+
+  // Hysteresis release: once clear of the canyon (<= 1 point left) AND strictly
+  // outside clearR + 30 with unobstructed line-of-sight to the goal, drop the
+  // bypass immediately so the ship aligns and spools Travel Drive smoothly.
+  if (megaBypass && megaBypass.length <= 1 && stDist >= clearR + 30 && !chordBlocked) {
+    megaBypass = null;
+    return null;
+  }
+
+  if (megaBypass) {
+    while (megaBypass.length > 0) {
+      const cur = megaBypass[0];
+      if (Math.hypot(p.x - cur.x, p.y - cur.y, p.z - cur.z) <= cur.r) {
+        megaBypass.shift();
+      } else {
+        break;
+      }
+    }
+    if (megaBypass.length === 0) megaBypass = null;
+  }
+
+  if (!megaBypass && chordBlocked) {
+    const pts = [];
+    // Only pull straight out the +X docking canyon if deep between the canyon walls.
+    if (sx > 120 && sx < 580 && Math.abs(sz) < 190 && Math.abs(sy) < 120) {
+      pts.push({ x: stPos.x + 820, y: stPos.y + 45, z: stPos.z, r: 190 });
+    }
+    const anchor = pts.length ? pts[0] : p;
+    let usx = anchor.x - stPos.x;
+    let usy = anchor.y - stPos.y;
+    let usz = anchor.z - stPos.z;
+    const usLen = Math.hypot(usx, usy, usz);
+    if (usLen > 1e-4) {
+      usx /= usLen; usy /= usLen; usz /= usLen;
+    } else {
+      usx = 1; usy = 0; usz = 0;
+    }
+
+    let ugx = gx - stPos.x;
+    let ugy = gy - stPos.y;
+    let ugz = gz - stPos.z;
+    const ugLen = Math.hypot(ugx, ugy, ugz) || 1;
+    ugx /= ugLen; ugy /= ugLen; ugz /= ugLen;
+
+    const dotSG = ugx * usx + ugy * usy + ugz * usz;
+    let px = ugx - dotSG * usx;
+    let py = ugy - dotSG * usy;
+    let pz = ugz - dotSG * usz;
+    const pLen = Math.hypot(px, py, pz);
+    if (pLen >= 0.2) {
+      px /= pLen; py /= pLen; pz /= pLen;
+    } else {
+      // Destination is directly opposite the station: soar gracefully OVER it.
+      px = 0; py = 1; pz = 0;
+    }
+
+    // Outer shoulder corner stays strictly outside clearR along the entire sweep
+    // while lifting gently above the orbital halo ring plane.
+    let c1x = usx * 0.45 + px * 0.85;
+    let c1y = usy * 0.45 + py * 0.85 + 0.28;
+    let c1z = usz * 0.45 + pz * 0.85;
+    const c1Len = Math.hypot(c1x, c1y, c1z) || 1;
+    c1x /= c1Len; c1y /= c1Len; c1z /= c1Len;
+    const b1 = {
+      x: stPos.x + c1x * arcR,
+      y: stPos.y + c1y * arcR,
+      z: stPos.z + c1z * arcR,
+      r: 220,
+    };
+    pts.push(b1);
+
+    // If the destination is nearly 180 deg behind the station, add one second
+    // smooth arc point so B1 -> B2 -> goal never clips clearR.
+    if (sphereChordHit(b1.x, b1.y, b1.z, gx, gy, gz, stPos.x, stPos.y, stPos.z, clearR).hit) {
+      let c2x = px * 0.88 + ugx * 0.42;
+      let c2y = py * 0.88 + ugy * 0.42 + 0.25;
+      let c2z = pz * 0.88 + ugz * 0.42;
+      const c2Len = Math.hypot(c2x, c2y, c2z) || 1;
+      c2x /= c2Len; c2y /= c2Len; c2z /= c2Len;
+      pts.push({
+        x: stPos.x + c2x * arcR,
+        y: stPos.y + c2y * arcR,
+        z: stPos.z + c2z * arcR,
+        r: 220,
+      });
+    }
+    megaBypass = pts;
+  }
+
+  return megaBypass && megaBypass.length ? megaBypass[0] : null;
 }
 
 function resetDockScratch() {
@@ -296,6 +451,7 @@ function resetDockScratch() {
   dockArrivalGate = null;
   dockOpenRings = null;
   dockStationArc = null;
+  dockBypassBestDist = Infinity;
   dockStartRange = 0;
   dockStartSystem = '';
   dockStationName = '';
@@ -532,7 +688,7 @@ export function apRefuseToken(ctx) {
   return '';
 }
 
-export function disengage(ctx, reason) {
+export function disengage(ctx, reason, detailText = '') {
   if (!ctx) return;
   const ap = bindChannel(ctx);
   // Issue #183: every lease cancellation ends the queued dock intent too —
@@ -541,6 +697,7 @@ export function disengage(ctx, reason) {
   // the 'arrive' disengage, so the one handoff path is not caught here.
   clearQueuedDock();
   const routeWas = flyingFlag(ctx) || (ap.engaged === true && ap.mode === 'route');
+  const waypointWas = ap.engaged === true && ap.mode === 'waypoint';
   const modeWas = ap.mode;
   const activeWas = ap.engaged === true || routeWas;
   const nav = navBag(ctx);
@@ -548,7 +705,7 @@ export function disengage(ctx, reason) {
   ap.engaged = false;
   zeroCmd(ap);
   ap.reason = reason || '';
-  if (reason === 'restore') {
+  if (reason === 'restore' || modeWas === 'waypoint') {
     ap.mode = '';
     ap.phase = '';
     ap.startSystem = '';
@@ -562,11 +719,12 @@ export function disengage(ctx, reason) {
   resetApproach();
   resetDockScratch();
   if (!activeWas) return;
-  // Releasing an idle dock channel or a standing-refused route otherwise
-  // restores the manual 30 u/s creep floor (or an old throttle setpoint),
-  // carrying the ship into the station or gate bore. Preserve higher helm owners.
+  // Releasing an idle dock channel, a standing-refused route, or a completed
+  // waypoint arrival otherwise restores the manual creep floor, carrying the
+  // ship past its destination. Preserve higher helm owners.
   if (((modeWas === 'dock' && ['impact', 'blocked', 'stale'].includes(reason))
-    || (routeWas && reason === 'jumpRefused'))
+    || (routeWas && reason === 'jumpRefused')
+    || (waypointWas && reason === 'waypointArrive'))
     && ctx.flags?.hailOpen !== true && !agentCombatActive(ctx) && ctx.input) {
     commandFullStop(ctx);
   }
@@ -574,9 +732,87 @@ export function disengage(ctx, reason) {
     ctx.emit('autopilotDisengaged', { reason: String(reason) });
     const line = Object.hasOwn(BREAK_LINE, reason) ? BREAK_LINE[reason] : '';
     sayLine(ctx, line);
+  } else if (waypointWas && reason && reason !== 'restore') {
+    ctx.emit('autopilotDisengaged', { reason: String(reason) });
+    if (reason === 'waypointArrive' && detailText) {
+      sayLine(ctx, `Arrived at ${detailText} — autopilot off.`);
+    } else {
+      const line = Object.hasOwn(BREAK_LINE, reason) ? BREAK_LINE[reason] : AP_LINES.cancel;
+      sayLine(ctx, line);
+    }
   } else if (modeWas === 'dock' && reason && reason !== 'docked' && Object.hasOwn(DOCK_APPROACH_LINES, reason)) {
     sayLine(ctx, DOCK_APPROACH_LINES[reason]);
   }
+}
+
+export function waypointAutopilotActive(ctx) {
+  return !!(ctx && ctx.autopilot && ctx.autopilot.engaged === true && ctx.autopilot.mode === 'waypoint');
+}
+
+export function waypointRefuseToken(ctx) {
+  if (!ctx) return 'noWaypoint';
+  const wp = getActiveWaypoint(ctx);
+  if (!wp) return 'noWaypoint';
+  if (ctx.flags && ctx.flags.docked) return 'docked';
+  if (ctx.gate && ctx.gate.jumping) return 'jumping';
+  if (ctx.flags && ctx.flags.paused) return 'paused';
+  if (berthHeld(ctx)) return 'held';
+  if (ctx.flags && ctx.flags.matchSpeed) return 'match';
+  if (ctx.ship && ctx.ship.driftActive === true) return 'drift';
+  if (ctx.autopilot && ctx.autopilot.engaged === true && ctx.autopilot.mode === 'dock') return 'dockApproach';
+  if (ctx.automine && ctx.automine.engaged === true) return 'automine';
+  if (ctx.flee && ctx.flee.engaged === true) return 'flee';
+  if (!ctx.ship || !ctx.ship.object || !finitePose(ctx.ship.object.position)) return 'missingWaypoint';
+  return '';
+}
+
+export function tryEngageWaypoint(ctx) {
+  const ap = bindChannel(ctx);
+  const token = waypointRefuseToken(ctx);
+  if (token) return token;
+  const wp = getActiveWaypoint(ctx);
+  if (!wp) return 'noWaypoint';
+
+  // Targeting the local station delegates straight to the approach-and-dock
+  // controller so the ship flies into the docking canyon and lands cleanly.
+  if (wp.kind === 'station') {
+    const nav = navBag(ctx);
+    if (nav) nav.autopilot = false;
+    ap.engaged = false;
+    ap.mode = '';
+    const dockTok = tryApproachDock(ctx);
+    if (!dockTok) {
+      sayLine(ctx, `Dock approach engaged — ${wp.label}.`);
+      return '';
+    }
+    // If dock approach refused for a non-station reason, fall through to transit.
+  }
+
+  const pos = ctx.ship.object.position;
+  const startDist = Math.hypot(wp.x - pos.x, wp.y - pos.y, wp.z - pos.z);
+  if (startDist <= wp.arrivalRadius) {
+    clearWaypoint(ctx, true);
+    sayLine(ctx, `Already at ${wp.label}.`);
+    return '';
+  }
+
+  const nav = navBag(ctx);
+  if (nav) nav.autopilot = false;
+  ap.engaged = true;
+  ap.mode = 'waypoint';
+  ap.phase = 'transit';
+  ap.reason = '';
+  ap.startSystem = wp.system;
+  ap.startRange = startDist;
+  ap.range = startDist;
+  ap.progress = 0;
+  zeroCmd(ap);
+  resetApproach();
+  resetDockScratch();
+  steerArmed = helmSteerLatched(ctx) ? false : true;
+  agentClearFullStop(ctx);
+  sayLine(ctx, `Autopilot engaged — flying to ${wp.label}.`);
+  return '';
 }
 
 export function tryEngage(ctx) {
@@ -646,6 +882,16 @@ export function dockApproachRefuseToken(ctx) {
   return '';
 }
 
+function inDockCanyonZone(p, station) {
+  if (!finitePose(p) || !finitePose(station)) return false;
+  const dx = p.x - station.x;
+  const dy = p.y - station.y;
+  const dz = p.z - station.z;
+  const dist = Math.hypot(dx, dy, dz);
+  const maxZone = Math.max(DOCK_REQUEST_RANGE, PHY.STATION_BAY_OFFSET_X + PHY.STATION_BAY_RADIUS) + 60;
+  return dx > 0 && Math.abs(dz) <= 150 && Math.abs(dy) <= 110 && dist <= maxZone;
+}
+
 export function tryApproachDock(ctx) {
   const ap = bindChannel(ctx);
   const token = dockApproachRefuseToken(ctx);
@@ -659,7 +905,7 @@ export function tryApproachDock(ctx) {
   if (nav) nav.autopilot = false;
   ap.engaged = true;
   ap.mode = 'dock';
-  ap.phase = ctx.station.inZone === true ? 'settle'
+  ap.phase = (ctx.station.inZone === true && inDockCanyonZone(ctx.ship.object.position, station)) ? 'settle'
     : dockDistance(ctx.ship.object.position, points.stage) > DOCK_CRUISE_START_RANGE
       ? 'cruise' : 'stage';
   ap.reason = '';
@@ -676,6 +922,7 @@ export function tryApproachDock(ctx) {
   dockArrivalGate = null;
   dockOpenRings = null;
   dockStationArc = null;
+  dockBypassBestDist = Infinity;
   dockStartSystem = station.system;
   dockStationName = station.name;
   dockBestRange = Infinity;
@@ -972,6 +1219,28 @@ function aimAtGate(ctx, ap, hop, dt) {
   _fwd.set(0, 0, -1).applyQuaternion(obj.quaternion);
   const classKey = (ctx.player && ctx.player.classKey) || 'light';
   const speed = ctx.ship && Number.isFinite(ctx.ship.speed) ? ctx.ship.speed : 0;
+  const bypassPt = stepMegaStationBypass(p, pos.x, pos.y, pos.z, ctx.station?.position, `gate:${hop}`, false);
+  if (bypassPt) {
+    _aim.set(bypassPt.x, bypassPt.y, bypassPt.z);
+    applyAvoidBias(_playerLive, _aim, _aim, filterNonStationBodies(_apBodies, _bypassBodies));
+    _inv.copy(obj.quaternion).invert();
+    _dir.copy(_aim).sub(obj.position);
+    _local.copy(_dir).applyQuaternion(_inv);
+    let yawErr = Math.atan2(_local.x, -_local.z);
+    if (Math.abs(yawErr) > 3.05) yawErr = Math.PI;
+    const pitchErr = Math.atan2(_local.y, Math.hypot(_local.x, _local.z) || 1e-8);
+    const len = _dir.length() || 1;
+    const align = Math.max(0, _fwd.dot(_dir) / len);
+    ap.yaw = Math.max(-1, Math.min(1, yawErr * 1.45));
+    ap.pitch = Math.max(-1, Math.min(1, pitchErr * 1.45));
+    ap.throttle = align > 0.65 ? 1 : Math.max(0.35, align);
+    ap.idle = false;
+    ap.wantTravel = false;
+    ap.wantJump = false;
+    ap.cycleHub = false;
+    void dt;
+    return;
+  }
   const planned = planApPath({
     px: p.x, py: p.y, pz: p.z,
     gx: pos.x, gy: pos.y, gz: pos.z,
@@ -1063,6 +1332,13 @@ function aimAtGate(ctx, ap, hop, dt) {
   ap.yaw = yaw;
   ap.pitch = pitch;
   ap.throttle = Math.max(0, Math.min(1, throttle));
+  // X4 sector autopilot: engage Travel Drive on long clear inter-POI legs (> 2,400 u)
+  // and disengage cleanly with braking headroom before approaching the gate bore.
+  ap.wantTravel = planned.hold === 'none'
+    && !funneling
+    && distGate > 2400
+    && align > 0.94
+    && ap.throttle > 0.5;
 
   const inZone = !!(ctx.gate && ctx.gate.inZone);
   const inBore = !!(ctx.gate && ctx.gate.inBore) || pointInGateBore(p.x, p.y, p.z, pos.x, pos.y, pos.z);
@@ -1526,6 +1802,32 @@ function dockTick(ctx) {
   }
 
   if (ap.phase === 'stage' || ap.phase === 'cruise') {
+    const dockBypass = stepMegaStationBypass(
+      p, points.stage.x, points.stage.y, points.stage.z, live.station, `dock:${dockStartSystem}`, false,
+    );
+    if (dockBypass) {
+      _aim.set(dockBypass.x, dockBypass.y, dockBypass.z);
+      applyAvoidBias(_playerLive, _aim, _aim, filterNonStationBodies(_apBodies, _bypassBodies));
+      const bSteer = aimDockShip(live.obj, ap, _aim, classKey);
+      if (!bSteer) { disengage(ctx, 'stale'); return; }
+      const bDist = dockDistance(p, dockBypass) ?? 0;
+      const stageDist = dockDistance(p, points.stage) ?? bDist;
+      const bypassTravelDrop = Math.max(3200, (speed * speed) / 480 + 900);
+      ap.idle = bSteer.align < 0.2;
+      ap.throttle = ap.idle ? 0 : (bSteer.align > 0.65 ? 1 : Math.max(0.35, bSteer.align));
+      ap.wantTravel = !ap.idle
+        && bDist > bypassTravelDrop
+        && stageDist > bypassTravelDrop
+        && bSteer.align > 0.94
+        && ap.throttle > 0.5;
+      const curBypassDist = bDist + stageDist;
+      if (Number.isFinite(curBypassDist) && curBypassDist <= dockBypassBestDist - 1) {
+        dockBypassBestDist = curBypassDist;
+      }
+      const trackedBypassDist = Number.isFinite(dockBypassBestDist) ? dockBypassBestDist : curBypassDist;
+      if (!dockMakingProgress(ctx, ap, trackedBypassDist, bSteer.yawAbs)) return;
+      return;
+    }
     const stageTransit = ap.phase === 'stage';
     const stageSpeed = classKey === 'freighter' ? 24 : ctx.config.ship.creep;
     const plannedSpeed = stageTransit ? stageSpeed : ctx.config.ship.maxSpeed;
@@ -1742,6 +2044,14 @@ function dockTick(ctx) {
         ? range - DOCK_CRUISE_START_RANGE : stageDistance - DOCK_CRUISE_RANGE;
       if (dockShouldBrake(cruiseRemaining, speed, acceleration,
         DOCK_STAGE_BRAKE_BUFFER)) ap.throttle = 0;
+      const travelDropDist = Math.max(3200, (speed * speed) / 480 + 900);
+      ap.wantTravel = !ap.idle
+        && !cruiseEvading
+        && !stationBlocked
+        && planned.hold === 'none'
+        && steer.align > 0.95
+        && cruiseRemaining > travelDropDist
+        && ap.throttle > 0.5;
       // Issue #234: the cruise hold is a turn hold. Offer the frozen-reference
       // turn credit so a hull rotating back onto a clear line is not cancelled
       // as blocked; the credit is capped at one watchdog window per real range
@@ -1750,6 +2060,7 @@ function dockTick(ctx) {
         { p, aim: _aim, fwd: _fwd })) return;
       return;
     }
+    ap.wantTravel = false;
     const aligned = steer.align >= 0.97;
     // A far-side detour must keep creep, or the hull stops on the keep ring
     // and the 10 s blocked watch fires before it reaches +X. A clear chord
@@ -1776,6 +2087,7 @@ function dockTick(ctx) {
     if (stageOvershot && !dockRecovering) {
       dockRecovering = true;
       dockProgressAt = now;
+      dockBestRange = stageDistance;
       dockBestHeading = Infinity;
     }
     // Near the station retain authored creep and full-stop braking. A clear
@@ -1796,11 +2108,7 @@ function dockTick(ctx) {
     }
     if (!ap.idle && !braking && !detouring && !trafficDetour && !dockRecovering) {
       const span = ctx.config.ship.maxSpeed - ctx.config.ship.creep;
-      if (classKey === 'freighter') {
-        if (steer.align >= 0.995 && range > 200 && stageDistance > DOCK_CRUISE_RANGE && span > 0) {
-          ap.throttle = Math.max(0, Math.min(1, (stageSpeed - ctx.config.ship.creep) / span));
-        }
-      } else if (aligned && stageDistance > 40 && span > 0) {
+      if (aligned && stageDistance > 40 && span > 0) {
         let closeShip = false;
         for (let i = 0; i < _stageTrafficBodies.count; i++) {
           const b = _stageTrafficBodies.items[i];
@@ -1810,7 +2118,9 @@ function dockTick(ctx) {
           }
         }
         if (!closeShip) {
-          const cap = Math.min(ctx.config.ship.maxSpeed * 0.45, 110);
+          const cap = classKey === 'freighter'
+            ? Math.min(ctx.config.ship.maxSpeed * 0.80, 44)
+            : Math.min(ctx.config.ship.maxSpeed * 0.65, 110);
           const safe = Math.min(cap, Math.sqrt(2 * acceleration * Math.max(0, stageDistance - DOCK_STAGE_BRAKE_BUFFER - 35)));
           if (safe > ctx.config.ship.creep
             && dockForwardClear(p, _fwd, safe, stageSpeed, acceleration, cruisePlanBodies)) {
@@ -1828,7 +2138,7 @@ function dockTick(ctx) {
     disengage(ctx, 'stale');
     return;
   }
-  if (ctx.station && ctx.station.inZone === true) ap.phase = 'settle';
+  if (ctx.station && ctx.station.inZone === true && inDockCanyonZone(p, live.station)) ap.phase = 'settle';
   const bodies = copyDockBodies(true);
   const planned = planApPath({
     px: p.x, py: p.y, pz: p.z,
@@ -1908,6 +2218,29 @@ function dockTick(ctx) {
     && steer.align >= corridorAlignReq) braking = false;
   ap.idle = braking;
   ap.throttle = 0;
+  // Glide briskly down the open 515 u +X mega-station docking canyon on a clean
+  // braking parabola so ships arrive smoothly below DOCK_REQUEST_SPEED at +365 u
+  // instead of crawling the entire avenue at 8-14 u/s creep.
+  if (ap.phase === 'corridor' && !braking && !nearCorridorShip
+    && _playerLive.avoidHits === 0 && steer.align >= 0.97 && settleDistance > 45) {
+    const span = ctx.config.ship.maxSpeed - ctx.config.ship.creep;
+    if (span > 0) {
+      const cap = classKey === 'freighter'
+        ? Math.min(ctx.config.ship.maxSpeed * 0.80, 40)
+        : Math.min(ctx.config.ship.maxSpeed * 0.80, 72);
+      const safe = Math.min(
+        cap,
+        Math.sqrt(
+          DOCK_REQUEST_SPEED * DOCK_REQUEST_SPEED
+          + 2 * acceleration * Math.max(0, settleDistance - DOCK_FINAL_BRAKE_BUFFER - 30),
+        ),
+      );
+      if (safe > ctx.config.ship.creep
+        && dockForwardClear(p, _fwd, safe, ctx.config.ship.creep, acceleration, bodies)) {
+        ap.throttle = Math.max(0, Math.min(1, (safe - ctx.config.ship.creep) / span));
+      }
+    }
+  }
   if (!dockMakingProgress(ctx, ap, settleDistance, steer.yawAbs)) return;
 }
 
@@ -1979,6 +2312,151 @@ function handleJumpRefused(live) {
   }
 }
 
+function waypointTick(ctx, dt) {
+  const ap = bindChannel(ctx);
+  const brk = inputBreak(ctx);
+  if (brk) { disengage(ctx, brk); return; }
+
+  if ((ctx.flags && ctx.flags.paused) || (ctx.flags && ctx.flags.docked) || berthHeld(ctx)) {
+    zeroCmd(ap);
+    if (ctx.flags && ctx.flags.docked) {
+      clearWaypoint(ctx, true);
+      disengage(ctx, 'restore');
+    }
+    return;
+  }
+  if (ctx.player && ctx.player.destroyed === true) {
+    disengage(ctx, 'dead');
+    return;
+  }
+  if (hostileFire(ctx)) {
+    disengage(ctx, 'underFire');
+    return;
+  }
+  if (scanEvents(ctx, 'systemLoaded')) {
+    disengage(ctx, 'missingWaypoint');
+    return;
+  }
+
+  const wp = getActiveWaypoint(ctx);
+  const obj = ctx.ship && ctx.ship.object;
+  if (!wp || !obj || !finitePose(obj.position)) {
+    disengage(ctx, 'missingWaypoint');
+    return;
+  }
+
+  const p = obj.position;
+  const dist = Math.hypot(wp.x - p.x, wp.y - p.y, wp.z - p.z);
+  ap.range = dist;
+  const span = Math.max(1, (ap.startRange || dist) - wp.arrivalRadius);
+  ap.progress = Math.max(0, Math.min(1, ((ap.startRange || dist) - dist) / span));
+
+  if (dist <= wp.arrivalRadius) {
+    const arrivedLabel = wp.label;
+    clearWaypoint(ctx, true);
+    disengage(ctx, 'waypointArrive', arrivedLabel);
+    return;
+  }
+
+  _playerLive.object = obj;
+  _playerLive.avoidHits = 0;
+  collectBodies(ctx, _apBodies);
+  appendSunBody(ctx, _apBodies);
+  _fwd.set(0, 0, -1).applyQuaternion(obj.quaternion);
+  const classKey = (ctx.player && ctx.player.classKey) || 'light';
+  const speed = ctx.ship && Number.isFinite(ctx.ship.speed) ? ctx.ship.speed : 0;
+  const wpKey = `wpt:${wp.x}:${wp.z}`;
+
+  // Smooth latched orbital bypass around mega-stations (zero ping-ponging).
+  const bypassPt = stepMegaStationBypass(
+    p, wp.x, wp.y, wp.z, ctx.station?.position, wpKey, wp.kind === 'station',
+  );
+
+  let planned = { ok: false, hold: 'none', intercept: true, turnR: 120 };
+  let clearDirect = false;
+  if (bypassPt) {
+    _aim.set(bypassPt.x, bypassPt.y, bypassPt.z);
+    // Avoid ships/asteroids along the orbital sweep, without fighting our own
+    // pre-computed station clearance arc.
+    applyAvoidBias(_playerLive, _aim, _aim, filterNonStationBodies(_apBodies, _bypassBodies));
+  } else {
+    planned = planApPath({
+      px: p.x, py: p.y, pz: p.z,
+      gx: wp.x, gy: wp.y, gz: wp.z,
+      hx: _fwd.x, hy: _fwd.y, hz: _fwd.z,
+      bodies: _apBodies,
+      shipR: PHY.PLAYER_RADIUS,
+      classKey,
+      speed,
+      zone: Math.max(160, wp.arrivalRadius * 0.5),
+      sideHint: wpKey === pathHop ? pathSign : 0,
+    });
+
+    if (planned.ok && Number.isFinite(planned.ax) && Number.isFinite(planned.ay) && Number.isFinite(planned.az)) {
+      if (planned.hold === 'detour' || planned.hold === 'widen') {
+        pathHop = wpKey;
+        if (planned.sign) pathSign = planned.sign;
+      } else {
+        pathSign = 0;
+        pathHop = wpKey;
+        clearDirect = true;
+      }
+      _aim.set(planned.ax, planned.ay, planned.az);
+    } else {
+      // Fallback for points placed inside a dense rock field: steer direct +
+      // local obstacle avoidance instead of refusing the pilot's waypoint.
+      _aim.set(wp.x, wp.y, wp.z);
+    }
+
+    applyAvoidBias(_playerLive, _aim, _aim, _apBodies);
+  }
+
+  _inv.copy(obj.quaternion).invert();
+  _dir.copy(_aim).sub(p);
+  _local.copy(_dir).applyQuaternion(_inv);
+  let yawErr = Math.atan2(_local.x, -_local.z);
+  if (Math.abs(yawErr) > 3.05) yawErr = pathSign === -1 ? -Math.PI : Math.PI;
+  const pitchErr = Math.atan2(_local.y, Math.hypot(_local.x, _local.z) || 1e-8);
+  const yaw = Math.max(-1, Math.min(1, yawErr * 1.45));
+  const pitch = Math.max(-1, Math.min(1, pitchErr * 1.45));
+  const len = _dir.length() || 1;
+  const align = Math.max(0, _fwd.dot(_dir) / len);
+
+  let throttle;
+  if (bypassPt) {
+    throttle = align > 0.65 ? 1 : Math.max(0.35, align);
+  } else {
+    throttle = planned.ok
+      ? throttleForPath(planned.hold, planned.intercept, align, dist, planned.turnR)
+      : Math.max(0.25, align);
+    // Ease speed down smoothly inside the final 550 u approach band so we halt cleanly.
+    const brakeBand = wp.arrivalRadius + 550;
+    if (dist < brakeBand) {
+      const frac = Math.max(0, (dist - wp.arrivalRadius) / 550);
+      throttle = Math.min(throttle, 0.25 + frac * 0.75);
+    }
+  }
+  ap.yaw = yaw;
+  ap.pitch = pitch;
+  ap.throttle = Math.max(0, Math.min(1, throttle));
+  ap.idle = false;
+  ap.wantJump = false;
+  ap.wantDock = false;
+  ap.cycleHub = false;
+
+  // X4 Travel Drive engages on long clear waypoint legs and drops out with
+  // ~1,800 u of braking room before the arrival radius.
+  const brakeBand = wp.arrivalRadius + 550;
+  const travelCutoff = Math.max(2200, wp.arrivalRadius + 1800);
+  ap.wantTravel = !bypassPt
+    && clearDirect
+    && dist > travelCutoff
+    && align > 0.94
+    && ap.throttle > 0.5;
+  ap.phase = bypassPt ? 'bypass' : (ap.wantTravel ? 'travel' : (dist < brakeBand ? 'approach' : 'transit'));
+  void dt;
+}
+
 export function initAutopilot(ctx) {
   const ap = bindChannel(ctx);
   ap.engaged = false;
@@ -1993,6 +2471,7 @@ export function initAutopilot(ctx) {
       const c = next || ctx;
       bindChannel(c);
       if (c.autopilot.engaged === true && c.autopilot.mode === 'dock') dockTick(c);
+      else if (c.autopilot.engaged === true && c.autopilot.mode === 'waypoint') waypointTick(c, _dt);
       else if (flyingFlag(c)) flyTick(c, _dt);
       else {
         const ch = c.autopilot;

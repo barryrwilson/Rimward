@@ -21,7 +21,7 @@ import { U } from './state.js';
 export const NEAR_RANGE = U.INSTANTIATE_RANGE;
 
 /** Distance where the mid proxy band ends and the far impostor band begins. */
-export const MID_RANGE = 2500;
+export const MID_RANGE = 4500;
 
 /** Full-detail live-hull cap (the existing MAX_LIVE contract, 10-14 band). */
 export const NEAR_CAP = 10;
