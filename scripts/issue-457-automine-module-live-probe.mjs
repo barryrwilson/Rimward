@@ -200,5 +200,134 @@ await runLive('issue-457-automine-module', async ({ c, result, act, observe, wai
   assert.equal(endObs.automine?.engaged, false);
   await checkpoint('457-live-multi-rock-complete');
 
+  // 5. Inter-belt fast travel: deplete remaining local rawOre so automine must
+  //    Travel Drive >4,000 u to a distant mining belt, coast down, and cut there.
+  const beltSetup = await c.eval(`(() => {
+    const x = window.__ctx;
+    x.cargo.length = 0;
+    x.targets.current = null;
+    for (const s of x.ships) {
+      if (s?.object) s.object.position.set(29000, 9000, 29000);
+    }
+    x.flags.combat = false;
+    const liveRaw = x.asteroids.list
+      .filter((r) => !r.depleted && r.radius > 0 && r.ore > 0 && (r.commodity || r.oreKey) === 'rawOre');
+    if (liveRaw.length < 2) return null;
+    const rNear = liveRaw[0];
+    let rFar = null;
+    let bestFarDist = 0;
+    for (let i = 1; i < liveRaw.length; i++) {
+      const d = liveRaw[i].position.distanceTo(rNear.position);
+      if (d > 4000 && (rFar === null || d < bestFarDist)) {
+        rFar = liveRaw[i];
+        bestFarDist = d;
+      }
+    }
+    if (!rFar) return null;
+    // Clear every other rawOre rock within 3,500 u of rNear so after rNear
+    // depletes, automine jumps straight to the next mining belt.
+    for (const r of liveRaw) {
+      if (r === rNear) continue;
+      if (r.position.distanceTo(rNear.position) < 3500) r.ore = 0;
+    }
+    rNear.ore = 1;
+    rFar.ore = Math.max(rFar.ore, 4);
+    x.ship.object.position.set(rNear.position.x, rNear.position.y, rNear.position.z + rNear.radius + 55);
+    x.ship.object.quaternion.identity();
+    x.ship.velocity.set(0, 0, 0);
+    x.ship.speed = 0;
+    x.ship.travelState = 'off';
+    x.ship.travelSpool = 0;
+    x.ship.travelFactor = 0;
+    x.ship.travelCooldownUntil = 0;
+    x.ship.object.updateMatrixWorld(true);
+    return { nearId: rNear.id, farId: rFar.id, dist: Math.round(bestFarDist) };
+  })()`);
+  assert.ok(beltSetup && beltSetup.dist > 4000, `staged inter-belt automine transfer (${beltSetup?.dist} u)`);
+
+  const engBelt = await act('engageAutomine', { ore: 'rawOre' });
+  assert.equal(engBelt.ok, true, 'engageAutomine succeeds for inter-belt fast travel');
+
+  let nearDepleted = false;
+  let sawTravelSpool = false;
+  let sawTravelEngaged = false;
+  let sawHudTravel = false;
+  let sawLampTravel = false;
+  let maxBeltSpeed = 0;
+  let capturedTravelShot = false;
+  let arrivedFarBelt = false;
+  const beltDeadline = Date.now() + 90000;
+  while (Date.now() < beltDeadline) {
+    const snap = await c.eval(`((setup) => {
+      const x = window.__ctx;
+      x.player.heat = 0;
+      x.player.overheated = false;
+      for (const s of x.ships) {
+        if (s?.object && s.object.position.distanceTo(x.ship.object.position) < 2500) {
+          s.object.position.set(29000, 9000, 29000);
+        }
+      }
+      const near = x.asteroids.list[setup.nearId];
+      const cur = x.targets?.current;
+      const curDistFromNear = (cur && cur.position && near && near.position)
+        ? cur.position.distanceTo(near.position)
+        : 0;
+      const amStateEl = document.querySelector('#hud .rw-automine-state');
+      const lampEl = document.querySelector('#hud .rw-travel-lamp');
+      return {
+        nearOre: near ? near.ore : -1,
+        curId: cur?.id ?? null,
+        curDistFromNear,
+        engaged: !!x.automine?.engaged,
+        phase: x.automine?.phase || '',
+        wantMine: !!x.automine?.wantMine,
+        wantTravel: !!x.automine?.wantTravel,
+        travelState: x.ship?.travelState || 'off',
+        speed: x.ship?.speed || 0,
+        amHud: amStateEl ? amStateEl.textContent : '',
+        lampHud: (lampEl && !lampEl.classList.contains('is-hidden')) ? lampEl.textContent : '',
+      };
+    })(${JSON.stringify(beltSetup)})`);
+    if (snap.nearOre === 0) nearDepleted = true;
+    if (nearDepleted) {
+      if (snap.travelState === 'spooling') sawTravelSpool = true;
+      if (snap.travelState === 'engaged') sawTravelEngaged = true;
+      if (snap.amHud === 'TRAVEL DRIVE') sawHudTravel = true;
+      if (snap.lampHud === 'TRAVEL') sawLampTravel = true;
+      if (snap.speed > maxBeltSpeed) maxBeltSpeed = snap.speed;
+      if (!capturedTravelShot && snap.travelState === 'engaged' && snap.speed > 700) {
+        capturedTravelShot = true;
+        await checkpoint('457-live-interbelt-travel-drive');
+      }
+      if (snap.curDistFromNear > 3500 && snap.wantMine && snap.travelState === 'off') {
+        arrivedFarBelt = true;
+        break;
+      }
+    }
+    await sleep(120);
+  }
+
+  result.interBelt = {
+    dist: beltSetup.dist,
+    nearDepleted,
+    sawTravelSpool,
+    sawTravelEngaged,
+    sawHudTravel,
+    sawLampTravel,
+    maxBeltSpeed: Math.round(maxBeltSpeed),
+    arrivedFarBelt,
+  };
+  assert.equal(nearDepleted, true, 'local belt rock depleted before inter-belt fast travel');
+  assert.equal(sawTravelSpool, true, 'live Chromium automine spooled Travel Drive between belts');
+  assert.equal(sawTravelEngaged, true, 'live Chromium automine engaged Travel Drive between belts');
+  assert.equal(sawHudTravel, true, 'live HUD automine chip showed TRAVEL DRIVE');
+  assert.equal(sawLampTravel, true, 'live HUD flight lamp showed TRAVEL');
+  assert.ok(maxBeltSpeed > 700, `live Chromium automine reached Travel Drive speed (${Math.round(maxBeltSpeed)} u/s)`);
+  assert.equal(arrivedFarBelt, true, 'live Chromium automine arrived at distant belt and resumed cutting');
+  await checkpoint('457-live-interbelt-arrived');
+
+  await act('cancelAutomine', {});
+  assert.equal((await observe()).automine?.engaged, false);
+
   assert.equal(result.networkFailures.length, 0, 'zero network failures');
 }, { serve: 'preview', origin: 'greenhand' });

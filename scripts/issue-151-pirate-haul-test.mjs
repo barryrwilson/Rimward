@@ -262,10 +262,10 @@ pin('0 fixture: a cutter pirate with an empty hold and a class hold to fill', !!
   pin('3a a big spill fills the hold past fenceAt', done && units(pirate.state.cargo) === 18 && units(pirate.state.cargo) >= Math.ceil(HOLD * PIRATE_HAUL.fenceAt), pirate.record.cargo);
   pin('3b …which sends the pirate to fence', !!pirate.ai.fence, pirate.ai.fence);
   despawn(trader);
-  // Bring the run within reach: the pirate (and the player, so nothing culls) near the station.
-  const NEAR = new THREE.Vector3(STATION.x + 260, STATION.y, STATION.z + 260);
+  // Bring the run within reach: the pirate (and the player, so nothing culls) outside the 680u mega-station exterior.
+  const NEAR = new THREE.Vector3(STATION.x + 820, STATION.y, STATION.z + 820);
   ctx.ship.object.position.copy(NEAR); // the player moves FIRST, or traffic's range cull folds the pirate
-  pirate.object.position.set(STATION.x + 420, STATION.y, STATION.z + 380);
+  pirate.object.position.set(STATION.x + 780, STATION.y, STATION.z + 720);
   pirate.object.quaternion.identity();
   // The market must be able to take the units: drain the lazy full row first.
   const before = {};

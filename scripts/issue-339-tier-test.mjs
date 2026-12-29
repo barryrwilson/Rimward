@@ -89,10 +89,10 @@ const check = (name, fn) => {
 check('tiers: near cap is the live full-sim cap', () => {
   assert.equal(tiers.NEAR_CAP, 10);
   assert.equal(tiers.NEAR_RANGE, U.INSTANTIATE_RANGE);
-  assert.equal(tiers.NEAR_RANGE, 900);
+  assert.equal(tiers.NEAR_RANGE, 1600);
 });
-check('tiers: mid band 900-2500 and capacity 30-40', () => {
-  assert.equal(tiers.MID_RANGE, 2500);
+check('tiers: mid band 1600-4500 and capacity 30-40', () => {
+  assert.equal(tiers.MID_RANGE, 4500);
   assert.ok(tiers.MID_CAP >= 30 && tiers.MID_CAP <= 40);
 });
 check('tiers: far capacity 150-300', () => assert.ok(tiers.FAR_CAP >= 150 && tiers.FAR_CAP <= 300));
@@ -103,7 +103,7 @@ check('tiers: far capacity 150-300', () => assert.ok(tiers.FAR_CAP >= 150 && tie
 {
   const ctx = scopedCtx('freehold', { player: [0, 0, 0] });
   const ctxKeysBefore = new Set(Object.keys(ctx));
-  ctx.world.records = [mkRec('mid', 1500), mkRec('near', 500), mkRec('far', 2600)];
+  ctx.world.records = [mkRec('mid', 2200), mkRec('near', 500), mkRec('far', 5200)];
   const inst = initMidTraffic(ctx);
   const mesh = ctx.scene.children.find((o) => o.name === 'mid-traffic-proxies');
   check('mid: one Points drive-light layer (no polygon mesh)', () => assert.ok(mesh && mesh.isPoints));
@@ -122,21 +122,21 @@ check('tiers: far capacity 150-300', () => assert.ok(tiers.FAR_CAP >= 150 && tie
     const rec = { state: 'enroute' };
     assert.equal(shouldShowMidProxy(rec, 0), false);
     assert.equal(shouldShowMidProxy(rec, 150), false);
-    assert.equal(shouldShowMidProxy(rec, 900), false);
-    assert.equal(shouldShowMidProxy(rec, 900.01), true);
-    assert.equal(shouldShowMidProxy(rec, 2499), true);
-    assert.equal(shouldShowMidProxy(rec, 2500), true);
-    assert.equal(shouldShowMidProxy(rec, 2500.01), false);
+    assert.equal(shouldShowMidProxy(rec, tiers.NEAR_RANGE), false);
+    assert.equal(shouldShowMidProxy(rec, tiers.NEAR_RANGE + 0.01), true);
+    assert.equal(shouldShowMidProxy(rec, tiers.MID_RANGE - 1), true);
+    assert.equal(shouldShowMidProxy(rec, tiers.MID_RANGE), true);
+    assert.equal(shouldShowMidProxy(rec, tiers.MID_RANGE + 0.01), false);
     assert.equal(shouldShowMidProxy(rec, Infinity), false);
     // Live, docked, and terminal exclusions: no duplicate hull, no station-hold ghost.
-    assert.equal(shouldShowMidProxy({ state: 'enroute', live: true }, 1500), false);
+    assert.equal(shouldShowMidProxy({ state: 'enroute', live: true }, 2200), false);
     assert.equal(shouldShowMidProxy({ state: 'docked' }, 150), false);
-    assert.equal(shouldShowMidProxy({ state: 'docked' }, 1500), false);
-    assert.equal(shouldShowMidProxy({ state: 'dead' }, 1500), false);
-    assert.equal(shouldShowMidProxy({ state: 'captured' }, 1500), false);
-    assert.equal(shouldShowMidProxy({ state: 'inTransit' }, 1500), false);
+    assert.equal(shouldShowMidProxy({ state: 'docked' }, 2200), false);
+    assert.equal(shouldShowMidProxy({ state: 'dead' }, 2200), false);
+    assert.equal(shouldShowMidProxy({ state: 'captured' }, 2200), false);
+    assert.equal(shouldShowMidProxy({ state: 'inTransit' }, 2200), false);
   });
-  check('mid: visible set is strictly the mid-band records (near <= 900 u excluded)', () => {
+  check('mid: visible set is strictly the mid-band records (near <= NEAR_RANGE excluded)', () => {
     assert.equal(mesh.userData.visibleCount, 1);
     assert.deepEqual(mesh.userData.visibleRecordIds, ['mid']);
     assert.equal(mesh.userData.instanceRecordIds[0], 'mid');
@@ -159,7 +159,7 @@ check('tiers: far capacity 150-300', () => assert.ok(tiers.FAR_CAP >= 150 && tie
   });
   check('mid: point position matches abstract recordPosition', () => {
     const p = mesh.geometry.attributes.position.array;
-    assert.equal(p[0], 1550);
+    assert.equal(p[0], 2250);
     assert.equal(p[1], 0);
     assert.equal(p[2], 0);
   });
@@ -172,10 +172,10 @@ check('tiers: far capacity 150-300', () => assert.ok(tiers.FAR_CAP >= 150 && tie
   const ctx = scopedCtx('freehold', { player: [0, 0, 0] });
   ctx.world.records = [
     mkRec('near', 500),
-    mkRec('mid', 1500),
-    mkRec('far', 2600),
-    mkRec('liveMid', 1500, { live: true }),
-    mkRec('deadMid', 1500, { state: 'dead' }),
+    mkRec('mid', 2200),
+    mkRec('far', 5200),
+    mkRec('liveMid', 2200, { live: true }),
+    mkRec('deadMid', 2200, { state: 'dead' }),
   ];
   const mid = initMidTraffic(ctx);
   const far = initFarTraffic(ctx);
@@ -223,7 +223,7 @@ check('tiers: far capacity 150-300', () => assert.ok(tiers.FAR_CAP >= 150 && tie
 {
   const ctx = scopedCtx('freehold', { player: [0, 0, 0] });
   ctx.world.records = [];
-  for (let i = 0; i < 50; i++) ctx.world.records.push(mkRec('r' + i, 1000 + i * 20));
+  for (let i = 0; i < 50; i++) ctx.world.records.push(mkRec('r' + i, 1700 + i * 40));
   initMidTraffic(ctx);
   const mesh = ctx.scene.children.find((o) => o.name === 'mid-traffic-proxies');
   check('mid: cap enforced at MID_CAP', () => {
@@ -241,7 +241,7 @@ check('tiers: far capacity 150-300', () => assert.ok(tiers.FAR_CAP >= 150 && tie
 // ---------------------------------------------------------------------------
 {
   const ctx = scopedCtx('freehold', { player: [0, 0, 0] });
-  ctx.world.records = [mkRec('mid', 1500), mkRec('far', 2600)];
+  ctx.world.records = [mkRec('mid', 2200), mkRec('far', 5200)];
   const mid = initMidTraffic(ctx);
   const far = initFarTraffic(ctx);
   const midMesh = ctx.scene.children.find((o) => o.name === 'mid-traffic-proxies');
@@ -249,7 +249,7 @@ check('tiers: far capacity 150-300', () => assert.ok(tiers.FAR_CAP >= 150 && tie
   const midDispose = captureDisposals(midMesh);
   const farDispose = captureDisposals(farMesh);
   ctx.world.currentSystem = 'veridian';
-  ctx.world.records = [mkRec('vMid', 1500, { system: 'veridian' }), mkRec('vFar', 2600, { system: 'veridian' })];
+  ctx.world.records = [mkRec('vMid', 2200, { system: 'veridian' }), mkRec('vFar', 5200, { system: 'veridian' })];
   ctx.lastEvents = [{ type: 'systemLoaded', to: 'veridian' }];
   mid.update(0.016);
   far.update(0.016);
@@ -272,7 +272,7 @@ check('tiers: far capacity 150-300', () => assert.ok(tiers.FAR_CAP >= 150 && tie
 // ---------------------------------------------------------------------------
 {
   const ctx = scopedCtx('freehold', { player: [0, 0, 0], reducedMotion: true });
-  const rec = mkRec('mover', 1500);
+  const rec = mkRec('mover', 2200);
   ctx.world.records = [rec];
   const inst = initMidTraffic(ctx);
   const mesh = ctx.scene.children.find((o) => o.name === 'mid-traffic-proxies');
@@ -290,7 +290,7 @@ check('tiers: far capacity 150-300', () => assert.ok(tiers.FAR_CAP >= 150 && tie
 // ---------------------------------------------------------------------------
 {
   const ctx = scopedCtx('freehold', { player: [0, 0, 0] });
-  ctx.world.records = [mkRec('mid', 1500), mkRec('far', 2600)];
+  ctx.world.records = [mkRec('mid', 2200), mkRec('far', 5200)];
   const shipsBefore = ctx.ships.length;
   const recordJson = JSON.stringify(ctx.world.records);
   initMidTraffic(ctx);

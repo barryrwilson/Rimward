@@ -25,7 +25,7 @@
  */
 import assert from 'node:assert/strict';
 import { seedBootRandom, installDomStubs, bootGameSystems, makeTick } from './lib/boot-harness.mjs';
-import { SYSTEMS, BANDS, FACTION_SERVICES, SHIP_CLASSES, EXPLORE_REWARD_BASE } from '../src/game/state.js';
+import { SYSTEMS, BANDS, FACTION_SERVICES, SHIP_CLASSES, TRAVEL_DRIVE, EXPLORE_REWARD_BASE } from '../src/game/state.js';
 import { AUTHORED_SYSTEMS } from '../src/game/authored-systems.js';
 import { resolveExploreSite, exploreSurveyBasePay } from '../src/game/survey-nav.js';
 import { epicEffects } from '../src/game/epics.js';
@@ -200,10 +200,11 @@ check('B2 240 s deadline covers worst-case in-system landmark round trip and lap
       if (d > worstDist) worstDist = d;
     }
   }
-  const lightRT = (2 * worstDist) / SHIP_CLASSES.light.cruise;
-  const freighterRT = (2 * worstDist) / SHIP_CLASSES.freighter.cruise;
-  assert.ok(lightRT < 60, 'starter light hull worst round trip < 60s: ' + lightRT.toFixed(1));
-  assert.ok(freighterRT < 120, 'freighter worst round trip < 120s: ' + freighterRT.toFixed(1));
+  const spoolRT = 2 * TRAVEL_DRIVE.spoolSeconds;
+  const lightRT = (2 * worstDist) / SHIP_CLASSES.light.travel + spoolRT;
+  const freighterRT = (2 * worstDist) / SHIP_CLASSES.freighter.travel + spoolRT;
+  assert.ok(lightRT < 60, 'starter light hull worst Travel Drive round trip < 60s: ' + lightRT.toFixed(1));
+  assert.ok(freighterRT < 120, 'freighter worst Travel Drive round trip < 120s: ' + freighterRT.toFixed(1));
   assert.ok(EXPLORE_DEADLINE >= 2 * freighterRT, '240s deadline gives >= 2x freighter flight time');
   assert.ok(EXPLORE_DEADLINE < MINING_DEADLINE, '240s survey window is strictly tighter than 600s mining deadline');
 

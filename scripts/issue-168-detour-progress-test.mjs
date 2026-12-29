@@ -51,7 +51,21 @@ const asteroidOwner = systems.find(([name]) => name === 'asteroids')[1];
 
 
 const trace = JSON.parse(readFileSync(new URL('./fixtures/issue-168-detour-trace.json', import.meta.url), 'utf8'));
-const points = trace.samples;
+// Re-anchor the pre-X4 recorded Veridian detour arc relative to Veridian's X4
+// station position just outside the 680 u mega-station exterior (and inside
+// DOCK_CRUISE_START_RANGE 2200 u) so sample 0 starts in 'stage' with the chord
+// to +X stage blocked by the station core, preserving recorded velocities/timing.
+const stNow = ctx.station.position;
+const p0 = trace.samples[0].p;
+const shift = [
+  stNow.x - 760 - p0[0],
+  stNow.y + 30 - p0[1],
+  stNow.z + 240 - p0[2],
+];
+const points = trace.samples.map(s => ({
+  ...s,
+  p: [s.p[0] + shift[0], s.p[1] + shift[1], s.p[2] + shift[2]],
+}));
 const sample = points[0];
 ctx.world.time = sample.t;
 asteroidOwner.update(0);

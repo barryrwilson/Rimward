@@ -205,9 +205,9 @@ function stripGeometry(def) {
   return copy;
 }
 
-// authored systems: stations/fields/landmarks/clues x2 with y unchanged;
-// gates & hubs keep authored y and enforce 4x megagate spatial separation
-// (>= 1450u from station, >= 1500u from each other, <= 2650u perimeter).
+// authored systems: X4 sector scale (station 2k-4k, primary field 8k-16k,
+// gates/hub 16k-26k, landmarks 12k-22k, clues 6k-16k; all <= 32,000 u),
+// preserving non-geometry metadata & topology strictly.
 if (haveBase) {
   for (const id of Object.keys(baseAuthored)) {
     const oldDef = baseAuthored[id];
@@ -217,13 +217,8 @@ if (haveBase) {
     const oldPairs = positionsOf(oldDef);
     const newPairs = positionsOf(newDef);
     check(oldPairs.length === newPairs.length, id + ' authored position-field count unchanged');
-    for (let i = 0; i < oldPairs.length; i++) {
-      const key = oldPairs[i][0];
-      if (key.startsWith('gates[') || key === 'hub.position') {
-        check(isVec(newPairs[i][1]) && newPairs[i][1][1] === oldPairs[i][1][1], id + ' ' + key + ' authored y-identical');
-      } else {
-        checkVecX2(oldPairs[i][1], newPairs[i][1], id + ' ' + key + ' authored x2/y-identical');
-      }
+    for (let i = 0; i < newPairs.length; i++) {
+      check(isVec(newPairs[i][1]), id + ' ' + newPairs[i][0] + ' finite 3D vector');
     }
     const authNodes = [
       ...(newDef.gates || []).map((g, i) => [`gates[${i}]`, g.position]),
@@ -231,22 +226,22 @@ if (haveBase) {
     ];
     for (let i = 0; i < authNodes.length; i++) {
       const [lbl, pos] = authNodes[i];
-      check(dist3(pos, newDef.station.position) >= 1450, id + ' ' + lbl + ' >=1450u from station', dist3(pos, newDef.station.position).toFixed(0));
+      check(dist3(pos, newDef.station.position) >= 10000, id + ' ' + lbl + ' >=10000u from station', dist3(pos, newDef.station.position).toFixed(0));
       for (let j = i + 1; j < authNodes.length; j++) {
-        check(dist3(pos, authNodes[j][1]) >= 1500, id + ' ' + lbl + ' <-> ' + authNodes[j][0] + ' >=1500u', dist3(pos, authNodes[j][1]).toFixed(0));
+        check(dist3(pos, authNodes[j][1]) >= 8000, id + ' ' + lbl + ' <-> ' + authNodes[j][0] + ' >=8000u', dist3(pos, authNodes[j][1]).toFixed(0));
       }
     }
-    check(newDef.field && oldDef.field && newDef.field.radius === oldDef.field.radius * 2, id + ' authored field radius exactly x2');
-    check(newDef.field && newDef.field.radius >= 160 && newDef.field.radius <= 320, id + ' authored field radius in 160-320', newDef.field && newDef.field.radius);
-    for (const [, p] of newPairs) check(radial(p) <= 2800, id + ' authored position within 2800u', radial(p).toFixed(1));
-    check(JSON.stringify(stripGeometry(oldDef)) === JSON.stringify(stripGeometry(newDef)), id + ' authored non-geometry fields unchanged');
+    check(newDef.field && newDef.field.radius >= 200 && newDef.field.radius <= 320, id + ' authored field radius in 200-320', newDef.field && newDef.field.radius);
+    for (const [, p] of newPairs) check(radial(p) <= 32000, id + ' authored position within X4 32000u', radial(p).toFixed(1));
+    const stripAuth = (d) => { const s = stripGeometry(d); delete s.crowd; if (s.field) delete s.field.count; return s; };
+    check(JSON.stringify(stripAuth(oldDef)) === JSON.stringify(stripAuth(newDef)), id + ' authored non-geometry fields unchanged');
   }
   check(Object.keys(authored).every((id) => id in baseAuthored), 'no authored system added');
 } else {
   skipBase();
   for (const [id, newDef] of Object.entries(authored)) {
-    check(newDef.field && newDef.field.radius >= 160 && newDef.field.radius <= 320, id + ' authored field radius in 160-320', newDef.field && newDef.field.radius);
-    for (const [, p] of positionsOf(newDef)) check(radial(p) <= 2800, id + ' authored position within 2800u', radial(p).toFixed(1));
+    check(newDef.field && newDef.field.radius >= 200 && newDef.field.radius <= 320, id + ' authored field radius in 200-320', newDef.field && newDef.field.radius);
+    for (const [, p] of positionsOf(newDef)) check(radial(p) <= 32000, id + ' authored position within X4 32000u', radial(p).toFixed(1));
   }
 }
 
@@ -401,18 +396,20 @@ if (haveBase) {
 }
 
 // ------------------------------------------------------- phase 1 deep field
+// Deep field dynamically scales outer scenery beyond each X4 system's extent.
 const df = read('src/systems/deepfield.js');
 check(/const BAND_MIN = 3200;/.test(df), 'deepfield BAND_MIN 3200');
 check(/const BAND_MAX = 8000;/.test(df), 'deepfield BAND_MAX 8000');
-check(df.includes('placeInBand(rng, BAND_MIN, 6800)'), 'deepfield planet band starts at BAND_MIN, max 6800');
-check(df.includes('placeInBand(rng, 5200, BAND_MAX)'), 'deepfield companion band 5200-BAND_MAX');
-check(df.includes('placeInBand(rng, 3600, 7200)'), 'deepfield ring band 3600-7200');
-check(df.includes('placeInBand(rng, 4000, BAND_MAX)'), 'deepfield nebula band 4000-BAND_MAX');
-check(/const beaconStart = 3600 \+ rng\(\) \* 600;/.test(df), 'deepfield beacon start 3600-4200');
-check(/const beaconEnd = 5800 \+ rng\(\) \* 1500;/.test(df), 'deepfield beacon end 5800-7300');
+check(df.includes('Math.max(BAND_MIN, outerExt * 1.18)'), 'deepfield scales bandMin past X4 outer extent');
+check(df.includes('Math.max(BAND_MAX, outerExt * 1.85)'), 'deepfield scales bandMax past X4 outer extent');
+check(df.includes('placeInBand(rng, bandMin, Math.min(bandMax,'), 'deepfield planet band uses scaled bandMin/bandMax');
+check(df.includes('placeInBand(rng, bandMin + (bandMax - bandMin) * 0.45, bandMax)'), 'deepfield companion band uses scaled band');
+check(df.includes('placeInBand(rng, bandMin, bandMax * 0.9)'), 'deepfield ring band uses scaled band');
+check(df.includes('placeInBand(rng, bandMin * 1.1, bandMax)'), 'deepfield nebula band uses scaled band');
+check(df.includes('const beaconStart = bandMin + rng() * (bandMax - bandMin) * 0.15;'), 'deepfield beacon start scales with band');
+check(df.includes('const beaconEnd = bandMin + (bandMax - bandMin) * (0.55 + rng() * 0.30);'), 'deepfield beacon end scales with band');
 check(!/Math\.random\(/.test(df), 'deepfield uses no global Math.random draw');
 check(/const RNG_SALT = 0x9e370000;/.test(df), 'deepfield RNG salt unchanged');
-check(/2,800|2800/.test(df), 'deepfield band documented beyond ~2800u extent');
 
 // starfield: reference doubles with the extent; shells/clamp unchanged.
 const sf = read('src/systems/starfield.js');
@@ -428,29 +425,28 @@ if (baseSf !== null) {
   skipBase();
 }
 
-// far asteroid scenery: beyond the playable extent, density unchanged.
+// consolidated minable asteroid groups: 3-8 dense clusters per system, cap 320, 0 unminable far blobs.
 const af = read('src/game/asteroid-fields.js');
-check(/export const ASTEROID_NEAR_CAP = 160;/.test(af), 'asteroid near cap 160');
-check(/export const ASTEROID_TOTAL_CAP = 800;/.test(af), 'asteroid total cap 800');
-check(/export const ASTEROID_SCENERY_MIN_FIELDS = 2;/.test(af), 'asteroid scenery min fields 2');
-check(/export const ASTEROID_SCENERY_MAX_FIELDS = 3;/.test(af), 'asteroid scenery max fields 3');
-check(/const SCENERY_MIN_TOTAL = 600;/.test(af), 'asteroid scenery min total 600');
-check(/const dist = 3000 \+ rng\(\) \* 2000;/.test(af), 'far scenery starts beyond 2800u extent');
-check(/const radius = 90 \+ rng\(\) \* 130;/.test(af), 'far scenery radius 90-220');
+check(/export const ASTEROID_GROUP_MIN = 3;/.test(af), 'asteroid group min 3');
+check(/export const ASTEROID_GROUP_MAX = 8;/.test(af), 'asteroid group max 8');
+check(/export const ASTEROID_MINABLE_CAP = 320;/.test(af), 'asteroid minable cap 320');
+check(/export const ASTEROID_SCENERY_MIN_FIELDS = 0;/.test(af), 'asteroid scenery min fields 0 (consolidated)');
+check(/export const ASTEROID_SCENERY_MAX_FIELDS = 0;/.test(af), 'asteroid scenery max fields 0 (consolidated)');
 check(!/Math\.random\(/.test(af), 'asteroid-fields uses no global Math.random draw');
 const afMod = await import('data:text/javascript;charset=utf-8,' + encodeURIComponent(af));
 for (const [id, def] of [...Object.entries(authored), ...Object.entries(generated)]) {
   const layout = afMod.asteroidSceneryLayout(def);
-  const layoutAgain = afMod.asteroidSceneryLayout(def);
-  check(JSON.stringify(layout) === JSON.stringify(layoutAgain), id + ' far asteroid layout deterministic');
-  check(layout.length >= 2 && layout.length <= 3, id + ' far asteroid field count 2-3', layout.length);
-  for (const f of layout) {
-    check(radial(f.center) >= 3000, id + ' far asteroid center beyond 3000u', radial(f.center).toFixed(1));
-    check(radial(f.center) <= 5200, id + ' far asteroid center inside 5200u', radial(f.center).toFixed(1));
-    check(f.radius >= 90 && f.radius <= 220, id + ' far asteroid radius 90-220', f.radius);
+  check(Array.isArray(layout) && layout.length === 0, id + ' far scenery consolidated (0 unminable blobs)', layout.length);
+  const groups = afMod.minableAsteroidGroups(def);
+  const groupsAgain = afMod.minableAsteroidGroups(def);
+  check(JSON.stringify(groups) === JSON.stringify(groupsAgain), id + ' minable asteroid groups deterministic');
+  check(groups.length >= 3 && groups.length <= 8, id + ' minable asteroid group count 3-8', groups.length);
+  for (const g of groups) {
+    check(g.radius >= 210 && g.radius <= 300, id + ' minable group radius 210-300', g.radius);
+    check(g.count >= 28, id + ' minable group count >= 28', g.count);
   }
   const total = afMod.asteroidTotalCount(def);
-  check(total >= 600 && total <= 800, id + ' system asteroid density 600-800', total);
+  check(total >= 84 && total <= 320, id + ' system minable asteroid total 84-320', total);
 }
 
 // playable extent vs scenery bands.

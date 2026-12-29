@@ -47,12 +47,16 @@ function fixture() {
 
 function run(name, trajectory, { limit=30, beforeStart, existing }={}) {
   const f=existing||fixture(), {ctx,owner,goal}=f;
-  // The synthetic detour is authored in pre-#340 units: the stage goal moved
-  // from station+135 to station+DOCK_STAGE_RANGE (270), so the pose circle
-  // radius scales x2 (600). The station keep radius did not scale, so the
-  // authored chord angles halve to keep the same clearance/keep ratio.
-  const radius=600;
-  const pose=(angle) => ctx.ship.object.position.set(goal.x-radius*Math.cos(angle),0,goal.z+radius*Math.sin(angle));
+  // X4 mega-station stage goal sits at station + DOCK_STAGE_RANGE (880 u) with
+  // station keep radius ~376.5 u. Place the pose circle at radius 1600 u around
+  // goal so pose(0) sits at x = -720 (outside the 680 u exterior, inside
+  // DOCK_CRUISE_START_RANGE 2200 u) and the stage chord crosses the station core.
+  const radius=1600;
+  // Start slightly off-axis (+0.08 rad in +Z) so mega-station bypass commits
+  // in the controlled XZ plane rather than pitching straight over +Y.
+  const pose=(angle) => ctx.ship.object.position.set(
+    goal.x-radius*Math.cos(angle+0.08), 0, goal.z+radius*Math.sin(angle+0.08),
+  );
   pose(0);beforeStart?.(f);
   assert.equal(tryApproachDock(ctx),'');
   const started=ctx.world.time;
@@ -83,8 +87,10 @@ function run(name, trajectory, { limit=30, beforeStart, existing }={}) {
   return result;
 }
 
-// Authored chord angles match the 3x station keep radius on the 600u circle.
-const arc=0.175, clearArc=0.65;
+// On the 1600u circle around goal=(880,0), chord-to-station distance is
+// 880*sin(a+0.08): arc=0.25 stays blocked (~285u < keep 376.5u); clearArc=0.70
+// clears (~619u > keep).
+const arc=0.25, clearArc=0.70;
 try {
   const frozen=run('frozen',()=>{});
   assert.ok(frozen.elapsed>=10&&frozen.elapsed<=10+2*DT,'stationary detour gets the original ten-second bound');

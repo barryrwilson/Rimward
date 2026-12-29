@@ -234,8 +234,8 @@ test('real flight closes on a braking runner and re-arms inside the envelope', (
     if (s.combat.phase === 'pursuit') { sawPursuit = true; minPursuitRange = Math.min(minPursuitRange, f.ctx.targets.aim.dist); }
     if (s.combat.phase === 'intercept' && sawPursuit && f.ctx.targets.aim.dist <= U.TARGET_RANGE) { reArmed = n / 60; break; }
     flight.update(1/60);
-    // The runner cruises away for the first stretch, then brakes hard.
-    if (n < 10 * 60) f.target.object.position.z -= 120 / 60;
+    // The runner cruises away for the first stretch (~half light cruise, matching pre-X4 120/240 ratio), then brakes hard.
+    if (n < 10 * 60) f.target.object.position.z -= 50 / 60;
     // after that it sits (braked at its refuge)
   }
   assert(sawPursuit, 'the lease pursued beyond the ceiling');

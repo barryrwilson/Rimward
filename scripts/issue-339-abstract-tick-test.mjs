@@ -30,9 +30,10 @@ const { SYSTEMS, snapshot } = binds;
 const world = systems.find(([name]) => name === 'world')[1];
 
 const DT = 1 / 60;
-const CUTTER_CRUISE = SHIP_CLASSES.cutter.cruise; // the tickBank speed source; issue #340 doubled it
-const LEG_LEN = 100000; // long leg so legT never reaches 1 inside the test
-const PER_TICK_LEGT = CUTTER_CRUISE / LEG_LEN; // one galaxy tick's progress
+const CUTTER_CRUISE = SHIP_CLASSES.cutter.cruise;
+const LEG_LEN = 100000; // long X4 leg (>4000 u -> tickBank engages 0.65x NPC Travel Drive)
+const CUTTER_LONG_SPEED = Math.max(CUTTER_CRUISE, (SHIP_CLASSES.cutter.travel ?? CUTTER_CRUISE * 10) * 0.65);
+const PER_TICK_LEGT = CUTTER_LONG_SPEED / LEG_LEN; // one galaxy tick's progress
 
 ctx.flags.paused = false;
 ctx.world.activeEvent = null;

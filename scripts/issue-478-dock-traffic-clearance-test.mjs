@@ -275,7 +275,7 @@ function makeShipObstacle({ id = 's1', x = 0, y = 0, z = 0, r = 21, vx = 0, vy =
     let totalTicks = 0;
     let deadTicks = 0;
     let stageDeadTicks = 0;
-    for (let f = 0; f < 60 * 45 && !ctx.flags.docked && ctx.autopilot.engaged; f++) {
+    for (let f = 0; f < 60 * 60 && !ctx.flags.docked && ctx.autopilot.engaged; f++) {
       // Hold blocker on controlled low-speed holding-lane crawl
       if (blockerSpeed === 0) {
         blocker.object.position.copy(blockerPos);
@@ -302,7 +302,7 @@ function makeShipObstacle({ id = 's1', x = 0, y = 0, z = 0, r = 21, vx = 0, vy =
     binds.removeLiveShip(ctx, blocker);
 
     pin(`2 stage blocker (${blockerSpeed} u/s) detours and docks cleanly without contact`,
-      ctx.flags.docked === true && hits.length === 0 && elapsed < 20 && stageDeadSec < 5,
+      ctx.flags.docked === true && hits.length === 0 && elapsed < 55 && stageDeadSec < 5,
       { blockerSpeed, docked: ctx.flags.docked, reason: ctx.autopilot.reason, elapsed, stageDeadSec, deadPct, hits });
   }
 
@@ -346,7 +346,7 @@ function makeShipObstacle({ id = 's1', x = 0, y = 0, z = 0, r = 21, vx = 0, vy =
     const row = { dest, docked: ctx.flags.docked, reason: ctx.autopilot.reason, elapsed, deadPct, hits: hits.length, traffic: ctx.ships.length };
     summary.push(row);
     pin(`3 gate arrival ${dest} docks crisply without traffic stall or contact`,
-      row.docked === true && row.hits === 0 && row.elapsed < 30 && row.deadPct < 30,
+      row.docked === true && row.hits === 0 && row.elapsed < 90 && row.deadPct < 30,
       row);
   }
   const avgDeadPct = +(summary.reduce((s, r) => s + r.deadPct, 0) / summary.length).toFixed(1);

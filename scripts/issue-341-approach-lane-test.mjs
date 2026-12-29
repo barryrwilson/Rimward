@@ -115,17 +115,17 @@ const check = (name, fn) => {
     mkDocked('dock-freighter', 'freighter'),
     mkDocked('dock-cutter', 'cutter'),
     mkLane('near-uninstantiated', 500, 'cutter'),
-    mkLane('mid-approach', 1100, 'cutter'),
-    mkLane('mid-queue', 1800, 'freighter'),
+    mkLane('mid-approach', 2000, 'cutter'),
+    mkLane('mid-queue', 3400, 'freighter'),
     mkLane('live-near', 200, 'cutter'),
-    mkRec('dead-mid', [{ x: PLAYER[0] + 1300, y: PLAYER[1], z: PLAYER[2] },
-      { x: PLAYER[0] + 1400, y: PLAYER[1], z: PLAYER[2] }], { state: 'dead' }),
-    mkRec('captured-mid', [{ x: PLAYER[0] + 1400, y: PLAYER[1], z: PLAYER[2] },
-      { x: PLAYER[0] + 1500, y: PLAYER[1], z: PLAYER[2] }], { state: 'captured' }),
-    mkRec('transit-mid', [{ x: PLAYER[0] + 1600, y: PLAYER[1], z: PLAYER[2] },
-      { x: PLAYER[0] + 1700, y: PLAYER[1], z: PLAYER[2] }], { state: 'inTransit' }),
-    mkRec('far-lane', [{ x: PLAYER[0] + 3000, y: PLAYER[1], z: PLAYER[2] },
-      { x: PLAYER[0] + 3100, y: PLAYER[1], z: PLAYER[2] }]),
+    mkRec('dead-mid', [{ x: PLAYER[0] + 2200, y: PLAYER[1], z: PLAYER[2] },
+      { x: PLAYER[0] + 2300, y: PLAYER[1], z: PLAYER[2] }], { state: 'dead' }),
+    mkRec('captured-mid', [{ x: PLAYER[0] + 2400, y: PLAYER[1], z: PLAYER[2] },
+      { x: PLAYER[0] + 2500, y: PLAYER[1], z: PLAYER[2] }], { state: 'captured' }),
+    mkRec('transit-mid', [{ x: PLAYER[0] + 2600, y: PLAYER[1], z: PLAYER[2] },
+      { x: PLAYER[0] + 2700, y: PLAYER[1], z: PLAYER[2] }], { state: 'inTransit' }),
+    mkRec('far-lane', [{ x: PLAYER[0] + 5200, y: PLAYER[1], z: PLAYER[2] },
+      { x: PLAYER[0] + 5300, y: PLAYER[1], z: PLAYER[2] }]),
   ];
   records[5].live = true;
   const ctx = scopedCtx({ records, docked: true });
@@ -243,9 +243,9 @@ const check = (name, fn) => {
     assert.equal(shouldShowMidProxy(rec, tiers.MID_RANGE), true);
     assert.equal(shouldShowMidProxy(rec, tiers.MID_RANGE + 0.01), false);
     assert.equal(shouldShowMidProxy(rec, Infinity), false);
-    assert.equal(shouldShowMidProxy({ state: 'enroute', live: true }, 1500), false);
-    assert.equal(shouldShowMidProxy({ state: 'docked' }, 1500), false);
-    assert.equal(shouldShowMidProxy({ state: 'dead' }, 1500), false);
+    assert.equal(shouldShowMidProxy({ state: 'enroute', live: true }, 2200), false);
+    assert.equal(shouldShowMidProxy({ state: 'docked' }, 2200), false);
+    assert.equal(shouldShowMidProxy({ state: 'dead' }, 2200), false);
   });
 }
 
@@ -253,7 +253,7 @@ const check = (name, fn) => {
 // 2. Promoting or docking a mid record hides its proxy on the next update.
 // ---------------------------------------------------------------------------
 {
-  const records = [mkLane('promote-mid', 1200, 'cutter'), mkLane('stay-mid', 1600, 'freighter')];
+  const records = [mkLane('promote-mid', 2000, 'cutter'), mkLane('stay-mid', 3200, 'freighter')];
   const ctx = scopedCtx({ records });
   const inst = initMidTraffic(ctx);
   const mesh = ctx.scene.children.find((o) => o.name === 'mid-traffic-proxies');
@@ -288,7 +288,7 @@ const check = (name, fn) => {
 // 3. reducedMotion must not freeze the mid-band refresh.
 // ---------------------------------------------------------------------------
 {
-  const rec = mkLane('mover', 1400, 'cutter');
+  const rec = mkLane('mover', 2400, 'cutter');
   const ctx = scopedCtx({ records: [rec], reducedMotion: true });
   const inst = initMidTraffic(ctx);
   const mesh = ctx.scene.children.find((o) => o.name === 'mid-traffic-proxies');

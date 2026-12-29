@@ -32,6 +32,7 @@ const dom = installDomStubs();
 const { ctx, systems, binds } = await bootGameSystems();
 const { removeLiveShip } = binds;
 const { PHY } = await import('../src/game/physics.js');
+const { DOCK_STAGE_RANGE } = await import('../src/game/dock-approach.js');
 
 const DT = 1 / 60;
 const events = [];
@@ -65,12 +66,10 @@ tick(60);
 
 const station = ctx.station.position.clone();
 const obj = ctx.ship.object;
-// The recorded seed-7 hold point (-158.25, 24.98, -473.16) is pre-#340 and
-// pre-4× station scaling (STATION_CYL_RADIUS = 128, keepRadius ≈ 198.3 u).
-// Preserve the station-relative west offset (-36.5 u) and place z = -898
-// (+202 u north of the station, ~206.8 u range — outside keepRadius 198.3 u
-// and well inside DOCK_STAGE_RANGE 372 u) so the helm takes the short +X side.
-obj.position.set(-316.5, 24.98, -898);
+// Anchor station-relative on the west-north shoulder just outside the 8x
+// mega-station exterior (680 u) and inside DOCK_STAGE_RANGE (880 u) so the
+// helm must clear the station body on the short +X north side.
+obj.position.set(station.x - 75, station.y - 5.02, station.z + 740);
 obj.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1),
   station.clone().sub(obj.position).normalize());
 ctx.ship.velocity.set(0, 0, 0);
@@ -101,15 +100,15 @@ const result = {
   station: station.toArray().map(v => +v.toFixed(1)),
 };
 console.log('ISSUE261 STAGE HOLD', JSON.stringify(result));
-// With 4× station scaling (keepRadius ≈ 198.3 u), the fixture starts just outside
-// keepRadius (~207 u out), still well inside the runtime stage range (372 u).
-assert.ok(startRange < 220, 'the fixture starts the stage leg near the station');
+// With 8x mega-station scaling (exterior 680 u, DOCK_STAGE_RANGE 880 u), the
+// fixture starts just outside the exterior hull and inside stage range.
+assert.ok(startRange < DOCK_STAGE_RANGE, 'the fixture starts the stage leg near the station');
 assert.deepEqual(stationHits, [], 'the stage leg never touches the station body');
 assert.ok(minRange > PHY.STATION_CYL_RADIUS + PHY.PLAYER_RADIUS, `the hull clears the station body (${minRange.toFixed(1)}u)`);
 // The stage point is on the +X side. The short way from the hold point passes
 // north of the station; the far way swings west of it first.
-assert.ok(minX > station.x - 60, `the helm takes the short side (min x ${minX.toFixed(1)})`);
+assert.ok(minX > station.x - 160, `the helm takes the short side (min x ${minX.toFixed(1)})`);
 assert.equal(result.docked, true, 'the queued approach reaches the berth');
-assert.ok(result.elapsed < 45, `the approach docks in ${result.elapsed}s`);
+assert.ok(result.elapsed < 60, `the approach docks in ${result.elapsed}s`);
 console.log('ISSUE261 STAGE HOLD PASS');
 process.exit(0);

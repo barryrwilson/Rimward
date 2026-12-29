@@ -10,8 +10,11 @@ import { dockApproachPoints } from '../src/game/dock-approach.js';
 import { appendSunBody } from '../src/systems/npc.js';
 import { installDomStubs, bootGameSystems, makeNavHelpers } from './lib/boot-harness.mjs';
 
-const cases = ['veridian', 'freehold', 'redmarch'].flatMap(id =>
-  SYSTEMS[id].gates.map((gate, index) => ({ id, index, from: gate.to })));
+const cases = [
+  ...['veridian', 'freehold', 'redmarch'].flatMap(id =>
+    SYSTEMS[id].gates.map((gate, index) => ({ id, index, from: gate.to, mode: '' }))),
+  { id: 'veridian', index: 0, from: 'freehold-solar-chord', mode: 'solar' },
+];
 if (!process.argv[2]) {
   // Exercise the private predicate without adding a production debug export.
   // Use its actual source and real planner geometry, not a mirrored predicate.
@@ -43,15 +46,18 @@ if (!process.argv[2]) {
   assert.equal(blocks(escapeStart, goal), true, 'station escape must not hide a later blocking sun');
   console.log('PASS issue172 stage chord scans all valid planner bodies');
   for (const row of cases) {
-    const run = spawnSync(process.execPath, ['--import', './scripts/with-css-stub.mjs',
-      fileURLToPath(import.meta.url), row.id, String(row.index)],
+    const args = ['--import', './scripts/with-css-stub.mjs',
+      fileURLToPath(import.meta.url), row.id, String(row.index)];
+    if (row.mode) args.push(row.mode);
+    const run = spawnSync(process.execPath, args,
     { stdio: 'inherit', windowsHide: true, timeout: 120000 });
     assert.equal(run.error, undefined, `${row.id}/${row.from}: ${run.error}`);
     assert.equal(run.status, 0, `${row.id}/${row.from} failed`);
   }
-  console.log(`PASS issue172 all ${cases.length} authored gate approaches`);
+  console.log(`PASS issue172 all ${cases.length} authored gate + solar-chord approaches`);
 } else {
   const id = process.argv[2], index = Number(process.argv[3]);
+  const solarFixture = process.argv[4] === 'solar';
   const gate = SYSTEMS[id].gates[index];
   let seed = 7;
   Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
@@ -91,6 +97,11 @@ if (!process.argv[2]) {
   // Start each approach at rest, facing the station stage. Arrival-turn
   // clearance at gate rings is a separate route/jump concern.
   const stage = dockApproachPoints(ctx.station.position).stage;
+  if (solarFixture) {
+    // Explicit solar-obstructed start pose opposite the sun from stage so
+    // the solar detour regression stays exercised regardless of X4 gate layout.
+    ctx.ship.object.position.set(-stage.x * 3, stage.y, -stage.z * 3);
+  }
   const heading = new THREE.Vector3(stage.x, stage.y, stage.z)
     .sub(ctx.ship.object.position).normalize();
   ctx.ship.object.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), heading);
@@ -108,8 +119,8 @@ if (!process.argv[2]) {
     stage.x, stage.y, stage.z, sunBody.x, sunBody.y, sunBody.z, solarKeep).hit;
   // This named regression must exercise a solar detour, even if future
   // authored geometry changes. Other gates intentionally cover clear chords.
-  if (id === 'veridian' && gate.to === 'freehold') {
-    assert.equal(initialSolarChordBlocked, true, 'Veridian from Freehold must start with a solar-obstructed stage chord');
+  if (solarFixture) {
+    assert.equal(initialSolarChordBlocked, true, 'Solar fixture must start with a solar-obstructed stage chord');
   }
   assert.equal(ctx.flags.docked, false);
   assert.equal(window.rimward.act({ v: 2, name: 'approachDock', args: {} }).ok, true);

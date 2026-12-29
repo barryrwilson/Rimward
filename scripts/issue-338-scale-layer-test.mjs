@@ -197,11 +197,11 @@ const check = (name, fn) => {
     route: [{ x, y: 0, z: 0 }, { x: x + 200, y: 0, z: 0 }], leg: 0, legT: 0.5, ...extra,
   });
   ctx.world.records = [
-    mkRec('far', 2600),
+    mkRec('far', 5200),
     mkRec('near', 500),
-    mkRec('live', 2700, { live: true }),
-    mkRec('dead', 2800, { state: 'dead' }),
-    mkRec('docked', 2900, { state: 'docked' }),
+    mkRec('live', 5300, { live: true }),
+    mkRec('dead', 5400, { state: 'dead' }),
+    mkRec('docked', 5500, { state: 'docked' }),
   ];
   const inst = initFarTraffic(ctx);
   const mesh = ctx.scene.children.find((o) => o.name === 'far-traffic-impostors');
@@ -212,16 +212,16 @@ const check = (name, fn) => {
     assert.equal(mesh.userData.proxyTriangles, 0);
     assert.ok(mesh.material.isPointsMaterial && mesh.material.map);
   });
-  check('impostor: handoff helper pins the Phase-2 2500 boundary', () => {
+  check('impostor: handoff helper pins the X4 MID_RANGE 4500 boundary', () => {
     const rec = { state: 'enroute' };
-    assert.equal(shouldShowImpostor(rec, 900), false);
-    assert.equal(shouldShowImpostor(rec, 900.01), false);
-    assert.equal(shouldShowImpostor(rec, 2499), false);
+    assert.equal(shouldShowImpostor(rec, 1600), false);
     assert.equal(shouldShowImpostor(rec, 2500), false);
-    assert.equal(shouldShowImpostor(rec, 2500.01), true);
-    assert.equal(shouldShowImpostor({ state: 'enroute', live: true }, 2500.01), false);
-    assert.equal(shouldShowImpostor({ state: 'docked' }, 2500.01), false);
-    assert.equal(shouldShowImpostor({ state: 'dead' }, 2500.01), false);
+    assert.equal(shouldShowImpostor(rec, 4499), false);
+    assert.equal(shouldShowImpostor(rec, 4500), false);
+    assert.equal(shouldShowImpostor(rec, 4500.01), true);
+    assert.equal(shouldShowImpostor({ state: 'enroute', live: true }, 4500.01), false);
+    assert.equal(shouldShowImpostor({ state: 'docked' }, 4500.01), false);
+    assert.equal(shouldShowImpostor({ state: 'dead' }, 4500.01), false);
   });
   check('impostor: visible set excludes near/live/dead/docked', () => {
     assert.equal(mesh.userData.visibleCount, 1);
@@ -251,7 +251,7 @@ const check = (name, fn) => {
   check('impostor: systemLoaded rebuild disposes the old layer', () => {
     const { captured, disposed } = captureDisposals(mesh);
     ctx.world.currentSystem = 'veridian';
-    ctx.world.records = [mkRec('v1', 2600, { system: 'veridian' })];
+    ctx.world.records = [mkRec('v1', 5200, { system: 'veridian' })];
     ctx.lastEvents = [{ type: 'systemLoaded', to: 'veridian' }];
     inst.update(0.016);
     assert.equal(mesh.parent, null);
@@ -263,78 +263,74 @@ const check = (name, fn) => {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Asteroid density: 600-800 system total via one far Points belt, the
-//    minable instanced belt + save caps unchanged, range-gated matrix writes.
+// 4. Consolidated minable asteroid groups (3-8 dense groups, cap 320, 0 far
+//    decorative scenery blobs), deterministic, range-gated matrix writes.
 // ---------------------------------------------------------------------------
 {
-  const ctx = scopedCtx('freehold', { player: [120, 20, 620] });
+  const primaryCenter = SYSTEMS.freehold.field.center;
+  const ctx = scopedCtx('freehold', { player: primaryCenter });
   const ast = initAsteroids(ctx);
   const list = ctx.asteroids.list;
+  const groups = typeof fields.minableAsteroidGroups === 'function' ? fields.minableAsteroidGroups(SYSTEMS.freehold) : [];
   const total = typeof fields.asteroidTotalCount === 'function' ? fields.asteroidTotalCount(SYSTEMS.freehold) : null;
-  const nearCap = fields.ASTEROID_NEAR_CAP ?? 160;
-  const totalCap = fields.ASTEROID_TOTAL_CAP ?? 800;
+  const minableCap = fields.ASTEROID_MINABLE_CAP ?? 320;
   const farLayer = ctx.scene.children.find((o) => o.name === 'asteroid-belt-far');
-  const farCount = farLayer?.userData?.count ?? 0;
 
-  check('asteroids: far belt is one Points layer', () => assert.ok(farLayer && farLayer.isPoints));
-  check('asteroids: 2-3 far fields', () => assert.ok(farLayer.userData.fields >= 2 && farLayer.userData.fields <= 3));
-  check('asteroids: system total 600-800', () => assert.ok(list.length + farCount >= 600 && list.length + farCount <= totalCap));
+  check('asteroids: no unminable far Points belt (all clusters minable)', () => assert.equal(farLayer, undefined));
+  check('asteroids: 3-8 consolidated minable groups', () => assert.ok(groups.length >= 3 && groups.length <= 8));
+  check('asteroids: total within ASTEROID_MINABLE_CAP (<= 320)', () => assert.ok(list.length > 0 && list.length <= minableCap));
   check('asteroids: total matches layout helper', () => {
     assert.ok(total !== null);
-    assert.equal(total, list.length + farCount);
+    assert.equal(total, list.length);
   });
-  check('asteroids: minable list stays the authored field (save caps unchanged)', () => {
-    assert.equal(list.length, SYSTEMS.freehold.field.count);
-    assert.ok(list.length <= nearCap);
+  check('asteroids: minable list matches consolidated groups cap', () => {
+    const sum = groups.reduce((n, g) => n + g.count, 0);
+    assert.equal(list.length, Math.min(minableCap, sum));
+    assert.ok(list.length <= minableCap);
   });
   check('asteroids: id === array index', () => assert.ok(list.every((e, i) => e.id === i)));
   check('asteroids: entries well formed', () => assert.ok(list.every((e) => e.oreKey && e.commodity && e.hardness >= 1 && e.ore >= 1 && e.radius > 0)));
 
-  // Determinism: identical ore sequence and far-belt positions run-to-run.
-  const ctx2 = scopedCtx('freehold', { player: [120, 20, 620] });
+  // Determinism: identical ore sequence and group positions run-to-run.
+  const ctx2 = scopedCtx('freehold', { player: primaryCenter });
   initAsteroids(ctx2);
   check('asteroids: deterministic ore sequence', () => {
     assert.equal(ctx2.asteroids.list.length, list.length);
     assert.equal(ctx2.asteroids.list.map((e) => e.oreKey).join(','), list.map((e) => e.oreKey).join(','));
   });
-  check('asteroids: deterministic far belt', () => {
-    const far2 = ctx2.scene.children.find((o) => o.name === 'asteroid-belt-far');
-    assert.ok(far2);
-    assert.equal(far2.userData.count, farCount);
-    const a = farLayer.geometry.getAttribute('position').array;
-    const b = far2.geometry.getAttribute('position').array;
-    assert.equal(a.length, b.length);
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) assert.fail('far belt position ' + i + ' differs');
+  check('asteroids: deterministic consolidated group centers', () => {
+    assert.deepEqual(fields.minableAsteroidGroups(SYSTEMS.freehold), groups);
   });
 
   const fieldMeshes = [];
   ctx.scene.traverse((o) => { if (o.name?.startsWith('asteroid-field-')) fieldMeshes.push(o); });
   const nearInstances = fieldMeshes.reduce((n, m) => n + m.count, 0);
-  check('asteroids: near instanced set bounded', () => assert.ok(nearInstances === list.length && nearInstances <= nearCap));
+  check('asteroids: near instanced set bounded', () => assert.ok(nearInstances === list.length && nearInstances <= minableCap));
 
-  // Range gating: writes must not exceed the Phase-0 max (191/frame).
+  // Range gating: near primary cluster writes matrices; far away cuts to 0.
   ast.update(1 / 60);
   const writesNear = ctx.perf.metrics.asteroidMatrixWrites;
-  check('asteroids: matrix writes <= Phase-0 max', () => assert.ok(Number.isFinite(writesNear) && writesNear <= 191));
+  check('asteroids: matrix writes <= Phase-0 max', () => assert.ok(Number.isFinite(writesNear) && writesNear > 0 && writesNear <= 191));
 
-  // Fly far away: the range gate drops every near-belt matrix write.
-  ctx.ship.object.position.set(5000, 0, 5000);
+  // Fly far away from all clusters: the range gate drops every matrix write.
+  ctx.ship.object.position.set(80000, 0, 80000);
   ast.update(1 / 60);
   const writesFar = ctx.perf.metrics.asteroidMatrixWrites;
   check('asteroids: range gating cuts far writes', () => assert.ok(writesFar < writesNear && writesFar === 0));
 
-  check('asteroids: far belt disposed on jump', () => {
+  check('asteroids: field meshes disposed and rebuilt on jump', () => {
     const disposed = new Set();
-    for (const res of [farLayer.geometry, farLayer.material]) {
-      const orig = res.dispose.bind(res);
-      res.dispose = () => { disposed.add(res); orig(); };
+    for (const m of fieldMeshes) {
+      for (const res of [m.geometry, m.material].filter(Boolean)) {
+        const orig = res.dispose.bind(res);
+        res.dispose = () => { disposed.add(res); orig(); };
+      }
     }
     ctx.lastEvents = [{ type: 'systemLoaded', to: 'veridian' }];
     ast.update(0.016);
-    assert.equal(farLayer.parent, null);
-    assert.ok(disposed.has(farLayer.geometry) && disposed.has(farLayer.material));
-    const next = ctx.scene.children.find((o) => o.name === 'asteroid-belt-far');
-    assert.ok(next && next !== farLayer.points);
+    assert.ok(fieldMeshes.every((m) => m.parent === null));
+    assert.ok(disposed.size > 0);
+    assert.equal(ctx.asteroids.list.length, fields.asteroidTotalCount(SYSTEMS.veridian));
   });
 
   check('asteroids: no new persistent world field', () => {

@@ -163,36 +163,35 @@ check('MINING_FALLBACK contract and Wave 51 / 69 Freehold first-8 tuples stay by
   const { ctxS } = scopedMiningCtx('freehold');
   const first8 = ctxS.asteroids.list.slice(0, 8).map((e) => [e.oreKey, e.radius, e.ore]);
   assert.deepEqual(first8, [
-    ['brineIce', 8.330197296655475, 8],
-    ['livingRock', 6.9844691390487315, 5],
-    ['slagIron', 3.7710742510987254, 11],
-    ['livingRock', 4.248511092880373, 7],
-    ['rawOre', 11.858896609068687, 11],
-    ['slagIron', 5.547035800152279, 10],
-    ['rawOre', 11.52513813834408, 4],
-    ['slagIron', 3.4849928163142665, 9],
+    ['brineIce', 9.061339960380238, 16],
+    ['livingRock', 12.441423091665671, 10],
+    ['slagIron', 13.485351160669442, 6],
+    ['livingRock', 6.492578957554036, 7],
+    ['rawOre', 4.2030885521253705, 6],
+    ['slagIron', 11.493728894947854, 6],
+    ['rawOre', 6.868183578616025, 13],
+    ['slagIron', 13.608801992518114, 8],
   ]);
 });
 
-// ---- 2. Exact #333 playtest scenario: Veridian rock id 89 + max rich rock ---
-check('#333 scenario: Veridian rock id 89 (seeded 6 rawOre -> 2 pods = 212 UU) and richest Veridian rawOre rock (seeded 18 -> 5 pods = 530 UU) uncontracted', () => {
+// ---- 2. Exact #333 playtest scenario: Veridian small & richest rawOre rocks ---
+check('#333 scenario: Veridian rawOre rock (seeded 8 -> 2 pods = 212 UU) and richest Veridian rawOre rock (seeded 18 -> 5 pods = 530 UU) uncontracted', () => {
   const { ctxS, astS } = scopedMiningCtx('veridian');
-  const rock89 = ctxS.asteroids.list[89];
-  assert.ok(rock89, 'Veridian field has rock id 89');
-  assert.equal(rock89.oreKey, 'rawOre', 'rock 89 is rawOre');
-  assert.equal(rock89.ore, 6, 'rock 89 seeds with 6 ore capacity (4 * 1.5 oreMult)');
+  const smallRock = ctxS.asteroids.list.find((r) => r.oreKey === 'rawOre' && r.ore === 8);
+  assert.ok(smallRock, 'Veridian field has an 8-ore rawOre rock');
+  const smallId = smallRock.id;
 
   let steps = 0;
-  while (ctxS.asteroids.list[89].ore > 0 && steps < 40) {
-    stepExtraction(ctxS, astS, 89, 'player', 1, 0.1, 12);
+  while (ctxS.asteroids.list[smallId].ore > 0 && steps < 40) {
+    stepExtraction(ctxS, astS, smallId, 'player', 1, 0.1, 12);
     steps++;
   }
-  assert.equal(ctxS.asteroids.list[89].ore, 0, 'rock 89 mined to depleted');
-  assert.equal(ctxS.world.fieldOre?.veridian?.['89'], 0, 'fieldOre records depletion');
+  assert.equal(ctxS.asteroids.list[smallId].ore, 0, 'small rawOre rock mined to depleted');
+  assert.equal(ctxS.world.fieldOre?.veridian?.[String(smallId)], 0, 'fieldOre records depletion');
 
-  const rock89Pods = podUnitsOf(ctxS, 'rawOre');
-  assert.equal(rock89Pods, Math.ceil(6 / MINING_FALLBACK.uncontractedRawOreDeplete));
-  assert.equal(rock89Pods, 2, 'rock 89 yields 2 rawOre pods uncontracted (212 UU)');
+  const smallPods = podUnitsOf(ctxS, 'rawOre');
+  assert.equal(smallPods, Math.ceil(8 / MINING_FALLBACK.uncontractedRawOreDeplete));
+  assert.equal(smallPods, 2, '8-ore rawOre rock yields 2 rawOre pods uncontracted (212 UU)');
 
   // Now mine the richest Veridian rawOre rock (seeded 18 rawOre = 12 * 1.5 oreMult)
   ctxS.pods.length = 0;
@@ -235,8 +234,8 @@ check('Uncontracted single-rock rawOre payouts stay bounded across Freehold (133
   for (const r of fhRawRocks) {
     const pods = Math.ceil(r.ore / MINING_FALLBACK.uncontractedRawOreDeplete);
     const rev = pods * fhSellUnit;
-    assert.ok(pods >= 1 && pods <= 3, `Freehold rock ${r.id} pods=${pods} in 1..3`);
-    assert.ok(rev >= 133 && rev <= 399, `Freehold rock ${r.id} rev=${rev} in 133..399 UU`);
+    assert.ok(pods >= 1 && pods <= 4, `Freehold rock ${r.id} pods=${pods} in 1..4`);
+    assert.ok(rev >= 133 && rev <= 532, `Freehold rock ${r.id} rev=${rev} in 133..532 UU`);
   }
 
   dockAt('veridian');
@@ -273,15 +272,16 @@ check('Accepted rawOre mining contract in current system extracts 1:1 without fa
     deadline: 600,
   }];
 
-  const rock89 = ctxS.asteroids.list[89];
-  assert.equal(rock89.ore, 6);
+  const targetRock = ctxS.asteroids.list.find((r) => r.oreKey === 'rawOre' && r.ore === 8);
+  assert.ok(targetRock, 'Veridian rawOre rock exists');
+  const tid = targetRock.id;
   let steps = 0;
-  while (ctxS.asteroids.list[89].ore > 0 && steps < 40) {
-    stepExtraction(ctxS, astS, 89, 'player', 1, 0.1, 12);
+  while (ctxS.asteroids.list[tid].ore > 0 && steps < 40) {
+    stepExtraction(ctxS, astS, tid, 'player', 1, 0.1, 12);
     steps++;
   }
-  assert.equal(ctxS.asteroids.list[89].ore, 0);
-  assert.equal(podUnitsOf(ctxS, 'rawOre'), 6, 'contracted rawOre rock 89 yields all 6 seeded units 1:1');
+  assert.equal(ctxS.asteroids.list[tid].ore, 0);
+  assert.equal(podUnitsOf(ctxS, 'rawOre'), 8, 'contracted rawOre rock yields all 8 seeded units 1:1');
 });
 
 // ---- 5. Offered or foreign-system contract does NOT grant 1:1 yield ---------
@@ -317,49 +317,51 @@ check('Offered rawOre contract or accepted livingRock / foreign contract keeps u
     },
   ];
 
+  const targetRock = ctxS.asteroids.list.find((r) => r.oreKey === 'rawOre' && r.ore === 8);
+  const tid = targetRock.id;
   let steps = 0;
-  while (ctxS.asteroids.list[89].ore > 0 && steps < 40) {
-    stepExtraction(ctxS, astS, 89, 'player', 1, 0.1, 12);
+  while (ctxS.asteroids.list[tid].ore > 0 && steps < 40) {
+    stepExtraction(ctxS, astS, tid, 'player', 1, 0.1, 12);
     steps++;
   }
-  assert.equal(ctxS.asteroids.list[89].ore, 0);
-  assert.equal(podUnitsOf(ctxS, 'rawOre'), 2, 'rock 89 still yields 2 pods when no accepted rawOre contract matches current system');
+  assert.equal(ctxS.asteroids.list[tid].ore, 0);
+  assert.equal(podUnitsOf(ctxS, 'rawOre'), 2, 'rawOre rock still yields 2 pods when no accepted rawOre contract matches current system');
 });
 
 // ---- 6. Non-rawOre rocks and NPC / internal hits extract 1:1 ----------------
 check('livingRock, exotic ores, and NPC/untagged mineHit events extract 1:1 even without a contract', () => {
   const { ctxS, astS } = scopedMiningCtx('freehold');
-  // Rock 1 is livingRock (seeded 5), rock 0 is brineIce (seeded 8), rock 4 is rawOre (seeded 11)
+  // Rock 1 is livingRock (seeded 10), rock 0 is brineIce (seeded 16), rock 4 is rawOre (seeded 6), rock 6 is rawOre (seeded 13)
   assert.equal(ctxS.asteroids.list[1].oreKey, 'livingRock');
-  assert.equal(ctxS.asteroids.list[1].ore, 5);
+  assert.equal(ctxS.asteroids.list[1].ore, 10);
   while (ctxS.asteroids.list[1].ore > 0) {
     stepExtraction(ctxS, astS, 1, 'player', 1, 0.1, 20);
   }
-  assert.equal(podUnitsOf(ctxS, 'livingRock'), 5, 'livingRock extracts 1:1 uncontracted');
+  assert.equal(podUnitsOf(ctxS, 'livingRock'), 10, 'livingRock extracts 1:1 uncontracted');
 
   assert.equal(ctxS.asteroids.list[0].oreKey, 'brineIce');
-  assert.equal(ctxS.asteroids.list[0].ore, 8);
+  assert.equal(ctxS.asteroids.list[0].ore, 16);
   while (ctxS.asteroids.list[0].ore > 0) {
     stepExtraction(ctxS, astS, 0, 'player', 1, 0.1, 20);
   }
-  assert.equal(podUnitsOf(ctxS, 'brineIce'), 8, 'exotic brineIce extracts 1:1 uncontracted');
+  assert.equal(podUnitsOf(ctxS, 'brineIce'), 16, 'exotic brineIce extracts 1:1 uncontracted');
 
-  // Rock 4 is rawOre (seeded 11); cut by NPC miner ('npc') drains 1:1
+  // Rock 4 is rawOre (seeded 6); cut by NPC miner ('npc') drains 1:1
   assert.equal(ctxS.asteroids.list[4].oreKey, 'rawOre');
-  assert.equal(ctxS.asteroids.list[4].ore, 11);
+  assert.equal(ctxS.asteroids.list[4].ore, 6);
   while (ctxS.asteroids.list[4].ore > 0) {
     stepExtraction(ctxS, astS, 4, 'npc', 1, 0.1, 20);
   }
-  assert.equal(podUnitsOf(ctxS, 'rawOre'), 11, 'NPC miner cut on rawOre extracts 1:1');
+  assert.equal(podUnitsOf(ctxS, 'rawOre'), 6, 'NPC miner cut on rawOre extracts 1:1');
 
-  // Rock 6 is rawOre (seeded 4); cut by player with upgraded Mk II+ laser (tier 2) drains 1:1
+  // Rock 6 is rawOre (seeded 13); cut by player with upgraded Mk II+ laser (tier 2) drains 1:1
   ctxS.pods.length = 0;
   assert.equal(ctxS.asteroids.list[6].oreKey, 'rawOre');
-  assert.equal(ctxS.asteroids.list[6].ore, 4);
+  assert.equal(ctxS.asteroids.list[6].ore, 13);
   while (ctxS.asteroids.list[6].ore > 0) {
     stepExtraction(ctxS, astS, 6, 'player', 1, 0.1, 20, 2);
   }
-  assert.equal(podUnitsOf(ctxS, 'rawOre'), 4, 'Upgraded Mk II+ cutting head (tier >= 2) extracts rawOre 1:1');
+  assert.equal(podUnitsOf(ctxS, 'rawOre'), 13, 'Upgraded Mk II+ cutting head (tier >= 2) extracts rawOre 1:1');
 });
 
 assert.equal(consoleErrors.length, 0, 'zero console.error calls');

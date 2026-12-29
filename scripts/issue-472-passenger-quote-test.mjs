@@ -181,21 +181,23 @@ check('1 pure passengerPayQuote edge cases, prototype safety, clamping, and zero
   assert.equal(rngCalls, 0, 'passengerPayQuote uses 0 Math.random draws');
 });
 
-// 2. Baseline Freehold Epic Stage 0 (1-hop -> Veridian): all surfaces agree at 350 UU.
+// 2. Baseline Freehold Epic Stage 0 (1-hop): all surfaces agree at 350 UU.
 check('2 baseline Freehold Epic Stage 0 quotes 350 UU across card, peekJobReward, and API offers', () => {
   ctx.world.epics.freehold = 0;
   dock('freehold');
   openBoard();
   tick(20, 'freehold stage 0 board');
-  const oneHop = passengerLive('freehold').find((j) => j.state === 'offered' && j.destSystem === 'veridian');
-  assert.ok(oneHop, '1-hop freehold -> veridian passenger offer present');
+  const oneHop = passengerLive('freehold').find((j) => j.state === 'offered' && j.destSystem === 'veridian')
+    ?? passengerLive('freehold').find((j) => j.state === 'offered' && routeHops('freehold', j.destSystem) === 1);
+  assert.ok(oneHop, '1-hop freehold passenger offer present');
+  const destStation = SYSTEMS[oneHop.destSystem].station.name;
   assert.equal(oneHop.reward, 350, 'persisted base reward is 350');
   assert.equal(ctx.stationDesk.peekJobReward(oneHop), 350);
   const apiOffer = apiOffers().find((o) => o.id === oneHop.id);
   assert.ok(apiOffer, 'API offers includes the 1-hop passenger row');
   assert.equal(apiOffer.reward, 350);
   const cards = renderedPassengerCards();
-  assert.ok(cards.some((c) => c.reward.includes('Veridian Spire') && c.pay === 350),
+  assert.ok(cards.some((c) => c.reward.includes(destStation) && c.pay === 350),
     `card prints 350 UU: ${JSON.stringify(cards.map((c) => c.reward))}`);
 });
 
@@ -211,9 +213,11 @@ check('3 Freehold Epic Stage 2 quotes and settles 402 UU across all surfaces (AP
   ctx.world.jobs = JSON.parse(JSON.stringify(ctx.world.jobs));
   openBoard();
 
-  const liveOne = passengerLive('freehold').find((j) => j.state === 'offered' && j.destSystem === 'veridian');
-  assert.ok(liveOne, '1-hop freehold -> veridian offer present at freehold');
-  const want = expectedPassengerPay('freehold', 'veridian');
+  const liveOne = passengerLive('freehold').find((j) => j.state === 'offered' && j.destSystem === 'veridian')
+    ?? passengerLive('freehold').find((j) => j.state === 'offered' && routeHops('freehold', j.destSystem) === 1);
+  assert.ok(liveOne, '1-hop freehold passenger offer present at freehold');
+  const liveOneDestStation = SYSTEMS[liveOne.destSystem].station.name;
+  const want = expectedPassengerPay('freehold', liveOne.destSystem);
   assert.equal(want, 402, 'Freehold Epic Stage 2 1-hop fare is 402 UU');
   assert.equal(liveOne.reward, 350, 'raw persisted reward stays unmultiplied 350');
   assert.equal(snapshot(ctx).world.jobs.find((j) => j.id === liveOne.id).reward, 350,
@@ -230,8 +234,8 @@ check('3 Freehold Epic Stage 2 quotes and settles 402 UU across all surfaces (AP
   assert.ok(apiOfferOne, 'API offers lists liveOne');
   assert.equal(apiOfferOne.reward, 402, 'observe().jobs.offers[].reward === 402');
   const cards = renderedPassengerCards();
-  assert.ok(cards.some((c) => c.reward.includes('Veridian Spire') && c.pay === 402),
-    `offered Veridian card prints 402 UU: ${JSON.stringify(cards.map((c) => c.reward))}`);
+  assert.ok(cards.some((c) => c.reward.includes(liveOneDestStation) && c.pay === 402),
+    `offered 1-hop card prints 402 UU: ${JSON.stringify(cards.map((c) => c.reward))}`);
 
   // Accept #1 via Agent API.
   const res = act('acceptJob', { id: liveOne.id });
@@ -271,7 +275,7 @@ check('3 Freehold Epic Stage 2 quotes and settles 402 UU across all surfaces (AP
     'unaccepted offer updates live after epic drop',
   );
 
-  // Deliver to Veridian Spire (Epic Stage 0) and confirm exact +402 UU payout.
+  // Deliver to destination station (Epic Stage 0) and confirm exact +402 UU payout.
   const creditsBefore = ctx.world.credits;
   const commLines = [];
   const origEmit = ctx.emit;
@@ -280,8 +284,8 @@ check('3 Freehold Epic Stage 2 quotes and settles 402 UU across all surfaces (AP
     return origEmit(type, payload);
   };
   try {
-    dock('veridian');
-    tick(120, 'deliver 402 UU passenger party at veridian');
+    dock(liveOne.destSystem);
+    tick(120, 'deliver 402 UU passenger party at ' + liveOne.destSystem);
   } finally {
     ctx.emit = origEmit;
   }

@@ -91,8 +91,8 @@ function clearTraffic(ctx, systems, binds) {
   // an empty lane, so sweep the refill too; traffic respawns on the next tick.
   sweep();
 }
-/** Park on a chosen approach side and run the REAL dock. */
-function dockFrom(ctx, systems, dir, range = 36) {
+/** Park on a chosen approach side and run the REAL dock (clear of 252u core, inside 340u U.DOCK_RANGE). */
+function dockFrom(ctx, systems, dir, range = 300) {
   if (ctx.flags.docked) {
     const r = ctx.stationDesk.undock();
     assert.equal(r.ok, true, 'fixture undock: ' + JSON.stringify(r));
@@ -179,10 +179,14 @@ const ok = (label) => { pass++; console.log('PASS', label); };
   const rec = die(ctx, systems, dom);
   assert.equal(rec.source, 'fresh', 'no save means a fresh start');
   const p = ctx.ship.object.position;
-  // Issue #340: the Freehold station moved with the ×2 extent; the pad wait is
-  // the live station pose plus the authored +60 z launch offset.
-  assert.ok(Math.abs(p.x - STATION.x) < 1e-6 && Math.abs(p.z - (STATION.z + 60)) < 1e-6,
-  'fresh hull waits at the Freehold pad: ' + JSON.stringify(p.toArray()));
+  // X4 mega-station scale: fresh respawn parks radially anti-sunward clear
+  // outside PHY.STATION_EXTERIOR_RADIUS (matching origins.js parkShip).
+  const standOff = p.distanceTo(STATION);
+  assert.ok(standOff >= PHY.STATION_EXTERIOR_RADIUS + 100,
+    'fresh hull waits safely outside the mega-station exterior: ' + standOff.toFixed(1) + 'u ' + JSON.stringify(p.toArray()));
+  const fromSt = p.clone().sub(STATION).normalize();
+  const sunOut = STATION.clone().sub(SUN).normalize();
+  assert.ok(dot(fromSt, sunOut) > 0.99, 'fresh standoff lies on the anti-sunward radial');
   const out = outward(ctx);
   assert.ok(dot(nose(ctx), out) > 0.9999, 'fresh respawn faces away from the sun (dot=' + dot(nose(ctx), out).toFixed(6) + ')');
   const flight = ordinaryFlight(ctx, systems, 60);
@@ -204,9 +208,9 @@ const ok = (label) => { pass++; console.log('PASS', label); };
   let { ctx, systems, binds } = await bootGameSystems();
   startOrigin(ctx, systems);
   const out = outward(ctx);
-  // Park on the outer side of the station and face the sun, exactly what a
-  // run inbound from the origin spawn leaves at the berth.
-  ctx.ship.object.position.copy(STATION).addScaledVector(out, 36);
+  // Park on the outer side of the station (outside 252u core, inside 340u U.DOCK_RANGE)
+  // and face the sun, exactly what a run inbound from the origin spawn leaves at the berth.
+  ctx.ship.object.position.copy(STATION).addScaledVector(out, 300);
   ctx.ship.object.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), out.clone().negate());
   ctx.input.dockPressed = true;
   tick(ctx, systems, 1);

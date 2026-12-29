@@ -35,7 +35,7 @@ const check = async (name, fn) => {
 };
 
 // ---- 1. Boot RNG stream preservation on full bootGameSystems() --------------
-await check('bootGameSystems consumes exact 72,386 seeded Math.random draws', async () => {
+await check('bootGameSystems consumes exact 72,292 seeded Math.random draws', async () => {
   seedBootRandom();
   installDomStubs();
   let bootDraws = 0;
@@ -50,9 +50,9 @@ await check('bootGameSystems consumes exact 72,386 seeded Math.random draws', as
   } finally {
     Math.random = origRandom;
   }
-  assert.equal(bootDraws, 72386, `bootGameSystems Math.random draw count ${bootDraws} === 72386`);
+  assert.equal(bootDraws, 72292, `bootGameSystems Math.random draw count ${bootDraws} === 72292`);
   const freeholdTraders = ctx.world.records.filter((r) => r.role === 'trader');
-  assert.equal(freeholdTraders.length, 24, 'Freehold has 8 featured + 16 crowd freighters on boot');
+  assert.equal(freeholdTraders.length, 25, 'Freehold has 8 featured + 17 crowd freighters on boot');
   for (const r of freeholdTraders) {
     for (const c of r.cargo) {
       if (c.commodity === 'livingRock') {
@@ -137,9 +137,9 @@ await check('ensureBank across all 101 systems preserves exact 5,892 Math.random
   }
 
   assert.equal(featuredFreighters, 236, '236 featured freighters across 101 systems');
-  assert.equal(crowdFreighters, 1530, '1530 crowd freighters across 101 systems');
-  assert.equal(totalFreighters, 1766, '1766 total freighters across 101 systems');
-  assert.equal(totalSlots, 2649, '2649 total freighter commodity slots');
+  assert.equal(crowdFreighters, 1531, '1531 crowd freighters across 101 systems');
+  assert.equal(totalFreighters, 1767, '1767 total freighters across 101 systems');
+  assert.equal(totalSlots, 2650, '2650 total freighter commodity slots');
 
   const lrSlotShare = slotCounts.livingRock / totalSlots;
   const lrShipShare = freightersWithLivingRock / totalFreighters;

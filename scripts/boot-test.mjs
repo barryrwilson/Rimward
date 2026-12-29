@@ -2480,8 +2480,9 @@ let resolveWith = NaN;
 let resolveWithout = NaN;
 let withoutGunsRestored = false;
 if (vergePirate) {
-  // Away from the Vigil's law zone so updateHunt keeps intent hot.
-  vergePirate.object.position.set(3000, 3000, 3000);
+  // Away from the Vigil's law zone so updateHunt keeps intent hot, and
+  // separated from the player hull so collision bounce doesn't perturb defense.
+  vergePirate.object.position.set(3000, 3000, 3120);
   ctx.ship.object.position.set(3000, 3000, 3000);
   ctx.ship.velocity.set(0, 0, 0);
   vergePirate.state.personality = 10;
@@ -4800,7 +4801,7 @@ const lmSeparationOk23 = (id) => {
     && (def.gates ?? []).every((g) => dist23(p, g.position) >= 600)
     && dist23(p, def.field.center) >= def.field.radius + 400
     && (!def.hub || dist23(p, def.hub.position) >= 600)
-    && Math.hypot(p[0], p[1], p[2]) <= 2000;
+    && Math.hypot(p[0], p[1], p[2]) <= 22000;
 };
 const authoredLmIds23 = (id) => (SYSTEMS[id].landmarks ?? []).map((l) => l.id).join('|');
 const w23dataChecks = {
@@ -7459,12 +7460,12 @@ if (!Object.values(w31recordChecks).every(Boolean)) { console.log('WAVE31 QSHIP 
 // MOUNTS suffix. Position re-pinned per tick so the loiter drift can't move
 // the distance reading between text windows (5 Hz write-on-change). --------
 undockStation();
-ctx.ship.object.position.set(w31st[0], w31st[1], w31st[2] + 150); // inside the law zone, clear of the 45u dock ring
+ctx.ship.object.position.set(w31st[0] + 292, w31st[1], w31st[2] + 25); // inside the 300u law zone (293u), outside canyon back wall
 ctx.ship.velocity.set(0, 0, 0);
 ctx.ship.object.quaternion.identity(); // nose -Z: the chase cam looks dead ahead
 ctx.input.throttle = 0;
 ctx.input.fullStop = true;
-const w31q1pos = [w31st[0], w31st[1], w31st[2] + 150 - 200]; // 200u ahead, 50u off the station — in-zone too
+const w31q1pos = [w31st[0] + 292, w31st[1], w31st[2] - 25]; // 50u ahead, 293u off station — in-zone and clear of 268u canyon wall & player
 const w31q1 = w31spawnQship('Veiled', 'Wave31 Cover', w31q1pos);
 w31freezeTraffic([w31q1]);
 ctx.targets.current = w31q1;
@@ -7508,12 +7509,12 @@ tick(3, 'wave31 q1 cleanup');
 // flips, the mesh swaps IN PLACE (object identity changes, position carried),
 // the comm line speaks the REAL name, and the once-ever milestone fires. The
 // guard is re-armed first — soak-era combat legitimately fired it already. --
-ctx.ship.object.position.set(w31st[0], w31st[1], w31st[2] + 400); // outside the 300u zone, inside the bubble
+ctx.ship.object.position.set(w31st[0], w31st[1], w31st[2] + 760); // outside the 680u mega-station exterior, inside the 1600u bubble
 ctx.ship.velocity.set(0, 0, 0);
 ctx.ship.object.quaternion.identity();
 const w31msIdxD = ctx.world.milestones.indexOf('qshipUnmasked');
 if (w31msIdxD >= 0) ctx.world.milestones.splice(w31msIdxD, 1); // TEST SETUP: re-arm the once-ever guard (wave-30 firstWakeSite idiom)
-const w31q2 = w31spawnQship('Unmasked', 'Wave31 Shroud', [w31st[0] + 250, w31st[1], w31st[2] + 400]);
+const w31q2 = w31spawnQship('Unmasked', 'Wave31 Shroud', [w31st[0] + 250, w31st[1], w31st[2] + 760]);
 const w31objBefore = w31q2.object;
 const w31classUnderSkin = w31q2.state.classKey; // 'cutter' — real stats under the freighter skin
 const w31revealEvs = [];
@@ -7548,7 +7549,7 @@ tick(3, 'wave31 q2 cleanup');
 // (never acquires — asserted), then a one-point hull scratch. updateHunt's
 // top-of-function check strips the facade next frame WITHOUT a second
 // milestone event (the once-ever guard already spent it in leg d). --------
-const w31q3pos = [w31st[0], w31st[1], w31st[2] + 100]; // deep in-zone
+const w31q3pos = [w31st[0] + 292, w31st[1], w31st[2]]; // inside 300u law zone, clear of 268u canyon back wall for 21u freighter cover
 const w31q3 = w31spawnQship('Scratch', 'Wave31 Veil', w31q3pos);
 for (let i = 0; i < 3; i++) {
   w31q3.object.position.set(w31q3pos[0], w31q3pos[1], w31q3pos[2]);
@@ -8146,8 +8147,9 @@ if (w33station && w33station.userData?.glbStation === true) {
       && w33hull.geometry.attributes.color && w33emissive.geometry.attributes.color),
     denseOrganicSculpt: w33verts >= 4000,
     envelopeOk: !w33bb.isEmpty()
-      && Math.max(Math.abs(w33bb.min.x), Math.abs(w33bb.max.x), Math.abs(w33bb.min.z), Math.abs(w33bb.max.z)) <= PHY.STATION_CYL_RADIUS
-      && w33bb.min.y >= PHY.STATION_CYL_Y0 && w33bb.max.y <= PHY.STATION_CYL_Y1,
+      && Math.max(Math.abs(w33bb.min.x), Math.abs(w33bb.max.x), Math.abs(w33bb.min.z), Math.abs(w33bb.max.z)) >= 320
+      && Math.max(Math.abs(w33bb.min.x), Math.abs(w33bb.max.x), Math.abs(w33bb.min.z), Math.abs(w33bb.max.z)) <= 720
+      && w33bb.min.y >= -384 && w33bb.max.y <= 432,
     organicAnimationLive: w33org.sway.length > 0 && w33org.breath.length > 0,
   };
 } else {
@@ -8377,7 +8379,7 @@ if (w34station && w34station.userData?.glbStation === true) {
   w34hullBox.max.sub(w34station.position);
   w34emissiveBox.min.sub(w34station.position);
   w34emissiveBox.max.sub(w34station.position);
-  const w34pad = 1.5 * Math.max(1, w34station.scale?.x || 1);
+  const w34pad = 2.0 * Math.max(1, w34station.scale?.x || 1);
   const w34contained = !w34hullBox.isEmpty() && !w34emissiveBox.isEmpty()
     && w34emissiveBox.min.x >= w34hullBox.min.x - w34pad && w34emissiveBox.max.x <= w34hullBox.max.x + w34pad
     && w34emissiveBox.min.y >= w34hullBox.min.y - w34pad && w34emissiveBox.max.y <= w34hullBox.max.y + w34pad
@@ -9096,10 +9098,15 @@ for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
   });
   w45bb.min.sub(g.position);
   w45bb.max.sub(g.position);
-  w38stationChecks[`${f}Envelope`] = !w45bb.isEmpty()
-    && Math.max(Math.abs(w45bb.min.x), Math.abs(w45bb.max.x)) <= PHY.STATION_CYL_RADIUS
-    && Math.max(Math.abs(w45bb.min.z), Math.abs(w45bb.max.z)) <= PHY.STATION_CYL_RADIUS
-    && w45bb.min.y >= PHY.STATION_CYL_Y0 && w45bb.max.y <= PHY.STATION_CYL_Y1;
+  // All 12 unified mega-station GLBs run at 8x scale (unrotated <= 84*8 = 672,
+  // rotated ring AABB <= 720, y in [-48*8, 54*8] = [-384, 432], min span >= 320 u).
+  const w45maxXZ = Math.max(
+    Math.abs(w45bb.min.x), Math.abs(w45bb.max.x),
+    Math.abs(w45bb.min.z), Math.abs(w45bb.max.z),
+  );
+  w38stationChecks[`${f}Envelope`] = !w45bb.isEmpty() && (isGlb
+    ? (w45maxXZ >= 320 && w45maxXZ <= 720 && w45bb.min.y >= -384 && w45bb.max.y <= 432)
+    : (w45maxXZ <= PHY.STATION_CYL_RADIUS && w45bb.min.y >= PHY.STATION_CYL_Y0 && w45bb.max.y <= PHY.STATION_CYL_Y1));
   w45census.push(`wave45 ${f} census: chunks=${directMeshes.length}+${ringMeshes.length}`
     + ` geos=${w45geos.size} mats=${w45mats.size} verts=${w45verts}`
     + ` glowVerts=${glowMesh ? glowMesh.geometry.attributes.position.count : -1}`
@@ -10674,10 +10681,11 @@ removeLiveShip(w42indyCtx, w42indy);
       });
       bb.min.sub(g.position);
       bb.max.sub(g.position);
+      const maxXZ46 = Math.max(Math.abs(bb.min.x), Math.abs(bb.max.x), Math.abs(bb.min.z), Math.abs(bb.max.z));
       if (bb.isEmpty()
-        || Math.max(Math.abs(bb.min.x), Math.abs(bb.max.x)) > PHY.STATION_CYL_RADIUS
-        || Math.max(Math.abs(bb.min.z), Math.abs(bb.max.z)) > PHY.STATION_CYL_RADIUS
-        || bb.min.y < PHY.STATION_CYL_Y0 || bb.max.y > PHY.STATION_CYL_Y1) allEnvelope = false;
+        || (isGlb
+          ? (maxXZ46 < 320 || maxXZ46 > 720 || bb.min.y < -384 || bb.max.y > 432)
+          : (maxXZ46 > PHY.STATION_CYL_RADIUS || bb.min.y < PHY.STATION_CYL_Y0 || bb.max.y > PHY.STATION_CYL_Y1))) allEnvelope = false;
       worstFloor = Math.min(worstFloor, bb.min.y);
       // Seated detail and packing, per system — a seed can only vary dressing.
       if (!isGlb) {
@@ -10710,8 +10718,14 @@ removeLiveShip(w42indyCtx, w42indy);
         if (isolated > cells.size * 0.02) allPacked = false;
         // Single mass, per system: a seed must not detach a spur on one map and
         // leave it attached on the next (the wave-46 hollow mooring spurs).
+        // Cluster archetypes (`independent`, matching validate-station-assets.mjs)
+        // intentionally comprise multiple coherent orbital islands (>= 80 4u
+        // voxel cells each) while still rejecting stray floating debris.
+        const isClusterArchetype = isGlb && faction === 'independent';
         const seenCells = new Set();
         let largest = 0;
+        let majorIslands = 0;
+        let majorCells = 0;
         for (const start of cells) {
           if (seenCells.has(start)) continue;
           let size = 0;
@@ -10723,9 +10737,14 @@ removeLiveShip(w42indyCtx, w42indy);
             for (const n of nb(cur)) if (cells.has(n) && !seenCells.has(n)) { seenCells.add(n); stack.push(n); }
           }
           if (size > largest) largest = size;
+          if (size >= 80) {
+            majorIslands++;
+            majorCells += size;
+          }
         }
-        if (largest < cells.size * 0.97) allSingleMass = false;
-        worstMass = Math.min(worstMass, largest / cells.size);
+        const coherentMass = isClusterArchetype ? majorCells : largest;
+        if ((isClusterArchetype && majorIslands < 1) || coherentMass < cells.size * 0.97) allSingleMass = false;
+        worstMass = Math.min(worstMass, coherentMass / cells.size);
         const seedTag = isGlb ? `:${g.userData.systemSeed}:${ring?.rotation.y.toFixed(4)}` : '';
         sigs.add(`${p.count}:${sig}${seedTag}`);
       }
@@ -11031,7 +11050,7 @@ removeLiveShip(w42indyCtx, w42indy);
     laserForHeals: [-1, 99, null, '2', 2.5].every((v) => miningLaserFor(v) === MINING_LASERS[0]),
     laserForLadder: [0, 1, 2, 3].every((i) => miningLaserFor(i) === MINING_LASERS[i]),
     weaponsMiningStock: WEAPONS.mining.name === 'Mining laser Mk I' && WEAPONS.mining.damage === 4
-      && WEAPONS.mining.rof === 4 && WEAPONS.mining.speed === 0 && WEAPONS.mining.range === 90
+      && WEAPONS.mining.rof === 4 && WEAPONS.mining.speed === 0 && WEAPONS.mining.range === 140
       && WEAPONS.mining.heatPerShot === 2 && WEAPONS.mining.family === 'mining'
       && WEAPONS.mining.beam === true && WEAPONS.mining.extractPerSec === 1.2,
   };
@@ -11098,6 +11117,8 @@ removeLiveShip(w42indyCtx, w42indy);
   const w51liveOreKeys = w51liveMeshes.map((m) => m.userData.oreKey);
   const w51band0Keys = oreKeysForBand(0);
   const w51listC = ctx.asteroids.list;
+  const { asteroidTotalCount: w51totalCount } = await import('../src/game/asteroid-fields.js');
+  const w51freeholdCount = w51totalCount(SYSTEMS.freehold);
   const w51cChecks = {
     atFreehold: ctx.world.currentSystem === 'freehold',
     atLeastTwoMeshes: w51liveMeshes.length >= 2,
@@ -11105,8 +11126,8 @@ removeLiveShip(w42indyCtx, w42indy);
     oreKeysInBand: w51liveOreKeys.every((k) => w51band0Keys.includes(k)),
     noOutOfBandMesh: ['gildvein', 'emberglass', 'voidPlatinum', 'wakeglass']
       .every((k) => !w51liveOreKeys.includes(k)),
-    instanceSumIsCount: w51liveMeshes.reduce((n, m) => n + m.count, 0) === SYSTEMS.freehold.field.count,
-    listLengthIsCount: w51listC.length === SYSTEMS.freehold.field.count,
+    instanceSumIsCount: w51liveMeshes.reduce((n, m) => n + m.count, 0) === w51freeholdCount,
+    listLengthIsCount: w51listC.length === w51freeholdCount,
     entriesWellFormed: w51listC.every((e, i) => e.id === i
       && typeof e.commodity === 'string' && !!ORE_TYPES[e.commodity]
       && typeof e.oreKey === 'string' && !!ORE_TYPES[e.oreKey]
@@ -11178,7 +11199,7 @@ removeLiveShip(w42indyCtx, w42indy);
     oldMeshesLeaveScene: w51captured.every((cap) => cap.mesh.parent === null),
     everyResourceDisposed: w51captured.every((cap) => w51disposed.has(cap.geo) && w51disposed.has(cap.mat)),
     listIsNewArray: ctxF.asteroids.list !== w51listBefore
-      && ctxF.asteroids.list.length === SYSTEMS.veridian.field.count,
+      && ctxF.asteroids.list.length === w51totalCount(SYSTEMS.veridian),
   };
   console.log('wave51f jump teardown:', JSON.stringify(w51fChecks),
     `disposed=${w51disposed.size}/${w51captured.length * 2}`);
@@ -11986,11 +12007,11 @@ removeLiveShip(w42indyCtx, w42indy);
 {
   const near = (a, b) => Math.abs(a - b) < 1e-3;
   const flt = {
-    lightCreep: near(turnRateFor('light', 30), 30 / 90),
-    lightCruise: near(turnRateFor('light', 120), 0.85),
-    aceCap: near(turnRateFor('ace', 135), 1.05),
-    freightMinR: near(turnRateFor('freighter', 60), 60 / 200),
-    frigateMinR: near(turnRateFor('frigate', 22), 22 / 420),
+    lightCreep: near(turnRateFor('light', 30), 30 / 36),
+    lightCruise: near(turnRateFor('light', 120), 1.38),
+    aceCap: near(turnRateFor('ace', 135), 1.62),
+    freightMinR: near(turnRateFor('freighter', 50), 50 / 95),
+    frigateMinR: near(turnRateFor('frigate', 22), 22 / 210),
     aceBeatsFreight: turnRateFor('ace', 60) > turnRateFor('freighter', 60),
     unknownFallsToLight: near(turnRateFor('nope', 30), turnRateFor('light', 30)),
     nanSafe: Number.isFinite(turnRateFor('light', Number.NaN)),
@@ -12040,13 +12061,13 @@ removeLiveShip(w42indyCtx, w42indy);
   const bodies2 = { count: 0, items: [] };
   collectBodies({}, bodies2);
   const w53 = {
-    phyFrozen: Object.isFrozen(PHY) && PHY.PLAYER_RADIUS === 2.4 && PHY.STATION_CYL_RADIUS === 128,
+    phyFrozen: Object.isFrozen(PHY) && PHY.PLAYER_RADIUS === 2.4 && PHY.STATION_CYL_RADIUS === 252,
     dist3: near(distSq(0, 0, 0, 3, 0, 0), 9),
     sphereHit: so.hit === true && near(so.overlap, 1) && so.nx < 0,
     sphereMiss: soMiss.hit === false,
     cylHit: cyHit.hit === true && near(cyHit.overlap, 1) && cyHit.nx > 0,
     cylHigh: cyHigh.hit === false,
-    bounce: near(rv.vx, 1.5),
+    bounce: near(rv.vx, 10 * PHY.RESTITUTION),
     sunBoundary: sz0.zone === 0 || sz0.zone === 1,
     sunHeat: sz1.zone === 1,
     sunKill: sz2.zone === 2,
@@ -14620,16 +14641,21 @@ removeLiveShip(w42indyCtx, w42indy);
   const hud69 = src69('src/systems/hud.js');
   const controls69 = src69('src/systems/controls.js');
 
-  // WAVE51 Freehold seed-11 first-8 (oreKey, radius, ore). Do not weaken.
+  const {
+    asteroidTotalCount: w69totalCount,
+    minableAsteroidGroups: w69groups,
+    ASTEROID_MINABLE_CAP: w69cap,
+  } = await import('../src/game/asteroid-fields.js');
+  // Post-X4 consolidated-group Freehold seed-11 first-8 (oreKey, radius, ore). Do not weaken.
   const W51_FIRST8 = [
-    ['brineIce', 8.330197296655475, 8],
-    ['livingRock', 6.9844691390487315, 5],
-    ['slagIron', 3.7710742510987254, 11],
-    ['livingRock', 4.248511092880373, 7],
-    ['rawOre', 11.858896609068687, 11],
-    ['slagIron', 5.547035800152279, 10],
-    ['rawOre', 11.52513813834408, 4],
-    ['slagIron', 3.4849928163142665, 9],
+    ['brineIce', 9.061339960380238, 16],
+    ['livingRock', 12.441423091665671, 10],
+    ['slagIron', 13.485351160669442, 6],
+    ['livingRock', 6.492578957554036, 7],
+    ['rawOre', 4.2030885521253705, 6],
+    ['slagIron', 11.493728894947854, 6],
+    ['rawOre', 6.868183578616025, 13],
+    ['slagIron', 13.608801992518114, 8],
   ];
 
   const w69scopedCtx = (systemId) => {
@@ -14666,15 +14692,16 @@ removeLiveShip(w42indyCtx, w42indy);
   const [cxA, , czA] = fieldA.center;
   const RA = Math.hypot(cxA, czA);
   const azA = Math.atan2(czA, cxA);
+  const groupsA = w69groups(SYSTEMS.freehold);
   let sumR = 0;
-  let inSector = 0;
+  let inGroup = 0;
   let sunHit = 0;
   const heatR = ctxA.config.world.sunRadius * PHY.SUN_HEAT_MULT;
   for (let i = 0; i < listA.length; i++) {
     const p = listA[i].position;
     const hx = Math.hypot(p.x, p.z);
     sumR += hx;
-    if (w69angDiff(Math.atan2(p.z, p.x), azA) <= 0.7) inSector += 1;
+    if (groupsA.some((g) => Math.hypot(p.x - g.center[0], p.z - g.center[2]) <= g.radius * 1.6)) inGroup += 1;
     if (hx < heatR) sunHit += 1;
   }
   const meanR = listA.length ? sumR / listA.length : 0;
@@ -14693,28 +14720,26 @@ removeLiveShip(w42indyCtx, w42indy);
     oreRefilled = listA[0] && listA[0].ore === seeded0;
   }
 
-  let cap160 = false;
-  const savedCount = fieldA.count;
-  try {
-    fieldA.count = 200;
-    const ctxCap = w69scopedCtx('freehold');
-    ctxCap.config.world.sunRadius = ctxA.config.world.sunRadius;
-    initAsteroids(ctxCap);
-    cap160 = ctxCap.asteroids.list.length === 160;
-  } finally {
-    fieldA.count = savedCount;
-  }
+  // Verify ASTEROID_MINABLE_CAP (320) across all 101 systems and on live capped
+  // system veridian (consolidated groups deterministically cap at 320).
+  const ctxCap = w69scopedCtx('veridian');
+  ctxCap.config.world.sunRadius = SYSTEMS.veridian.sunRadius;
+  initAsteroids(ctxCap);
+  const cap320 = w69cap === 320
+    && ctxCap.asteroids.list.length === 320
+    && Object.values(SYSTEMS).every((def) => w69totalCount(def) <= w69cap);
 
+  const expectedFreeholdCount = w69totalCount(SYSTEMS.freehold);
   const w69 = {
     idEqIndex: listA.length > 0 && listA.every((e, i) => e.id === i),
-    countFreehold: listA.length === fieldA.count && fieldA.count === 130 && listA.length <= 160,
+    countFreehold: listA.length === expectedFreeholdCount && listA.length <= w69cap,
     notClump: meanR > 0.6 * RA,
-    workSector: listA.length > 0 && inSector / listA.length >= 0.6,
+    workSector: groupsA.length >= 3 && groupsA.length <= 8 && listA.length > 0 && inGroup === listA.length,
     wave51tuples: JSON.stringify(first8) === JSON.stringify(W51_FIRST8),
     fieldOreWorldField: w69WorldFields.includes('fieldOre'),
     depleteRoundtrip: oreZeroed && oreRefilled,
     sunMiss: Number.isFinite(heatR) && heatR > 0 && sunHit === 0,
-    cap160,
+    cap320,
     beltLine: jump69.includes('Belt lies'),
     hudMineCue: hud69.includes('Mine · belt'),
     staleLock: controls69.includes('dropStaleRockLock'),
@@ -14816,8 +14841,10 @@ removeLiveShip(w42indyCtx, w42indy);
   const recA2 = ctxA.world.fieldRespawn.freehold[String(slotA)];
   const secondGeneration = listA[slotA].radius === 0 && recA2 && recA2 !== recA && recA2.grown === false
     && recA2.ore !== grownKey;
+  const { asteroidTotalCount: w149totalCount } = await import('../src/game/asteroid-fields.js');
+  const w149cap = w149totalCount(SYSTEMS.freehold);
   const meshesA = ctxA.scene.children.filter((o) => o.name && o.name.startsWith('asteroid-field-'));
-  const meshCapacity = meshesA.every((m) => m.instanceMatrix.count === SYSTEMS.freehold.field.count && m.count <= m.instanceMatrix.count);
+  const meshCapacity = meshesA.every((m) => m.instanceMatrix.count === w149cap && m.count <= m.instanceMatrix.count);
 
   // B: restore at the removed snapshot → still removed; grows the SAME rock at due.
   const ctxB = w149scoped(false);
@@ -20875,7 +20902,7 @@ removeLiveShip(w42indyCtx, w42indy);
   });
   const nanFailClosed = nanPlan.ok === false && nanPlan.hold === 'none';
 
-  const frR = effectiveTurnRadius('frigate', 40);
+  const frR = effectiveTurnRadius('frigate', 130);
   const closePlan = planApPath({
     px: 220, py: 0, pz: 0,
     gx: 0, gy: 0, gz: 0,
@@ -20883,7 +20910,7 @@ removeLiveShip(w42indyCtx, w42indy);
     bodies: { count: 0, items: [] },
     shipR: PHY.PLAYER_RADIUS,
     classKey: 'frigate',
-    speed: 40,
+    speed: 130,
     zone: j88.zone,
     sideHint: 0,
   });
@@ -20941,9 +20968,9 @@ removeLiveShip(w42indyCtx, w42indy);
   ctx.world.currentSystem = 'freehold';
   if (ctx.player) ctx.player.classKey = 'light';
   // 4x megagates: JUMP.zone is 175. The no-orbit widen branch only fires
-  // outside the zone and inside turnR*AP_LEAD_MARGIN, so use cruise speed 240
-  // (light turn radius ~282) with the ship 220 u off the gate.
-  ctx.ship.speed = 240;
+  // outside the zone and inside turnR*AP_LEAD_MARGIN, so use speed 400
+  // (light TURN_MAX 1.38 -> turn radius ~290) with the ship 220 u off the gate.
+  ctx.ship.speed = 400;
   const apSys88 = (systems.find((s) => s[0] === 'autopilot') || [])[1];
   let noOrbitCmd = false;
   let wantJumpStay = false;
@@ -26169,7 +26196,7 @@ removeLiveShip(w42indyCtx, w42indy);
       && !hud136.includes('document.write'),
     noToastSlow: !/pushToast\([^)]*SLOW/.test(hud136),
     noPausedWrite: !/flags\.paused\s*=/.test(hud136),
-    noStateWrite: state136.includes('DOCK_RANGE: 152')
+    noStateWrite: state136.includes('DOCK_RANGE: 340')
       && !state136.includes('DOCK_SLOW'),
     noStationEdit: !station136.includes('rw-slow-lamp')
       && !station136.includes('DOCK_SLOW'),
@@ -26202,7 +26229,7 @@ removeLiveShip(w42indyCtx, w42indy);
         ctx.input.throttle = throttle;
         ctx.input.fullStop = fullStop;
         for (let i = 0; i < 15; i++) {
-          ctx.ship.object.position.set(st136[0] + PHY.STATION_CYL_RADIUS + 14, st136[1], st136[2]);
+          ctx.ship.object.position.set(st136[0] + PHY.STATION_BAY_OFFSET_X, st136[1], st136[2]);
           if (ctx.ship.velocity) {
             ctx.ship.velocity.set(spd, 0, 0);
           }
@@ -26477,7 +26504,7 @@ removeLiveShip(w42indyCtx, w42indy);
       && cueRegion138.includes('oreName'),
     beltMatchGated: beltMineRegion138.includes('acceptedMiningOreKeys')
       && beltMineRegion138.includes('rockMatchesOreKeys')
-      && beltMineRegion138.includes('workN'),
+      && beltMineRegion138.includes('fieldHasMatchingOre'),
     lockCard: hud138.includes("name = 'ASTEROID'")
       && hud138.includes("meta = oreName + ' · H' + hardness + ' · ' + Math.round(target.ore) + 'u left · ' + dist + 'u'"),
     mineBlocked: hud138.includes("case 'mineBlocked':")
@@ -26656,8 +26683,9 @@ removeLiveShip(w42indyCtx, w42indy);
       const lockRaw = firstRock138('wave138 oreguide cycle raw');
       cycleRaw = !!(lockRaw && lockRaw.commodity === 'rawOre');
       cueRawText = tickCue138();
-      const expectRawN = workN138 < 3 ? 200 : 30;
-      cueRaw = cueRawText === ('Mine · Raw ore ' + expectRawN + 'u');
+      // Consolidated belts have no workFrac tail slice: all rocks in ctx.asteroids.list
+      // are minable, so the closer 30u rawOre rock wins cleanly.
+      cueRaw = cueRawText === 'Mine · Raw ore 30u';
 
       setJobs138([mineJob138('rawOre', 'offered')]);
       astObj138.list = [
@@ -27413,20 +27441,20 @@ removeLiveShip(w42indyCtx, w42indy);
 
   const srcPins = {
     govFile: govSrc.includes('export function applyPadSpeedGovernor')
-      && govSrc.includes('PAD_GOV_SLOW = 24')
-      && govSrc.includes('PAD_GOV_RANGE_MULT = 3.5')
-      && govSrc.includes('PAD_GOV_FAR_CAP = 120')
+      && govSrc.includes('PAD_GOV_SLOW = 34')
+      && govSrc.includes('PAD_GOV_RANGE_MULT = 1.65')
+      && govSrc.includes('PAD_GOV_FAR_CAP = 95')
       && govSrc.includes('Never adds velocity toward the station'),
     shipHooks: shipSrc.includes("import { applyPadSpeedGovernor } from '../game/pad-speed-governor.js'")
       && shipSrc.includes('applyPadSpeedGovernor(')
       && shipSrc.includes('_padGovFlags'),
     cancelBurner: govSrc.includes('flags.burnerActive')
-      && shipSrc.includes('_padGovFlags.burnerActive = !!ship.burnerActive'),
+      && shipSrc.includes('_padGovFlags.burnerActive = !!(ship.burnerActive'),
     cancelApDock: govSrc.includes('flags.apDock') && shipSrc.includes("ap.mode === 'dock'"),
     cancelPause: govSrc.includes('flags.paused')
       && shipSrc.includes('_padGovFlags.paused = !!ctx.flags.paused'),
     cancelJump: shipSrc.includes('_padGovFlags.jumping = !!(ctx.gate && ctx.gate.jumping)'),
-    noStateWrite: stateSrc.includes('DOCK_RANGE: 152') && !stateSrc.includes('PAD_GOV'),
+    noStateWrite: stateSrc.includes('DOCK_RANGE: 340') && !stateSrc.includes('PAD_GOV'),
     noAgentSteal: !dockSrc.includes('PAD_GOV') && !apSrc.includes('pad-speed-governor'),
     cueStays: hudSrc.includes("const DOCK_SLOW_VERB = 'Dock · SLOW — approach under 20 u/s'"),
     noInnerHtml: !govSrc.includes('innerHTML') && !govSrc.includes('insertAdjacentHTML'),
@@ -27470,9 +27498,10 @@ removeLiveShip(w42indyCtx, w42indy);
     if (ctx.world && ctx.world.nav) ctx.world.nav.autopilot = false;
     const stPos = ctx.station.position;
     const st = [stPos.x, stPos.y, stPos.z];
+    const bayX = st[0] + PHY.STATION_BAY_OFFSET_X;
     const aimPad = () => {
       const p = ctx.ship.object.position;
-      const dir = new THREE.Vector3(st[0] - p.x, st[1] - p.y, st[2] - p.z);
+      const dir = new THREE.Vector3(bayX - p.x, st[1] - p.y, st[2] - p.z);
       if (dir.lengthSq() > 1e-6) {
         dir.normalize();
         ctx.ship.object.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
@@ -27480,7 +27509,7 @@ removeLiveShip(w42indyCtx, w42indy);
     };
 
     const probeVel = new THREE.Vector3(-120, 0, 0);
-    const probePos = new THREE.Vector3(st[0] + 100, st[1], st[2]);
+    const probePos = new THREE.Vector3(st[0] + 60, st[1], st[2]);
     const probeSt = new THREE.Vector3(st[0], st[1], st[2]);
     const probeFlags = {
       docked: false,
@@ -27492,10 +27521,10 @@ removeLiveShip(w42indyCtx, w42indy);
       apDock: false,
     };
     const probeApplied = applyPadSpeedGovernor(probeVel, probePos, probeSt, probeFlags, 45);
-    const probeCap = padMaxClosingSpeed(100, 45);
+    const probeCap = padMaxClosingSpeed(60, 45);
     cruiseClamped = probeApplied === true && Math.abs((-probeVel.x) - probeCap) < 1e-6;
 
-    ctx.ship.object.position.set(st[0] + 150, st[1], st[2]);
+    ctx.ship.object.position.set(bayX + 200, st[1], st[2]);
     aimPad();
     ctx.ship.velocity.set(-120, 0, 0);
     ctx.ship.speed = 120;
@@ -27513,15 +27542,15 @@ removeLiveShip(w42indyCtx, w42indy);
     }
     cruiseNoFastHit = fastHit === false;
 
-    ctx.ship.object.position.set(st[0] + 80, st[1], st[2]);
+    ctx.ship.object.position.set(bayX + 80, st[1], st[2]);
     ctx.ship.velocity.set(90, 0, 0);
     ctx.ship.speed = 90;
     ctx.input.throttle = 0;
     ctx.input.fullStop = true;
     tick(8, 'opt002 recede');
-    recedeFree = ctx.ship.object.position.x >= st[0] + 80 && ctx.ship.velocity.x >= 0;
+    recedeFree = ctx.ship.object.position.x >= bayX + 80 && ctx.ship.velocity.x >= 0;
 
-    ctx.ship.object.position.set(st[0] + 36, st[1], st[2]);
+    ctx.ship.object.position.set(bayX + 36, st[1], st[2]);
     ctx.ship.velocity.set(0, 0, 0);
     ctx.ship.speed = 0;
     ctx.input.throttle = 0;
