@@ -107,6 +107,10 @@ for (const [kind,names] of Object.entries(joints)) {
   const landmark = kind!=='station' && kind!=='gate';
   const id = (landmark ? 'landmark:' : '') + kind + ':lamplighter';
   const entry = MODEL_BY_ID.get(id);
+  if (kind==='station') {
+    assert.ok(entry?.load && !entry.build,id);
+    continue;
+  }
   assert.ok(entry.build && !entry.load,id);
   const model = entry.build();
   const [near,far] = ['near','far'].map(t=>model.object.getObjectByName('lamplighter-'+kind+'-'+t));

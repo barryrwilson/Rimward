@@ -99,7 +99,7 @@ function parkShip(ctx, sys) {
     if (!p) return;
     const obj = ctx.ship.object;
     if (!obj) return;
-    const standOff = PHY.STATION_CYL_RADIUS + 44; // 140 u: clear of 96 u station hull and 120 u dock ring
+    const standOff = PHY.STATION_CYL_RADIUS + 560; // clear of 1,280 u X4 mega-station arms
     const rx = p[0];
     const rz = p[2];
     const rLen = Math.hypot(rx, rz);

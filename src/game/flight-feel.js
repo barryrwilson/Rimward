@@ -6,24 +6,24 @@
  * Player station-keep / mining hover uses hoverTurnRateFor (RCS floor).
  */
 
-/** Minimum turn radius (world units) by classKey. */
+/** Minimum turn radius (world units) by classKey — calibrated for X4 local speeds. */
 export const TURN_MIN_RADIUS = {
-  light: 90,
-  ace: 70,
-  cutter: 85,
-  heavy: 140,
-  freighter: 200,
-  frigate: 420,
+  light: 36,
+  ace: 28,
+  cutter: 36,
+  heavy: 60,
+  freighter: 95,
+  frigate: 210,
 };
 
 /** Hard cap on yaw/pitch rate (rad/s) by classKey. */
 export const TURN_MAX = {
-  light: 0.85,
-  ace: 1.05,
-  cutter: 0.90,
-  heavy: 0.55,
-  freighter: 0.40,
-  frigate: 0.18,
+  light: 1.38,
+  ace: 1.62,
+  cutter: 1.38,
+  heavy: 0.92,
+  freighter: 0.60,
+  frigate: 0.28,
 };
 
 function clampTurnMult(turnMult) {
@@ -53,12 +53,12 @@ export function turnRateFor(classKey, speed, turnMult = 1) {
  * so max(turnRateFor, floor) does not raise high-speed turns.
  */
 export const HOVER_RCS = {
-  light: 0.40,
-  ace: 0.50,
-  cutter: 0.42,
-  heavy: 0.26,
-  freighter: 0.19,
-  frigate: 0.05,
+  light: 0.88,
+  ace: 1.05,
+  cutter: 0.88,
+  heavy: 0.56,
+  freighter: 0.40,
+  frigate: 0.14,
 };
 
 /**

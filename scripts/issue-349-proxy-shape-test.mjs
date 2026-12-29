@@ -62,7 +62,7 @@ const check = (name, fn) => {
 // ---------------------------------------------------------------------------
 {
   const ctx = scopedCtx('freehold', { player: [0, 0, 0] });
-  ctx.world.records = [mkRec('innerMid', 1000), mkRec('bandEdge', 2300), mkRec('farShip', 3200)];
+  ctx.world.records = [mkRec('innerMid', 1800), mkRec('bandEdge', 4100), mkRec('farShip', 5200)];
   initMidTraffic(ctx);
   initFarTraffic(ctx);
   const mid = ctx.scene.children.find((o) => o.name === 'mid-traffic-proxies');
@@ -107,17 +107,17 @@ const check = (name, fn) => {
 // ---------------------------------------------------------------------------
 // 2. Draw boundaries: strictly (NEAR_RANGE, MID_RANGE] and > MID_RANGE.
 // ---------------------------------------------------------------------------
-check('boundaries: near bubble (<=900 u) never draws distant drive lights', () => {
+check('boundaries: near bubble (<=NEAR_RANGE) never draws distant drive lights', () => {
   assert.equal(shouldShowMidProxy(mkRec('a', 0), 0), false);
-  assert.equal(shouldShowMidProxy(mkRec('b', 900), tiers.NEAR_RANGE), false);
-  assert.equal(shouldShowImpostor(mkRec('b', 900), tiers.NEAR_RANGE), false);
+  assert.equal(shouldShowMidProxy(mkRec('b', tiers.NEAR_RANGE), tiers.NEAR_RANGE), false);
+  assert.equal(shouldShowImpostor(mkRec('b', tiers.NEAR_RANGE), tiers.NEAR_RANGE), false);
 });
-check('boundaries: mid band owns (900, 2500] and far owns >2500 u', () => {
-  assert.equal(shouldShowMidProxy(mkRec('c', 901), tiers.NEAR_RANGE + 0.01), true);
-  assert.equal(shouldShowMidProxy(mkRec('d', 2500), tiers.MID_RANGE), true);
-  assert.equal(shouldShowMidProxy(mkRec('e', 2501), tiers.MID_RANGE + 0.01), false);
-  assert.equal(shouldShowImpostor(mkRec('d', 2500), tiers.MID_RANGE), false);
-  assert.equal(shouldShowImpostor(mkRec('e', 2501), tiers.MID_RANGE + 0.01), true);
+check('boundaries: mid band owns (NEAR_RANGE, MID_RANGE] and far owns >MID_RANGE', () => {
+  assert.equal(shouldShowMidProxy(mkRec('c', tiers.NEAR_RANGE + 1), tiers.NEAR_RANGE + 0.01), true);
+  assert.equal(shouldShowMidProxy(mkRec('d', tiers.MID_RANGE), tiers.MID_RANGE), true);
+  assert.equal(shouldShowMidProxy(mkRec('e', tiers.MID_RANGE + 1), tiers.MID_RANGE + 0.01), false);
+  assert.equal(shouldShowImpostor(mkRec('d', tiers.MID_RANGE), tiers.MID_RANGE), false);
+  assert.equal(shouldShowImpostor(mkRec('e', tiers.MID_RANGE + 1), tiers.MID_RANGE + 0.01), true);
 });
 check('boundaries: live, docked, and terminal records never draw in mid or far', () => {
   for (const rec of [
@@ -127,8 +127,8 @@ check('boundaries: live, docked, and terminal records never draw in mid or far',
     { state: 'captured' },
     { state: 'inTransit' },
   ]) {
-    assert.equal(shouldShowMidProxy(rec, 1500), false);
-    assert.equal(shouldShowImpostor(rec, 3000), false);
+    assert.equal(shouldShowMidProxy(rec, 2200), false);
+    assert.equal(shouldShowImpostor(rec, 5200), false);
   }
 });
 

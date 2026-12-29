@@ -74,7 +74,7 @@ let bootSystems;
 let bootBinds;
 let bootDom;
 
-await check('0a bootGameSystems preserves exact 72,386 RNG draws', async () => {
+await check('0a bootGameSystems preserves exact 72,292 RNG draws', async () => {
   seedBootRandom();
   bootDom = installDomStubs();
   let draws = 0;
@@ -85,7 +85,7 @@ await check('0a bootGameSystems preserves exact 72,386 RNG draws', async () => {
   } finally {
     Math.random = origRandom;
   }
-  assert.equal(draws, 72386, `bootGameSystems draws ${draws} === 72386`);
+  assert.equal(draws, 72292, `bootGameSystems draws ${draws} === 72292`);
 });
 
 const {

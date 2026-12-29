@@ -52,6 +52,10 @@ for (const [kind, name] of Object.entries(fieldNames)) {
   const isLandmark = !['station', 'gate'].includes(kind);
   const id = (isLandmark ? 'landmark:' : '') + kind + ':' + faction;
   const entry = MODEL_BY_ID.get(id);
+  if (kind === 'station') {
+    assert.ok(entry?.load && !entry.build, id + ' should use X4 mega-station GLB');
+    continue;
+  }
   assert.ok(entry?.build && !entry.load, id + ' should bypass retired GLBs');
   const model = entry.build();
   const field = model.object.getObjectByName(name);

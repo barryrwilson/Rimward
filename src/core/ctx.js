@@ -101,27 +101,27 @@ export function createCtx({ scene, camera, renderer }) {
     // --- tuning / static data (see src/game/state.js for gameplay data) ---
     config: {
       ship: {
-        // Flight (design doc §5, scaled ×1.5; issue #340 doubles cruise/burn
-        // for the ×2 extent). Light-fighter baseline.
-        maxSpeed: 240, // cruise u/s
-        creep: 30, // minimum forward drift when throttle ~ 0 but moving
-        acceleration: 180,
+        // X4 two-gear flight prototype: weighty local cruise/burn + Travel Drive.
+        maxSpeed: 95, // local cruise u/s (~345 m/s)
+        travelSpeed: 1600, // Travel Drive cruise u/s (~5.8 km/s)
+        creep: 14, // gentle local drift when throttle ~ 0
+        acceleration: 110,
         damping: 0.5,
-        rotationSpeed: 0.85, // light TURN_MAX; live rate is turnRateFor() in flight-feel.js
+        rotationSpeed: 1.05, // light TURN_MAX; live rate is turnRateFor() in flight-feel.js
         afterburner: { multiplier: 2, burnTime: 6, cooldown: 8 }, // §5.2
         drift: { duration: 4, cooldown: 6, realign: 0.8 }, // vector-hold §5.2
-        strafeSpeed: 45, // lateral/vertical strafe u/s §5.1
-        fovKick: 12, // afterburner FOV degrees §5.4
+        strafeSpeed: 38, // lateral/vertical strafe u/s §5.1
+        fovKick: 10, // afterburner FOV degrees §5.4
       },
       world: {
         sunPosition: new THREE.Vector3(0, 0, 0),
         sunRadius: 0, // solarsystem.js writes the live star; 0 = no heat
-        // Issue #340: defaults mirror the ×2 authored Freehold data so a ctx
-        // built without applyFlightEnvelope/system load still points at the
-        // real station/field rather than the pre-Phase-3 layout.
-        shipSpawn: new THREE.Vector3(0, 30, 1600),
-        stationPosition: new THREE.Vector3(240, 20, 1240), // near spawn
-        asteroidField: { center: new THREE.Vector3(-900, -30, -500), radius: 320, count: 130 },
+        // X4 Freehold Drift proving ground: spawn straight down the center of
+        // Freehold Landing's illuminated +X docking avenue (980 u out from center,
+        // clear of all orbital highways), facing right into the 4.66 km station.
+        shipSpawn: new THREE.Vector3(2180, 48, 2400),
+        stationPosition: new THREE.Vector3(1200, 20, 2400),
+        asteroidField: { center: new THREE.Vector3(-9500, -180, -6800), radius: 1800, count: 160 },
       },
       controls: [], // filled by controls.js, read by hud.js
     },
@@ -139,6 +139,7 @@ export function createCtx({ scene, camera, renderer }) {
       agentBurnerHeld: false, // controls-only transient hold; ship owns burner cancellation
       afterburnerPressed: false, // edge: Space or API pulse (burn if ready)
       agentAfterburnerPressed: false, // one-frame raw API provenance; a human Space edge takes precedence
+      travelDrivePressed: false, // edge: Z or Shift+1 (X4 Travel Drive toggle)
       driftHeld: false, // Shift held = vector-hold
       fireHeld: false, // LMB
       weaponGroup: 1, // 1=cannon 2=disruptor 3=mining 4=missiles 5=psionic (keys 1/2/3/4/5)
@@ -178,6 +179,7 @@ export function createCtx({ scene, camera, renderer }) {
       pitch: 0,
       throttle: 0,
       wantMine: false,
+      wantTravel: false,
       reason: '',
     },
 
@@ -198,6 +200,9 @@ export function createCtx({ scene, camera, renderer }) {
       events: [],
     },
 
+    // --- session-only in-system map waypoint (systemchart / hud / autopilot). Not WORLD_FIELDS. ---
+    waypoint: null,
+
     // --- flight transform channel (ship.js only) ---
     ship: {
       object: null,
@@ -207,6 +212,11 @@ export function createCtx({ scene, camera, renderer }) {
       burnerActive: false,
       burnerReadyAt: 0, // ctx.world.time when afterburner next ready
       driftReadyAt: 0,
+      travelState: 'off', // 'off' | 'spooling' | 'engaged' (X4 Travel Drive)
+      travelSpool: 0, // 0..1 spool charge progress
+      travelFactor: 0, // 0..1 smoothed travel envelope
+      travelCooldownUntil: 0, // combat damage interrupt lockout
+      highwayActive: false, // true while riding an orbital highway lane
       // Jump arrival hold (#255, transient, never saved): jump.js sets it at
       // the midpoint swap; ship.js zeroes the idle creep floor until the
       // player throttles/burns or a helm takes over, so an idle arrival

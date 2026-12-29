@@ -338,6 +338,124 @@ amOreEl.value = 'slagIron';
 for (const fn of amOreEl._listeners?.change || []) fn({ type: 'change', target: amOreEl });
 assert.equal(getAutomineOre(ctx), 'slagIron', 'HUD select change updates automine ore filter');
 
+// ---- 7. Inter-belt Travel Drive fast travel, station bypass, and clean cancel ----
+const amStateEl = findByClass(hudRoot, 'rw-automine-state');
+assert.ok(amStateEl, 'HUD automine state readout exists');
+setAutomineOre(ctx, 'all');
+ctx.cargo.length = 0;
+ctx.pods.length = 0;
+
+// 7a. Long-range inter-belt transit: deplete Belt Alpha rock, fast-travel 10,000 u to Belt Beta
+const beltA = makeMockRock(0, [-9500, -180, -6800], 'rawOre', 2, 1);
+const beltB = makeMockRock(1, [-9500, -180, -16800], 'rawOre', 4, 1);
+ctx.asteroids.list = [beltA, beltB];
+ctx.targets.current = beltA;
+ctx.ship.object.position.set(-9500, -180, -6740);
+ctx.ship.object.quaternion.identity();
+ctx.ship.velocity.set(0, 0, 0);
+ctx.ship.speed = 0;
+ctx.ship.travelState = 'off';
+ctx.ship.travelSpool = 0;
+ctx.ship.travelFactor = 0;
+ctx.ship.travelCooldownUntil = 0;
+
+assert.equal(tryEngageAutomine(ctx, { ore: 'all' }), '');
+for (let i = 0; i < 30; i++) stepLoop();
+assert.equal(ctx.automine.wantMine, true, 'cuts near Belt Alpha rock without Travel Drive');
+assert.equal(ctx.automine.wantTravel, false, 'short in-belt approach does not engage Travel Drive');
+assert.equal(ctx.ship.travelState, 'off', 'Travel Drive stays off inside the belt');
+
+// Deplete Belt Alpha rock -> auto-locks Belt Beta 10,000 u away and fast-travels there
+beltA.ore = 0;
+let sawSpool = false;
+let sawEngaged = false;
+let sawHudTravel = false;
+let maxSpeed = 0;
+let travelEngageTransitions = 0;
+let prevTravelOn = false;
+let arrivedAtBeltB = false;
+const tStartBelt = ctx.world.time;
+for (let i = 0; i < 60 * 30; i++) {
+  stepLoop(1 / 60);
+  const ts = ctx.ship.travelState;
+  const on = ts === 'spooling' || ts === 'engaged';
+  if (on && !prevTravelOn) travelEngageTransitions += 1;
+  prevTravelOn = on;
+  if (ts === 'spooling') sawSpool = true;
+  if (ts === 'engaged') sawEngaged = true;
+  if (amStateEl.textContent === 'TRAVEL DRIVE') sawHudTravel = true;
+  if (ctx.ship.speed > maxSpeed) maxSpeed = ctx.ship.speed;
+  if (ctx.targets.current === beltB && ctx.automine.wantMine === true) {
+    arrivedAtBeltB = true;
+    break;
+  }
+}
+const beltTripSec = ctx.world.time - tStartBelt;
+assert.equal(sawSpool, true, 'inter-belt automine spools Travel Drive');
+assert.equal(sawEngaged, true, 'inter-belt automine engages Travel Drive');
+assert.equal(sawHudTravel, true, 'HUD automine chip displays TRAVEL DRIVE');
+assert.ok(maxSpeed > 800, `inter-belt Travel Drive reaches fast-travel speed (got ${Math.round(maxSpeed)} u/s)`);
+assert.equal(travelEngageTransitions, 1, `no Travel Drive chatter during coast-down (transitions=${travelEngageTransitions})`);
+assert.equal(arrivedAtBeltB, true, 'arrived at Belt Beta rock and resumed cutting');
+assert.equal(ctx.ship.travelState, 'off', 'Travel Drive cleanly off on arrival');
+assert.ok(beltTripSec < 22, `10,000 u inter-belt trip completed briskly (${beltTripSec.toFixed(1)} s)`);
+disengageAutomine(ctx, 'cancel');
+
+// 7b. Mega-station bypass before Travel Drive: Freehold spawn -> Belt Alpha across Freehold Landing
+const farRock = makeMockRock(0, [-9500, -180, -6800], 'rawOre', 4, 1);
+ctx.asteroids.list = [farRock];
+ctx.targets.current = null;
+ctx.ship.object.position.set(2180, 48, 2400);
+ctx.ship.object.quaternion.identity();
+ctx.ship.velocity.set(0, 0, 0);
+ctx.ship.speed = 0;
+ctx.ship.travelState = 'off';
+ctx.ship.travelSpool = 0;
+ctx.ship.travelFactor = 0;
+ctx.ship.travelCooldownUntil = 0;
+
+assert.equal(tryEngageAutomine(ctx, { ore: 'all' }), '');
+let sawBypass = false;
+let sawBypassTravel = false;
+let arrivedFromStation = false;
+let stationHits = 0;
+for (let i = 0; i < 60 * 45; i++) {
+  stepLoop(1 / 60);
+  if (ctx.automine.phase === 'bypass') sawBypass = true;
+  if (ctx.ship.travelState === 'engaged') sawBypassTravel = true;
+  for (const ev of ctx.lastEvents) {
+    if (ev && ev.type === 'bodyHit' && ev.kind === 'station') stationHits += 1;
+  }
+  if (ctx.automine.wantMine === true) {
+    arrivedFromStation = true;
+    break;
+  }
+}
+assert.equal(sawBypass, true, 'station-obstructed automine routes around mega-station first');
+assert.equal(stationHits, 0, 'mega-station bypass avoids station collisions');
+assert.equal(sawBypassTravel, true, 'engages Travel Drive once clear of mega-station');
+assert.equal(arrivedFromStation, true, 'arrived at distant Belt Alpha from station spawn');
+disengageAutomine(ctx, 'cancel');
+
+// 7c. Cancelling automine mid-Travel Drive disengages Travel Drive cleanly
+ctx.asteroids.list = [beltB];
+ctx.targets.current = beltB;
+ctx.ship.object.position.set(-9500, -180, -6800);
+ctx.ship.object.quaternion.identity();
+ctx.ship.velocity.set(0, 0, 0);
+ctx.ship.speed = 0;
+ctx.ship.travelState = 'off';
+ctx.ship.travelSpool = 0;
+ctx.ship.travelFactor = 0;
+ctx.ship.travelCooldownUntil = 0;
+assert.equal(tryEngageAutomine(ctx, { ore: 'all' }), '');
+for (let i = 0; i < 60 * 5 && ctx.ship.travelState !== 'engaged'; i++) stepLoop(1 / 60);
+assert.equal(ctx.ship.travelState, 'engaged', 'Travel Drive engaged before cancel test');
+for (const fn of keydownListeners) fn({ code: 'Escape', repeat: false, preventDefault() {} });
+stepLoop(1 / 60);
+assert.equal(ctx.automine.engaged, false, 'Escape cancels automine during Travel Drive');
+assert.equal(ctx.ship.travelState, 'off', 'cancelling automine mid-Travel Drive disengages Travel Drive');
+
 // Removing int_automine hides HUD chip
 delete mountedRow.fit.int_s2;
 applyResolvedFitToPlayer(ctx, mountedRow);

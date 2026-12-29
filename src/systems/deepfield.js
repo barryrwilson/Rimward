@@ -156,10 +156,26 @@ function placeInBand(rng, min, max) {
  * while staying one MeshBasicMaterial draw call (no lights, no PBR, no
  * per-frame work).
  */
-function buildPlanetSilhouette(rng, style, index, sunDir, atmoHex, sunsetHex) {
-  const radius = 90 + rng() * 210;
+function systemOuterExtent(def) {
+  let ext = 2800;
+  const check = (p, pad = 0) => {
+    if (!Array.isArray(p) || p.length < 3) return;
+    const d = Math.hypot(p[0] || 0, p[1] || 0, p[2] || 0) + pad;
+    if (Number.isFinite(d) && d > ext) ext = d;
+  };
+  if (def?.station?.position) check(def.station.position, 800);
+  if (def?.hub?.position) check(def.hub.position, 400);
+  if (def?.field?.center) check(def.field.center, def.field.radius || 0);
+  for (const g of def?.gates ?? []) check(g?.position, 400);
+  for (const lm of def?.landmarks ?? []) check(lm?.position, 400);
+  for (const r of def?.regions ?? []) check(r?.center, r?.radius || 0);
+  return ext;
+}
+
+function buildPlanetSilhouette(rng, style, index, sunDir, atmoHex, sunsetHex, bandMin, bandMax, scaleFactor) {
+  const radius = (90 + rng() * 210) * scaleFactor;
   const geometry = new THREE.SphereGeometry(radius, 24, 18);
-  const position = placeInBand(rng, BAND_MIN, 6800);
+  const position = placeInBand(rng, bandMin, Math.min(bandMax, bandMin + (bandMax - bandMin) * 0.78));
   const initialRotY = rng() * Math.PI * 2;
 
   // Transform sun & view vectors into the sphere's rotated local frame so the
@@ -300,10 +316,15 @@ export function initDeepField(ctx) {
       textures: 1,
     };
 
+    const outerExt = systemOuterExtent(def);
+    const bandMin = Math.max(BAND_MIN, outerExt * 1.18);
+    const bandMax = Math.max(BAND_MAX, outerExt * 1.85);
+    const scaleFactor = bandMax / BAND_MAX;
+
     // --- 2–4 planet silhouettes -------------------------------------------
     counts.planets = 2 + Math.floor(rng() * 3);
     for (let i = 0; i < counts.planets; i++) {
-      const planet = buildPlanetSilhouette(rng, style, i, sunDir, atmoHex, sunsetHex);
+      const planet = buildPlanetSilhouette(rng, style, i, sunDir, atmoHex, sunsetHex, bandMin, bandMax, scaleFactor);
       planet.mesh.name = 'deepfield-planet-' + i;
       root.add(planet.mesh);
       spinners.push({ mesh: planet.mesh, speed: 0.004 + rng() * 0.012 });
@@ -322,8 +343,8 @@ export function initDeepField(ctx) {
         depthWrite: false,
       }));
       sprite.name = 'deepfield-companion';
-      sprite.position.copy(placeInBand(rng, 5200, BAND_MAX));
-      sprite.scale.setScalar(220 + rng() * 380);
+      sprite.position.copy(placeInBand(rng, bandMin + (bandMax - bandMin) * 0.45, bandMax));
+      sprite.scale.setScalar((220 + rng() * 380) * scaleFactor);
       sprite.frustumCulled = true;
       root.add(sprite);
       counts.drawCalls += 1;
@@ -339,7 +360,8 @@ export function initDeepField(ctx) {
         i % 2 ? glow : (profile.star?.color ?? accent),
       );
       ring.name = 'deepfield-ring-' + i;
-      ring.position.copy(placeInBand(rng, 3600, 7200));
+      ring.position.copy(placeInBand(rng, bandMin, bandMax * 0.9));
+      ring.scale.setScalar(scaleFactor);
       ring.rotation.set(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI);
       ring.frustumCulled = true;
       root.add(ring);
@@ -355,10 +377,10 @@ export function initDeepField(ctx) {
     const beaconDir = new THREE.Vector3(
       Math.cos(rng() * Math.PI * 2), 0, Math.sin(rng() * Math.PI * 2),
     ).normalize();
-    const beaconStart = 3600 + rng() * 600;
-    const beaconEnd = 5800 + rng() * 1500;
+    const beaconStart = bandMin + rng() * (bandMax - bandMin) * 0.15;
+    const beaconEnd = bandMin + (bandMax - bandMin) * (0.55 + rng() * 0.30);
     counts.beaconNodes = 8;
-    const laneElevation = 600 + rng() * 300; // issue 350: lane rides above the ecliptic
+    const laneElevation = (600 + rng() * 300) * scaleFactor; // issue 350: lane rides above the ecliptic
     const beaconPoints = [];
     for (let i = 0; i < counts.beaconNodes; i++) {
       const t = i / (counts.beaconNodes - 1);
@@ -428,8 +450,8 @@ export function initDeepField(ctx) {
         depthWrite: false,
       }));
       nebula.name = 'deepfield-nebula-' + i;
-      nebula.position.copy(placeInBand(rng, 4000, BAND_MAX));
-      nebula.scale.setScalar(700 + rng() * 1800);
+      nebula.position.copy(placeInBand(rng, bandMin * 1.1, bandMax));
+      nebula.scale.setScalar((700 + rng() * 1800) * scaleFactor);
       nebula.frustumCulled = true;
       root.add(nebula);
       counts.drawCalls += 1;

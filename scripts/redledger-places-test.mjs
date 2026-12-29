@@ -158,6 +158,10 @@ for (const kind of Object.keys(joints)) {
   const landmark = !['station', 'gate'].includes(kind);
   const id = (landmark ? 'landmark:' : '') + kind + ':redledger';
   const entry = MODEL_BY_ID.get(id);
+  if (kind === 'station') {
+    assert.ok(entry?.load && !entry.build, id);
+    continue;
+  }
   assert.ok(entry.build && !entry.load, id);
   const model = entry.build();
   const near = model.object.getObjectByName('redledger-' + kind + '-near');

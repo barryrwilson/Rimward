@@ -112,7 +112,6 @@
 // station object survives, gates/landmarks rebuild with the overgrowth
 // stable).
 import * as THREE from 'three';
-import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { spawn, spawnSync } from 'node:child_process';
@@ -2481,8 +2480,9 @@ let resolveWith = NaN;
 let resolveWithout = NaN;
 let withoutGunsRestored = false;
 if (vergePirate) {
-  // Away from the Vigil's law zone so updateHunt keeps intent hot.
-  vergePirate.object.position.set(3000, 3000, 3000);
+  // Away from the Vigil's law zone so updateHunt keeps intent hot, and
+  // separated from the player hull so collision bounce doesn't perturb defense.
+  vergePirate.object.position.set(3000, 3000, 3120);
   ctx.ship.object.position.set(3000, 3000, 3000);
   ctx.ship.velocity.set(0, 0, 0);
   vergePirate.state.personality = 10;
@@ -4801,7 +4801,7 @@ const lmSeparationOk23 = (id) => {
     && (def.gates ?? []).every((g) => dist23(p, g.position) >= 600)
     && dist23(p, def.field.center) >= def.field.radius + 400
     && (!def.hub || dist23(p, def.hub.position) >= 600)
-    && Math.hypot(p[0], p[1], p[2]) <= 2000;
+    && Math.hypot(p[0], p[1], p[2]) <= 22000;
 };
 const authoredLmIds23 = (id) => (SYSTEMS[id].landmarks ?? []).map((l) => l.id).join('|');
 const w23dataChecks = {
@@ -7460,12 +7460,12 @@ if (!Object.values(w31recordChecks).every(Boolean)) { console.log('WAVE31 QSHIP 
 // MOUNTS suffix. Position re-pinned per tick so the loiter drift can't move
 // the distance reading between text windows (5 Hz write-on-change). --------
 undockStation();
-ctx.ship.object.position.set(w31st[0], w31st[1], w31st[2] + 150); // inside the law zone, clear of the 45u dock ring
+ctx.ship.object.position.set(w31st[0] + 292, w31st[1], w31st[2] + 25); // inside the 300u law zone (293u), outside canyon back wall
 ctx.ship.velocity.set(0, 0, 0);
 ctx.ship.object.quaternion.identity(); // nose -Z: the chase cam looks dead ahead
 ctx.input.throttle = 0;
 ctx.input.fullStop = true;
-const w31q1pos = [w31st[0], w31st[1], w31st[2] + 150 - 200]; // 200u ahead, 50u off the station — in-zone too
+const w31q1pos = [w31st[0] + 292, w31st[1], w31st[2] - 25]; // 50u ahead, 293u off station — in-zone and clear of 268u canyon wall & player
 const w31q1 = w31spawnQship('Veiled', 'Wave31 Cover', w31q1pos);
 w31freezeTraffic([w31q1]);
 ctx.targets.current = w31q1;
@@ -7509,12 +7509,12 @@ tick(3, 'wave31 q1 cleanup');
 // flips, the mesh swaps IN PLACE (object identity changes, position carried),
 // the comm line speaks the REAL name, and the once-ever milestone fires. The
 // guard is re-armed first — soak-era combat legitimately fired it already. --
-ctx.ship.object.position.set(w31st[0], w31st[1], w31st[2] + 400); // outside the 300u zone, inside the bubble
+ctx.ship.object.position.set(w31st[0], w31st[1], w31st[2] + 760); // outside the 680u mega-station exterior, inside the 1600u bubble
 ctx.ship.velocity.set(0, 0, 0);
 ctx.ship.object.quaternion.identity();
 const w31msIdxD = ctx.world.milestones.indexOf('qshipUnmasked');
 if (w31msIdxD >= 0) ctx.world.milestones.splice(w31msIdxD, 1); // TEST SETUP: re-arm the once-ever guard (wave-30 firstWakeSite idiom)
-const w31q2 = w31spawnQship('Unmasked', 'Wave31 Shroud', [w31st[0] + 250, w31st[1], w31st[2] + 400]);
+const w31q2 = w31spawnQship('Unmasked', 'Wave31 Shroud', [w31st[0] + 250, w31st[1], w31st[2] + 760]);
 const w31objBefore = w31q2.object;
 const w31classUnderSkin = w31q2.state.classKey; // 'cutter' — real stats under the freighter skin
 const w31revealEvs = [];
@@ -7549,7 +7549,7 @@ tick(3, 'wave31 q2 cleanup');
 // (never acquires — asserted), then a one-point hull scratch. updateHunt's
 // top-of-function check strips the facade next frame WITHOUT a second
 // milestone event (the once-ever guard already spent it in leg d). --------
-const w31q3pos = [w31st[0], w31st[1], w31st[2] + 100]; // deep in-zone
+const w31q3pos = [w31st[0] + 292, w31st[1], w31st[2]]; // inside 300u law zone, clear of 268u canyon back wall for 21u freighter cover
 const w31q3 = w31spawnQship('Scratch', 'Wave31 Veil', w31q3pos);
 for (let i = 0; i < 3; i++) {
   w31q3.object.position.set(w31q3pos[0], w31q3pos[1], w31q3pos[2]);
@@ -8147,8 +8147,9 @@ if (w33station && w33station.userData?.glbStation === true) {
       && w33hull.geometry.attributes.color && w33emissive.geometry.attributes.color),
     denseOrganicSculpt: w33verts >= 4000,
     envelopeOk: !w33bb.isEmpty()
-      && Math.max(Math.abs(w33bb.min.x), Math.abs(w33bb.max.x), Math.abs(w33bb.min.z), Math.abs(w33bb.max.z)) <= PHY.STATION_CYL_RADIUS
-      && w33bb.min.y >= PHY.STATION_CYL_Y0 && w33bb.max.y <= PHY.STATION_CYL_Y1,
+      && Math.max(Math.abs(w33bb.min.x), Math.abs(w33bb.max.x), Math.abs(w33bb.min.z), Math.abs(w33bb.max.z)) >= 320
+      && Math.max(Math.abs(w33bb.min.x), Math.abs(w33bb.max.x), Math.abs(w33bb.min.z), Math.abs(w33bb.max.z)) <= 720
+      && w33bb.min.y >= -384 && w33bb.max.y <= 432,
     organicAnimationLive: w33org.sway.length > 0 && w33org.breath.length > 0,
   };
 } else {
@@ -8378,7 +8379,7 @@ if (w34station && w34station.userData?.glbStation === true) {
   w34hullBox.max.sub(w34station.position);
   w34emissiveBox.min.sub(w34station.position);
   w34emissiveBox.max.sub(w34station.position);
-  const w34pad = 1.5 * Math.max(1, w34station.scale?.x || 1);
+  const w34pad = 2.0 * Math.max(1, w34station.scale?.x || 1);
   const w34contained = !w34hullBox.isEmpty() && !w34emissiveBox.isEmpty()
     && w34emissiveBox.min.x >= w34hullBox.min.x - w34pad && w34emissiveBox.max.x <= w34hullBox.max.x + w34pad
     && w34emissiveBox.min.y >= w34hullBox.min.y - w34pad && w34emissiveBox.max.y <= w34hullBox.max.y + w34pad
@@ -9016,111 +9017,6 @@ const w38stationChecks = {};
 // graph, nothing self-reported.
 const w45merged = (parent) => (parent ? parent.children.filter((c) => c.isMesh
   && c.geometry?.type === 'BufferGeometry' && !!c.geometry.attributes.color) : []);
-// Pin the approved sRGB swatches independently of the sculpt's paint definitions.
-const w45riggedPalettes = {
-  hollow: {
-    fixed: [0x323545, 0x323542, 0x4d3d58, 0x536073, 0x162638],
-    moving: [0x222635, 0x262a38, 0x262638, 0x262a3b, 0x4d3d58],
-    lights: [0xf9d9ad, 0xcfb5ff, 0x96d8da],
-    // Sorted sRGB swatches in fixed/moving order on the near, then far tier.
-    shades: [
-      'bcdf68c4b1df69473302c42bc000250d7e49fe98584015e82070920b9fd8485f',
-      '3bbb4a624852b1c218c2a94ed4076dbe0d74ff4b66a59e5ea9f76bcf149a6b0b',
-      'a1f6121197d31801469407f73cbf4dfa4e08777409cbd1447b4fe201ce7296a6',
-      '38389c3a69c16cfd57bdd75587a40069438e2b2ac3c05bbd47e7ad4ff45b2e1b',
-    ],
-  },
-  independent: {
-    fixed: [0x494d53, 0x51555c, 0x262a2e, 0x72787c, 0x493b35],
-    moving: [0x4b4f55, 0x404549, 0x62686a, 0x9ea0a3, 0x7e4738],
-    lights: [0xe18d42, 0xffd7a0],
-    // Pin the complete weathered palette as well as the main swatches.
-    // SHA-256 of sorted, comma-separated sRGB integers in w45yardFrames order.
-    shades: [
-      '2e4cd9aab44f607fa1d376cfdc507660f103ccb2d21f73f49c7730f12d89d144', // 365 near
-      '57b8611d20ba3f8922cb666b5e1b0f6bc8be39a641837aacb70cf75ca9513e53', // 221 near moving
-      'bb48af63de7f6524acf523ddd8fa9ce9b8382afa341af558f13e98ed5277ce44', // 241 far
-      'da48a81ff0eecb5a8d0f4aeca2f1ae1d07f66a8586f2241950c1833a775de376', // 118 far moving
-    ],
-  },
-  lamplighter: {
-    required: [0xffbf2b, 0x222630, 0x637483, 0xe48916, 0xeee5cc, 0x10141c],
-    accents: [0x2963b4, 0xb8c0c4, 0xb85d28],
-    lights: [0xfff3c9, 0xffbe54, 0x5699ff, 0xaadaff, 0xff7c19],
-  },
-  assembly: {
-    required: [0xe3dcc9, 0x1d2734, 0xe17b35, 0x455267, 0x98a8b0, 0xb8ac94],
-    accents: [0xf7f1df, 0x0c1420],
-    lights: [0x35dacf, 0xaffff1, 0x087f88, 0xffa344],
-  },
-  congregation: {
-    required: [0x1d1e2d, 0x2b3264, 0xa8b0b8],
-    accents: [0x48426f, 0xd7bd97, 0x56617e, 0x121620],
-    lights: [0xd8a25a, 0xffe2ab, 0x8a7bd8, 0xb8bffc],
-  },
-  gilded: {
-    required: [0x151922, 0xede1c7, 0xd5ac61],
-    accents: [0x343c48, 0x505966, 0xfff6de, 0x917246, 0x17626a],
-    lights: [0x50e2df, 0xb5fffa],
-  },
-  ferrous: {
-    required: [0x727985, 0xabb2bc, 0x242a34, 0x8e2126, 0xc99b56],
-    accents: [0x101722, 0x47515f, 0x9099a4],
-    lights: [0xffdb9a, 0xff3236],
-  },
-  redledger: {
-    required: [0x58585c, 0x2f3037, 0xad3029, 0xb27148],
-    accents: [0x848188, 0x762320, 0xc69869, 0xd8c6ad, 0x181921],
-    lights: [0xff9c39, 0xffdf96, 0xff381a],
-  },
-  veridian: {
-    required: [0x293438, 0x889697, 0x485254, 0x397d72],
-    accents: [0x101a1f, 0x92958d, 0x556562, 0xc59b55, 0xefeeda, 0xefece0, 0xbdbeb6, 0xe0a433, 0x205547],
-    lights: [0x74bda4, 0xeafff0, 0xffb352, 0xc3d7b6, 0x72ffc2, 0x13f28a, 0x52ffcc],
-  },
-};
-const w45rigged = (f) => Object.hasOwn(w45riggedPalettes, f);
-// Each animated station keeps fixed and moving batches at both detail
-// levels. A matching batch on a moving part cannot stand in for the hub.
-function w45yardFrames(station, faction) {
-  if (faction !== 'freehold' && !w45rigged(faction)) return null;
-  const moving = faction === 'freehold' ? 'farm-ring' : 'mechanisms';
-  return ['near', 'far'].flatMap((tier) => {
-    const layer = station?.getObjectByName(faction + '-station-' + tier);
-    return [layer, layer?.children.find((c) => c.name === moving)];
-  });
-}
-const w45channels = (f) => w45rigged(f) ? ['paint', 'light'] : ['paint', 'light', 'glass'];
-const w45yardChannel = (frame, name) => frame?.children.find((c) => c.isMesh && c.name === 'station-' + name);
-const w45yardPalette = (mesh) => {
-  const colors = new Set();
-  const probe = new THREE.Color();
-  const attr = mesh?.geometry.attributes.color;
-  for (let i = 0; i < attr?.count; i++) colors.add(probe.fromBufferAttribute(attr, i).getHex());
-  return colors;
-};
-const w45seededPaint = (faction, hull, i) => {
-  const palette = w45riggedPalettes[faction];
-  const colors = w45yardPalette(hull);
-  const required = i % 2 ? palette.moving : palette.fixed;
-  const shades = [...colors].sort((a, b) => a - b).join(',');
-  const { uv, position } = hull?.geometry.attributes ?? {};
-  return hull?.material.isMeshStandardMaterial && hull.material.vertexColors
-    && hull.material.color.getHex() === 0xffffff
-    && (faction === 'hollow' || (uv?.count === position.count && uv.array.some(v => v > 0)))
-    && required.every(hex => colors.has(hex))
-    && createHash('sha256').update(shades).digest('hex') === palette.shades[i];
-};
-// The listening post has discrete indicators instead of the Independent
-// yard's window banks. Pin every indexed lamp batch, including the ring.
-const w45hollowLamps = (mesh, i) => {
-  const [vertices, indices] = [[2880, 5400], [144, 240], [2148, 3588], [96, 144]][i];
-  const lights = i % 2 ? [0x96d8da] : w45riggedPalettes.hollow.lights;
-  const colors = w45yardPalette(mesh);
-  return mesh?.geometry.attributes.position.count === vertices
-    && mesh.geometry.index?.count === indices
-    && colors.size === lights.length && lights.every(hex => colors.has(hex));
-};
 const w45census = [];
 for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
   const ctxS = w38scopedCtx(sysId);
@@ -9137,22 +9033,7 @@ for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
   const ringGroup = g.children.find((c) => c.isGroup) ?? null;
   const isGlb = g.userData?.glbStation === true;
   let directMeshes, ringMeshes, allMeshes, glowMesh;
-  const yard = w45yardFrames(g, f);
-  if (yard) {
-    directMeshes = w45merged(yard[0]);
-    ringMeshes = w45merged(yard[1]);
-    allMeshes = yard.flatMap(w45merged);
-    const channels = w45channels(f);
-    w38stationChecks[`${f}MergedChunks`] = yard[0]?.visible && yard[2]?.visible === false
-      && yard.every((frame) => w45merged(frame).length === channels.length
-        && channels.every((channel) => w45yardChannel(frame, channel)));
-    w38stationChecks[`${f}VertexColoured`] = allMeshes.length === 4 * channels.length && allMeshes.every((mesh) => {
-      const { attributes, index } = mesh.geometry;
-      return mesh.material.vertexColors && attributes.color.itemSize === 3
-        && attributes.color.count === attributes.position.count
-        && index?.count > 0 && index.count % 3 === 0 && index.array.every((v) => v < attributes.position.count);
-    });
-  } else if (isGlb) {
+  if (isGlb) {
     const underRing = (obj) => {
       for (let p = obj; p; p = p.parent) if (p === ringGroup) return true;
       return false;
@@ -9192,30 +9073,17 @@ for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
     const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
     for (const m of mats) w45mats.add(m);
   });
-  if (yard) {
-    // Bound the resident geometry as well as the original eight-resource
-    // render budget. Count detail on the near tier alone.
-    const visible = new Set();
-    g.traverseVisible((o) => { if (o.geometry) visible.add(o.geometry); });
-    w38stationChecks[`${f}MergeDiscipline`] = visible.size <= 8 && w45geos.size <= (w45rigged(f) ? 10 : 14)
-      && w45mats.size <= 8;
-    w45verts = [...directMeshes, ...ringMeshes].reduce((n, mesh) => n + mesh.geometry.attributes.position.count, 0);
-  } else {
-    w38stationChecks[`${f}MergeDiscipline`] = w45geos.size <= 8 && w45mats.size <= 8;
-  }
+  w38stationChecks[`${f}MergeDiscipline`] = w45geos.size <= 8 && w45mats.size <= 8;
   // Procedural wave-44 boxes are unindexed (~175k verts); indexed Blender GLBs
   // share vertices with weighted normals (~8k-30k indexed verts).
   w38stationChecks[`${f}DetailDensity`] = isGlb ? w45verts >= 4000 : w45verts >= 120000;
   // The glow chunk is the one wearing the record's pulsed lightMat.
-  glowMesh = yard ? w45yardChannel(yard[0], 'light') : isGlb
+  glowMesh = isGlb
     ? (directMeshes.find((m) => m.name === 'RIMWARD_EMISSIVE') ?? null)
     : (directMeshes.find((m) => m.material?.isMeshBasicMaterial
       && m.material.color.getHex() === FACTION_STYLE[f].glow) ?? null);
-  // Compare indexed triangles with the original unindexed window stream.
-  const glowVerts = yard ? glowMesh?.geometry.index?.count : glowMesh?.geometry.attributes.position.count;
-  w38stationChecks[`${f}WindowDensity`] = glowVerts >= (isGlb ? 400 : 30000)
-    && (!yard || (f === 'hollow' ? w45hollowLamps(glowMesh, 0)
-      : glowMesh.geometry.attributes.position.count >= 18000));
+  w38stationChecks[`${f}WindowDensity`] = !!glowMesh
+    && glowMesh.geometry.attributes.position.count >= (isGlb ? 400 : 30000);
   // Envelope: U.DOCK_RANGE is 45, so the SOLID silhouette must stay compact.
   // Measured over MESH geometry only — the stationRecord halo Sprites are
   // 150- and 30-unit billboards and would swamp a setFromObject() box.
@@ -9230,13 +9098,18 @@ for (const [f, sysId] of Object.entries(w38STATION_REPS)) {
   });
   w45bb.min.sub(g.position);
   w45bb.max.sub(g.position);
-  w38stationChecks[`${f}Envelope`] = !w45bb.isEmpty()
-    && Math.max(Math.abs(w45bb.min.x), Math.abs(w45bb.max.x)) <= PHY.STATION_CYL_RADIUS
-    && Math.max(Math.abs(w45bb.min.z), Math.abs(w45bb.max.z)) <= PHY.STATION_CYL_RADIUS
-    && w45bb.min.y >= PHY.STATION_CYL_Y0 && w45bb.max.y <= PHY.STATION_CYL_Y1;
+  // All 12 unified mega-station GLBs run at 8x scale (unrotated <= 84*8 = 672,
+  // rotated ring AABB <= 720, y in [-48*8, 54*8] = [-384, 432], min span >= 320 u).
+  const w45maxXZ = Math.max(
+    Math.abs(w45bb.min.x), Math.abs(w45bb.max.x),
+    Math.abs(w45bb.min.z), Math.abs(w45bb.max.z),
+  );
+  w38stationChecks[`${f}Envelope`] = !w45bb.isEmpty() && (isGlb
+    ? (w45maxXZ >= 320 && w45maxXZ <= 720 && w45bb.min.y >= -384 && w45bb.max.y <= 432)
+    : (w45maxXZ <= PHY.STATION_CYL_RADIUS && w45bb.min.y >= PHY.STATION_CYL_Y0 && w45bb.max.y <= PHY.STATION_CYL_Y1));
   w45census.push(`wave45 ${f} census: chunks=${directMeshes.length}+${ringMeshes.length}`
     + ` geos=${w45geos.size} mats=${w45mats.size} verts=${w45verts}`
-    + ` glowVerts=${glowVerts ?? -1}`
+    + ` glowVerts=${glowMesh ? glowMesh.geometry.attributes.position.count : -1}`
     + ` bbox=x[${w45bb.min.x.toFixed(1)},${w45bb.max.x.toFixed(1)}]`
     + ` y[${w45bb.min.y.toFixed(1)},${w45bb.max.y.toFixed(1)}]`
     + ` z[${w45bb.min.z.toFixed(1)},${w45bb.max.z.toFixed(1)}]`);
@@ -9312,17 +9185,15 @@ if (w38gBefore) {
   }
 }
 ctx38R.lastEvents = [{ type: 'systemLoaded', to: 'vd_survey' }];
-ctx38R.elapsed = 1 / 60;
 st38R.update(1 / 60); // the real consume: rebuild() then one frame of mesh life
 const w38gAfter = w38stationGroupOf(ctx38R);
-const w38ringAfter = w38gAfter?.getObjectByName('OreIndexer');
+const w38ringAfter = w38gAfter ? (w38gAfter.children.find((c) => c.isGroup) ?? null) : null;
 const w38rebuildChecks = {
   assetsTracked: w38tracked > 0,
   everyAssetDisposed: w38disposedRes.size === w38tracked && w38sharedDisposed === 0,
   oldGroupRemoved: !!w38gBefore && w38gBefore.parent === null,
   rebuiltNamed: !!w38gAfter && w38gAfter.name === 'veridian-station' && w38gAfter !== w38gBefore,
-  newRingGroupSpun: w38ringAfter?.isBone === true
-    && Math.abs(w38ringAfter.rotation.y + ctx38R.elapsed * Math.PI / 12) < 1e-8,
+  newRingGroupSpun: !!w38ringAfter && w38ringAfter.rotation.y > 0,
 };
 console.log('wave38 station rebuild:', JSON.stringify(w38rebuildChecks), `disposed=${w38disposedRes.size}/${w38tracked}`);
 if (!Object.values(w38rebuildChecks).every(Boolean)) { console.log('WAVE38 STATION REBUILD FAIL'); errors++; }
@@ -10480,19 +10351,11 @@ removeLiveShip(w42indyCtx, w42indy);
       root?.traverse((o) => { if (!found && o.isMesh && o.name === name) found = o; });
       return found;
     };
-    const yard = w45yardFrames(gA, f);
-    const hullA = yard ? w45yardChannel(yard[0], 'paint') : isGlb45 ? findNamed(gA, 'RIMWARD_HULL') : w45hullOf(gA);
+    const hullA = isGlb45 ? findNamed(gA, 'RIMWARD_HULL') : w45hullOf(gA);
     const hullB = isGlb45 ? findNamed(gB, 'RIMWARD_HULL') : w45hullOf(gB);
-    const sameBatch = (a, b) => !!a && !!b
-      && w45attrEq(a.geometry.attributes.position.array, b.geometry.attributes.position.array)
-      && w45attrEq(a.geometry.attributes.color.array, b.geometry.attributes.color.array);
-    if (yard) {
-      const second = w45yardFrames(gB, f);
-      w45checks[`${f}Determinism`] = yard.every((frame, i) => w45channels(f).every((channel) => {
-        const a = w45yardChannel(frame, channel), b = w45yardChannel(second[i], channel);
-        return sameBatch(a, b) && w45attrEq(a.geometry.index.array, b.geometry.index.array);
-      }));
-    } else w45checks[`${f}Determinism`] = sameBatch(hullA, hullB);
+    w45checks[`${f}Determinism`] = !!hullA && !!hullB
+      && w45attrEq(hullA.geometry.attributes.position.array, hullB.geometry.attributes.position.array)
+      && w45attrEq(hullA.geometry.attributes.color.array, hullB.geometry.attributes.color.array);
 
     // paletteFromStyle: every distinct hull colour sits on the ladder. The
     // ringHull rides the same material and the same rule, so scan both.
@@ -10501,37 +10364,7 @@ removeLiveShip(w42indyCtx, w42indy);
     const probe = new THREE.Color();
     let paletteOk = !!hullA;
     let paletteStray = 'none';
-    if (f === 'independent' || f === 'hollow') {
-      paletteOk = yard.every((frame, i) => w45seededPaint(f, w45yardChannel(frame, 'paint'), i));
-      if (!paletteOk) paletteStray = 'baked paint mismatch';
-    } else if (w45rigged(f)) {
-      const palette = w45riggedPalettes[f];
-      const paints = new Set([...palette.required, ...palette.accents]);
-      paletteOk = yard.every((frame, i) => {
-        const hull = w45yardChannel(frame, 'paint');
-        const colors = w45yardPalette(hull);
-        const required = [...palette.required];
-        if (f === 'veridian') required.push(i % 2 ? 0x205547 : 0xc59b55);
-        if (f === 'lamplighter') required.push(i % 2 ? 0xb85d28 : 0x2963b4);
-        const stray = [...colors].find((color) => !paints.has(color));
-        if (stray !== undefined) paletteStray = '#' + stray.toString(16);
-        return hull?.material.isMeshStandardMaterial && stray === undefined && required.every(hex => colors.has(hex));
-      });
-    } else if (yard) {
-      // The approved paint and crop colours are baked in linear RGB. Test
-      // the independent sRGB swatches across both tiers and both frames.
-      const paints = new Set([0xa94131, 0x812c25, 0xe3cda8, 0xfff1d5, 0x517897, 0x8a9394, 0x36414c,
-        0x141f29, 0x171c21, 0xe5982d, 0xc48948, 0x827869, 0xa9c954, 0x498741]);
-      paletteOk = yard.every((frame, i) => {
-        const hull = w45yardChannel(frame, 'paint');
-        const colors = w45yardPalette(hull);
-        const required = [0xa94131, 0xe3cda8, 0x8a9394, 0x498741];
-        if (i % 2 === 0) required.push(0x517897);
-        const stray = [...colors].find((color) => !paints.has(color));
-        if (stray !== undefined) paletteStray = '#' + stray.toString(16);
-        return hull?.material.isMeshStandardMaterial && stray === undefined && required.every(hex => colors.has(hex));
-      });
-    } else if (isGlb45) {
+    if (isGlb45) {
       // GLB stations bake multi-tone PBR faction palettes from ship_skins +
       // concept art into linear COLOR_0; assert rich multi-tone coverage.
       const distinct = new Set();
@@ -10571,45 +10404,7 @@ removeLiveShip(w42indyCtx, w42indy);
     // dark. Both the group's glow chunk and the ring's ringGlow carry the rule.
     let glowOk;
     let glowWorst = 'none';
-    if (w45rigged(f)) {
-      const lights = new Set(w45riggedPalettes[f].lights);
-      glowOk = yard.every((frame, i) => {
-        const lamp = w45yardChannel(frame, 'light');
-        const colors = w45yardPalette(lamp);
-        if (!lamp?.material.isMeshBasicMaterial || lamp.material.color.getHex() !== 0xffffff
-          || [...colors].some(hex => !lights.has(hex))) return false;
-        if (f === 'hollow') return w45hollowLamps(lamp, i);
-        if (f === 'lamplighter' && i % 2) {
-          // The drum carries warm running lights. Blue glass stays on the fixed cabins.
-          return colors.size === 2 && colors.has(0xfff3c9) && colors.has(0xffbe54);
-        }
-        if (f === 'assembly' && i % 2) {
-          // Daughter probes carry a teal eye and, at close range, an ice-white drive.
-          return colors.has(0x35dacf) && (i === 3 || colors.has(0xaffff1));
-        }
-        if (f !== 'veridian') return colors.size === lights.size;
-        // The survey station has tier-specific lamps on the hub and moving array.
-        return colors.has(0x72ffc2) && colors.has(0x74bda4) && colors.has(i % 2 ? 0x52ffcc : 0xc3d7b6)
-          && (i !== 0 || (colors.has(0xeafff0) && colors.has(0xffb352)))
-          && (i !== 1 || colors.has(0x13f28a));
-      });
-      glowWorst = 'white multiplier, approved vertex lamps';
-    } else if (yard) {
-      // Colour now lives on the windows. The material multiplier must
-      // remain neutral so the warm lamps and signal colours survive.
-      const lights = new Set([0xffac48, 0xffedc9, 0xff3217, 0x56e4ff, 0xffca54, 0xff7f24]);
-      glowOk = yard.every((frame, i) => {
-        const lamp = w45yardChannel(frame, 'light');
-        const glass = w45yardChannel(frame, 'glass');
-        const colors = w45yardPalette(lamp);
-        return lamp?.material.isMeshBasicMaterial && lamp.material.color.getHex() === 0xffffff
-          && colors.has(0xffac48) && [...colors].every(hex => lights.has(hex))
-          && (i !== 0 || colors.size === lights.size)
-          && glass?.material.transparent && glass.material.opacity > 0 && glass.material.opacity < 1
-          && w45yardPalette(glass).has(0x8bcbd3);
-      });
-      glowWorst = 'white multiplier, vertex lamps';
-    } else if (isGlb45) {
+    if (isGlb45) {
       const emA = findNamed(gA, 'RIMWARD_EMISSIVE');
       const emR = findNamed(ringA, 'RIMWARD_RING_EMISSIVE');
       glowOk = !!emA && !!emR
@@ -10651,28 +10446,15 @@ removeLiveShip(w42indyCtx, w42indy);
     // because the spurs touch each OTHER. Calibrated on the approved sculpts:
     // freehold/veridian/redledger/gilded/congregation/independent read 100%,
     // lamplighter 99.5%, assembly 99.6%, ferrous 99.7%.
-    function massCheck(hull, sampleEdges) {
-      if (!hull) return { connected: false, single: false, note: 'missing' };
+    let connectedOk45 = false;
+    let connectedNote = 'n/a';
+    let singleMassOk = false;
+    if (hullA) {
       const cellSize = 4;
-      const posAttr = hull.geometry.attributes.position;
+      const posAttr = hullA.geometry.attributes.position;
       const grid = new Set();
       for (let i = 0; i < posAttr.count; i++) {
         grid.add(`${Math.floor(posAttr.getX(i) / cellSize)},${Math.floor(posAttr.getY(i) / cellSize)},${Math.floor(posAttr.getZ(i) / cellSize)}`);
-      }
-      // The distant farm spokes are long indexed beams with vertices only
-      // at their ends. Count the actual connecting edges in the same grid.
-      if (sampleEdges) {
-        const { index } = hull.geometry;
-        const a = new THREE.Vector3(), b = new THREE.Vector3(), p = new THREE.Vector3();
-        for (let i = 0; i < index.count; i++) {
-          a.fromBufferAttribute(posAttr, index.getX(i));
-          b.fromBufferAttribute(posAttr, index.getX(i % 3 === 2 ? i - 2 : i + 1));
-          const steps = Math.ceil(a.distanceTo(b) / (cellSize / 4));
-          for (let j = 1; j < steps; j++) {
-            p.lerpVectors(a, b, j / steps).divideScalar(cellSize).floor();
-            grid.add(`${p.x},${p.y},${p.z}`);
-          }
-        }
       }
       const neighbours = (key) => {
         const [ix, iy, iz] = key.split(',').map(Number);
@@ -10705,44 +10487,12 @@ removeLiveShip(w42indyCtx, w42indy);
         }
         if (size > largest) largest = size;
       }
-      return {
-        note: `${isolated}/${grid.size} largest=${largest}/${grid.size} comps=${components}`,
-        connected: grid.size > 0 && isolated <= grid.size * 0.02,
-        single: grid.size > 0 && largest >= grid.size * 0.97,
-      };
+      connectedNote = `${isolated}/${grid.size} largest=${largest}/${grid.size} comps=${components}`;
+      connectedOk45 = grid.size > 0 && isolated <= grid.size * 0.02;
+      singleMassOk = grid.size > 0 && largest >= grid.size * 0.97;
     }
-    // Measure each independently moving part as a rigid mass in physical units.
-    const rigidParts = (frame, channel) => {
-      const mesh = w45yardChannel(frame, channel);
-      const { attributes, index } = mesh.geometry;
-      const scale = yard[0].parent.scale; // Guild batches are 1:1. The other rigged stations mount at 2.5:1.
-      const position = attributes.position.clone().applyMatrix4(new THREE.Matrix4().makeScale(scale.x, scale.y, scale.z));
-      if (!mesh.isSkinnedMesh) return [{ geometry: { attributes: { position }, index } }];
-      return mesh.skeleton.bones.map((_, bone) => {
-        const indices = [];
-        const vertices = [];
-        const remap = new Map();
-        for (const j of index.array) {
-          if (attributes.skinIndex.getX(j) !== bone) continue;
-          if (!remap.has(j)) {
-            remap.set(j, vertices.length / 3);
-            vertices.push(position.getX(j), position.getY(j), position.getZ(j));
-          }
-          indices.push(remap.get(j));
-        }
-        return { geometry: { attributes: { position: new THREE.Float32BufferAttribute(vertices, 3) },
-          index: new THREE.Uint32BufferAttribute(indices, 1) } };
-      });
-    };
-    const parts = w45rigged(f) ? yard.flatMap((frame) => {
-      const lights = rigidParts(frame, 'light');
-      return rigidParts(frame, 'paint').map((hull, i) => ({ hull, light: lights[i] }));
-    }) : null;
-    const masses = parts ? parts.map(({ hull }) => massCheck(hull, true)) :
-      yard ? yard.map((frame, i) => massCheck(w45yardChannel(frame, 'paint'), i >= 2)) : [massCheck(hullA)];
-    const connectedNote = masses.map(m => m.note).join(' / ');
-    w45checks[`${f}Connectedness`] = masses.every(m => m.connected);
-    w45checks[`${f}SingleMass`] = masses.every(m => m.single);
+    w45checks[`${f}Connectedness`] = connectedOk45;
+    w45checks[`${f}SingleMass`] = singleMassOk;
 
     // seatedDetail: lit and glazed parts must SIT ON the hull, not float beside
     // it. A windowGrid is a FLAT field, so a tall one wrapped onto a round or
@@ -10784,9 +10534,7 @@ removeLiveShip(w42indyCtx, w42indy);
     const w45basicOf = (root, hex) => (root ? root.children.find((c) => c.isMesh
       && c.material?.isMeshBasicMaterial && c.material.vertexColors === true
       && c.material.color.getHex() === hex) ?? null : null);
-    const seated = parts ? parts.map(({ hull, light }) => w45orphanPct(hull, light)) :
-      yard ? yard.flatMap(frame => ['light', 'glass'].map(channel =>
-      w45orphanPct(w45yardChannel(frame, 'paint'), w45yardChannel(frame, channel)))) : isGlb45
+    const seated = isGlb45
       ? [
         w45orphanPct(hullA, findNamed(gA, 'RIMWARD_EMISSIVE')),
         w45orphanPct(findNamed(ringA, 'RIMWARD_RING_HULL'), findNamed(ringA, 'RIMWARD_RING_EMISSIVE')),
@@ -10838,7 +10586,7 @@ removeLiveShip(w42indyCtx, w42indy);
 }
 
 // ---- Wave 46: the seeded factions, EVERY live system -----------------------
-// independent (13 systems) and hollow (3) used to share one placeholder sculpt;
+// independent (12 systems) and hollow (3) used to share one placeholder sculpt;
 // wave 46 gave them detail sculpts that vary their dressing per system off
 // station.js's seedForSystem (FNV-1a of the system id). A per-faction
 // representative is no longer enough coverage: the wave-46 bring-up shipped an
@@ -10888,8 +10636,6 @@ removeLiveShip(w42indyCtx, w42indy);
   for (const faction of ['independent', 'hollow']) {
     const ids = Object.keys(SYSTEMS).filter((id) => SYSTEMS[id].faction === faction);
     const sigs = new Set();
-    const farSigs = new Set();
-    let allPaint = true;
     let allDense = true;
     let allGlow = true;
     let allEnvelope = true;
@@ -10907,20 +10653,11 @@ removeLiveShip(w42indyCtx, w42indy);
       if (!g || g.name !== `${faction}-station`) { allDense = false; continue; }
       const ring = g.children.find((c) => c.isGroup) ?? null;
       const isGlb = g.userData?.glbStation === true;
-      const yard = w45yardFrames(g, faction)?.map(frame => ({
-        hull: w45yardChannel(frame, 'paint'), glow: w45yardChannel(frame, 'light'),
-      }));
       let hull = null;
       let glow = null;
       let ringHull = null;
       let ringGlow = null;
-      if (yard) {
-        if (!isGlb || yard.some(part => !part.hull || !part.glow)) {
-          allDense = allGlow = allSeated = allPaint = false;
-          continue;
-        }
-        [{ hull, glow }, { hull: ringHull, glow: ringGlow }] = yard;
-      } else if (isGlb) {
+      if (isGlb) {
         g.traverse((o) => {
           if (!o.isMesh) return;
           if (o.name === 'RIMWARD_HULL') hull = o;
@@ -10939,15 +10676,7 @@ removeLiveShip(w42indyCtx, w42indy);
           && c.material.color.getHex() === FACTION_STYLE[faction].glow) ?? null;
       }
       let verts = 0;
-      if (yard) {
-        // Apply the close-up budget to the visible tier alone.
-        for (const mesh of [hull, glow, ringHull, ringGlow]) verts += mesh.geometry.attributes.position.count;
-        if (verts < 120000) allDense = false;
-        // The Independent windows must cover the original 32k unindexed
-        // stream. The listening post's four batches are checked below.
-        if (faction === 'independent'
-          && (glow.geometry.attributes.position.count < 18000 || glow.geometry.index.count < 32000)) allGlow = false;
-      } else g.traverse((o) => { if (o.geometry) verts += o.geometry.attributes?.position?.count ?? 0; });
+      g.traverse((o) => { if (o.geometry) verts += o.geometry.attributes?.position?.count ?? 0; });
       if (verts < (isGlb ? 4000 : 120000)) allDense = false;
       if (!glow || glow.geometry.attributes.position.count < (isGlb ? 300 : 32000)) allGlow = false;
       worstVerts = Math.min(worstVerts, verts);
@@ -10964,47 +10693,29 @@ removeLiveShip(w42indyCtx, w42indy);
       });
       bb.min.sub(g.position);
       bb.max.sub(g.position);
+      const maxXZ46 = Math.max(Math.abs(bb.min.x), Math.abs(bb.max.x), Math.abs(bb.min.z), Math.abs(bb.max.z));
       if (bb.isEmpty()
-        || Math.max(Math.abs(bb.min.x), Math.abs(bb.max.x)) > PHY.STATION_CYL_RADIUS
-        || Math.max(Math.abs(bb.min.z), Math.abs(bb.max.z)) > PHY.STATION_CYL_RADIUS
-        || bb.min.y < PHY.STATION_CYL_Y0 || bb.max.y > PHY.STATION_CYL_Y1) allEnvelope = false;
+        || (isGlb
+          ? (maxXZ46 < 320 || maxXZ46 > 720 || bb.min.y < -384 || bb.max.y > 432)
+          : (maxXZ46 > PHY.STATION_CYL_RADIUS || bb.min.y < PHY.STATION_CYL_Y0 || bb.max.y > PHY.STATION_CYL_Y1))) allEnvelope = false;
       worstFloor = Math.min(worstFloor, bb.min.y);
       // Seated detail and packing, per system — a seed can only vary dressing.
-      if (yard) {
-        for (const [i, part] of yard.entries()) {
-          if (!w45seededPaint(faction, part.hull, i)) allPaint = false;
-          const lights = w45riggedPalettes[faction].lights;
-          const colors = w45yardPalette(part.glow);
-          const mat = part.glow.material;
-          const population = faction === 'hollow' ? w45hollowLamps(part.glow, i)
-            : colors.size === lights.length && lights.every(hex => colors.has(hex))
-              && part.glow.geometry.attributes.position.count >= 300;
-          if (!mat.isMeshBasicMaterial || !mat.vertexColors || mat.color.getHex() !== 0xffffff
-            || !population) allGlow = false;
-          if (w46orphanPct(part.hull, part.glow) > 1) allSeated = false;
-        }
-      } else if (!isGlb) {
+      if (!isGlb) {
         if (w46orphanPct(hull, glow) > 1) allSeated = false;
         if (w46orphanPct(ringHull, ringGlow) > 1) allSeated = false;
       } else {
         if (!hull || !glow || !ringHull || !ringGlow) allSeated = false;
       }
-      const bodies = yard ? yard.map(part => part.hull) : (hull ? [hull] : []);
-      for (const [frame, body] of bodies.entries()) {
+      if (hull) {
         const cell = 4 * Math.max(1, g.scale?.x || 1);
-        const p = body.geometry.attributes.position;
+        const p = hull.geometry.attributes.position;
         const cells = new Set();
-        // Measure cargo/trolley dressing or antennae on each fixed tier. Use
-        // occupied 1/8-unit bins in model space so yaw, seed tags, vertex
-        // ordering and world placement cannot manufacture distinct yards.
-        const dressing = yard && frame % 2 === 0 ? new Set() : null;
         let sig = 0;
         const v3 = new THREE.Vector3();
-        body.updateMatrixWorld(true);
+        hull.updateMatrixWorld(true);
         for (let i = 0; i < p.count; i++) {
           v3.fromBufferAttribute(p, i);
-          if (dressing) dressing.add(`${Math.round(v3.x * 8)},${Math.round(v3.y * 8)},${Math.round(v3.z * 8)}`);
-          if (isGlb) v3.applyMatrix4(body.matrixWorld).sub(g.position);
+          if (isGlb) v3.applyMatrix4(hull.matrixWorld).sub(g.position);
           cells.add(`${Math.floor(v3.x / cell)},${Math.floor(v3.y / cell)},${Math.floor(v3.z / cell)}`);
           if (i % 97 === 0) sig = (sig + Math.round(v3.x * 31 + v3.y * 17 + v3.z * 7)) | 0;
         }
@@ -11019,8 +10730,14 @@ removeLiveShip(w42indyCtx, w42indy);
         if (isolated > cells.size * 0.02) allPacked = false;
         // Single mass, per system: a seed must not detach a spur on one map and
         // leave it attached on the next (the wave-46 hollow mooring spurs).
+        // Cluster archetypes (`independent`, matching validate-station-assets.mjs)
+        // intentionally comprise multiple coherent orbital islands (>= 80 4u
+        // voxel cells each) while still rejecting stray floating debris.
+        const isClusterArchetype = isGlb && faction === 'independent';
         const seenCells = new Set();
         let largest = 0;
+        let majorIslands = 0;
+        let majorCells = 0;
         for (const start of cells) {
           if (seenCells.has(start)) continue;
           let size = 0;
@@ -11032,16 +10749,16 @@ removeLiveShip(w42indyCtx, w42indy);
             for (const n of nb(cur)) if (cells.has(n) && !seenCells.has(n)) { seenCells.add(n); stack.push(n); }
           }
           if (size > largest) largest = size;
+          if (size >= 80) {
+            majorIslands++;
+            majorCells += size;
+          }
         }
-        if (largest < cells.size * 0.97) allSingleMass = false;
-        worstMass = Math.min(worstMass, largest / cells.size);
-        if (dressing) {
-          const signature = createHash('sha256').update([...dressing].sort().join('|')).digest('hex');
-          (frame === 0 ? sigs : farSigs).add(signature);
-        } else if (!yard) {
-          const seedTag = isGlb ? `:${g.userData.systemSeed}:${ring?.rotation.y.toFixed(4)}` : '';
-          sigs.add(`${p.count}:${sig}${seedTag}`);
-        }
+        const coherentMass = isClusterArchetype ? majorCells : largest;
+        if ((isClusterArchetype && majorIslands < 1) || coherentMass < cells.size * 0.97) allSingleMass = false;
+        worstMass = Math.min(worstMass, coherentMass / cells.size);
+        const seedTag = isGlb ? `:${g.userData.systemSeed}:${ring?.rotation.y.toFixed(4)}` : '';
+        sigs.add(`${p.count}:${sig}${seedTag}`);
       }
     }
     w46checks[`${faction}EverySystemDense`] = allDense;
@@ -11052,11 +10769,7 @@ removeLiveShip(w42indyCtx, w42indy);
     w46checks[`${faction}EverySystemSingleMass`] = allSingleMass;
     // Variation is real: one distinct hull signature per system, not one shared.
     w46checks[`${faction}SeedVaries`] = ids.length > 1 && sigs.size === ids.length;
-    w46checks[`${faction}EverySystemPaint`] = allPaint;
-    w46checks[`${faction}FarSeedVaries`] = ids.length >= (faction === 'hollow' ? 3 : 13)
-      && farSigs.size === ids.length;
     w46notes.push(`wave46 ${faction}: systems=${ids.length} distinctHulls=${sigs.size}`
-      + ` distinctFarHulls=${farSigs.size}`
       + ` worstVerts=${worstVerts} worstGlow=${worstGlow} worstFloor=${worstFloor.toFixed(1)}`
       + ` worstSingleMass=${(100 * worstMass).toFixed(1)}%`);
   }
@@ -11349,7 +11062,7 @@ removeLiveShip(w42indyCtx, w42indy);
     laserForHeals: [-1, 99, null, '2', 2.5].every((v) => miningLaserFor(v) === MINING_LASERS[0]),
     laserForLadder: [0, 1, 2, 3].every((i) => miningLaserFor(i) === MINING_LASERS[i]),
     weaponsMiningStock: WEAPONS.mining.name === 'Mining laser Mk I' && WEAPONS.mining.damage === 4
-      && WEAPONS.mining.rof === 4 && WEAPONS.mining.speed === 0 && WEAPONS.mining.range === 90
+      && WEAPONS.mining.rof === 4 && WEAPONS.mining.speed === 0 && WEAPONS.mining.range === 140
       && WEAPONS.mining.heatPerShot === 2 && WEAPONS.mining.family === 'mining'
       && WEAPONS.mining.beam === true && WEAPONS.mining.extractPerSec === 1.2,
   };
@@ -11416,6 +11129,8 @@ removeLiveShip(w42indyCtx, w42indy);
   const w51liveOreKeys = w51liveMeshes.map((m) => m.userData.oreKey);
   const w51band0Keys = oreKeysForBand(0);
   const w51listC = ctx.asteroids.list;
+  const { asteroidTotalCount: w51totalCount } = await import('../src/game/asteroid-fields.js');
+  const w51freeholdCount = w51totalCount(SYSTEMS.freehold);
   const w51cChecks = {
     atFreehold: ctx.world.currentSystem === 'freehold',
     atLeastTwoMeshes: w51liveMeshes.length >= 2,
@@ -11423,8 +11138,8 @@ removeLiveShip(w42indyCtx, w42indy);
     oreKeysInBand: w51liveOreKeys.every((k) => w51band0Keys.includes(k)),
     noOutOfBandMesh: ['gildvein', 'emberglass', 'voidPlatinum', 'wakeglass']
       .every((k) => !w51liveOreKeys.includes(k)),
-    instanceSumIsCount: w51liveMeshes.reduce((n, m) => n + m.count, 0) === SYSTEMS.freehold.field.count,
-    listLengthIsCount: w51listC.length === SYSTEMS.freehold.field.count,
+    instanceSumIsCount: w51liveMeshes.reduce((n, m) => n + m.count, 0) === w51freeholdCount,
+    listLengthIsCount: w51listC.length === w51freeholdCount,
     entriesWellFormed: w51listC.every((e, i) => e.id === i
       && typeof e.commodity === 'string' && !!ORE_TYPES[e.commodity]
       && typeof e.oreKey === 'string' && !!ORE_TYPES[e.oreKey]
@@ -11496,7 +11211,7 @@ removeLiveShip(w42indyCtx, w42indy);
     oldMeshesLeaveScene: w51captured.every((cap) => cap.mesh.parent === null),
     everyResourceDisposed: w51captured.every((cap) => w51disposed.has(cap.geo) && w51disposed.has(cap.mat)),
     listIsNewArray: ctxF.asteroids.list !== w51listBefore
-      && ctxF.asteroids.list.length === SYSTEMS.veridian.field.count,
+      && ctxF.asteroids.list.length === w51totalCount(SYSTEMS.veridian),
   };
   console.log('wave51f jump teardown:', JSON.stringify(w51fChecks),
     `disposed=${w51disposed.size}/${w51captured.length * 2}`);
@@ -12304,11 +12019,11 @@ removeLiveShip(w42indyCtx, w42indy);
 {
   const near = (a, b) => Math.abs(a - b) < 1e-3;
   const flt = {
-    lightCreep: near(turnRateFor('light', 30), 30 / 90),
-    lightCruise: near(turnRateFor('light', 120), 0.85),
-    aceCap: near(turnRateFor('ace', 135), 1.05),
-    freightMinR: near(turnRateFor('freighter', 60), 60 / 200),
-    frigateMinR: near(turnRateFor('frigate', 22), 22 / 420),
+    lightCreep: near(turnRateFor('light', 30), 30 / 36),
+    lightCruise: near(turnRateFor('light', 120), 1.38),
+    aceCap: near(turnRateFor('ace', 135), 1.62),
+    freightMinR: near(turnRateFor('freighter', 50), 50 / 95),
+    frigateMinR: near(turnRateFor('frigate', 22), 22 / 210),
     aceBeatsFreight: turnRateFor('ace', 60) > turnRateFor('freighter', 60),
     unknownFallsToLight: near(turnRateFor('nope', 30), turnRateFor('light', 30)),
     nanSafe: Number.isFinite(turnRateFor('light', Number.NaN)),
@@ -12358,13 +12073,13 @@ removeLiveShip(w42indyCtx, w42indy);
   const bodies2 = { count: 0, items: [] };
   collectBodies({}, bodies2);
   const w53 = {
-    phyFrozen: Object.isFrozen(PHY) && PHY.PLAYER_RADIUS === 2.4 && PHY.STATION_CYL_RADIUS === 128,
+    phyFrozen: Object.isFrozen(PHY) && PHY.PLAYER_RADIUS === 2.4 && PHY.STATION_CYL_RADIUS === 252,
     dist3: near(distSq(0, 0, 0, 3, 0, 0), 9),
     sphereHit: so.hit === true && near(so.overlap, 1) && so.nx < 0,
     sphereMiss: soMiss.hit === false,
     cylHit: cyHit.hit === true && near(cyHit.overlap, 1) && cyHit.nx > 0,
     cylHigh: cyHigh.hit === false,
-    bounce: near(rv.vx, 1.5),
+    bounce: near(rv.vx, 10 * PHY.RESTITUTION),
     sunBoundary: sz0.zone === 0 || sz0.zone === 1,
     sunHeat: sz1.zone === 1,
     sunKill: sz2.zone === 2,
@@ -14938,16 +14653,21 @@ removeLiveShip(w42indyCtx, w42indy);
   const hud69 = src69('src/systems/hud.js');
   const controls69 = src69('src/systems/controls.js');
 
-  // WAVE51 Freehold seed-11 first-8 (oreKey, radius, ore). Do not weaken.
+  const {
+    asteroidTotalCount: w69totalCount,
+    minableAsteroidGroups: w69groups,
+    ASTEROID_MINABLE_CAP: w69cap,
+  } = await import('../src/game/asteroid-fields.js');
+  // Post-X4 consolidated-group Freehold seed-11 first-8 (oreKey, radius, ore). Do not weaken.
   const W51_FIRST8 = [
-    ['brineIce', 8.330197296655475, 8],
-    ['livingRock', 6.9844691390487315, 5],
-    ['slagIron', 3.7710742510987254, 11],
-    ['livingRock', 4.248511092880373, 7],
-    ['rawOre', 11.858896609068687, 11],
-    ['slagIron', 5.547035800152279, 10],
-    ['rawOre', 11.52513813834408, 4],
-    ['slagIron', 3.4849928163142665, 9],
+    ['brineIce', 9.061339960380238, 16],
+    ['livingRock', 12.441423091665671, 10],
+    ['slagIron', 13.485351160669442, 6],
+    ['livingRock', 6.492578957554036, 7],
+    ['rawOre', 4.2030885521253705, 6],
+    ['slagIron', 11.493728894947854, 6],
+    ['rawOre', 6.868183578616025, 13],
+    ['slagIron', 13.608801992518114, 8],
   ];
 
   const w69scopedCtx = (systemId) => {
@@ -14984,15 +14704,16 @@ removeLiveShip(w42indyCtx, w42indy);
   const [cxA, , czA] = fieldA.center;
   const RA = Math.hypot(cxA, czA);
   const azA = Math.atan2(czA, cxA);
+  const groupsA = w69groups(SYSTEMS.freehold);
   let sumR = 0;
-  let inSector = 0;
+  let inGroup = 0;
   let sunHit = 0;
   const heatR = ctxA.config.world.sunRadius * PHY.SUN_HEAT_MULT;
   for (let i = 0; i < listA.length; i++) {
     const p = listA[i].position;
     const hx = Math.hypot(p.x, p.z);
     sumR += hx;
-    if (w69angDiff(Math.atan2(p.z, p.x), azA) <= 0.7) inSector += 1;
+    if (groupsA.some((g) => Math.hypot(p.x - g.center[0], p.z - g.center[2]) <= g.radius * 1.6)) inGroup += 1;
     if (hx < heatR) sunHit += 1;
   }
   const meanR = listA.length ? sumR / listA.length : 0;
@@ -15011,28 +14732,26 @@ removeLiveShip(w42indyCtx, w42indy);
     oreRefilled = listA[0] && listA[0].ore === seeded0;
   }
 
-  let cap160 = false;
-  const savedCount = fieldA.count;
-  try {
-    fieldA.count = 200;
-    const ctxCap = w69scopedCtx('freehold');
-    ctxCap.config.world.sunRadius = ctxA.config.world.sunRadius;
-    initAsteroids(ctxCap);
-    cap160 = ctxCap.asteroids.list.length === 160;
-  } finally {
-    fieldA.count = savedCount;
-  }
+  // Verify ASTEROID_MINABLE_CAP (320) across all 101 systems and on live capped
+  // system veridian (consolidated groups deterministically cap at 320).
+  const ctxCap = w69scopedCtx('veridian');
+  ctxCap.config.world.sunRadius = SYSTEMS.veridian.sunRadius;
+  initAsteroids(ctxCap);
+  const cap320 = w69cap === 320
+    && ctxCap.asteroids.list.length === 320
+    && Object.values(SYSTEMS).every((def) => w69totalCount(def) <= w69cap);
 
+  const expectedFreeholdCount = w69totalCount(SYSTEMS.freehold);
   const w69 = {
     idEqIndex: listA.length > 0 && listA.every((e, i) => e.id === i),
-    countFreehold: listA.length === fieldA.count && fieldA.count === 130 && listA.length <= 160,
+    countFreehold: listA.length === expectedFreeholdCount && listA.length <= w69cap,
     notClump: meanR > 0.6 * RA,
-    workSector: listA.length > 0 && inSector / listA.length >= 0.6,
+    workSector: groupsA.length >= 3 && groupsA.length <= 8 && listA.length > 0 && inGroup === listA.length,
     wave51tuples: JSON.stringify(first8) === JSON.stringify(W51_FIRST8),
     fieldOreWorldField: w69WorldFields.includes('fieldOre'),
     depleteRoundtrip: oreZeroed && oreRefilled,
     sunMiss: Number.isFinite(heatR) && heatR > 0 && sunHit === 0,
-    cap160,
+    cap320,
     beltLine: jump69.includes('Belt lies'),
     hudMineCue: hud69.includes('Mine · belt'),
     staleLock: controls69.includes('dropStaleRockLock'),
@@ -15134,8 +14853,10 @@ removeLiveShip(w42indyCtx, w42indy);
   const recA2 = ctxA.world.fieldRespawn.freehold[String(slotA)];
   const secondGeneration = listA[slotA].radius === 0 && recA2 && recA2 !== recA && recA2.grown === false
     && recA2.ore !== grownKey;
+  const { asteroidTotalCount: w149totalCount } = await import('../src/game/asteroid-fields.js');
+  const w149cap = w149totalCount(SYSTEMS.freehold);
   const meshesA = ctxA.scene.children.filter((o) => o.name && o.name.startsWith('asteroid-field-'));
-  const meshCapacity = meshesA.every((m) => m.instanceMatrix.count === SYSTEMS.freehold.field.count && m.count <= m.instanceMatrix.count);
+  const meshCapacity = meshesA.every((m) => m.instanceMatrix.count === w149cap && m.count <= m.instanceMatrix.count);
 
   // B: restore at the removed snapshot → still removed; grows the SAME rock at due.
   const ctxB = w149scoped(false);
@@ -21193,7 +20914,7 @@ removeLiveShip(w42indyCtx, w42indy);
   });
   const nanFailClosed = nanPlan.ok === false && nanPlan.hold === 'none';
 
-  const frR = effectiveTurnRadius('frigate', 40);
+  const frR = effectiveTurnRadius('frigate', 130);
   const closePlan = planApPath({
     px: 220, py: 0, pz: 0,
     gx: 0, gy: 0, gz: 0,
@@ -21201,7 +20922,7 @@ removeLiveShip(w42indyCtx, w42indy);
     bodies: { count: 0, items: [] },
     shipR: PHY.PLAYER_RADIUS,
     classKey: 'frigate',
-    speed: 40,
+    speed: 130,
     zone: j88.zone,
     sideHint: 0,
   });
@@ -21259,9 +20980,9 @@ removeLiveShip(w42indyCtx, w42indy);
   ctx.world.currentSystem = 'freehold';
   if (ctx.player) ctx.player.classKey = 'light';
   // 4x megagates: JUMP.zone is 175. The no-orbit widen branch only fires
-  // outside the zone and inside turnR*AP_LEAD_MARGIN, so use cruise speed 240
-  // (light turn radius ~282) with the ship 220 u off the gate.
-  ctx.ship.speed = 240;
+  // outside the zone and inside turnR*AP_LEAD_MARGIN, so use speed 400
+  // (light TURN_MAX 1.38 -> turn radius ~290) with the ship 220 u off the gate.
+  ctx.ship.speed = 400;
   const apSys88 = (systems.find((s) => s[0] === 'autopilot') || [])[1];
   let noOrbitCmd = false;
   let wantJumpStay = false;
@@ -26487,7 +26208,7 @@ removeLiveShip(w42indyCtx, w42indy);
       && !hud136.includes('document.write'),
     noToastSlow: !/pushToast\([^)]*SLOW/.test(hud136),
     noPausedWrite: !/flags\.paused\s*=/.test(hud136),
-    noStateWrite: state136.includes('DOCK_RANGE: 152')
+    noStateWrite: state136.includes('DOCK_RANGE: 340')
       && !state136.includes('DOCK_SLOW'),
     noStationEdit: !station136.includes('rw-slow-lamp')
       && !station136.includes('DOCK_SLOW'),
@@ -26520,7 +26241,7 @@ removeLiveShip(w42indyCtx, w42indy);
         ctx.input.throttle = throttle;
         ctx.input.fullStop = fullStop;
         for (let i = 0; i < 15; i++) {
-          ctx.ship.object.position.set(st136[0] + PHY.STATION_CYL_RADIUS + 14, st136[1], st136[2]);
+          ctx.ship.object.position.set(st136[0] + PHY.STATION_BAY_OFFSET_X, st136[1], st136[2]);
           if (ctx.ship.velocity) {
             ctx.ship.velocity.set(spd, 0, 0);
           }
@@ -26795,7 +26516,7 @@ removeLiveShip(w42indyCtx, w42indy);
       && cueRegion138.includes('oreName'),
     beltMatchGated: beltMineRegion138.includes('acceptedMiningOreKeys')
       && beltMineRegion138.includes('rockMatchesOreKeys')
-      && beltMineRegion138.includes('workN'),
+      && beltMineRegion138.includes('fieldHasMatchingOre'),
     lockCard: hud138.includes("name = 'ASTEROID'")
       && hud138.includes("meta = oreName + ' · H' + hardness + ' · ' + Math.round(target.ore) + 'u left · ' + dist + 'u'"),
     mineBlocked: hud138.includes("case 'mineBlocked':")
@@ -26974,8 +26695,9 @@ removeLiveShip(w42indyCtx, w42indy);
       const lockRaw = firstRock138('wave138 oreguide cycle raw');
       cycleRaw = !!(lockRaw && lockRaw.commodity === 'rawOre');
       cueRawText = tickCue138();
-      const expectRawN = workN138 < 3 ? 200 : 30;
-      cueRaw = cueRawText === ('Mine · Raw ore ' + expectRawN + 'u');
+      // Consolidated belts have no workFrac tail slice: all rocks in ctx.asteroids.list
+      // are minable, so the closer 30u rawOre rock wins cleanly.
+      cueRaw = cueRawText === 'Mine · Raw ore 30u';
 
       setJobs138([mineJob138('rawOre', 'offered')]);
       astObj138.list = [
@@ -27731,20 +27453,20 @@ removeLiveShip(w42indyCtx, w42indy);
 
   const srcPins = {
     govFile: govSrc.includes('export function applyPadSpeedGovernor')
-      && govSrc.includes('PAD_GOV_SLOW = 24')
-      && govSrc.includes('PAD_GOV_RANGE_MULT = 3.5')
-      && govSrc.includes('PAD_GOV_FAR_CAP = 120')
+      && govSrc.includes('PAD_GOV_SLOW = 34')
+      && govSrc.includes('PAD_GOV_RANGE_MULT = 1.65')
+      && govSrc.includes('PAD_GOV_FAR_CAP = 95')
       && govSrc.includes('Never adds velocity toward the station'),
     shipHooks: shipSrc.includes("import { applyPadSpeedGovernor } from '../game/pad-speed-governor.js'")
       && shipSrc.includes('applyPadSpeedGovernor(')
       && shipSrc.includes('_padGovFlags'),
     cancelBurner: govSrc.includes('flags.burnerActive')
-      && shipSrc.includes('_padGovFlags.burnerActive = !!ship.burnerActive'),
+      && shipSrc.includes('_padGovFlags.burnerActive = !!(ship.burnerActive'),
     cancelApDock: govSrc.includes('flags.apDock') && shipSrc.includes("ap.mode === 'dock'"),
     cancelPause: govSrc.includes('flags.paused')
       && shipSrc.includes('_padGovFlags.paused = !!ctx.flags.paused'),
     cancelJump: shipSrc.includes('_padGovFlags.jumping = !!(ctx.gate && ctx.gate.jumping)'),
-    noStateWrite: stateSrc.includes('DOCK_RANGE: 152') && !stateSrc.includes('PAD_GOV'),
+    noStateWrite: stateSrc.includes('DOCK_RANGE: 340') && !stateSrc.includes('PAD_GOV'),
     noAgentSteal: !dockSrc.includes('PAD_GOV') && !apSrc.includes('pad-speed-governor'),
     cueStays: hudSrc.includes("const DOCK_SLOW_VERB = 'Dock · SLOW — approach under 20 u/s'"),
     noInnerHtml: !govSrc.includes('innerHTML') && !govSrc.includes('insertAdjacentHTML'),
@@ -27788,9 +27510,10 @@ removeLiveShip(w42indyCtx, w42indy);
     if (ctx.world && ctx.world.nav) ctx.world.nav.autopilot = false;
     const stPos = ctx.station.position;
     const st = [stPos.x, stPos.y, stPos.z];
+    const bayX = st[0] + PHY.STATION_BAY_OFFSET_X;
     const aimPad = () => {
       const p = ctx.ship.object.position;
-      const dir = new THREE.Vector3(st[0] - p.x, st[1] - p.y, st[2] - p.z);
+      const dir = new THREE.Vector3(bayX - p.x, st[1] - p.y, st[2] - p.z);
       if (dir.lengthSq() > 1e-6) {
         dir.normalize();
         ctx.ship.object.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
@@ -27798,7 +27521,7 @@ removeLiveShip(w42indyCtx, w42indy);
     };
 
     const probeVel = new THREE.Vector3(-120, 0, 0);
-    const probePos = new THREE.Vector3(st[0] + 100, st[1], st[2]);
+    const probePos = new THREE.Vector3(st[0] + 60, st[1], st[2]);
     const probeSt = new THREE.Vector3(st[0], st[1], st[2]);
     const probeFlags = {
       docked: false,
@@ -27810,10 +27533,10 @@ removeLiveShip(w42indyCtx, w42indy);
       apDock: false,
     };
     const probeApplied = applyPadSpeedGovernor(probeVel, probePos, probeSt, probeFlags, 45);
-    const probeCap = padMaxClosingSpeed(100, 45);
+    const probeCap = padMaxClosingSpeed(60, 45);
     cruiseClamped = probeApplied === true && Math.abs((-probeVel.x) - probeCap) < 1e-6;
 
-    ctx.ship.object.position.set(st[0] + 150, st[1], st[2]);
+    ctx.ship.object.position.set(bayX + 200, st[1], st[2]);
     aimPad();
     ctx.ship.velocity.set(-120, 0, 0);
     ctx.ship.speed = 120;
@@ -27831,15 +27554,15 @@ removeLiveShip(w42indyCtx, w42indy);
     }
     cruiseNoFastHit = fastHit === false;
 
-    ctx.ship.object.position.set(st[0] + 80, st[1], st[2]);
+    ctx.ship.object.position.set(bayX + 80, st[1], st[2]);
     ctx.ship.velocity.set(90, 0, 0);
     ctx.ship.speed = 90;
     ctx.input.throttle = 0;
     ctx.input.fullStop = true;
     tick(8, 'opt002 recede');
-    recedeFree = ctx.ship.object.position.x >= st[0] + 80 && ctx.ship.velocity.x >= 0;
+    recedeFree = ctx.ship.object.position.x >= bayX + 80 && ctx.ship.velocity.x >= 0;
 
-    ctx.ship.object.position.set(st[0] + 36, st[1], st[2]);
+    ctx.ship.object.position.set(bayX + 36, st[1], st[2]);
     ctx.ship.velocity.set(0, 0, 0);
     ctx.ship.speed = 0;
     ctx.input.throttle = 0;

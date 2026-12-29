@@ -109,6 +109,10 @@ for (const kind of ['station', 'gate', 'wreck', 'beacon', 'monument', 'anomaly']
   const landmark = kind !== 'station' && kind !== 'gate';
   const id = (landmark ? 'landmark:' : '') + kind + ':beautiful';
   const entry = MODEL_BY_ID.get(id);
+  if (kind === 'station') {
+    assert.ok(entry?.load && !entry.build, id + ' should use X4 mega-station GLB');
+    continue;
+  }
   assert.ok(entry?.build && !entry.load, id + ' should use its living sculpt');
   const model = entry.build();
   const name =

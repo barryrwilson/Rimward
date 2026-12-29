@@ -1014,7 +1014,7 @@ export function spendMissileAmmo(ctx, n) {
   return spent;
 }
 
-const LIGHT_ACCEL_PER_CRUISE = 90 / 120;
+const LIGHT_ACCEL_PER_CRUISE = 115 / 95;
 
 let remountImpl = null;
 
@@ -1058,6 +1058,7 @@ export function applyFlightEnvelope(ctx, classKey, resolvedInput = null) {
   const burnDrainMult = Number.isFinite(resolved?.burnDrainMult) && resolved.burnDrainMult > 0 ? resolved.burnDrainMult : 1;
 
   ship.maxSpeed = cls.cruise * speedMult;
+  ship.travelSpeed = (cls.travel ?? 1550) * speedMult;
   ship.creep = cls.creep * Math.max(0.85, Math.min(1.15, speedMult));
   if (!ship.afterburner || typeof ship.afterburner !== 'object') {
     ship.afterburner = { multiplier: 2, burnTime: 6, cooldown: 8 };
@@ -1075,6 +1076,7 @@ function copyShipCfg(cfg) {
   if (!cfg) return null;
   return {
     maxSpeed: cfg.maxSpeed,
+    travelSpeed: cfg.travelSpeed,
     creep: cfg.creep,
     acceleration: cfg.acceleration,
     damping: cfg.damping,
@@ -1089,6 +1091,7 @@ function copyShipCfg(cfg) {
 function restoreShipCfg(ship, snap) {
   if (!ship || !snap) return;
   if (snap.maxSpeed !== undefined) ship.maxSpeed = snap.maxSpeed;
+  if (snap.travelSpeed !== undefined) ship.travelSpeed = snap.travelSpeed;
   if (snap.creep !== undefined) ship.creep = snap.creep;
   if (snap.acceleration !== undefined) ship.acceleration = snap.acceleration;
   if (snap.damping !== undefined) ship.damping = snap.damping;

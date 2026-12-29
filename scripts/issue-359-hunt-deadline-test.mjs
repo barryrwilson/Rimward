@@ -35,7 +35,7 @@
  */
 import assert from 'node:assert/strict';
 import { seedBootRandom, installDomStubs, bootGameSystems, makeTick } from './lib/boot-harness.mjs';
-import { SYSTEMS, SHIP_CLASSES } from '../src/game/state.js';
+import { SYSTEMS, SHIP_CLASSES, TRAVEL_DRIVE } from '../src/game/state.js';
 import { snapshot } from '../src/game/save.js';
 
 seedBootRandom();
@@ -69,7 +69,8 @@ const localMining = () => ctx.world.jobs.filter((j) => j && j.kind === 'mining' 
 // The issue's measured numbers, restated as the pin's inputs.
 const MEASURED_CYCLE_SECONDS = 600; // #359: accepted t=7592, lapsed t=8192
 const HUNT_WINDOW_SECONDS = 1200;   // the fix: two measured cycles
-const STARTER_CRUISE = SHIP_CLASSES.light.cruise; // 240 u/s starter hull
+const STARTER_TRAVEL = SHIP_CLASSES.light.travel; // X4 Travel Drive crossing speed (1600 u/s)
+const ROUND_TRIP_SPOOL = 2 * TRAVEL_DRIVE.spoolSeconds; // outbound + return spool
 const STAMP_TOLERANCE = 2; // seconds of drift allowed around a fresh stamp
 
 function dock(id) {
@@ -151,10 +152,10 @@ check('C1 every system window covers the measured cycle plus two lane round trip
     const [sx, sy, sz] = def.station.position;
     const [gx, gy, gz] = def.gates[0].position;
     const span = Math.hypot(sx - gx, sy - gy, sz - gz);
-    const roundTrip = (2 * span) / STARTER_CRUISE;
+    const roundTrip = (2 * span) / STARTER_TRAVEL + ROUND_TRIP_SPOOL;
     if (!worst || roundTrip > worst.roundTrip) worst = { id, span: Math.round(span), roundTrip };
     // A find on the SECOND patrol pass must still finish inside the window:
-    // measured operational cycle + two full flight round trips.
+    // measured operational cycle + two full Travel Drive flight round trips.
     assert.ok(
       HUNT_WINDOW_SECONDS >= MEASURED_CYCLE_SECONDS + 2 * roundTrip,
       id + ': window ' + HUNT_WINDOW_SECONDS + 's covers cycle ' + MEASURED_CYCLE_SECONDS + 's + 2x round trip ' + roundTrip.toFixed(1) + 's',
@@ -163,11 +164,10 @@ check('C1 every system window covers the measured cycle plus two lane round trip
   }
   assert.ok(checked >= 100, 'every stationed system is pinned: ' + checked);
   assert.ok(worst, 'a worst-case span exists');
-  // The math anchor from the fix comment, restated from live data.
-  assert.equal(worst.id, 'fx_liron', 'worst authored span is fx_liron: ' + JSON.stringify(worst));
-  assert.equal(worst.span, 4093, 'fx_liron station-gate span is 4093 u');
-  const worstRT = (2 * 4093) / STARTER_CRUISE;
-  assert.ok(Math.abs(worstRT - 34.1) < 0.1, 'fx_liron round trip is ~34.1 s at cruise: ' + worstRT.toFixed(2));
+  // X4 sector scale: worst station-to-gate span is ~22-30 km, easily crossed
+  // in ~35-45 s round trip under Travel Drive.
+  assert.ok(worst.span >= 15000 && worst.span <= 32000, 'worst X4 station-gate span in 15k-32k u: ' + JSON.stringify(worst));
+  assert.ok(worst.roundTrip < 60, 'worst Travel Drive round trip < 60 s: ' + worst.roundTrip.toFixed(2));
   // And the window itself is exactly two measured cycles: a first-pass find
   // leaves a whole second cycle of margin.
   assert.equal(HUNT_WINDOW_SECONDS, 2 * MEASURED_CYCLE_SECONDS, 'window is two measured cycles');

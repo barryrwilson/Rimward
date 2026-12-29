@@ -4,7 +4,11 @@ import { rememberedPrices } from '../game/price-memory.js';
 import { COMMODITIES } from '../game/state.js';
 import { hoverModel } from '../game/chart-hover.js';
 import { standingRead } from '../game/data-trade.js';
-import { tryEngage, disengage, apLine, apRefuseToken, guardAutopilotSpace } from '../game/autopilot.js';
+import {
+  tryEngage, disengage, apLine, apRefuseToken, guardAutopilotSpace,
+  tryEngageWaypoint, waypointRefuseToken, waypointAutopilotActive,
+} from '../game/autopilot.js';
+import { getActiveWaypoint, clearWaypoint } from '../game/waypoint.js';
 import { canOpenPlayCard, playSurfaceBlocked, isTypingFocus, settingsOwnsScreen } from './overlay-policy.js';
 import { decodeKeyCode } from './key-code.js';
 import { codeOf } from './bindings.js';
@@ -271,7 +275,7 @@ export function initGalaxyChart(ctx) {
   desc.className = 'rw-galaxy-chart-desc';
   desc.id = 'rw-galaxy-chart-desc';
   const galaxyDescText = 'Names, factions, and gate routes of the known rim. Solid lines are two-way gates; dashed gold lines are one-way Lamplighter hub routes. Click a system to plot a route. M or Escape closes.';
-  const systemDescText = 'Local chart of the current system: sun, planet orbits, station, gates with destinations, asteroid fields, landmarks/clues (faint until charted) and abstract-traffic tiers. M or Escape closes.';
+  const systemDescText = 'Local chart of the current system. Click any location or open space to set a flight waypoint (double-click to engage Travel Drive autopilot). M or Escape closes.';
   desc.textContent = galaxyDescText;
 
   // Galaxy | System view switch (issue #340). Same dialog, same M/Escape
@@ -1334,7 +1338,11 @@ export function initGalaxyChart(ctx) {
     if (!force && key === lastSystemViewKey) return;
     lastSystemViewKey = key;
     try {
-      systemView = renderSystemChart(systemHost, ctx);
+      systemView = renderSystemChart(systemHost, ctx, {
+        onWaypointChange: () => syncApButton(),
+        onFlyWaypoint: () => engageWaypointFromChart(),
+        onClearWaypoint: () => clearWaypointFromChart(),
+      });
       systemViewPaintAt = ctx.elapsed;
     } catch {
       systemView = null;
@@ -1358,10 +1366,12 @@ export function initGalaxyChart(ctx) {
     systemHost.setAttribute('aria-hidden', String(!isSystem));
     title.textContent = isSystem ? 'System Chart' : 'Galaxy Chart';
     desc.textContent = isSystem ? systemDescText : galaxyDescText;
+    clearBtn.textContent = isSystem ? 'Clear waypoint' : 'Clear route';
     if (isSystem) {
       clearHover();
       refreshSystemView(true);
     }
+    syncApButton();
   }
 
   function updateSystemView() {
@@ -1543,7 +1553,89 @@ export function initGalaxyChart(ctx) {
     return !!(bag && bag.autopilot === true);
   }
 
+  function systemApFlying() {
+    return waypointAutopilotActive(ctx)
+      || !!(ctx.autopilot && ctx.autopilot.engaged === true && ctx.autopilot.mode === 'dock');
+  }
+
+  function closeChartAndFocusHudCancel() {
+    setOpen(false);
+    try {
+      const doc = typeof document !== 'undefined' ? document : null;
+      if (doc) {
+        const ae = doc.activeElement;
+        if (ae && typeof root.contains === 'function' && root.contains(ae) && typeof ae.blur === 'function') {
+          ae.blur();
+        }
+        const chip = typeof doc.querySelector === 'function'
+          ? doc.querySelector('#hud .rw-autopilot-cancel')
+          : null;
+        const wrap = chip && typeof chip.closest === 'function' ? chip.closest('.rw-autopilot') : null;
+        const visible = !!(wrap && wrap.classList && !wrap.classList.contains('is-hidden'));
+        if (visible && typeof chip.focus === 'function') chip.focus();
+      }
+    } catch { /* close still wins; chip may still be is-hidden this frame */ }
+  }
+
+  function clearWaypointFromChart() {
+    if (systemApFlying()) disengage(ctx, 'cancel');
+    clearWaypoint(ctx);
+    if (systemView && typeof systemView.refreshWaypoint === 'function') systemView.refreshWaypoint();
+    syncApButton();
+  }
+
+  function engageWaypointFromChart() {
+    if (systemApFlying()) {
+      disengage(ctx, 'cancel');
+      if (ctx.flags && ctx.flags.chartOpen === true) showApLive(apLine('cancel'));
+      if (systemView && typeof systemView.refreshWaypoint === 'function') systemView.refreshWaypoint();
+      syncApButton();
+      return;
+    }
+    const token = tryEngageWaypoint(ctx);
+    if (token) {
+      const line = apLine(token);
+      showApLive(line);
+      if (line) ctx.emit('commLine', { text: line });
+    } else {
+      showApLive('');
+      closeChartAndFocusHudCancel();
+    }
+    syncApButton();
+  }
+
   function syncApButton() {
+    if (chartView === 'system') {
+      const flying = systemApFlying();
+      const wp = getActiveWaypoint(ctx);
+      const label = flying
+        ? 'Cancel autopilot'
+        : (wp && wp.kind === 'station' ? 'Approach & dock' : 'Fly to waypoint');
+      if (apBtn.textContent !== label) apBtn.textContent = label;
+      if (!flying && !wp) {
+        apBtn.disabled = true;
+        apBtn.removeAttribute('aria-disabled');
+        apBtn.classList.remove('is-dim');
+        apBtn.setAttribute('aria-label', 'Autopilot unavailable — click a location on the System Map first.');
+        return;
+      }
+      apBtn.disabled = false;
+      apBtn.setAttribute('aria-label', label);
+      if (flying) {
+        apBtn.removeAttribute('aria-disabled');
+        apBtn.classList.remove('is-dim');
+        return;
+      }
+      const token = waypointRefuseToken(ctx);
+      if (token) {
+        apBtn.setAttribute('aria-disabled', 'true');
+        apBtn.classList.add('is-dim');
+      } else {
+        apBtn.removeAttribute('aria-disabled');
+        apBtn.classList.remove('is-dim');
+      }
+      return;
+    }
     const flying = apFlying();
     const hasRoute = navHasRoute();
     const label = flying ? 'Cancel autopilot' : 'Autopilot';
@@ -1576,6 +1668,10 @@ export function initGalaxyChart(ctx) {
 
   apBtn.addEventListener('click', () => {
     if (apBtn.disabled) return;
+    if (chartView === 'system') {
+      engageWaypointFromChart();
+      return;
+    }
     if (apFlying()) {
       disengage(ctx, 'cancel');
       if (ctx.flags && ctx.flags.chartOpen === true) showApLive(apLine('cancel'));
@@ -1589,22 +1685,7 @@ export function initGalaxyChart(ctx) {
       if (line) ctx.emit('commLine', { text: line });
     } else {
       showApLive('');
-      setOpen(false);
-      try {
-        const doc = typeof document !== 'undefined' ? document : null;
-        if (doc) {
-          const ae = doc.activeElement;
-          if (ae && typeof root.contains === 'function' && root.contains(ae) && typeof ae.blur === 'function') {
-            ae.blur();
-          }
-          const chip = typeof doc.querySelector === 'function'
-            ? doc.querySelector('#hud .rw-autopilot-cancel')
-            : null;
-          const wrap = chip && typeof chip.closest === 'function' ? chip.closest('.rw-autopilot') : null;
-          const visible = !!(wrap && wrap.classList && !wrap.classList.contains('is-hidden'));
-          if (visible && typeof chip.focus === 'function') chip.focus();
-        }
-      } catch { /* close still wins; chip may still be is-hidden this frame */ }
+      closeChartAndFocusHudCancel();
     }
     syncApButton();
   });
@@ -1624,6 +1705,10 @@ export function initGalaxyChart(ctx) {
   galaxyTab.addEventListener('click', () => setChartView('galaxy'));
   systemTab.addEventListener('click', () => setChartView('system'));
   clearBtn.addEventListener('click', () => {
+    if (chartView === 'system') {
+      clearWaypointFromChart();
+      return;
+    }
     clearRoute(ctx);
     retargetPlot(true);
     paintActiveContracts();

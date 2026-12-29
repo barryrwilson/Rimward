@@ -59,7 +59,9 @@ import { maybeGrantPirateSeed } from '../game/bio-seed.js';
 import { turnRateFor, hoverTurnRateFor, TURN_MIN_RADIUS } from '../game/flight-feel.js';
 import { scaleFor } from '../game/ship-scale.js';
 import { PHY } from '../game/physics.js';
-import { collectBodies, resolveMover } from '../game/collision.js';
+import { collectBodies, resolveMover, boxOverlap, horizontalRingOverlap } from '../game/collision.js';
+import { stationMeshColliderOverlap } from '../game/mesh-bvh.js';
+import { clearTravelDrive } from '../game/travel-drive.js';
 import { LAUNCH_CORRIDOR_MARGIN, usableId } from '../game/launch-clearance.js';
 import { writeStationHold } from '../game/traffic-feel.js';
 import { isUnknowable } from '../game/faction-style.js';
@@ -220,7 +222,7 @@ const MINER_EXTRACT_PER_SEC = Math.min(0.6, MINING_LASERS[0].extractPerSec);
 const MINER_FACE_DOT = 0.88;
 const MINER_WORK_TIME = 12;
 const MINER_BEAM_MAX = 6;
-const MINER_HOLD_PAD = 12; // extra stand-off beyond cylinder + hull
+const MINER_HOLD_PAD = 32; // extra stand-off beyond mega-station exterior + hull (clears writeFrameHold clearR)
 const MINER_HOLD_ARRIVE = 28; // dock when this close to the hold, not the pad
 const GATE_TUBE_FALLBACK = 8.8; // RING_TUBE if body.y0 is missing
 const _minePts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
@@ -459,7 +461,8 @@ function makeAi(ctx, record, startPos) {
   } else if (role === 'pirate' || role === 'ace') {
     ai.waypoints = outerPatrolWaypoints(startPos, stationPos, 140);
   } else {
-    ai.waypoints = stationLoiterWaypoints(stationPos, 80 + Math.random() * 70);
+    const loiterR = Math.max(740, (PHY.STATION_EXTERIOR_RADIUS || 252) + 60);
+    ai.waypoints = stationLoiterWaypoints(stationPos, loiterR + Math.random() * 140);
   }
   // Issue #151: a pirate folded back in with a heavy hold still owes a fence
   // run. Derived from the record's own manifest, so it needs no saved phase.
@@ -632,7 +635,36 @@ function initLiveMotion(ctx, live) {
     initSpeed = effCap * (ai.mode === 'route' ? 0.75 : 0.65);
   }
   if (!target) return;
-  _v1.set(target.x - obj.position.x, target.y - obj.position.y, target.z - obj.position.z);
+  // Never spawn an NPC pointed straight into the mega-station superstructure:
+  // if the initial chord cuts through the station exterior envelope, orient along
+  // the clear tangent/departure direction so it departs smoothly on frame 1.
+  const stPos = ctx?.station?.position ?? ctx?.config?.world?.stationPosition;
+  let aimX = target.x;
+  let aimY = target.y;
+  let aimZ = target.z;
+  if (stPos && Number.isFinite(stPos.x) && Number.isFinite(stPos.z)) {
+    const stCol = ctx?.station?.collider;
+    const stOuter = stCol && stCol.outerRadius > 0
+      ? (stCol.outerRadius * (stCol.scale || 1))
+      : (PHY.STATION_EXTERIOR_RADIUS || PHY.STATION_CYL_RADIUS);
+    const clearR = Math.max(PHY.STATION_EXTERIOR_RADIUS || 0, stOuter + npcRadius(live) + 28);
+    if (segmentEntersSphere(
+      obj.position.x, obj.position.y, obj.position.z,
+      aimX, aimY, aimZ,
+      stPos.x, stPos.y, stPos.z, clearR,
+    )) {
+      const bypass = computeStationBypassPoint(
+        obj.position, aimX, aimY, aimZ,
+        stPos.x, stPos.y, stPos.z, clearR, _v3,
+      );
+      if (bypass) {
+        aimX = bypass.x;
+        aimY = bypass.y;
+        aimZ = bypass.z;
+      }
+    }
+  }
+  _v1.set(aimX - obj.position.x, aimY - obj.position.y, aimZ - obj.position.z);
   if (_v1.lengthSq() <= 1e-6) return;
   _v1.normalize();
   if (_v1.z > 0.999999 && Math.abs(_v1.x) < 1e-6 && Math.abs(_v1.y) < 1e-6) {
@@ -1209,8 +1241,18 @@ function stationKeepOutHits(px, py, pz, sx, sy, sz, rad, body) {
   return qx * qx + qz * qz < rr * rr ? 1 : 0;
 }
 
+const _avoidOv = { hit: false, nx: 0, ny: 1, nz: 0, overlap: 0 };
+
 function probeHitsBody(px, py, pz, rad, body) {
   if (body.kind === 'station') return stationCylHits(px, py, pz, rad, body);
+  if (body.kind === 'station-box') {
+    boxOverlap(px, py, pz, rad, body.x, body.y, body.z, body.r, body.y0, body.y1, _avoidOv);
+    return _avoidOv.hit;
+  }
+  if (body.kind === 'station-ring') {
+    horizontalRingOverlap(px, py, pz, rad, body.x, body.y, body.z, body.r, body.y0, _avoidOv);
+    return _avoidOv.hit;
+  }
   if (body.kind === 'gate') return gateProbeHits(px, py, pz, rad, body);
   const rr = body.r + rad;
   const dx = px - body.x;
@@ -1290,6 +1332,7 @@ export function applyAvoidBias(live, targetPos, outAim, bodies) {
   _v2.set(0, 0, 0);
   let hits = 0;
   let insideStation = false;
+  let stationAvoid = false;
   let playerAvoid = false;
   let shipAvoid = false;
   const isNonHostileNpc = live.role !== 'player'
@@ -1359,8 +1402,39 @@ export function applyAvoidBias(live, targetPos, outAim, bodies) {
       }
     }
     if (body.kind === 'station') {
+      if (body.collider) {
+        const stLook = Math.max(look, rad * 4.5 + 95);
+        const probeR = rad + 18;
+        if (stationMeshColliderOverlap(body.collider, pos.x, pos.y, pos.z, rad + 10, _avoidOv)) {
+          insideStation = true;
+          stationAvoid = true;
+          _v2.x += _avoidOv.nx * 3.0;
+          _v2.y += _avoidOv.ny * 3.0;
+          _v2.z += _avoidOv.nz * 3.0;
+          hits += 1;
+        } else {
+          const fracs = [0.45, 0.95, 1.55];
+          for (let fi = 0; fi < fracs.length; fi++) {
+            const d = stLook * fracs[fi];
+            const sx = pos.x + _fwd.x * d;
+            const sy = pos.y + _fwd.y * d;
+            const sz = pos.z + _fwd.z * d;
+            if (stationMeshColliderOverlap(body.collider, sx, sy, sz, probeR, _avoidOv)) {
+              const weight = fi === 0 ? 2.4 : (fi === 1 ? 1.8 : 1.2);
+              stationAvoid = true;
+              _v2.x += _avoidOv.nx * weight;
+              _v2.y += _avoidOv.ny * weight;
+              _v2.z += _avoidOv.nz * weight;
+              hits += 1;
+              break;
+            }
+          }
+        }
+        continue;
+      }
       const how = stationKeepOutHits(px, py, pz, pos.x, pos.y, pos.z, rad, body);
       if (!how) continue;
+      stationAvoid = true;
       if (how === 2) {
         insideStation = true;
         addStationOutXZ(pos.x, pos.z, body.x, body.z);
@@ -1368,6 +1442,15 @@ export function applyAvoidBias(live, targetPos, outAim, bodies) {
         addLateralAway(body.x, body.y, body.z, px, py, pz);
       }
       hits += 1;
+      continue;
+    }
+    if (body.kind === 'station-box' || body.kind === 'station-ring') {
+      if (probeHitsBody(px, py, pz, rad + 8, body)) {
+        _v2.x += _avoidOv.nx * 1.5;
+        _v2.y += _avoidOv.ny * 1.5;
+        _v2.z += _avoidOv.nz * 1.5;
+        hits += 1;
+      }
       continue;
     }
     if (probeHitsBody(px, py, pz, rad, body)) {
@@ -1385,13 +1468,15 @@ export function applyAvoidBias(live, targetPos, outAim, bodies) {
   }
   if (hits > 0 && _v2.lengthSq() > 1e-8) {
     _v2.normalize();
-    if (playerAvoid || shipAvoid) {
+    if (playerAvoid || shipAvoid || stationAvoid) {
       // Deflect around a local forward horizon so a distant waypoint (e.g.
-      // 3000 u down-lane) never dilutes ship/player avoidance to a few degrees.
-      const localDist = Math.min(outAim.distanceTo(pos), Math.max(look, rad * 4 + 80));
+      // 20,000 u down-lane) never dilutes ship/station avoidance to 0.3 degrees.
+      const localDist = Math.min(outAim.distanceTo(pos), Math.max(look, rad * 4.5 + 95));
+      const fwdMix = insideStation ? 0.25 : (stationAvoid ? 0.55 : 0.8);
+      const latMix = insideStation ? 1.0 : (stationAvoid ? 0.85 : 0.55);
       outAim.copy(pos)
-        .addScaledVector(_fwd, localDist * 0.8)
-        .addScaledVector(_v2, Math.max(localDist * 0.55, rad + 45));
+        .addScaledVector(_fwd, localDist * fwdMix)
+        .addScaledVector(_v2, Math.max(localDist * latMix, rad + 55));
     } else {
       const gain = insideStation ? look * PHY.AVOID_GAIN * 2 : look * PHY.AVOID_GAIN;
       outAim.addScaledVector(_v2, gain);
@@ -1425,8 +1510,21 @@ export function appendSunBody(ctx, dest) {
   bag.count = i + 1;
 }
 
+const NPC_CLASS_MASS = Object.freeze({
+  light: 1,
+  ace: 1,
+  cutter: 2.5,
+  heavy: 6,
+  frigate: 18,
+  freighter: 45,
+});
+
+function npcClassMass(classKey) {
+  return Object.prototype.hasOwnProperty.call(NPC_CLASS_MASS, classKey) ? NPC_CLASS_MASS[classKey] : 1;
+}
+
 /** Safety-net slide. Derives vel from last pos; folds bounce vel into heading. */
-function bounceLive(live, dt) {
+function bounceLive(ctx, live, dt) {
   const object = live.object;
   const p = object.position;
   const ai = live.ai;
@@ -1453,19 +1551,71 @@ function bounceLive(live, dt) {
     vy = 0;
     vz = 0;
   }
-  resolveMover(p.x, p.y, p.z, vx, vy, vz, npcRadius(live), _bodies, 'ship', live.id, _hit);
+  ai._vx = vx;
+  ai._vy = vy;
+  ai._vz = vz;
+  const moverCollider = (object.userData && object.userData.collider) || live.collider || null;
+  resolveMover(p.x, p.y, p.z, vx, vy, vz, npcRadius(live), _bodies, 'ship', live.id, _hit, moverCollider);
   if (_hit.hit && Number.isFinite(_hit.px) && Number.isFinite(_hit.py) && Number.isFinite(_hit.pz)) {
     p.set(_hit.px, _hit.py, _hit.pz);
-    const n = Math.hypot(_hit.vx, _hit.vy, _hit.vz);
+    let rvx = _hit.vx;
+    let rvy = _hit.vy;
+    let rvz = _hit.vz;
+    if ((_hit.kind === 'station' || _hit.kind === 'ship' || _hit.kind === 'player') && _hit.speed >= 8) {
+      const vOut = rvx * _hit.nx + rvy * _hit.ny + rvz * _hit.nz;
+      const minBounce = Math.min(28, Math.max(10, _hit.speed * 0.38));
+      if (vOut < minBounce) {
+        const kick = minBounce - vOut;
+        rvx += _hit.nx * kick;
+        rvy += _hit.ny * kick;
+        rvz += _hit.nz * kick;
+      }
+    }
+    const n = Math.hypot(rvx, rvy, rvz);
     const oldN = Math.hypot(vx, vy, vz);
-    const dirChanged = n > 1e-4 && (oldN <= 1e-4 || (vx * _hit.vx + vy * _hit.vy + vz * _hit.vz) < 0.995 * oldN * n);
+    const dirChanged = n > 1e-4 && (oldN <= 1e-4 || (vx * rvx + vy * rvy + vz * rvz) < 0.995 * oldN * n);
     if (dirChanged) {
-      _v1.set(_hit.vx / n, _hit.vy / n, _hit.vz / n);
+      _v1.set(rvx / n, rvy / n, rvz / n);
       _q.setFromUnitVectors(NEG_Z, _v1);
       if (Number.isFinite(_q.x)) object.quaternion.copy(_q);
     }
-    if ((live.state.disabled || ai.mode === 'drift') && Number.isFinite(_hit.vx)) {
-      ai.driftVel.set(_hit.vx, _hit.vy, _hit.vz);
+    if ((live.state.disabled || ai.mode === 'drift') && Number.isFinite(rvx)) {
+      ai.driftVel.set(rvx, rvy, rvz);
+    }
+    if (_hit.kind === 'player' && ctx?.ship && !ctx.flags?.docked && !ctx.gate?.jumping) {
+      const pv = ctx.ship.velocity;
+      const relClose = Math.max(
+        _hit.speed,
+        -((vx - (pv?.x || 0)) * _hit.nx + (vy - (pv?.y || 0)) * _hit.ny + (vz - (pv?.z || 0)) * _hit.nz),
+      );
+      const pMass = npcClassMass(ctx.player?.classKey || 'light');
+      const nMass = npcClassMass(live.state?.classKey || live.record?.classKey || 'light');
+      const sumMass = pMass + nMass;
+      const playerRecoil = Math.max(0.25, Math.min(1, nMass / sumMass));
+      const npcRecoil = Math.max(0.04, Math.min(0.85, pMass / sumMass));
+      if (pv && relClose >= 6) {
+        const kick = Math.min(38, Math.max(10, relClose * 0.42 * playerRecoil));
+        pv.x -= _hit.nx * kick;
+        pv.y -= _hit.ny * kick;
+        pv.z -= _hit.nz * kick;
+        if (ctx.ship.travelState && ctx.ship.travelState !== 'off') {
+          clearTravelDrive(ctx, 'hit');
+        }
+      }
+      if (relClose >= PHY.IMPACT_MIN_SPEED) {
+        let alreadyHit = false;
+        if (ctx.events) {
+          for (let ei = 0; ei < ctx.events.length; ei++) {
+            if (ctx.events[ei]?.type === 'bodyHit') { alreadyHit = true; break; }
+          }
+        }
+        if (!alreadyHit) {
+          ctx.emit('bodyHit', { kind: 'ship', speed: relClose, damage: 0 });
+        }
+        live._pendingImpact = { speed: relClose, massRatio: npcRecoil, x: p.x, y: p.y, z: p.z };
+      }
+    } else if ((_hit.kind === 'station' || _hit.kind === 'ship') && _hit.speed >= PHY.IMPACT_MIN_SPEED * 2.2) {
+      live._pendingImpact = { speed: _hit.speed, massRatio: 0.7, x: p.x, y: p.y, z: p.z };
     }
   }
   ai._px = p.x;
@@ -1473,15 +1623,100 @@ function bounceLive(live, dt) {
   ai._pz = p.z;
 }
 
+function segmentEntersSphere(ax, ay, az, bx, by, bz, cx, cy, cz, r) {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const abz = bz - az;
+  const ab2 = abx * abx + aby * aby + abz * abz;
+  let t = 0;
+  if (ab2 > 1e-8) {
+    t = ((cx - ax) * abx + (cy - ay) * aby + (cz - az) * abz) / ab2;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+  }
+  const px = ax + abx * t - cx;
+  const py = ay + aby * t - cy;
+  const pz = az + abz * t - cz;
+  return px * px + py * py + pz * pz < r * r;
+}
+
+function computeStationBypassPoint(pos, gx, gy, gz, stX, stY, stZ, clearR, out) {
+  const sx = pos.x - stX;
+  const sy = pos.y - stY;
+  const sz = pos.z - stZ;
+  const stDist = Math.hypot(sx, sy, sz);
+
+  // Inside the +X docking canyon: exit straight down the open +X centerline
+  // instead of banking sideways into the canyon walls!
+  if (sx > 100 && sx < clearR - 30 && Math.abs(sz) < 190 && Math.abs(sy) < 140) {
+    const outX = stX + clearR + 150;
+    if (gx < stX + clearR || Math.abs(gz - stZ) > 90 || Math.abs(gy - stY) > 70) {
+      return out.set(outX, stY + 14, stZ);
+    }
+    return null;
+  }
+
+  // Inside the mega-station exterior sphere elsewhere: push cleanly outward first.
+  if (stDist < clearR) {
+    let ux = sx;
+    let uy = sy;
+    let uz = sz;
+    if (stDist > 1e-4) {
+      ux /= stDist; uy /= stDist; uz /= stDist;
+    } else {
+      ux = 1; uy = 0; uz = 0;
+    }
+    if (Math.abs(uy) < 0.25) {
+      uy = uy >= 0 ? 0.35 : -0.35;
+      const ul = Math.hypot(ux, uy, uz) || 1;
+      ux /= ul; uy /= ul; uz /= ul;
+    }
+    return out.set(stX + ux * (clearR + 140), stY + uy * (clearR + 140), stZ + uz * (clearR + 140));
+  }
+
+  // Outside clearR, chord to destination clips the mega-station: arc smoothly
+  // around an outer 3D tangent shoulder strictly outside clearR.
+  const usx = sx / stDist;
+  const usy = sy / stDist;
+  const usz = sz / stDist;
+  const gxRel = gx - stX;
+  const gyRel = gy - stY;
+  const gzRel = gz - stZ;
+  const gLen = Math.hypot(gxRel, gyRel, gzRel) || 1;
+  const ugx = gxRel / gLen;
+  const ugy = gyRel / gLen;
+  const ugz = gzRel / gLen;
+  const dot = ugx * usx + ugy * usy + ugz * usz;
+  let px = ugx - dot * usx;
+  let py = ugy - dot * usy;
+  let pz = ugz - dot * usz;
+  const pLen = Math.hypot(px, py, pz);
+  if (pLen >= 0.15) {
+    px /= pLen; py /= pLen; pz /= pLen;
+  } else {
+    // Goal directly behind station: soar smoothly OVER the halo ring.
+    px = 0; py = 1; pz = 0;
+  }
+  const arcR = clearR + 135;
+  let cx = usx * 0.45 + px * 0.85;
+  let cy = usy * 0.45 + py * 0.85 + 0.24;
+  let cz = usz * 0.45 + pz * 0.85;
+  const cLen = Math.hypot(cx, cy, cz) || 1;
+  cx /= cLen; cy /= cLen; cz /= cLen;
+  return out.set(stX + cx * arcR, stY + cy * arcR, stZ + cz * arcR);
+}
+
+const _bypassAim = new THREE.Vector3();
+
 /**
- * Frame-only station hold when a route/loiter dest is inside the D5 cylinder.
- * Does not write record.route. Missing writer or bag keeps dest.
+ * Frame-only station hold & mega-station canyon-exit / orbital bypass so NPCs
+ * leaving or transiting past a mega-station never bank into the dock walls or
+ * clip through orbital rings.
  */
 function writeFrameHold(live, dest, out) {
   if (!live || !dest || !out) return dest;
   const ai = live.ai;
-  if (!ai || (ai.mode !== 'route' && ai.mode !== 'loiter')) return dest;
-  if (live.role === 'player') return dest;
+  if (!ai || live.role === 'player') return dest;
   const bag = _bodies;
   if (!bag || !bag.items || !bag.count) return dest;
   const object = live.object;
@@ -1499,20 +1734,65 @@ function writeFrameHold(live, dest, out) {
   if (!station) return dest;
   const pos = object.position;
   const rad = npcRadius(live);
-  const how = stationKeepOutHits(dest.x, dest.y, dest.z, pos.x, pos.y, pos.z, rad, station);
-  if (how !== 1 && how !== 2) return dest;
-  if (!stationCylHits(dest.x, dest.y, dest.z, rad, station)) return dest;
-  if (live.role === 'miner') {
-    if (typeof minerHoldFromStation !== 'function') return dest;
-    minerHoldFromStation(station, pos, rad, out);
-  } else if (typeof writeStationHold === 'function') {
-    const classKey = live.state && live.state.classKey;
-    writeStationHold(out, station, classKey, pos);
-  } else {
+  const stOuter = station.collider && station.collider.outerRadius > 0
+    ? (station.collider.outerRadius * (station.collider.scale || 1))
+    : (PHY.STATION_EXTERIOR_RADIUS || PHY.STATION_CYL_RADIUS);
+  const clearR = Math.max(PHY.STATION_EXTERIOR_RADIUS || 0, stOuter + rad + 24);
+
+  // If destination itself sits inside the mega-station superstructure, push it
+  // to the clean exterior holding radius first (for route/loiter modes).
+  let goal = dest;
+  if (ai.mode === 'route' || ai.mode === 'loiter') {
+    const dDest = Math.hypot(dest.x - station.x, dest.y - station.y, dest.z - station.z);
+    if (dDest < clearR || stationCylHits(dest.x, dest.y, dest.z, rad, station)) {
+      if (live.role === 'miner' && typeof minerHoldFromStation === 'function') {
+        minerHoldFromStation(station, pos, rad, out);
+        goal = out;
+      } else if (typeof writeStationHold === 'function') {
+        const classKey = live.state && live.state.classKey;
+        writeStationHold(out, station, classKey, pos);
+        goal = out;
+      }
+    }
+  }
+
+  // Canyon-exit & 3D orbital bypass whenever the ship is inside clearR or its
+  // chord to `goal` passes through the mega-station exterior envelope.
+  // Skip the wide 135u kick-out when approaching an already-clear exterior hold
+  // point (e.g., fencing pirate or docking miner settling on minerHoldFromStation)
+  // or when flying radially outward away from the station toward that hold point.
+  const stDist = Math.hypot(pos.x - station.x, pos.y - station.y, pos.z - station.z);
+  const gdx = goal.x - station.x;
+  const gdy = goal.y - station.y;
+  const gdz = goal.z - station.z;
+  const dGoal = Math.hypot(gdx, gdy, gdz);
+  const baseR = Math.max(PHY.STATION_CYL_RADIUS, PHY.STATION_EXTERIOR_RADIUS || 0);
+  const goalIsExteriorHold = dGoal >= baseR + rad;
+  const distToGoal = Math.hypot(goal.x - pos.x, goal.y - pos.y, goal.z - pos.z);
+  const outwardToGoal = goalIsExteriorHold && stDist > 1e-4 && dGoal > stDist
+    && ((pos.x - station.x) * gdx + (pos.y - station.y) * gdy + (pos.z - station.z) * gdz) >= 0.85 * stDist * dGoal;
+  const innerClearR = Math.max(PHY.STATION_CYL_RADIUS + rad + 24, baseR + rad);
+  const settlingAtExteriorHold = goalIsExteriorHold && dGoal > innerClearR && stDist >= innerClearR
+    && !segmentEntersSphere(pos.x, pos.y, pos.z, goal.x, goal.y, goal.z, station.x, station.y, station.z, innerClearR);
+  if (!outwardToGoal && !settlingAtExteriorHold && (stDist < clearR || segmentEntersSphere(
+    pos.x, pos.y, pos.z,
+    goal.x, goal.y, goal.z,
+    station.x, station.y, station.z, clearR,
+  ))) {
+    const bp = computeStationBypassPoint(
+      pos, goal.x, goal.y, goal.z,
+      station.x, station.y, station.z, clearR, _bypassAim,
+    );
+    if (bp && Number.isFinite(bp.x) && Number.isFinite(bp.y) && Number.isFinite(bp.z)) {
+      out.set(bp.x, bp.y, bp.z);
+      return out;
+    }
+  }
+
+  if (goal === out && (!Number.isFinite(out.x) || !Number.isFinite(out.y) || !Number.isFinite(out.z))) {
     return dest;
   }
-  if (!Number.isFinite(out.x) || !Number.isFinite(out.y) || !Number.isFinite(out.z)) return dest;
-  return out;
+  return goal;
 }
 
 /** Rotate toward target and advance along -Z. Returns distance to target. */
@@ -1538,19 +1818,29 @@ function steer(object, targetPos, speed, turnRate, dt) {
  */
 function steerLive(live, targetPos, speed, dt, turnRate) {
   let dest = targetPos;
+  let effSpeed = speed;
   if (_phyOn) {
     dest = writeFrameHold(live, targetPos, _aimAvoid);
     dest = applyAvoidBias(live, dest, _aimAvoid);
+    if (live.avoidHits > 0) {
+      const cls = live.state?.classKey;
+      const creep = SHIP_CLASSES[cls]?.creep ?? 22;
+      const dot = facingDot(live.object, dest);
+      if (dot < 0.72) effSpeed = Math.min(effSpeed, Math.max(creep, effSpeed * 0.45));
+    }
   }
   const aim = dest;
   const engTurnMult = subsystemStatus(live.state, 'engine') === 'dmg' ? 0.75 : 1;
+  const useHoverTurn = live.avoidHits > 0 && facingDot(live.object, aim) < 0.65;
   const rate = Number.isFinite(turnRate) && turnRate > 0
     ? turnRate
-    : turnRateFor(live.state.classKey, speed) * engTurnMult;
-  const dist = steer(live.object, aim, speed, rate, dt);
+    : (useHoverTurn
+      ? hoverTurnRateFor(live.state.classKey, effSpeed) * engTurnMult
+      : turnRateFor(live.state.classKey, effSpeed) * engTurnMult);
+  const dist = steer(live.object, aim, effSpeed, rate, dt);
   _fwd.copy(NEG_Z).applyQuaternion(live.object.quaternion);
   const vel = live.ai && live.ai.velocity;
-  if (vel && typeof vel.copy === 'function') vel.copy(_fwd).multiplyScalar(speed);
+  if (vel && typeof vel.copy === 'function') vel.copy(_fwd).multiplyScalar(effSpeed);
   return dist;
 }
 
@@ -1932,11 +2222,12 @@ function dockMiner(live, now) {
   rec.dwellUntil = now + 30 + Math.random() * 30;
 }
 
-/** Station hold outside the cylinder. Writes out. Never aims through the pad. */
+/** Station hold outside the mega-station exterior. Writes out. Never aims through the pad. */
 export function minerHoldFromStation(station, livePos, hullR, out) {
   if (!out || !station) return out;
   const hull = Number.isFinite(hullR) && hullR > 0 ? hullR : 0;
-  const pad = PHY.STATION_CYL_RADIUS + hull + MINER_HOLD_PAD;
+  const baseR = Math.max(PHY.STATION_CYL_RADIUS, PHY.STATION_EXTERIOR_RADIUS || 0);
+  const pad = baseR + hull + MINER_HOLD_PAD;
   let ox = 0;
   let oz = 0;
   if (livePos) {
@@ -5037,7 +5328,7 @@ export function initNpc(ctx) {
         if (st.disabled) {
           ai.resolveBoost = 0; // stand-down: a disabled hull drops the bluff sting (updateResolve never runs here)
           updateDisabled(live, stepDt, now, reducedMotion);
-          if (_phyOn) bounceLive(live, stepDt);
+          if (_phyOn) bounceLive(ctx, live, stepDt);
           const disRig = live.object.userData?.turretRig;
           if (disRig && nearPlayer) {
             for (let mi = 0; mi < disRig.mounts.length; mi++) {
@@ -5093,7 +5384,7 @@ export function initNpc(ctx) {
           default:
             updateLoiter(live, stepDt);
         }
-        if (_phyOn) bounceLive(live, stepDt);
+        if (_phyOn) bounceLive(ctx, live, stepDt);
         // Slew visible NPC turret mounts toward their live attack target (or smoothly back to rest).
         const npcRig = live.object.userData?.turretRig;
         if (npcRig && nearPlayer) {

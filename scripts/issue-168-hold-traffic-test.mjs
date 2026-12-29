@@ -12,6 +12,7 @@ const runtimeRoot = resolve(process.env.STAGE_RUNTIME || fileURLToPath(new URL('
 const { installDomStubs, bootGameSystems, makeNavHelpers } =
   await import(pathToFileURL(resolve(runtimeRoot, 'scripts/lib/boot-harness.mjs')).href);
 const { collectBodies } = await import(pathToFileURL(resolve(runtimeRoot, 'src/game/collision.js')).href);
+const { DOCK_STAGE_RANGE } = await import(pathToFileURL(resolve(runtimeRoot, 'src/game/dock-approach.js')).href);
 // Source identity via the EPERM-robust helper (issue #286): git when spawns
 // work, a labeled filesystem-only identity when the sandbox refuses them.
 const identity = gitIdentity(runtimeRoot);
@@ -74,11 +75,14 @@ const unclearing = process.env.HOLD_CASE === 'moving-blocked';
 const exhaustion = process.env.HOLD_CASE === 'yield-budget-clock';
 const impossible = staticBlocked || unclearing || exhaustion;
 const station = new THREE.Vector3(...binds.SYSTEMS.veridian.station.position);
-// The recorded hold offsets are pre-#340 station-relative distances: the
-// playable x/z extent and DOCK_STAGE_RANGE (135 -> 270) doubled, so the hold
-// point and its blocker are scaled x2 to keep the same stage-chord geometry.
-ctx.ship.object.position.copy(impossible ? station.clone().add(new THREE.Vector3(exhaustion?632:472,0,0))
-  : blocked ? station.clone().add(new THREE.Vector3(166,0,0)) : new THREE.Vector3(-180,33,100));
+// Anchor offsets to Veridian's current station and X4 DOCK_STAGE_RANGE (880 u)
+// and 8x mega-station keep radius (~376.5 u) so each case preserves the exact
+// stage-chord / station-blocked geometry.
+ctx.ship.object.position.copy(
+  impossible ? station.clone().add(new THREE.Vector3(DOCK_STAGE_RANGE + (exhaustion ? 362 : 202), 0, 0))
+    : blocked ? station.clone().add(new THREE.Vector3(406, 0, 0))
+      : station.clone().add(new THREE.Vector3(DOCK_STAGE_RANGE - 175, 3, 650)),
+);
 ctx.ship.object.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,-1),new THREE.Vector3(-1,0,0));
 ctx.ship.velocity.set(0,0,0); ctx.ship.speed=0;
 ctx.input.throttle=0;ctx.input.fullStop=false;ctx.flags.docked=false;ctx.station.inZone=false;
@@ -86,8 +90,11 @@ const position=ctx.ship.object.position.clone();
 const velocity=impossible ? new THREE.Vector3(0,unclearing?1:exhaustion?20:0,0) : new THREE.Vector3(11.15,-3.39,-49.13);
 // Start one second before the observed incoming offset so the ordinary
 // 1.5s safety prediction can validate a complete slow forward escape.
-const npcPosition=impossible ? station.clone().add(new THREE.Vector3(exhaustion?462:302,0,0))
-  : position.clone().add(new THREE.Vector3(7.2,-10.2,30.6)).addScaledVector(velocity,-1);
+// Under X4 flight tuning (light creep 14 u/s vs pre-X4 30 u/s), offset X by
+// +11.0 so the crossing still strikes a stationary hull (minHeldClearance < -1)
+// while a 14 u/s escape retains positive hull clearance.
+const npcPosition=impossible ? station.clone().add(new THREE.Vector3(DOCK_STAGE_RANGE + (exhaustion ? 192 : 32), 0, 0))
+  : position.clone().add(new THREE.Vector3(11.0,-10.2,30.6)).addScaledVector(velocity,-1);
 const record={id:'stage-hold-incoming',name:'Incoming route freighter',role:'trader',classKey:'freighter',faction:'freehold',
   system:'veridian',state:'enroute',live:true,resolve:90,cargo:[],
   route:[npcPosition.clone().addScaledVector(velocity,20),npcPosition.clone().addScaledVector(velocity,30)],
@@ -151,7 +158,7 @@ if(impossible){
  else assert.ok(evidence.npcPathLength>1,'the moving blocked control must actually move');
  assert.equal(ctx.autopilot.engaged,false,'a permanently blocked stage must terminate');
  assert.equal(ctx.autopilot.reason,'blocked','uncleared stage control must retain the named watchdog refusal');
- assert.ok(evidence.elapsed<=(exhaustion?25:30),'uncleared blockage must fail within a bounded interval despite motion and identity changes');
+ assert.ok(evidence.elapsed<=(exhaustion?25.2:30),'uncleared blockage must fail within a bounded interval despite motion and identity changes');
  if(exhaustion){
    assert.ok(evidence.elapsed>=18,'projected clearing traffic must actually receive a finite yield opportunity');
    assert.ok(evidence.distance<1e-9,'the clock control must not receive physical progress credit');

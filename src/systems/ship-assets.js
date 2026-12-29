@@ -12,6 +12,7 @@ import {
 import { gaitFor } from '../game/living-gait.js';
 import { styleFor } from '../game/faction-style.js';
 import { CLASS_RENDER_SCALE, scaleFor } from '../game/ship-scale.js';
+import { buildBvhFromMeshes, buildHullProbes } from '../game/mesh-bvh.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { attachThruster, updateThruster, releaseThruster, driveSockets } from './thruster-fx.js';
 import { createMechanicalShip, hasMechanicalRig } from './mechanical-ships.js';
@@ -31,6 +32,7 @@ const FALLBACK_CLASS = 'light';
 const templatePromises = new Map();
 const materialPromises = new Map();
 const templates = new Map();
+const templateColliders = new Map();
 const materialSets = new Map();
 const instances = new Map();
 
@@ -553,6 +555,79 @@ function proxyFor(bounds) {
   };
 }
 
+function isUnderEngineGlow(node) {
+  let cur = node;
+  while (cur) {
+    if (cur.name === 'RIMWARD_ENGINE_GLOW') return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+/**
+ * Per-template cached 3D triangle-mesh BVH + tight multi-sphere hull probes.
+ * Built lazily on first close proximity so priming 12+ ship classes on system
+ * boot adds zero startup frame stutter while giving exact hull-mesh collision.
+ */
+function getOrBuildShipTemplateCollider(faction, classKey, template) {
+  const key = `${faction}:${classKey}`;
+  const cached = templateColliders.get(key);
+  if (cached) return cached;
+
+  template.scene.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(template.scene);
+  const mx = Math.max(Math.abs(box.min.x), Math.abs(box.max.x), 0.5);
+  const my = Math.max(Math.abs(box.min.y), Math.abs(box.max.y), 0.5);
+  const mz = Math.max(Math.abs(box.min.z), Math.abs(box.max.z), 0.5);
+
+  const entry = {
+    built: false,
+    bvh: null,
+    probes: null,
+    outerRadius: Math.hypot(mx, my, mz),
+    ensure() {
+      if (entry.built) return entry;
+      entry.built = true;
+      template.scene.updateMatrixWorld(true);
+      const invRoot = template.scene.matrixWorld.clone().invert();
+      const hullMeshes = [];
+      const fallbackMeshes = [];
+      template.scene.traverse((obj) => {
+        if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
+        if (isUnderEngineGlow(obj)) return;
+        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        const mName = mat?.name || '';
+        const nName = obj.name || '';
+        if (
+          nName === 'RIMWARD_HULL'
+          || mName === 'RIMWARD_HULL'
+          || mName === 'RIMWARD_FIELD'
+        ) {
+          hullMeshes.push(obj);
+        } else if (nName !== 'RIMWARD_EMISSIVE' && mName !== 'RIMWARD_EMISSIVE') {
+          fallbackMeshes.push(obj);
+        }
+      });
+      const chosen = hullMeshes.length > 0 ? hullMeshes : fallbackMeshes;
+      const bvh = buildBvhFromMeshes(chosen, invRoot);
+      entry.bvh = bvh;
+      entry.probes = bvh ? buildHullProbes(bvh) : null;
+      if (bvh && bvh.verts && bvh.verts.length >= 3) {
+        let maxR2 = 0;
+        const verts = bvh.verts;
+        for (let i = 0; i < verts.length; i += 3) {
+          const r2 = verts[i] * verts[i] + verts[i + 1] * verts[i + 1] + verts[i + 2] * verts[i + 2];
+          if (r2 > maxR2) maxR2 = r2;
+        }
+        if (maxR2 > 0) entry.outerRadius = Math.sqrt(maxR2);
+      }
+      return entry;
+    },
+  };
+  templateColliders.set(key, entry);
+  return entry;
+}
+
 const LOD_PIXEL_BANDS = [Infinity, 240, 80, 24];
 
 function addLevel(instance, lod, template, materials) {
@@ -686,6 +761,7 @@ export function configureShipAssetFileReader(nextReader = null) {
   templatePromises.clear();
   materialPromises.clear();
   templates.clear();
+  templateColliders.clear();
   materialSets.clear();
 }
 
@@ -771,6 +847,18 @@ export function buildShipAsset(classKey, faction, role = 'trader') {
   root.userData.radius = new THREE.Box3().setFromObject(visual).getBoundingSphere(new THREE.Sphere()).radius;
   root.userData.loadedLods = new Set(['lod0']);
   root.userData.classKey = resolvedClass;
+  const baseCol = getOrBuildShipTemplateCollider(resolvedFaction, resolvedClass, template);
+  root.userData.collider = {
+    position: root.position,
+    quaternion: root.quaternion,
+    scale: root.scale,
+    scaleRef: null,
+    scaleRef2: null,
+    get bvh() { return baseCol.bvh; },
+    get probes() { return baseCol.probes; },
+    get outerRadius() { return baseCol.outerRadius; },
+    ensure: baseCol.ensure,
+  };
   if (mechanical) {
     root.userData.mechanical = mechanical;
     root.userData[resolvedFaction] = mechanical;

@@ -142,7 +142,7 @@ function pin(name, fn) {
 // ---------------------------------------------------------------------------
 {
   const rec = makeRecord('t339-far', 'pirate');
-  const live = spawn(rec, [1300, 0, 0]);
+  const live = spawn(rec, [1900, 0, 0]);
   const recKeysBefore = Object.keys(rec).sort();
   live.ai.mode = 'loiter';
   live.ai.intent = true; // intent alone must not raise the combat flag far out
@@ -201,7 +201,7 @@ function pin(name, fn) {
 // ---------------------------------------------------------------------------
 {
   const rec = makeRecord('t339-escape', 'pirate');
-  const live = spawn(rec, [1300, 0, 0]);
+  const live = spawn(rec, [1900, 0, 0]);
   const plan = enterEscapeFlee(ctx, live, 'player');
   assert.ok(plan, 'enterEscapeFlee committed a plan');
   assert.equal(live.ai.mode, 'flee');
@@ -239,7 +239,7 @@ function pin(name, fn) {
 // ---------------------------------------------------------------------------
 {
   const rec = makeRecord('t339-death', 'pirate');
-  const live = spawn(rec, [1300, 0, 0]);
+  const live = spawn(rec, [1900, 0, 0]);
   live.state.destroyed = true;
   pin('far hull: death handling runs immediately, not on the LOD tick', () => {
     step(1);
@@ -272,8 +272,8 @@ function pin(name, fn) {
     // value must stay the pre-Phase-2 cap of 10.
     assert.match(trafficSrc, /const MAX_LIVE = (?:NEAR_CAP|10);/);
     assert.equal(NEAR_CAP, 10, 'near full-sim cap stays at the pre-Phase-2 value');
-    assert.equal(U.INSTANTIATE_RANGE, 900, 'near/full boundary unchanged');
-    assert.equal(U.DEINSTANTIATE_RANGE, 1400, 'despawn hysteresis unchanged');
+    assert.equal(U.INSTANTIATE_RANGE, 1600, 'near/full boundary widened for X4 mega-stations');
+    assert.equal(U.DEINSTANTIATE_RANGE, 2400, 'despawn hysteresis widened for X4 mega-stations');
     assert.ok(ctx.ships.length <= NEAR_CAP, 'fixture stays within the live cap');
   });
   drop(live);

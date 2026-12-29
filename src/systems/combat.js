@@ -23,6 +23,7 @@ import { worldInterceptTime } from '../game/los-close.js';
 import { patrolEscalationProfile } from '../game/piracy-balance.js';
 import { isKillContractQuarry } from '../game/prize.js';
 import { berthHeld } from './overlay-policy.js';
+import { isTravelActive, clearTravelDrive } from '../game/travel-drive.js';
 import { scareDamageTotal, recordScareDamage } from '../game/first-scare.js';
 import { escapePublicIdentity } from '../game/npc-escape.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
@@ -1249,6 +1250,7 @@ export function initCombat(ctx) {
   beamGlow.name = 'mine-glow';
   beamGlow.scale.set(0.8, 0.8, 1);
   beamGlow.visible = false;
+  beamGlow.frustumCulled = false;
   scene.add(beamGlow);
 
   // Upgrade mining beam with animated HDR plasma-lance shader + pooled sheath,
@@ -3098,13 +3100,28 @@ export function initCombat(ctx) {
       if (_tmp.lengthSq() < 1e-6) _dir.copy(_fwd);
       else _dir.copy(_tmp).normalize();
     } else {
-      reticleAimPoint(ctx, laserRange, _aim);
+      // Extend the chase-camera reticle ray by the camera-to-nose offset so
+      // third-person parallax never cuts off rocks within full laser reach.
+      const camPad = ctx.camera && ctx.camera.position
+        ? Math.min(80, ctx.camera.position.distanceTo(_nose))
+        : 24;
+      const aimHit = reticleAimPoint(ctx, laserRange + camPad, _aim);
       _dir.subVectors(_aim, _nose);
       if (_dir.lengthSq() < 1e-6) _dir.copy(_fwd);
       else _dir.normalize();
-      // Locked rock / Unknowable still pulls if it sits in the reticle cone.
+      // If the reticle ray hit a live rock within laser range, keep the chin
+      // laser converged cleanly onto that boulder despite camera parallax.
+      const aimedRock = !!(aimHit && aimHit.position && !aimHit.object && !aimHit.lockKind
+        && aimHit.radius > 0 && aimHit.ore > 0 && rockList && rockList.indexOf(aimHit) >= 0);
       const rockPull = !!(t && t.position && !t.object && !t.lockKind && rockListed);
-      if (rockPull) {
+      if (aimedRock) {
+        _tmp.subVectors(aimHit.position, _nose);
+        const d = _tmp.length();
+        if (d > 1e-3 && d - aimHit.radius <= laserRange) {
+          _tmp.divideScalar(d);
+          if (_tmp.dot(_dir) > 0.94) _dir.copy(_tmp);
+        }
+      } else if (rockPull) {
         _tmp.subVectors(t.position, _nose);
         const d = _tmp.length();
         if (d > 1e-3 && _tmp.divideScalar(d).dot(_dir) > CONVERGE_DOT) _dir.copy(_tmp);
@@ -3112,6 +3129,26 @@ export function initCombat(ctx) {
         _tmp.subVectors(t.object.position, _nose);
         const d = _tmp.length();
         if (d > 1e-3 && _tmp.divideScalar(d).dot(_dir) > CONVERGE_DOT) _dir.copy(_tmp);
+      } else if (rockList && rockList.length > 0) {
+        // Gentle magnetism to the nearest live rock sitting right inside the
+        // player's aiming reticle cone (even without pressing T/V first).
+        let snapRock = null;
+        let snapDot = CONVERGE_DOT;
+        for (let i = 0; i < rockList.length; i++) {
+          const a = rockList[i];
+          if (!a || !(a.radius > 0) || !(a.ore > 0)) continue;
+          _tmp.subVectors(a.position, _nose);
+          const d = _tmp.length();
+          if (d <= 1e-3 || d - a.radius > laserRange) continue;
+          const dot = _tmp.dot(_dir) / d;
+          if (dot > snapDot) {
+            snapDot = dot;
+            snapRock = a;
+          }
+        }
+        if (snapRock) {
+          _dir.subVectors(snapRock.position, _nose).normalize();
+        }
       }
     }
     // Closest hit along the beam among rocks and Unknowable fields.
@@ -3884,6 +3921,67 @@ export function initCombat(ctx) {
         }
       }
 
+      // 1b-ii. Reciprocal NPC collision impact damage (ship-vs-ship / high-speed
+      // station ram). Applies real shield/hull impact damage + FX without falsely
+      // tagging environmental hull contact as weapons fire.
+      const applyNpcBodyImpact = (npc, speed, massRatio, hitX, hitY, hitZ) => {
+        if (!npc?.object || !npc.state || npc.state.destroyed) return;
+        if (isUnknowable(npc.state.faction)) return;
+        if (!(speed >= PHY.IMPACT_MIN_SPEED)) return;
+        if (now - (npc._lastBodyImpactAt ?? -999) < IMPACT_GAP) return;
+        npc._lastBodyImpactAt = now;
+        const mult = Math.max(0.25, Math.min(1.5, (Number.isFinite(massRatio) ? massRatio : 0.7) * 1.4));
+        const damage = speed * PHY.IMPACT_SCREEN_PER_U * mult;
+        const shielded = npc.state.screen > 0 || npc.state.shell > 0;
+        const events = applyHit(npc.state, { damage, family: 'impact', facet: 'fore', now });
+        let shieldBrokeLayer = null;
+        for (let j = 0; j < events.length; j++) {
+          const ev = events[j];
+          if (ev.type === 'shieldDown') {
+            emitShieldDown(ev.layer, { ship: npc });
+            shieldBrokeLayer = ev.layer;
+          } else if (ev.type === 'engineOut') ctx.emit('engineOut', { ship: npc });
+          else if (ev.type === 'subsysOut') ctx.emit('subsysOut', { ship: npc, part: ev.part });
+          else if (ev.type === 'disabled') ctx.emit('npcDisabled', { ship: npc });
+          else if (ev.type === 'destroyed') ctx.emit('npcDestroyed', { ship: npc });
+        }
+        const hostPos = npc.object.position;
+        const fxPos = isFiniteVec3(hitX, hitY, hitZ)
+          ? _tmp.set(hitX, hitY, hitZ)
+          : hostPos;
+        if (hostPos && isFiniteVec3(fxPos.x, fxPos.y, fxPos.z)) {
+          try {
+            spawnHitFx(fxPos, 'impact', shielded, npc.object);
+            if (shielded) {
+              fx.triggerShieldHit(npc.object, npc.state, fxPos, FAMILY_COLORS.energy, false);
+              if (shieldBrokeLayer) fx.triggerShieldBreak(npc.object, npc.state, shieldBrokeLayer, false);
+            } else {
+              fx.triggerHullFlinch(npc.object, npc.state, fxPos, null, damage);
+              fx.triggerHullBreach(fxPos, null, npc.object, 'impact', damage, false);
+            }
+            if (npc.state.destroyed) {
+              parkMarksOnHost(npc.object);
+              parkRipplesOnHost(npc.object);
+              fx.parkOnHost(npc.object);
+            }
+          } catch { /* skip FX; never freeze */ }
+        }
+      };
+      if (ctx.ship && ctx.ship._impactNpc) {
+        const imp = ctx.ship._impactNpc;
+        ctx.ship._impactNpc = null;
+        if (!hold) applyNpcBodyImpact(imp.ship, imp.speed, imp.massRatio, imp.x, imp.y, imp.z);
+      }
+      if (!hold && ctx.ships) {
+        for (let i = 0; i < ctx.ships.length; i++) {
+          const s = ctx.ships[i];
+          if (!s || !s._pendingImpact) continue;
+          const imp = s._pendingImpact;
+          s._pendingImpact = null;
+          applyNpcBodyImpact(s, imp.speed, imp.massRatio, imp.x, imp.y, imp.z);
+        }
+      }
+
       // 1c. Star heat / lethal core. Skip while jumping; docked already returned.
       if (player && !player.destroyed && !hold && !ctx.gate?.jumping && playerObj) {
         // Live star only. Scoped harness ctxs copy SYSTEMS but never
@@ -3976,6 +4074,9 @@ export function initCombat(ctx) {
         if (amMine) {
           fireState.beamOn = updateMining(dt, playerObj, bestFittedMiningMod(ctx), null, false);
         } else if (ctx.input.fireHeld) {
+          if (isTravelActive(ctx)) {
+            clearTravelDrive(ctx, 'weapons');
+          } else {
           const row = mountedRowForFit(ctx);
           const g = ctx.input.weaponGroup | 0;
           if (row && row.fit && typeof row.fit === 'object') {
@@ -4025,6 +4126,7 @@ export function initCombat(ctx) {
                 }
               }
             }
+          }
           }
         }
       }

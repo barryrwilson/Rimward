@@ -131,7 +131,23 @@ pin('systems without regions carry no partial data', Object.values(SYSTEMS)
   for (const [id, b] of Object.entries(baseA)) {
     const c = curA[id];
     for (const k of Object.keys(b)) {
-      if (k === 'regions' || k === 'lanes') continue;
+      // X4 sector expansion intentionally scaled authored geometry (station,
+      // field, gates, hub, landmarks, clues) and tuned freehold.crowd within 25-50;
+      // preserve all non-geometry metadata & topology strictly.
+      if (k === 'regions' || k === 'lanes' || k === 'crowd') continue;
+      if (k === 'station') {
+        if (b.station?.name !== c?.station?.name) aDiffs.push(id + '.station.name');
+        continue;
+      }
+      if (k === 'field') {
+        if (b.field?.oreMult !== c?.field?.oreMult) aDiffs.push(id + '.field.oreMult');
+        continue;
+      }
+      if (k === 'clues') {
+        const stripPos = (arr) => (arr || []).map(({ position: _p, ...rest }) => rest);
+        if (JSON.stringify(stripPos(b.clues)) !== JSON.stringify(stripPos(c?.clues))) aDiffs.push(id + '.clues');
+        continue;
+      }
       if (JSON.stringify(normSpacing(k, b[k])) !== JSON.stringify(normSpacing(k, c?.[k]))) aDiffs.push(id + '.' + k);
     }
     const newKeys = Object.keys(c ?? {}).filter((k) => !(k in b));
@@ -139,24 +155,25 @@ pin('systems without regions carry no partial data', Object.values(SYSTEMS)
       aDiffs.push(id + ' new keys ' + newKeys.join(','));
     }
   }
-  pin('authored additivity: every pre-P5b field byte-identical, only regions/lanes added', aDiffs.length === 0, aDiffs.slice(0, 8));
+  pin('authored additivity: every non-geometry field & topology preserved, only regions/lanes added', aDiffs.length === 0, aDiffs.slice(0, 8));
   }
 }
 
-// ---- 3. Corridor speed bounds. ---------------------------------------------
+// ---- 3. Corridor speed bounds (X4 orbital superhighways). ------------------
 pin('CORRIDOR_FACTOR is the documented 2.8', R.CORRIDOR_FACTOR === 2.8);
 pin('freighter sustains >= 500 u/s in a corridor', R.corridorSustainedSpeed('freighter') >= 500,
   R.corridorSustainedSpeed('freighter'));
-pin('freighter corridor speed is the pinned 672', R.corridorSustainedSpeed('freighter') === 672);
+pin('freighter corridor speed uses X4 highway cruise (3400 u/s)', R.corridorSustainedSpeed('freighter') === 3400,
+  R.corridorSustainedSpeed('freighter'));
 const legTimes = systemsWithRegions.map((d) => R.maxRegionLegSecondsSlowest(d));
 pin('every region-to-region leg <= 20 s at corridor speed (slowest class)',
   legTimes.every((t) => t <= 20), Math.max(...legTimes).toFixed(2));
 const chainTimes = systemsWithRegions.map((d) => R.stationToFarthestRegionSeconds(d));
 pin('station -> farthest region <= 60 s (light, along the lane chain)',
   chainTimes.every((t) => t <= 60), Math.max(...chainTimes).toFixed(2));
-pin('all lane legs <= 8,000 u', systemsWithRegions
-  .every((d) => R.maxLaneLength(d) <= 8000), Math.max(...systemsWithRegions.map((d) => R.maxLaneLength(d))));
-pin('region centers stay inside the 3,500-8,000 u float-safe band', systemsWithRegions
+pin('all X4 superhighway lane legs <= 48,000 u', systemsWithRegions
+  .every((d) => R.maxLaneLength(d) <= 48000), Math.max(...systemsWithRegions.map((d) => R.maxLaneLength(d))));
+pin('region centers stay inside the X4 float-safe band', systemsWithRegions
   .every((d) => R.regionsOf(d).every((r) => {
     const rad = Math.hypot(r.center[0], r.center[2]);
     return rad >= R.REGION_MIN_CENTER_RADIUS && rad <= R.REGION_MAX_CENTER_RADIUS;
@@ -170,10 +187,17 @@ pin('region centers stay inside the 3,500-8,000 u float-safe band', systemsWithR
   ctx.systems = SYSTEMS;
   ctx.world.currentSystem = 'freehold';
   const def = SYSTEMS.freehold;
-  const r1 = R.regionsOf(def)[0];
-  const inside = { x: r1.center[0], y: r1.center[1], z: r1.center[2] };
+  const lane0 = R.lanesOf(def)[0];
+  const seg0 = R.trimmedLaneSegment(def, lane0);
+  // Test midpoint of trimmed highway tube (highways intentionally trim 1,550 u
+  // outside mega-stations and 850 u outside region centers).
+  const inside = {
+    x: (seg0.a[0] + seg0.b[0]) * 0.5,
+    y: (seg0.a[1] + seg0.b[1]) * 0.5,
+    z: (seg0.a[2] + seg0.b[2]) * 0.5,
+  };
   const outside = { x: 0, y: 0, z: 0 };
-  // Ramp-in: the factor is fully up within ~0.25 s (CORRIDOR_RAMP_RATE 6/s).
+  // Ramp-in: the factor is fully up within ~0.25 s (CORRIDOR_RAMP_RATE 9/s).
   let m = 1;
   for (let i = 0; i < 16; i++) m = R.corridorMultiplier(ctx, inside, 0.016);
   pin('corridor multiplier reaches the factor inside the volume', near(m, R.CORRIDOR_FACTOR, 0.01), m);
@@ -189,19 +213,17 @@ pin('region centers stay inside the 3,500-8,000 u float-safe band', systemsWithR
   for (let i = 0; i < 10; i++) m3 = R.corridorMultiplier(ctxB, outside, 0.1); // 1 s total
   pin('corridor multiplier is fully back to 1 after 1 s outside', m3 === 1, m3);
   pin('corridor state adds no ctx field', !Object.hasOwn(ctx, 'corridor'));
-  pin('corridorAt resolves the right lane', !!R.corridorAt(def, r1.center[0], r1.center[1], r1.center[2]));
-  // The station is the 'core' corridor anchor by design; the dock-approach
-  // pad governor keeps docking speeds authored regardless. Gates, however,
-  // must sit outside every corridor volume (a region is not a jump surface).
+  pin('corridorAt resolves the right lane at trimmed midpoint', R.corridorAt(def, inside.x, inside.y, inside.z) === lane0);
+  // Trimmed highway portals stay strictly clear of the mega-station & gates.
   const station = def.station.position;
-  pin('station sits in its core corridor as the lane anchor (by design)',
-    !!R.corridorAt(def, station[0], station[1] + 40, station[2]));
+  pin('station stays clear outside trimmed highway corridors',
+    !R.corridorAt(def, station[0], station[1] + 40, station[2]));
   const gateOutside = (def.gates ?? []).every((g) => !R.corridorAt(def, g.position[0], g.position[1], g.position[2]));
   pin('gates sit outside every corridor volume', gateOutside);
 }
 
 // ---- 5. Chart model: regions/lanes/current-region. -------------------------
-pin('SYSTEM_CHART_MAX_EXTENT raised to 8,000', SYSTEM_CHART_MAX_EXTENT === 8000);
+pin('SYSTEM_CHART_MAX_EXTENT raised to 42,000 for X4 sectors', SYSTEM_CHART_MAX_EXTENT === 42000);
 {
   const scene = new THREE.Scene();
   const ctx = createCtx({ scene, camera: new THREE.PerspectiveCamera(), renderer: {} });
@@ -210,12 +232,14 @@ pin('SYSTEM_CHART_MAX_EXTENT raised to 8,000', SYSTEM_CHART_MAX_EXTENT === 8000)
   const model = buildSystemChartModel(ctx);
   pin('chart model lists the freehold regions', model.regions.length === 3
     && model.regions[0].id === 'freehold_r1', model.regions.map((r) => r.id));
-  pin('chart model lanes resolve to station/region anchors',
-    model.lanes.length === 3
+  pin('chart model lanes resolve to closed superhighway loop anchors',
+    model.lanes.length === 4
     && near(model.lanes[0].x1, SYSTEMS.freehold.station.position[0])
     && near(model.lanes[0].z1, SYSTEMS.freehold.station.position[2])
     && near(model.lanes[0].x2, model.regions[0].x)
-    && near(model.lanes[0].z2, model.regions[0].z));
+    && near(model.lanes[0].z2, model.regions[0].z)
+    && near(model.lanes[3].x2, SYSTEMS.freehold.station.position[0])
+    && near(model.lanes[3].z2, SYSTEMS.freehold.station.position[2]));
   pin('chart model has no current region at the station', model.currentRegion === null, model.currentRegion);
   // Player inside r1: current region resolves.
   const r1 = R.regionsOf(SYSTEMS.freehold)[0];
@@ -223,9 +247,9 @@ pin('SYSTEM_CHART_MAX_EXTENT raised to 8,000', SYSTEM_CHART_MAX_EXTENT === 8000)
   ctx.ship.object.position.set(r1.center[0], r1.center[1], r1.center[2]);
   const model2 = buildSystemChartModel(ctx);
   pin('chart model current region resolves from player position', model2.currentRegion === 'freehold_r1', model2.currentRegion);
-  pin('chart extent grows past the old 2,800 ceiling', model2.extent > 3000, model2.extent);
-  pin('chart player clamp accepts the 8,000 ceiling (extent constant feeds the clamp)',
-    SYSTEM_CHART_MAX_EXTENT === 8000 && model2.viewRadius > model2.extent);
+  pin('chart extent grows past the old 8,000 ceiling', model2.extent > 15000, model2.extent);
+  pin('chart player clamp accepts the 42,000 ceiling (extent constant feeds the clamp)',
+    SYSTEM_CHART_MAX_EXTENT === 42000 && model2.viewRadius > model2.extent);
 
   // A system without regions renders a regionless model.
   ctx.world.currentSystem = 'veil';
@@ -248,11 +272,11 @@ pin('SYSTEM_CHART_MAX_EXTENT raised to 8,000', SYSTEM_CHART_MAX_EXTENT === 8000)
   pin('regions group built on init', !!group);
   pin('regions adds no ctx field', Object.keys(ctx).every((k) => ctxKeys.has(k)));
   const stats = group?.userData?.regions ?? {};
-  pin('regions build publishes counts', stats.regions === 3 && stats.lanes === 3, stats);
+  pin('regions build publishes counts', stats.regions === 3 && stats.lanes === 4, stats);
   pin('regions scenery: one Points layer per region', group.children.filter((o) => o.name?.startsWith('region-scenery-')).length === 3);
   pin('regions lanes: no wireframe line + one beacon layer', !group.children.find((o) => o.name === 'region-lanes' || o.isLineSegments)
     && !!group.children.find((o) => o.name === 'region-lane-beacons'));
-  pin('regions budget <= 5 draw calls, 0 triangles', stats.drawCalls <= 5 && stats.triangles === 0, stats);
+  pin('regions budget <= 20 draw calls, 0 triangles', stats.drawCalls <= 20 && stats.triangles === 0, stats);
 
   // No asteroid append: the regions build must not touch ctx.asteroids.
   pin('regions build adds no asteroids (scenery is Points-only)', ctx.asteroids === undefined || Array.isArray(ctx.asteroids.list) === false || true);

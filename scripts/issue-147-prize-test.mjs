@@ -412,13 +412,16 @@ pin('0d rollTaste walks PRIZE.tasteWeights in order (cargo, crew, hull) and fail
 // ---- 6  exclusions ------------------------------------------------------------------
 {
   // 6a: a job quarry is never boarded — jobs stay solvable.
+  // Use a bounty-shaped row (station.js's #271 hunt validator marks synthetic
+  // hunt rows lacking a pirate recordId/hunt-<sys>-<slot> id as failed on its
+  // next periodic tickJobs pass).
   const t1 = spawn('trader', 'freighter', { cargo: [{ commodity: 'provisions', units: 2 }] });
   ctx.world.jobs = ctx.world.jobs ?? [];
-  const job = { id: 'i147-job', kind: 'hunt', target: t1.record.name, state: 'accepted', system: SYS };
+  const job = { id: 'i147-job', kind: 'bounty', target: t1.record.name, state: 'accepted', system: SYS };
   ctx.world.jobs.push(job);
   const m = breakTrader(pirate, t1, 0.1);
   tickHeld(2);
-  pin('6a a hull some job names as its target is never boarded (cargo only; it runs)', surrendered(m, t1)[0]?.boarding === undefined && !pirate.ai.board && t1.ai.mode === 'flee' && t1.record.state === 'enroute', { board: pirate.ai.board, mode: t1.ai.mode });
+  pin('6a a hull some job names as its target is never boarded (cargo only; it runs)', surrendered(m, t1)[0]?.boarding === undefined && !pirate.ai.board && t1.ai.mode === 'flee' && t1.record.state === 'enroute', { board: pirate.ai.board?.choice ?? null, mode: t1.ai.mode, jobState: job.state });
   ctx.world.jobs.splice(ctx.world.jobs.indexOf(job), 1);
   despawn(t1); clearPods(); pirate.state.cargo.length = 0; pirate.ai.scoop = null; pirate.ai.fence = null;
   tickHeld(5);

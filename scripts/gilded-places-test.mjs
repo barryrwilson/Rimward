@@ -124,6 +124,10 @@ for (const [kind,names] of Object.entries(joints)) {
   const landmark = !['station','gate'].includes(kind);
   const id = (landmark ? 'landmark:' : '')+kind+':gilded';
   const entry = MODEL_BY_ID.get(id);
+  if (kind==='station') {
+    assert.ok(entry?.load && !entry.build,id);
+    continue;
+  }
   assert.ok(entry.build && !entry.load,id);
   const model = entry.build();
   const [near,far] = ['near','far'].map(t=>model.object.getObjectByName('gilded-'+kind+'-'+t));

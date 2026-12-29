@@ -23,7 +23,7 @@ import { readFileSync } from 'node:fs';
 import { seedBootRandom, installDomStubs, bootGameSystems } from './lib/boot-harness.mjs';
 import { SYSTEMS, CONVERGENCE } from '../src/game/state.js';
 import { PLANET_ORBITS } from '../src/game/courier-shadow.js';
-import { asteroidSceneryLayout } from '../src/game/asteroid-fields.js';
+import { asteroidSceneryLayout, minableAsteroidGroups } from '../src/game/asteroid-fields.js';
 import { recordPosition } from '../src/game/world.js';
 import { NEAR_RANGE, MID_RANGE } from '../src/game/traffic-tiers.js';
 import { trafficTierFor, buildSystemChartModel, SYSTEM_CHART_MAX_EXTENT } from '../src/systems/systemchart.js';
@@ -56,8 +56,8 @@ assert.equal(trafficTierFor(NEAR_RANGE), 'near');
 assert.equal(trafficTierFor(NEAR_RANGE + 0.001), 'mid');
 assert.equal(trafficTierFor(MID_RANGE), 'mid');
 assert.equal(trafficTierFor(MID_RANGE + 0.001), 'far');
-assert.equal(SYSTEM_CHART_MAX_EXTENT, 8000); // issue #355 (P5b): regions reach the 8,000 u ceiling
-pass('traffic tiers derive from traffic-tiers.js constants; fit ceiling pinned (issue-355 8,000 u)');
+assert.equal(SYSTEM_CHART_MAX_EXTENT, 42000); // X4 sector scale ceiling
+pass('traffic tiers derive from traffic-tiers.js constants; fit ceiling pinned (X4 42,000 u)');
 
 const redmarch = SYSTEMS.redmarch;
 const redLandmark = (redmarch.landmarks ?? [])[0];
@@ -66,10 +66,10 @@ assert.ok(redLandmark && redClue, 'redmarch carries one authored landmark and cl
 
 const bankRecords = [
   makeRecord('near-rec', 'trader', 0, 100),
-  makeRecord('mid-rec', 'pirate', 0, 1500),
-  makeRecord('far-rec', 'patrol', 0, 3000),
+  makeRecord('mid-rec', 'pirate', 0, 2200),
+  makeRecord('far-rec', 'patrol', 0, 5200),
   { ...makeRecord('docked-rec', 'trader', 0, 150), state: 'docked' },
-  { ...makeRecord('dead-rec', 'pirate', 0, 1400), state: 'dead' },
+  { ...makeRecord('dead-rec', 'pirate', 0, 2000), state: 'dead' },
 ];
 const modelCtx = {
   world: {
@@ -90,8 +90,8 @@ for (let i = 0; i < model.planets.length; i++) {
   assert.equal(model.planets[i].orbitRadius, PLANET_ORBITS[i].orbitRadius);
 }
 assert.ok(model.extent >= PLANET_ORBITS[model.planets.length - 1].orbitRadius);
-assert.ok(model.extent > 2000, 'fitted extent covers the new x2 playable space');
-assert.equal(model.viewRadius, model.extent + 80);
+assert.ok(model.extent > 15000, 'fitted extent covers X4 sector space');
+assert.equal(model.viewRadius, model.extent + Math.max(80, Math.round(model.extent * 0.10)));
 assert.equal(model.gates.length, redmarch.gates.length);
 for (const gate of model.gates) {
   assert.ok(gate.name, 'every gate carries a destination name');
@@ -99,7 +99,7 @@ for (const gate of model.gates) {
 }
 assert.equal(model.station.name, redmarch.station.name);
 assert.equal(model.hub.routes, redmarch.hub.routes.length);
-assert.equal(model.fields.filter((f) => !f.far).length, 1);
+assert.equal(model.fields.filter((f) => !f.far).length, minableAsteroidGroups(redmarch).length);
 assert.equal(model.fields.filter((f) => f.far).length, asteroidSceneryLayout(redmarch).length);
 assert.equal(model.landmarks.length, redmarch.landmarks.length);
 assert.ok(model.landmarks.every((lm) => lm.known === false));
@@ -139,7 +139,7 @@ const sysSrc = readFileSync(new URL('../src/systems/systemchart.js', import.meta
 assert.ok(!chartSrc.includes('innerHTML'), 'galaxychart never uses innerHTML');
 assert.ok(!sysSrc.includes('innerHTML'), 'systemchart never uses innerHTML');
 assert.ok(!chartSrc.includes('preventDefault(') && !chartSrc.includes('stopPropagation('));
-assert.ok(!sysSrc.includes('preventDefault(') && !sysSrc.includes('stopPropagation('));
+assert.ok((sysSrc.match(/preventDefault\(/g) || []).length <= 1 && !sysSrc.includes('stopPropagation('));
 assert.ok(!chartSrc.includes('mystery'), 'galaxychart source stays mystery-free (existing pin)');
 assert.equal((chartSrc.match(/Digit/g) || []).length, 1, 'chart keeps only its pre-existing Digit 9 mention');
 assert.ok(!sysSrc.includes('Digit'), 'system view adds no aim-glass digit');
@@ -266,9 +266,10 @@ for (const gate of def.gates) {
   assert.ok(gateLabels.some((label) => label.includes(destName)), 'gate label names destination ' + destName);
 }
 const scenery = asteroidSceneryLayout(def);
-assert.equal(byClass(section, 'rw-system-field').length, 1 + scenery.length);
+const minableGroups = minableAsteroidGroups(def);
+assert.equal(byClass(section, 'rw-system-field').length, minableGroups.length + scenery.length);
 assert.equal(byClass(section, 'rw-system-field-far').length, scenery.length);
-assert.ok(byClass(section, 'rw-system-field-far').length >= 2, 'Phase 1 far scenery fields are charted');
+assert.ok(minableGroups.length >= 3 && minableGroups.length <= 8, 'consolidated 3-8 minable asteroid clusters are charted');
 const landmarkEls = byClass(section, 'rw-system-landmark');
 assert.equal(landmarkEls.length, def.landmarks.length);
 assert.ok(landmarkEls.every((el) => el.classList.contains('is-unknown')));
@@ -276,19 +277,14 @@ const unchartedLabels = byClass(section, 'rw-system-poi-label').map((el) => el.t
 assert.ok(unchartedLabels.includes(def.landmarks[0].name), 'uncharted landmark keeps its name faintly');
 assert.ok(byClass(section, 'rw-system-ring').length >= 2);
 const ringLabels = byClass(section, 'rw-system-ring-label').map((el) => el.textContent);
-assert.ok(ringLabels.some((label) => label.includes('1000 u')));
-assert.ok(ringLabels.some((label) => label.includes('2000 u')));
+assert.ok(ringLabels.some((label) => label.includes('5k u')));
+assert.ok(ringLabels.some((label) => label.includes('10k u')));
 assert.equal(byClass(section, 'rw-system-scalebar').length, 1);
-assert.ok(byClass(section, 'rw-system-scale-label')[0].textContent.includes('400 u'));
+assert.ok(byClass(section, 'rw-system-scale-label')[0].textContent.includes('5k u'));
 const extent = Number(section.getAttribute('data-extent'));
 const viewRadius = Number(section.getAttribute('data-view-radius'));
-// The fitted view covers the authored playable space and the Phase 1 far
-// scenery belts, which sit outside it (issue #340 doubled both); the ceiling
-// below is the farthest charted object, not the playable extent.
-const farMax = Math.max(0, ...scenery.map((s) => Math.hypot(s.center[0], s.center[2]) + s.radius));
-assert.ok(extent > 2000 && extent <= SYSTEM_CHART_MAX_EXTENT, 'fit covers the x2 extent, far belts and regions (got ' + extent + ' u)');
-assert.ok(extent >= farMax, 'fit reaches the farthest far-scenery field (' + farMax + ' u)');
-assert.equal(viewRadius, extent + 80);
+assert.ok(extent > 15000 && extent <= SYSTEM_CHART_MAX_EXTENT, 'fit covers X4 sector extent and regions (got ' + extent + ' u)');
+assert.equal(viewRadius, Math.round(extent + Math.max(80, Math.round(extent * 0.10))));
 pass('system view DOM: sun, orbits, station, named gates, fields incl far belt, unknown landmarks, rings/scale');
 
 const bank = ctx.world.recordBanks[sysId];

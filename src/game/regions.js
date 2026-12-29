@@ -8,41 +8,39 @@
  * - Region membership is DERIVED from position at read time (regionAt) and is
  *   never persisted. The pre-P5b content disc is region 0 implicitly — it has
  *   no record and no name in data.
- * - A transit lane is a corridor volume (a capsule around the straight
- *   segment between the two lane anchors) in which the ship's existing
- *   cruise/burn envelope is multiplied by CORRIDOR_FACTOR. No new key, no
- *   SKU, no new event: the corridor is a read of position, exactly like the
- *   sun-heat keep sphere, and the multiplier decays back to 1 over ~1 s on
- *   exit (session-only module state below, keyed per ctx).
- * - The slowest hull class (freighter, burn 240 u/s) must sustain
- *   >= 500 u/s inside a lane: 240 * CORRIDOR_FACTOR(2.2) = 528 u/s, so the
- *   longest legal leg (8,000 u) reads as <= ~16 s of travel — the pins in
- *   scripts/issue-355-regions-test.mjs hold the numbers.
- *
- * Bounds (all validated by the generator and the focused suite):
- *   region centers draw at 3,500-8,000 u (x/z, float-safe ceiling);
- *   region radius 180-420 u; regions >= 500 u clear of each other and of
- *   every pre-P5b furniture position; lanes resolve endpoints from region
- *   centers at read time ('core' resolves to the station position).
+ * - A transit lane is a corridor volume (a capsule around the trimmed straight
+ *   segment between two lane anchors) in which the ship's existing cruise/burn
+ *   envelope is multiplied by CORRIDOR_FACTOR and upgraded to
+ *   TRAVEL_DRIVE.highwayCruise in ship.js. No new key, no SKU, no new event:
+ *   the corridor is a read of position, and the multiplier decays back to 1
+ *   over ~1 s on exit (session-only module state below, keyed per ctx).
+ * - In X4 sectors (~80–110 km radius with floating origin), outer sub-regions
+ *   sit at 18,000–29,000 u (bounded by REGION_MIN_CENTER_RADIUS..REGION_MAX_CENTER_RADIUS
+ *   = 3,500..42,000 u) with radius 1,500–2,200 u (bounded by 180..2,600 u),
+ *   linked in closed orbital superhighway rings (core -> r1 -> r2 [-> r3] -> core).
+ *   At TRAVEL_DRIVE.highwayCruise (3,400 u/s), every leg rides in ~6–14 s.
  */
 
-import { SYSTEMS, SHIP_CLASSES } from './state.js';
+import { SYSTEMS, SHIP_CLASSES, TRAVEL_DRIVE } from './state.js';
 
 export const REGION_KINDS = Object.freeze(['outpost', 'field', 'wreck', 'anomaly']);
 export const CORE_ANCHOR = 'core';
 
-/** Region center radius band (x/z), the float-safe P5b ceiling. */
+/** Region center radius band (x/z), widened for X4 sectors with floating origin. */
 export const REGION_MIN_CENTER_RADIUS = 3500;
-export const REGION_MAX_CENTER_RADIUS = 8000;
+export const REGION_MAX_CENTER_RADIUS = 42000;
 /** Region disc radius band. */
 export const REGION_MIN_RADIUS = 180;
-export const REGION_MAX_RADIUS = 420;
+export const REGION_MAX_RADIUS = 2600;
 /** Minimum clearance between a region and any other region/furniture anchor. */
 export const REGION_SEPARATION = 500;
 
-/** Corridor capsule radius around the lane segment. */
-export const CORRIDOR_RADIUS = 220;
-/** Envelope multiplier inside a corridor (freighter burn 240 -> 672 u/s). */
+/** Corridor capsule radius around the orbital highway lane segment. */
+export const CORRIDOR_RADIUS = 320;
+/** Endpoint clearance so highways start at clean entry portals outside mega-stations. */
+export const CORE_LANE_CLEARANCE = 1550;
+export const REGION_LANE_CLEARANCE = 850;
+/** Envelope multiplier inside a corridor (ship.js upgrades this to highwayCruise). */
 export const CORRIDOR_FACTOR = 2.8;
 /** Seconds for the multiplier to decay back to 1 after leaving a corridor. */
 export const CORRIDOR_DECAY_SECONDS = 1;
@@ -99,6 +97,39 @@ export function lanePoints(def, lane) {
   return a && b ? { a, b } : null;
 }
 
+/**
+ * Resolve a lane trimmed back from station/region cores so orbital highways
+ * begin and end at clean entry portals well clear of mega-station docking lanes.
+ */
+export function trimmedLaneSegment(def, lane) {
+  const pts = lanePoints(def, lane);
+  if (!pts) return null;
+  const { a, b } = pts;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const dz = b[2] - a[2];
+  const len = Math.hypot(dx, dy, dz);
+  if (!(len > 200)) return null;
+  const trimA = lane.from === CORE_ANCHOR
+    ? Math.min(CORE_LANE_CLEARANCE, len * 0.25)
+    : Math.min(REGION_LANE_CLEARANCE, len * 0.2);
+  const trimB = lane.to === CORE_ANCHOR
+    ? Math.min(CORE_LANE_CLEARANCE, len * 0.25)
+    : Math.min(REGION_LANE_CLEARANCE, len * 0.2);
+  if (trimA + trimB >= len - 100) return null;
+  const ux = dx / len;
+  const uy = dy / len;
+  const uz = dz / len;
+  return {
+    a: [a[0] + ux * trimA, a[1] + uy * trimA, a[2] + uz * trimA],
+    b: [b[0] - ux * trimB, b[1] - uy * trimB, b[2] - uz * trimB],
+    dirX: ux,
+    dirY: uy,
+    dirZ: uz,
+    length: len - trimA - trimB,
+  };
+}
+
 /** Region containing the (x, z) point, or null. Membership is derived, never persisted. */
 export function regionAt(def, x, z) {
   if (!def || !fin(x) || !fin(z)) return null;
@@ -134,17 +165,61 @@ function distPointSegmentSq(px, py, pz, a, b) {
   return dx * dx + dy * dy + dz * dz;
 }
 
-/** The lane whose corridor volume contains the point, or null. */
+/** The lane whose trimmed highway corridor contains the point, or null. */
 export function corridorAt(def, x, y, z) {
   if (!def || !fin(x) || !fin(y) || !fin(z)) return null;
   const lanes = lanesOf(def);
   const limitSq = CORRIDOR_RADIUS * CORRIDOR_RADIUS;
   for (let i = 0; i < lanes.length; i++) {
-    const pts = lanePoints(def, lanes[i]);
-    if (!pts) continue;
-    if (distPointSegmentSq(x, y, z, pts.a, pts.b) <= limitSq) return lanes[i];
+    const seg = trimmedLaneSegment(def, lanes[i]);
+    if (!seg) continue;
+    if (distPointSegmentSq(x, y, z, seg.a, seg.b) <= limitSq) return lanes[i];
   }
   return null;
+}
+
+/**
+ * Inspect the live highway corridor containing (x, y, z), returning its unit
+ * direction and centerline projection so ship.js can align orbital highway
+ * flight smoothly without accidental cross-lane launches.
+ */
+export function corridorInfo(def, x, y, z, out) {
+  const dest = out || { active: false, dirX: 0, dirY: 0, dirZ: 1, cx: 0, cy: 0, cz: 0 };
+  dest.active = false;
+  if (!def || !fin(x) || !fin(y) || !fin(z)) return dest;
+  const lanes = lanesOf(def);
+  const limitSq = CORRIDOR_RADIUS * CORRIDOR_RADIUS;
+  for (let i = 0; i < lanes.length; i++) {
+    const seg = trimmedLaneSegment(def, lanes[i]);
+    if (!seg) continue;
+    const a = seg.a;
+    const b = seg.b;
+    const abx = b[0] - a[0];
+    const aby = b[1] - a[1];
+    const abz = b[2] - a[2];
+    const lenSq = abx * abx + aby * aby + abz * abz;
+    if (!(lenSq > 0)) continue;
+    let t = ((x - a[0]) * abx + (y - a[1]) * aby + (z - a[2]) * abz) / lenSq;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const cx = a[0] + abx * t;
+    const cy = a[1] + aby * t;
+    const cz = a[2] + abz * t;
+    const dx = x - cx;
+    const dy = y - cy;
+    const dz = z - cz;
+    if (dx * dx + dy * dy + dz * dz <= limitSq) {
+      dest.active = true;
+      dest.dirX = seg.dirX;
+      dest.dirY = seg.dirY;
+      dest.dirZ = seg.dirZ;
+      dest.cx = cx;
+      dest.cy = cy;
+      dest.cz = cz;
+      return dest;
+    }
+  }
+  return dest;
 }
 
 /**
@@ -185,17 +260,18 @@ export function corridorMultiplier(ctx, position, dt) {
   return state.mult;
 }
 
-/** Sustained corridor speed for a hull class (its burn envelope × factor). */
+/** Sustained orbital highway speed for a hull class (ship.js upgrades corridors to highwayCruise). */
 export function corridorSustainedSpeed(classKey) {
   const cls = Object.prototype.hasOwnProperty.call(SHIP_CLASSES, classKey)
     ? SHIP_CLASSES[classKey]
     : SHIP_CLASSES.light;
-  return cls.burn * CORRIDOR_FACTOR;
+  const burnBoost = cls.burn * CORRIDOR_FACTOR;
+  const rail = fin(TRAVEL_DRIVE?.highwayCruise) ? TRAVEL_DRIVE.highwayCruise : 0;
+  return Math.max(burnBoost, rail);
 }
 
 /**
- * Longest lane leg in the system. Region-to-region legs are chained through
- * region centers, so the raw leg bound is the max lane length (<= 8,000 u).
+ * Longest lane leg in the system across all configured orbital superhighway legs.
  */
 export function maxLaneLength(def) {
   let max = 0;
@@ -220,10 +296,9 @@ export function maxRegionLegSecondsSlowest(def) {
 }
 
 /**
- * Worst-case station -> farthest region time along the lane chain at
- * corridor speed for the LIGHT hull (the class the existing <= 60 s pins
- * use). Lane chains are trees rooted at 'core', so BFS over lanes gives the
- * chain distance to every region.
+ * Worst-case station -> farthest region time along the shortest lane path at
+ * highway speed for the LIGHT hull. Supports both tree chains and closed
+ * orbital superhighway rings rooted at 'core'.
  */
 export function stationToFarthestRegionSeconds(def) {
   const lanes = lanesOf(def);
@@ -247,14 +322,17 @@ export function stationToFarthestRegionSeconds(def) {
   while (queue.length) {
     const id = queue.shift();
     const here = pts.get(id);
+    const curD = dist.get(id);
     for (const next of adj.get(id) ?? []) {
-      if (dist.has(next)) continue;
       const there = pts.get(next);
       const step = here && there
         ? Math.hypot(there[0] - here[0], there[1] - here[1], there[2] - here[2])
         : 0;
-      dist.set(next, dist.get(id) + step);
-      queue.push(next);
+      const cand = curD + step;
+      if (!dist.has(next) || cand < dist.get(next)) {
+        dist.set(next, cand);
+        queue.push(next);
+      }
     }
   }
   let maxChain = 0;
@@ -301,7 +379,7 @@ export function validateRegionData(def, furniture) {
     }
     const radial = Math.hypot(c[0], c[2]);
     if (radial < REGION_MIN_CENTER_RADIUS || radial > REGION_MAX_CENTER_RADIUS) {
-      errors.push(id + ': region ' + r.id + ' center radius ' + Math.round(radial) + ' outside 3500-8000');
+      errors.push(id + ': region ' + r.id + ' center radius ' + Math.round(radial) + ' outside ' + REGION_MIN_CENTER_RADIUS + '-' + REGION_MAX_CENTER_RADIUS);
     }
     if (!fin(r.radius) || r.radius < REGION_MIN_RADIUS || r.radius > REGION_MAX_RADIUS) {
       errors.push(id + ': region ' + r.id + ' radius ' + r.radius + ' outside ' + REGION_MIN_RADIUS + '-' + REGION_MAX_RADIUS);

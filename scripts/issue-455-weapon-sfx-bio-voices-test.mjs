@@ -19,7 +19,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SYSTEMS } from '../src/game/state.js';
+import { SHIP_CLASSES, SYSTEMS } from '../src/game/state.js';
 import {
   MIN_GAP_BY_FAMILY,
   WEAPON_SFX_FAMILIES,
@@ -452,7 +452,7 @@ try {
   // signal path so the test does not depend on the order of gain creation.
   const stream = ac.bufferSources.find((n) => n.loop);
   assert.ok(stream && hasConnectionTo(stream, effectsGainNode));
-  ctx.ship.speed = 240;
+  ctx.ship.speed = SHIP_CLASSES.light.cruise;
   ctx.ship.burnerActive = false;
   ctx.player.classKey = 'light';
   song.update(0.05);
@@ -476,7 +476,7 @@ try {
   ctx.songApi.syncAudioSettings();
   assert.equal(effectsGainNode.gain.value, 0);
   ctx.settings.effectsVolume = 1;
-  ctx.ship.speed = 30;
+  ctx.ship.speed = SHIP_CLASSES.light.creep;
   ctx.ship.burnerActive = false;
   song.update(0.05);
   assert.equal(drive.gain.value, 0, 'passive creep stays silent');

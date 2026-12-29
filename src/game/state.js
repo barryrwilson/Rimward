@@ -29,9 +29,9 @@ import { isUnknowable } from './faction-style.js';
 // ---------- Ranges (units) ----------
 export const U = {
   ENCOUNTER_BUBBLE: 800, // §6.8 "8 km" scaled
-  INSTANTIATE_RANGE: 900, // §8.6 records become live ships
-  DEINSTANTIATE_RANGE: 1400, // hysteresis on removal
-  DOCK_RANGE: 152, // one-key docking approach zone §12.1 (4x station envelope)
+  INSTANTIATE_RANGE: 1600, // §8.6 records become live ships (widened for X4 mega-stations)
+  DEINSTANTIATE_RANGE: 2400, // hysteresis on removal
+  DOCK_RANGE: 340, // one-key docking envelope around 8x mega-station core (+ open +X bay)
   SCOOP_RANGE: 10,
   TARGET_RANGE: 600, // §6.2 ~4 km scaled
   WEAPON_EXCHANGE: 500, // effective exchanges 300–800 m scaled
@@ -39,17 +39,29 @@ export const U = {
 
 // ---------- Ship classes (§5.3, ×1.5) ----------
 export const SHIP_CLASSES = {
-  // Issue #340: cruise/burn ×2 for the ×2 extent. creep/turn/stopTime stay
-  // authored (maneuvering precision and the turn-rate caps are unchanged);
-  // acceleration is derived from cruise in hangar.js, so braking distance
-  // scales with the layout instead of collapsing.
-  light: { cruise: 240, burn: 480, creep: 30, stopTime: 2.0, turn: 1.6, hull: 100, shield: 100, engine: 100, cargo: 20, role: 'player' },
-  heavy: { cruise: 180, burn: 360, creep: 22, stopTime: 2.5, turn: 1.1, hull: 160, shield: 140, engine: 120, cargo: 48, role: 'combat' },
-  freighter: { cruise: 120, burn: 240, creep: 15, stopTime: 3.5, turn: 0.7, hull: 220, shield: 120, engine: 140, cargo: 160, role: 'trade' },
-  ace: { cruise: 270, burn: 540, creep: 30, stopTime: 1.8, turn: 2.0, hull: 140, shield: 160, engine: 120, cargo: 20, role: 'ace' },
-  cutter: { cruise: 210, burn: 420, creep: 25, stopTime: 2.2, turn: 1.5, hull: 80, shield: 80, engine: 90, cargo: 32, role: 'pirate' },
-  frigate: { cruise: 44, burn: 90, creep: 8, stopTime: 5.0, turn: 0.35, hull: 900, shield: 600, engine: 300, cargo: 80, role: 'capital' },
+  // X4 two-gear flight model: slower, weighty local maneuvering speeds so 4.5 km
+  // stations, 400 u gates, and freighters feel monumental, paired with a spool-up
+  // Travel Drive (`travel`) for brisk 15-35 s crossings across 80-150 km sectors.
+  light: { cruise: 95, burn: 190, travel: 1600, creep: 14, stopTime: 2.0, turn: 1.55, hull: 100, shield: 100, engine: 100, cargo: 20, role: 'player' },
+  heavy: { cruise: 72, burn: 144, travel: 1250, creep: 10, stopTime: 2.6, turn: 1.05, hull: 160, shield: 140, engine: 120, cargo: 48, role: 'combat' },
+  freighter: { cruise: 48, burn: 96, travel: 980, creep: 8, stopTime: 3.8, turn: 0.65, hull: 220, shield: 120, engine: 140, cargo: 160, role: 'trade' },
+  ace: { cruise: 112, burn: 224, travel: 1850, creep: 16, stopTime: 1.8, turn: 1.9, hull: 140, shield: 160, engine: 120, cargo: 20, role: 'ace' },
+  cutter: { cruise: 85, burn: 170, travel: 1450, creep: 12, stopTime: 2.2, turn: 1.45, hull: 80, shield: 80, engine: 90, cargo: 32, role: 'pirate' },
+  frigate: { cruise: 30, burn: 60, travel: 740, creep: 5, stopTime: 5.5, turn: 0.32, hull: 900, shield: 600, engine: 300, cargo: 80, role: 'capital' },
 };
+
+/** X4-style Travel Drive tuning (session-only; never persisted). */
+export const TRAVEL_DRIVE = Object.freeze({
+  spoolSeconds: 2.2,
+  accelRate: 1.35, // smooth thrust ramp while engaged
+  coastDamping: 0.55, // graceful X4 deceleration glide on disengage
+  turnMult: 0.34, // high-speed turning weight
+  fovKick: 15,
+  highwayFovKick: 21,
+  highwayCruise: 3400, // u/s (~12.4 km/s) inside an orbital highway ring
+  proximityRange: 1350, // gentle safety disengage when diving fast at mega-station core
+  interruptCooldown: 3.0,
+});
 
 /** Outfitter hold racks. Extra on top of class cargo. Not persisted as a count. */
 export const HOLD_RACK_STEP = 10;
@@ -126,25 +138,25 @@ export const MOUNT_TABLE = Object.freeze({
 export const MINING_LASERS = [
   {
     key: 'mk1', name: 'Mining laser Mk I', tier: 1,
-    extractPerSec: 1.2, range: 90, heatPerShot: 2, damage: 4, cost: 0,
+    extractPerSec: 1.2, range: 140, heatPerShot: 2, damage: 4, cost: 0,
     beamColor: 0x51ff9e, coreColor: 0xd8fff0, beamWidth: 0.22,
     line: 'The stock head. It chews soft rock and complains about the rest.',
   },
   {
     key: 'mk2', name: 'Bore laser Mk II', tier: 2,
-    extractPerSec: 2.0, range: 115, heatPerShot: 2.6, damage: 6, cost: 1400,
+    extractPerSec: 2.0, range: 175, heatPerShot: 2.6, damage: 6, cost: 1400,
     beamColor: 0x6effc4, coreColor: 0xe8fff4, beamWidth: 0.26,
     line: 'Bore head seated. Slag iron and brine ice come apart now.',
   },
   {
     key: 'mk3', name: 'Ferrous cutting head Mk III', tier: 3,
-    extractPerSec: 3.1, range: 140, heatPerShot: 3.4, damage: 9, cost: 4200,
+    extractPerSec: 3.1, range: 210, heatPerShot: 3.4, damage: 9, cost: 4200,
     beamColor: 0xa8ff9e, coreColor: 0xf4ffe8, beamWidth: 0.30,
     line: 'Hegemony pattern, stamped and billed. Salt, gildvein and emberglass open to it.',
   },
   {
     key: 'mk4', name: 'Deepcore lance Mk IV', tier: 4,
-    extractPerSec: 4.4, range: 165, heatPerShot: 4.2, damage: 13, cost: 11000,
+    extractPerSec: 4.4, range: 250, heatPerShot: 4.2, damage: 13, cost: 11000,
     beamColor: 0xfff0a8, coreColor: 0xffffff, beamWidth: 0.34,
     line: 'A lance, not a laser. Nothing in the rim is harder than what it will open.',
   },
@@ -1102,11 +1114,371 @@ export function pickRespawnOreType(band, roll, allowedKeys, excludeKey) {
 }
 
 // ---------- Star systems (§15.1/§15.3) ----------
+// Deterministic X4 sector expansion for generated systems (leaves
+// galaxy.generated.js byte-identical and never mutates GENERATED_SYSTEMS).
+const X4_REGION_KINDS = Object.freeze(['outpost', 'field', 'wreck', 'anomaly']);
+const X4_REGION_NOUNS = Object.freeze({
+  outpost: Object.freeze(['Relay', 'Watch', 'Beacon', 'Post', 'Depot']),
+  field: Object.freeze(['Drift', 'Belt', 'Reach', 'Claim', 'Expanse']),
+  wreck: Object.freeze(['Hulk Yard', 'Scrapline', 'Boneyard', 'Graveyard']),
+  anomaly: Object.freeze(['Rift', 'Shimmer', 'Undertow', 'Echo']),
+});
+
+function x4Mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function x4HashSeed(def) {
+  let h = ((def?.worldSeed | 0) ^ 0x4a7f219d) >>> 0;
+  const id = typeof def?.id === 'string' ? def.id : '';
+  for (let i = 0; i < id.length; i++) {
+    h = Math.imul(h ^ id.charCodeAt(i), 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function x4Clamp(v, lo, hi) {
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+function x4WrapAngle(a) {
+  let x = a;
+  while (x > Math.PI) x -= Math.PI * 2;
+  while (x <= -Math.PI) x += Math.PI * 2;
+  return x;
+}
+
+function x4Dist3(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function x4DistPointSeg3(p, a, b) {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const lenSq = abx * abx + aby * aby + abz * abz;
+  let t = lenSq > 0 ? ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby + (p[2] - a[2]) * abz) / lenSq : 0;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  return Math.hypot(p[0] - (a[0] + abx * t), p[1] - (a[1] + aby * t), p[2] - (a[2] + abz * t));
+}
+
+function x4ClearOfDockCanyon(pos, stationPos) {
+  const dx = pos[0] - stationPos[0];
+  const dz = pos[2] - stationPos[2];
+  if (dx <= 0) return true;
+  if (dx < 3800 && Math.abs(dz) < 950) return false;
+  return true;
+}
+
+function x4RayClearOfDockCanyon(targetPos, stationPos) {
+  const ang = Math.atan2(targetPos[2] - stationPos[2], targetPos[0] - stationPos[0]);
+  return Math.abs(ang) >= 0.46; // >= ~26.4 deg away from +X mega-station docking canyon
+}
+
+/**
+ * Pure, deterministic, JSON-safe X4 sector scale expansion for a generated
+ * system definition. Never mutates `def`; returns a fresh plain object with
+ * X4-scale station, dense primary field, distant gates/hub, clear landmarks,
+ * and 2–3 outer sub-regions linked by a closed, convex, sun-safe superhighway
+ * ring (`core -> r1 -> r2 [-> r3] -> core`).
+ */
+export function expandGeneratedSystemToX4(def) {
+  if (!def || typeof def !== 'object') return def;
+  const rng = x4Mulberry32(x4HashSeed(def));
+  const origin = [0, 0, 0];
+
+  // 1. Station: 2,350–3,350 u from sun, preserving radial direction while
+  // keeping the origin [0,0,0] out of the +X mega-station docking canyon ray.
+  const origSt = Array.isArray(def.station?.position) ? def.station.position : [1000, 30, 0];
+  const origStR = Math.hypot(origSt[0], origSt[2]);
+  let stAng = origStR > 10 ? Math.atan2(origSt[2], origSt[0]) : rng() * Math.PI * 2;
+  const fromNegX = x4WrapAngle(stAng - Math.PI);
+  if (Math.abs(fromNegX) < 0.36) {
+    stAng = x4WrapAngle(Math.PI + (fromNegX >= 0 ? 0.38 : -0.38));
+  }
+  const stR = Math.round(2350 + Math.min(1, origStR / 1850) * 800 + rng() * 180);
+  const stPos = [
+    Math.round(Math.cos(stAng) * stR),
+    Math.round(Number.isFinite(origSt[1]) ? origSt[1] : 30),
+    Math.round(Math.sin(stAng) * stR),
+  ];
+  const station = { ...def.station, position: stPos };
+
+  // 2. Outer sub-regions (2 or 3) + closed convex orbital superhighway ring.
+  const srcRegions = Array.isArray(def.regions) ? def.regions : [];
+  const regionSeeds = srcRegions.map((r) => ({ ...r }));
+  if (regionSeeds.length === 1) {
+    const r1 = regionSeeds[0];
+    const kIdx = Math.max(0, X4_REGION_KINDS.indexOf(r1.kind));
+    const kind = X4_REGION_KINDS[(kIdx + 1 + Math.floor(rng() * 3)) % X4_REGION_KINDS.length];
+    const nouns = X4_REGION_NOUNS[kind] || X4_REGION_NOUNS.outpost;
+    const baseName = typeof def.name === 'string' && def.name ? def.name : def.id;
+    let name = baseName + ' ' + nouns[Math.floor(rng() * nouns.length)];
+    for (let k = 0; name === r1.name && k < nouns.length; k++) {
+      name = baseName + ' ' + nouns[k];
+    }
+    regionSeeds.push({
+      id: def.id + '_r2',
+      name,
+      kind,
+      center: [0, Math.round((rng() - 0.5) * 260), 0],
+      radius: Math.round(240 + rng() * 140),
+    });
+  }
+
+  let regions = [];
+  let lanes = [];
+  const laneSegs = [];
+  if (regionSeeds.length >= 2) {
+    const n = regionSeeds.length;
+    const deg = Math.PI / 180;
+    const presets = n === 3
+      ? [
+        [82, 180, 278],
+        [68, 174, 286],
+        [104, 198, 290],
+        [72, 162, 254],
+        [96, 184, 266],
+      ]
+      : [
+        [112, 248],
+        [64, 296],
+        [124, 236],
+        [82, 278],
+        [96, 224],
+        [136, 264],
+      ];
+
+    const jitter = regionSeeds.map(() => (rng() - 0.5) * 14);
+    const radii = regionSeeds.map((r) => {
+      const origRad = Array.isArray(r.center) ? Math.hypot(r.center[0], r.center[2]) : 5500;
+      const t = x4Clamp((origRad - 3500) / 4500, 0, 1);
+      return Math.round(19800 + t * 5400 + rng() * 1400); // 19,800–26,600 u
+    });
+    const ys = regionSeeds.map((r) => {
+      const oy = Array.isArray(r.center) && Number.isFinite(r.center[1]) ? r.center[1] : 0;
+      return Math.round(x4Clamp(oy * 1.6, -240, 240));
+    });
+    const discRadii = regionSeeds.map((r) => {
+      const or = Number.isFinite(r.radius) ? r.radius : 300;
+      const t = x4Clamp((or - 180) / 240, 0, 1);
+      return Math.round(1550 + t * 600); // 1,550–2,150 u
+    });
+
+    let chosenCenters = null;
+    for (let p = 0; p < presets.length && !chosenCenters; p++) {
+      const baseOffs = presets[p];
+      const useJit = p === 0;
+      const cands = [];
+      for (let i = 0; i < n; i++) {
+        const ang = stAng + (baseOffs[i] + (useJit ? jitter[i] : 0)) * deg;
+        const rad = radii[i];
+        cands.push([Math.round(Math.cos(ang) * rad), ys[i], Math.round(Math.sin(ang) * rad)]);
+      }
+      if (!x4RayClearOfDockCanyon(cands[0], stPos)) continue;
+      if (!x4RayClearOfDockCanyon(cands[n - 1], stPos)) continue;
+      const pts = [stPos, ...cands];
+      let ok = true;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        const legLen = x4Dist3(a, b);
+        if (legLen < 15000 || legLen > 47000) { ok = false; break; }
+        if (x4DistPointSeg3(origin, a, b) < 1700) { ok = false; break; }
+      }
+      for (let i = 0; ok && i < cands.length; i++) {
+        for (let j = i + 1; j < cands.length; j++) {
+          if (x4Dist3(cands[i], cands[j]) < 12000) { ok = false; break; }
+        }
+      }
+      if (ok) chosenCenters = cands;
+    }
+
+    if (!chosenCenters) {
+      const fallback = presets[0];
+      chosenCenters = fallback.map((off, i) => {
+        const ang = stAng + off * deg;
+        const rad = radii[i];
+        return [Math.round(Math.cos(ang) * rad), ys[i], Math.round(Math.sin(ang) * rad)];
+      });
+    }
+
+    regions = regionSeeds.map((r, i) => ({
+      id: def.id + '_r' + (i + 1),
+      name: r.name,
+      kind: r.kind,
+      center: chosenCenters[i],
+      radius: discRadii[i],
+    }));
+
+    lanes = [{ from: 'core', to: regions[0].id }];
+    for (let i = 1; i < regions.length; i++) {
+      lanes.push({ from: regions[i - 1].id, to: regions[i].id });
+    }
+    lanes.push({ from: regions[regions.length - 1].id, to: 'core' });
+
+    const ringPts = [stPos, ...regions.map((r) => r.center)];
+    for (let i = 0; i < ringPts.length; i++) {
+      laneSegs.push([ringPts[i], ringPts[(i + 1) % ringPts.length]]);
+    }
+  }
+
+  const clearOfLanes = (pos, minLaneGap) => {
+    for (let i = 0; i < laneSegs.length; i++) {
+      if (x4DistPointSeg3(pos, laneSegs[i][0], laneSegs[i][1]) < minLaneGap) return false;
+    }
+    return true;
+  };
+  const clearOfRegions = (pos, extraPad) => {
+    for (let i = 0; i < regions.length; i++) {
+      if (x4Dist3(pos, regions[i].center) < regions[i].radius + extraPad) return false;
+    }
+    return true;
+  };
+
+  // Helper to place an anchor near a preferred angle/radius while guaranteeing clearances.
+  const placeAnchor = (prefAng, minR, maxR, yVal, checkFn) => {
+    const midR = (minR + maxR) * 0.5;
+    const rSteps = [0, 0.25, -0.25, 0.45, -0.45];
+    const span = maxR - minR;
+    for (let ring = 0; ring < 36; ring++) {
+      const aOff = ring === 0 ? 0 : ((ring % 2 === 1 ? 1 : -1) * Math.ceil(ring / 2) * 0.1745);
+      const ang = x4WrapAngle(prefAng + aOff);
+      for (let ri = 0; ri < rSteps.length; ri++) {
+        const rad = x4Clamp(midR + rSteps[ri] * span, minR, maxR);
+        const pos = [Math.round(Math.cos(ang) * rad), yVal, Math.round(Math.sin(ang) * rad)];
+        if (checkFn(pos)) return pos;
+      }
+    }
+    // Wide golden-angle fallback sweep with slightly relaxed radius search.
+    for (let k = 0; k < 120; k++) {
+      const ang = x4WrapAngle(prefAng + k * 2.39996323);
+      const rad = minR + ((k % 7) / 6) * (maxR - minR);
+      const pos = [Math.round(Math.cos(ang) * rad), yVal, Math.round(Math.sin(ang) * rad)];
+      if (checkFn(pos)) return pos;
+    }
+    return [Math.round(Math.cos(prefAng) * midR), yVal, Math.round(Math.sin(prefAng) * midR)];
+  };
+
+  // 3. Gates (17,000–24,500 u) & optional Lamplighter hub (18,500–24,500 u).
+  const placedMajor = [];
+  const origGates = Array.isArray(def.gates) ? def.gates : [];
+  const gates = origGates.map((g, idx) => {
+    const op = Array.isArray(g?.position) ? g.position : [2000, 60, 0];
+    const prefAng = Math.hypot(op[0], op[2]) > 10 ? Math.atan2(op[2], op[0]) : (stAng + (idx + 1) * 2.1);
+    const yVal = Math.round(x4Clamp((Number.isFinite(op[1]) ? op[1] : 60) * 2, -240, 240));
+    const checkGate = (pos, minPeer, minLane, minRegPad) => (
+      x4Dist3(pos, stPos) >= 12000
+      && x4ClearOfDockCanyon(pos, stPos)
+      && clearOfRegions(pos, minRegPad)
+      && clearOfLanes(pos, minLane)
+      && placedMajor.every((p) => x4Dist3(pos, p) >= minPeer)
+    );
+    let pos = placeAnchor(prefAng, 17500, 24200, yVal, (p) => checkGate(p, 8500, 2000, 2400));
+    if (!checkGate(pos, 8500, 2000, 2400)) {
+      pos = placeAnchor(prefAng, 16800, 24800, yVal, (p) => checkGate(p, 6000, 1400, 1400));
+    }
+    placedMajor.push(pos);
+    return { ...g, position: pos };
+  });
+
+  let hub;
+  if (def.hub && typeof def.hub === 'object') {
+    const op = Array.isArray(def.hub.position) ? def.hub.position : [2000, 80, -2000];
+    const prefAng = Math.hypot(op[0], op[2]) > 10 ? Math.atan2(op[2], op[0]) : (stAng + 2.4);
+    const yVal = Math.round(x4Clamp((Number.isFinite(op[1]) ? op[1] : 80) * 2.4, -260, 260));
+    const checkHub = (pos, minPeer, minLane, minRegPad) => (
+      x4Dist3(pos, stPos) >= 12000
+      && x4ClearOfDockCanyon(pos, stPos)
+      && clearOfRegions(pos, minRegPad)
+      && clearOfLanes(pos, minLane)
+      && placedMajor.every((p) => x4Dist3(pos, p) >= minPeer)
+    );
+    let pos = placeAnchor(prefAng, 18500, 24500, yVal, (p) => checkHub(p, 8500, 2000, 2400));
+    if (!checkHub(pos, 8500, 2000, 2400)) {
+      pos = placeAnchor(prefAng, 18000, 24800, yVal, (p) => checkHub(p, 6000, 1400, 1400));
+    }
+    placedMajor.push(pos);
+    hub = { ...def.hub, position: pos };
+  }
+
+  // 4. Primary asteroid field (9,000–14,500 u, dense cluster radius 240–300 u).
+  let field = def.field;
+  if (def.field && typeof def.field === 'object') {
+    const oc = Array.isArray(def.field.center) ? def.field.center : [900, -40, 900];
+    const prefAng = Math.hypot(oc[0], oc[2]) > 10 ? Math.atan2(oc[2], oc[0]) : (stAng + Math.PI);
+    const yVal = Math.round(x4Clamp((Number.isFinite(oc[1]) ? oc[1] : -40) * 2.5, -240, 240));
+    const radius = Math.round(x4Clamp(Number.isFinite(def.field.radius) ? def.field.radius : 260, 240, 300));
+    const checkField = (pos, minLane, minMajor, minRegPad) => (
+      x4Dist3(pos, stPos) >= 6500
+      && x4ClearOfDockCanyon(pos, stPos)
+      && clearOfRegions(pos, minRegPad)
+      && clearOfLanes(pos, minLane)
+      && placedMajor.every((p) => x4Dist3(pos, p) >= minMajor)
+    );
+    let center = placeAnchor(prefAng, 9200, 14500, yVal, (p) => checkField(p, 1600, 4500, 1800));
+    if (!checkField(center, 1600, 4500, 1800)) {
+      center = placeAnchor(prefAng, 8600, 14900, yVal, (p) => checkField(p, 1000, 3200, 1200));
+    }
+    field = { ...def.field, center, radius };
+  }
+
+  // 5. Landmarks (12,500–21,000 u, distinct from every anchor and corridor).
+  const placedLandmarks = [];
+  const landmarks = (Array.isArray(def.landmarks) ? def.landmarks : []).map((lm, idx) => {
+    const op = Array.isArray(lm?.position) ? lm.position : [-1200, 60, 1200];
+    const prefAng = Math.hypot(op[0], op[2]) > 10 ? Math.atan2(op[2], op[0]) : (stAng + 1.3 + idx * 1.9);
+    const yVal = Math.round(x4Clamp((Number.isFinite(op[1]) ? op[1] : 60) * 2.4, -280, 280));
+    const checkLm = (pos, minLane, minPeer, minRegPad) => (
+      x4Dist3(pos, stPos) >= 4500
+      && x4ClearOfDockCanyon(pos, stPos)
+      && clearOfRegions(pos, minRegPad)
+      && clearOfLanes(pos, minLane)
+      && placedMajor.every((p) => x4Dist3(pos, p) >= minPeer)
+      && (!field?.center || x4Dist3(pos, field.center) >= minPeer)
+      && placedLandmarks.every((p) => x4Dist3(pos, p) >= minPeer)
+    );
+    let pos = placeAnchor(prefAng, 12800, 21200, yVal, (p) => checkLm(p, 1400, 3800, 1600));
+    if (!checkLm(pos, 1400, 3800, 1600)) {
+      pos = placeAnchor(prefAng, 12200, 21800, yVal, (p) => checkLm(p, 900, 2600, 1000));
+    }
+    placedLandmarks.push(pos);
+    return { ...lm, position: pos };
+  });
+
+  const out = {
+    ...def,
+    station,
+    field,
+    gates,
+    landmarks,
+  };
+  if (hub) out.hub = hub;
+  if (regions.length) {
+    out.regions = regions;
+    out.lanes = lanes;
+  }
+  return out;
+}
+
+const EXPANDED_GENERATED_SYSTEMS = {};
+for (const key of Object.keys(GENERATED_SYSTEMS)) {
+  EXPANDED_GENERATED_SYSTEMS[key] = expandGeneratedSystemToX4(GENERATED_SYSTEMS[key]);
+}
+
 // Wave 19: merged galaxy — authored lane first (contacts.js ledger iteration
-// rides SYSTEMS key order), then the 94 generated systems. Generator
-// validation prevents id collisions, so the spread order here fixes key
-// order, not collision precedence.
-export const SYSTEMS = { ...AUTHORED_SYSTEMS, ...GENERATED_SYSTEMS };
+// rides SYSTEMS key order), then the 94 generated systems expanded to X4 scale.
+// Generator validation prevents id collisions, so the spread order here fixes
+// key order, not collision precedence.
+export const SYSTEMS = { ...AUTHORED_SYSTEMS, ...EXPANDED_GENERATED_SYSTEMS };
 export const JUMP = {
   // 4x megagate scale: BORE_RADIUS = 120, RING_TUBE = 8.8 (outer span ~360-440u,
   // half-depth <= 64u). ZONE/ARRIVAL_OFFSET stay in sync with gate-scale.js so
@@ -1712,7 +2084,7 @@ export const CONVERGENCE = {
     name: 'The Convergence',
     system: 'hollowreach',
     kind: 'anomaly',
-    position: [-400, 250, -150],
+    position: [-9800, 320, -6800],
     radius: 60,
     line: 'The tally, the shanty, the garden — they were never scattered. They were a heading. Your ship hums the last note of it, and something in the dark hums back in the same key.',
   },
@@ -1735,7 +2107,7 @@ export const DEEPENING = {
     name: 'The Answer',
     system: 'hush',
     kind: 'anomaly',
-    position: [-100, 320, -80],
+    position: [4200, 380, 13400],
     radius: 60,
     line: 'It was never a place. It was a correspondence, and you have flown the whole length of it. Her song and the dark are one voice now — and it is not finished becoming.',
   },

@@ -171,8 +171,8 @@ await check('A1 all 101 systems keep exact 5,892 ensureBank draws and disjoint p
   assert.deepEqual(authoredNames('redmarch'), ['Assessor Vex']);
 });
 
-await check('A2 exact boot RNG draw parity (72,386) and 25 replenished war patrols never collide with civilians', () => {
-  assert.equal(realBootDraws, 72386, `boot draws exact parity: got ${realBootDraws}`);
+await check('A2 exact boot RNG draw parity (72,292) and 25 replenished war patrols never collide with civilians', () => {
+  assert.equal(realBootDraws, 72292, `boot draws exact parity: got ${realBootDraws}`);
 
   // Build full galaxy civilian name set from a separate clean context.
   const refCtx = { world: { recordBanks: {} } };

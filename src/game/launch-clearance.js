@@ -42,6 +42,7 @@
 
 import { PHY } from './physics.js';
 import { collectBodies, cylinderOverlap, sphereOverlap, torusOverlap } from './collision.js';
+import { stationMeshColliderOverlap, bvhSphereOverlap } from './mesh-bvh.js';
 
 /** Hands-off window the release point and lane must survive (seconds). */
 export const LAUNCH_HOLD_SECONDS = 5;
@@ -58,9 +59,9 @@ export const LAUNCH_STEP = 1;
 /** Creep headroom: bio.speedFactor tops out at 1.08 (feral). */
 export const LAUNCH_SPEED_HEADROOM = 1.1;
 /** Hard bound on the outward march so a broken world cannot spin. */
-export const LAUNCH_SEARCH_LIMIT = 400;
+export const LAUNCH_SEARCH_LIMIT = 960;
 /** Fallback creep when config.ship is missing (light row, state.js). */
-export const LAUNCH_FALLBACK_CREEP = 30;
+export const LAUNCH_FALLBACK_CREEP = 14;
 /**
  * Issue #307: extra clearance beyond the star's heat zone that a release ray
  * must keep. A hull parked on the sunward side of a berth would otherwise
@@ -160,6 +161,77 @@ function readAxis(obj, key) {
   return num(obj[key]) ? obj[key] : NaN;
 }
 
+// Station core rings rotate slowly at RING_SPIN = 0.018 rad/s (station.js).
+// Over LAUNCH_HOLD_SECONDS (5 s) a ring advances ~0.09 rad; sample three future
+// phases so an off-bay release never gets clipped by a turning ring structure.
+const RING_FUTURE_ANGLES = [0.032, 0.064, 0.096];
+
+/**
+ * Exact station overlap check combining the legacy core cylinder (for non-GLB
+ * fallbacks and cylinder-clearance invariants) with the station's exact 3D mesh
+ * BVH collider (static hull + current and 5-second swept rotating ring BVH).
+ */
+function stationBodyOverlap(b, x, y, z, r, out) {
+  cylinderOverlap(x, y, z, r, b.x, b.y, b.z, b.r, b.y0, b.y1, out);
+  if (out.hit) return true;
+  const col = b.collider;
+  if (!col) return false;
+  if (stationMeshColliderOverlap(col, x, y, z, r, out)) return true;
+  const ringBvh = col.ringBvh;
+  const pos = col.position;
+  const scale = col.scale;
+  if (!ringBvh || !pos || !(scale > 0)) return false;
+  const invScale = 1 / scale;
+  const lx = (x - pos.x) * invScale;
+  const ly = (y - pos.y) * invScale;
+  const lz = (z - pos.z) * invScale;
+  const lr = r * invScale;
+  const outerR = col.outerRadius + lr;
+  if (lx * lx + ly * ly + lz * lz > outerR * outerR) return false;
+  const ringY = col.ringY || 0;
+  const rly = ly - ringY;
+  if (rly + lr < ringBvh.minY || rly - lr > ringBvh.maxY) return false;
+  const baseRy = col.ringGroup ? col.ringGroup.rotation.y : 0;
+  for (let i = 0; i < RING_FUTURE_ANGLES.length; i++) {
+    const ry = baseRy + RING_FUTURE_ANGLES[i];
+    const c = Math.cos(-ry);
+    const s = Math.sin(-ry);
+    const rlx = lx * c + lz * s;
+    const rlz = -lx * s + lz * c;
+    if (bvhSphereOverlap(ringBvh, rlx, rly, rlz, lr, out)) return true;
+  }
+  return false;
+}
+
+function stationOverlapAt(bodies, x, y, z, r) {
+  const items = bodies && bodies.items;
+  const count = bodies && bodies.count ? bodies.count : 0;
+  for (let i = 0; i < count; i++) {
+    const b = items[i];
+    if (!b || b.kind !== 'station') continue;
+    if (stationBodyOverlap(b, x, y, z, r, _ov)) return true;
+  }
+  return false;
+}
+
+function maxStationReach(bodies, sx, sy, sz, margin) {
+  const items = bodies && bodies.items;
+  const count = bodies && bodies.count ? bodies.count : 0;
+  let maxR = 0;
+  for (let i = 0; i < count; i++) {
+    const b = items[i];
+    if (!b || b.kind !== 'station') continue;
+    const off = Math.hypot(b.x - sx, b.y - sy, b.z - sz);
+    const cylExt = Math.hypot(b.r || 0, Math.max(Math.abs(b.y0 || 0), Math.abs(b.y1 || 0)));
+    const colExt = b.collider && b.collider.outerRadius > 0 && b.collider.scale > 0
+      ? b.collider.outerRadius * b.collider.scale
+      : 0;
+    const reach = off + Math.max(cylExt, colExt) + margin;
+    if (reach > maxR) maxR = reach;
+  }
+  return maxR;
+}
+
 /**
  * Kind of the first body overlapping a probe sphere, '' when clear.
  * `skipStation` drops the station itself, for the segments where leaving the
@@ -175,7 +247,7 @@ function overlapKind(bodies, x, y, z, r, skipStation) {
     if (b.kind === 'player') continue;
     if (b.kind === 'station') {
       if (skipStation) continue;
-      cylinderOverlap(x, y, z, r, b.x, b.y, b.z, b.r, b.y0, b.y1, _ov);
+      stationBodyOverlap(b, x, y, z, r, _ov);
     } else if (b.kind === 'gate') {
       torusOverlap(x, y, z, r, b.x, b.y, b.z, b.r, b.y0, _ov);
     } else {
@@ -359,14 +431,21 @@ export function planLaunch(ctx) {
     return refuse('no-service', '');
   }
 
-  // Outward radial through the parked hull. A hull exactly on the centre has
-  // no radial to preserve, so pick a deterministic axis — every direction
-  // leaves a body that contains its own centre.
+  // Outward radial through the parked hull. Inside or near the mega-station's
+  // +X illuminated docking canyon, align release cleanly down the +X bay axis
+  // so undocking glides right through the towering gantry arches.
   let rx = px - sx;
   let ry = py - sy;
   let rz = pz - sz;
   let start = Math.hypot(rx, ry, rz);
-  if (!(start > 1e-3)) {
+  const inDockBay = rx > PHY.STATION_CYL_RADIUS * 0.5
+    && rx < PHY.STATION_EXTERIOR_RADIUS + 200
+    && Math.abs(ry) < 95
+    && Math.abs(rz) < 110;
+  if (inDockBay) {
+    rx = 1; ry = 0; rz = 0;
+    start = Math.max(start, PHY.STATION_BAY_OFFSET_X + 20);
+  } else if (!(start > 1e-3)) {
     rx = 1; ry = 0; rz = 0;
     start = 0;
   } else {
@@ -391,23 +470,30 @@ export function planLaunch(ctx) {
   const releaseR = PHY.PLAYER_RADIUS + LAUNCH_RELEASE_MARGIN;
   const laneR = PHY.PLAYER_RADIUS + LAUNCH_CORRIDOR_MARGIN;
 
-  // 1. Release point: the first point on the ray, at or beyond the parked
-  //    hull, that clears the station envelope. The berth may legitimately have
-  //    parked the hull deep inside, so this march is unbounded (up to the
-  //    search limit) — but it is the ONLY thing this march is allowed to walk
-  //    past, and it never moves the hull inward.
-  let release = -1;
-  const outSteps = Math.ceil(Math.max(0, LAUNCH_SEARCH_LIMIT - start) / LAUNCH_STEP);
-  for (let i = 0; i <= outSteps; i++) {
-    const t = start + i * LAUNCH_STEP;
-    if (!overlapKind(_bodies, sx + rx * t, sy + ry * t, sz + rz * t, releaseR, false)) {
-      release = t;
-      break;
+  // 1. Release point: find the outermost point on the ray, at or beyond the
+  //    parked hull, that clears the entire station envelope (both core cylinder
+  //    and exact 3D mesh BVH, including sprawling wings, hollow torus rims, and
+  //    detached orbital cluster islands). Never pulls the hull inward and never
+  //    skips past non-station obstructions (enforced strictly in steps 2 & 3).
+  const stationReach = maxStationReach(_bodies, sx, sy, sz, releaseR + LAUNCH_STEP);
+  const scanLimit = Math.min(LAUNCH_SEARCH_LIMIT, stationReach);
+  let lastStationT = -1;
+  if (start <= scanLimit) {
+    const scanSteps = Math.ceil((scanLimit - start) / LAUNCH_STEP);
+    for (let i = 0; i <= scanSteps; i++) {
+      const t = Math.min(start + i * LAUNCH_STEP, scanLimit);
+      if (stationOverlapAt(_bodies, sx + rx * t, sy + ry * t, sz + rz * t, releaseR)) {
+        lastStationT = t;
+      }
     }
   }
-  if (release < 0) {
-    // Every sample was fouled. Name the body at the parked hull so the notice
-    // is about the thing actually in the way.
+  const release = lastStationT < 0 ? start : (lastStationT + LAUNCH_STEP);
+  if (
+    (lastStationT >= 0 && release > LAUNCH_SEARCH_LIMIT)
+    || stationOverlapAt(_bodies, sx + rx * release, sy + ry * release, sz + rz * release, releaseR)
+  ) {
+    // Still inside station structure at the search limit. Name any non-station
+    // body at the parked hull first, otherwise report the station itself.
     const near = overlapKind(_bodies, px, py, pz, releaseR, true);
     return refuseBlocked(ctx, near || 'station', _blockId, px, py, pz);
   }
@@ -422,10 +508,11 @@ export function planLaunch(ctx) {
     const kind = overlapKind(_bodies, sx + rx * t, sy + ry * t, sz + rz * t, laneR, true);
     if (kind) return refuseBlocked(ctx, kind, _blockId, px, py, pz);
   }
+  const atRelease = overlapKind(_bodies, sx + rx * release, sy + ry * release, sz + rz * release, releaseR, false);
+  if (atRelease) return refuseBlocked(ctx, atRelease, _blockId, px, py, pz);
 
-  // 3. The hands-off creep run. The station is convex about its own centre, so
-  //    once the ray is outside it stays outside — only traffic, rock, and gate
-  //    rings can foul the lane from here.
+  // 3. The hands-off creep run: verify the whole 5-second departure corridor
+  //    stays clear of every body (station structure, traffic, rock, and gates).
   const corridor = launchCorridorLength(ctx);
   const laneSteps = Math.ceil(corridor / LAUNCH_STEP);
   for (let i = 1; i <= laneSteps; i++) {

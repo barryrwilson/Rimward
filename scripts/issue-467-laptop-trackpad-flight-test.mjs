@@ -250,8 +250,9 @@ const sanDef = bm.sanitizeBindings(bm.DEFAULT_BINDINGS);
 pin('new flight bindings registered cleanly with zero collisions',
   Object.entries(expectedNew).every(([id, code]) => bm.DEFAULT_BINDINGS[id] === code && sanDef[id] === code));
 
-pin('KeyZ remains unbound in DEFAULT_BINDINGS (preserves #11 and boot-test fixtures)',
-  !Object.values(bm.DEFAULT_BINDINGS).includes('KeyZ'));
+pin('KeyZ is bound exclusively to travelDrive in DEFAULT_BINDINGS (zero collision with flight/combat keys)',
+  bm.DEFAULT_BINDINGS.travelDrive === 'KeyZ'
+  && Object.entries(bm.DEFAULT_BINDINGS).filter(([, code]) => code === 'KeyZ').length === 1);
 
 pin('decodeKeyCode handles ArrowLeft, ArrowRight, Slash, Backquote fallbacks',
   kc.decodeKeyCode({ code: '', key: 'ArrowLeft' }) === 'ArrowLeft'

@@ -103,6 +103,7 @@ const BOOT_TESTS = [
   ['--import', CSS_STUB, 'scripts/celestial-profiles-test.mjs'],
   ['--import', CSS_STUB, 'scripts/landmarks-hybrid-test.mjs'],
   ['scripts/validate-landmark-assets.mjs'],
+  ['scripts/validate-station-assets.mjs'],
   ['--import', CSS_STUB, 'scripts/ship-switch-regression-test.mjs'],
   ['--import', CSS_STUB, 'scripts/gate-flythrough-test.mjs'],
   ['--import', CSS_STUB, 'scripts/outfitting-phase1-test.mjs'],

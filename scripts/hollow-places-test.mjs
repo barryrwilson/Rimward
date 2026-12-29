@@ -104,6 +104,11 @@ function inspect(layer, kind, far) {
 for (const [kind, [joint,degrees]] of Object.entries(specs)) {
   const landmark = !['station','gate'].includes(kind);
   const entry = MODEL_BY_ID.get((landmark ? 'landmark:' : '') + kind + ':hollow');
+  if (kind === 'station') {
+    assert.ok(entry?.load && !entry.build, 'station:hollow should use X4 mega-station GLB');
+    await primeStationAsset('hollow');
+    continue;
+  }
   const model = await entry.load();
   const [near, far] = ['near','far'].map(t => model.object.getObjectByName('hollow-' + kind + '-' + t));
   const pose = layer => layer.getObjectByName(joint)?.quaternion.toArray();
@@ -167,7 +172,7 @@ function visit(ctx, systems, id) {
 const ctx = context('hollowreach');
 const systems = [initStation(ctx), initGate(ctx), initLandmarks(ctx)];
 const ids = ['hollowreach', 'hush', 'verge'];
-const signatures = [new Set(), new Set()];
+const stationSeeds = new Set();
 const disposed = new Map();
 for (const id of ids) {
   const def = SYSTEMS[id];
@@ -176,19 +181,10 @@ for (const id of ids) {
   const station = ctx.scene.getObjectByName('hollow-station');
   const gates = ctx.scene.getObjectsByProperty('name','hollow-gate');
   assert.deepEqual(station.position.toArray(), def.station.position);
+  assert.ok(station?.userData?.glbStation === true && station.getObjectByName('station-static-lod'), 'mega-station GLB');
+  stationSeeds.add(station.userData.systemSeed);
   assert.deepEqual(gates.map(g => g.position.toArray()), def.gates.map(g => g.position));
   assert.ok(gates.every(g => g.getObjectByName('watch-track')));
-  for (const [i,tier] of station.getObjectByName('listening-array').children.entries()) {
-    const g = tier.getObjectByName('station-paint').geometry;
-    const tips = g.userData.fittings.aerials.map(([start,end]) => {
-      const ys = [];
-      for (let j = start; j < end; j++) ys.push(g.attributes.position.getY(j));
-      assert.ok(Math.abs(Math.min(...ys) - 23.9) < .01);
-      return Math.max(...ys);
-    });
-    assert.equal(tips.length,6);
-    signatures[i].add(tips.join());
-  }
   for (const site of def.landmarks) {
     const landmark = ctx.scene.getObjectByName('landmark-glb-' + site.id);
     assert.deepEqual(landmark.position.toArray(), site.position);
@@ -206,7 +202,7 @@ for (const id of ids) {
     } else assert.ok(!landmark.getObjectByName('hollow-' + site.kind));
   }
 }
-for (const s of signatures) assert.equal(s.size, ids.length, 'three distinct arrays');
+assert.equal(stationSeeds.size, ids.length, 'three distinct station seeds');
 assert.ok(disposed.size > 0);
 for (const [resource, count] of disposed) assert.equal(count,1,'dispose '+resource.type);
 
@@ -231,7 +227,8 @@ finish();
 await Promise.all([primeStationAsset('hollow'),primeGateAsset('hollow'),
   primeHollowLandmark('beacon'),primeHollowLandmark('wreck')]);
 assert.ok(!orphan.getObjectByName('hollow-beacon'));
-for (const kind of ['station','gate','wreck','beacon']) {
+for (const kind of ['gate','wreck','beacon']) {
   assert.ok(arriving.scene.getObjectByName('hollow-' + kind + '-near'), kind + ' cold load');
 }
+assert.ok(arriving.scene.getObjectByName('hollow-station').userData.glbStation === true, 'station cold load');
 console.log('Hollow Reach places PASS');

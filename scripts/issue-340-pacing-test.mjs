@@ -25,7 +25,7 @@
  * Run: node --import ./scripts/with-css-stub.mjs scripts/issue-340-pacing-test.mjs
  */
 import assert from 'node:assert/strict';
-import { SHIP_CLASSES, JUMP, SYSTEMS } from '../src/game/state.js';
+import { SHIP_CLASSES, TRAVEL_DRIVE, JUMP, SYSTEMS } from '../src/game/state.js';
 import { PHY } from '../src/game/physics.js';
 import {
   DOCK_STAGE_RANGE, DOCK_CRUISE_RANGE, DOCK_CRUISE_START_RANGE,
@@ -35,7 +35,7 @@ import {
 } from '../src/game/dock-approach.js';
 import { ZONE as GATE_ZONE, ARRIVAL_OFFSET as GATE_ARRIVAL_OFFSET } from '../src/game/gate-scale.js';
 import { LANDMARK_RADIUS } from '../src/game/mystery.js';
-import { turnRateFor, TURN_MAX } from '../src/game/flight-feel.js';
+import { turnRateFor, TURN_MAX, TURN_MIN_RADIUS } from '../src/game/flight-feel.js';
 import { hopPayMult, hopSpanMult, JOB_MAX_HOPS } from '../src/game/job-distance.js';
 import { PLANET_ORBITS } from '../src/game/courier-shadow.js';
 
@@ -49,51 +49,49 @@ function pin(name, ok, detail) {
 const near = (a, b, eps = 1e-9) => Number.isFinite(a) && Math.abs(a - b) <= eps;
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
-// ---- 1. Ship speeds: cruise/burn ×2; creep/turn/stopTime authored. ---------
-const OLD = {
-  light: [120, 240], heavy: [90, 180], freighter: [60, 120],
-  ace: [135, 270], cutter: [105, 210], frigate: [22, 45],
+// ---- 1. Ship speeds: X4 two-gear flight model (weighty local cruise/burn + Travel Drive).
+const EXPECTED_SHIP = {
+  light:     { cruise: 95,  burn: 190, travel: 1600, creep: 14, stopTime: 2.0 },
+  heavy:     { cruise: 72,  burn: 144, travel: 1250, creep: 10, stopTime: 2.6 },
+  freighter: { cruise: 48,  burn: 96,  travel: 980,  creep: 8,  stopTime: 3.8 },
+  ace:       { cruise: 112, burn: 224, travel: 1850, creep: 16, stopTime: 1.8 },
+  cutter:    { cruise: 85,  burn: 170, travel: 1450, creep: 12, stopTime: 2.2 },
+  frigate:   { cruise: 30,  burn: 60,  travel: 740,  creep: 5,  stopTime: 5.5 },
 };
-const CREEP = { light: 30, heavy: 22, freighter: 15, ace: 30, cutter: 25, frigate: 8 };
-const STOP = { light: 2.0, heavy: 2.5, freighter: 3.5, ace: 1.8, cutter: 2.2, frigate: 5.0 };
-for (const key of Object.keys(OLD)) {
+for (const key of Object.keys(EXPECTED_SHIP)) {
   const cls = SHIP_CLASSES[key];
-  pin(key + ' cruise is doubled (' + OLD[key][0] + ' -> ' + cls.cruise + ')', cls.cruise === OLD[key][0] * 2);
-  pin(key + ' burn is doubled (' + OLD[key][1] + ' -> ' + cls.burn + ')', cls.burn === OLD[key][1] * 2);
-  pin(key + ' burn/cruise ratio is preserved', near(cls.burn / cls.cruise, OLD[key][1] / OLD[key][0]));
-  pin(key + ' creep stays authored', cls.creep === CREEP[key]);
-  pin(key + ' stopTime stays authored', cls.stopTime === STOP[key]);
+  const want = EXPECTED_SHIP[key];
+  pin(key + ' X4 local cruise (' + want.cruise + ' u/s)', cls.cruise === want.cruise);
+  pin(key + ' X4 local burn (' + want.burn + ' u/s)', cls.burn === want.burn);
+  pin(key + ' burn/cruise ratio is 2x', near(cls.burn / cls.cruise, 2.0));
+  pin(key + ' X4 Travel Drive speed (' + want.travel + ' u/s)', cls.travel === want.travel);
+  pin(key + ' X4 creep (' + want.creep + ' u/s)', cls.creep === want.creep);
+  pin(key + ' X4 stopTime (' + want.stopTime + ' s)', cls.stopTime === want.stopTime);
 }
-pin('light cruise is the documented 240 u/s', SHIP_CLASSES.light.cruise === 240);
-pin('light burn is the documented 480 u/s', SHIP_CLASSES.light.burn === 480);
+pin('light cruise is the X4 95 u/s', SHIP_CLASSES.light.cruise === 95);
+pin('light burn is the X4 190 u/s', SHIP_CLASSES.light.burn === 190);
+pin('Travel Drive highway cruise is 3,400 u/s', TRAVEL_DRIVE.highwayCruise === 3400);
 
-// ---- 2. Collision damage parity. ------------------------------------------
-// Old damage at the old cruise: 120 * 0.35. New damage at the new cruise must
-// match: 240 * 0.175.
-const oldDamage = 120 * 0.35;
-const newDamage = SHIP_CLASSES.light.cruise * PHY.IMPACT_SCREEN_PER_U;
-pin('collision damage parity at the doubled cruise', near(oldDamage, newDamage, 1e-9));
-pin('IMPACT_SCREEN_PER_U is halved', PHY.IMPACT_SCREEN_PER_U === 0.175);
-pin('IMPACT_MIN_SPEED scales with the speed pass', PHY.IMPACT_MIN_SPEED === 16);
-pin('avoidance lookahead keeps the same time horizon', PHY.AVOID_LOOKAHEAD === 80);
+// ---- 2. Collision damage & lookahead tuning. ------------------------------
+pin('IMPACT_SCREEN_PER_U calibrated for X4 speeds', PHY.IMPACT_SCREEN_PER_U === 0.26);
+pin('IMPACT_MIN_SPEED calibrated for X4 speeds', PHY.IMPACT_MIN_SPEED === 10);
+pin('avoidance lookahead stays 80 u', PHY.AVOID_LOOKAHEAD === 80);
 
-// ---- 3. Dock approach: 4x station envelope + doubled travel geometry. ------
-pin('DOCK_STAGE_RANGE clears 4x station + braking', DOCK_STAGE_RANGE === 372);
-pin('DOCK_CRUISE_RANGE clears 4x station', DOCK_CRUISE_RANGE === 292);
-pin('DOCK_CRUISE_START_RANGE is doubled', DOCK_CRUISE_START_RANGE === 1000);
+// ---- 3. Dock approach: 8x X4 mega-station canyon geometry. ----------------
+pin('DOCK_STAGE_RANGE clears 8x mega-station canyon mouth', DOCK_STAGE_RANGE === 880);
+pin('DOCK_CRUISE_RANGE clears 8x mega-station', DOCK_CRUISE_RANGE === 740);
+pin('DOCK_CRUISE_START_RANGE fits X4 approach', DOCK_CRUISE_START_RANGE === 2200);
 pin('DOCK_STAGE_BRAKE_BUFFER stays the stop-distance safety margin', DOCK_STAGE_BRAKE_BUFFER === 10);
-pin('DOCK_SETTLE_RANGE clears 4x station hull', DOCK_SETTLE_RANGE === 142);
-pin('DOCK_REQUEST_RANGE stays inside U.DOCK_RANGE', DOCK_REQUEST_RANGE === 148);
-pin('DOCK_STAGE_ARRIVE stays the maneuvering tolerance', DOCK_STAGE_ARRIVE === 12);
-pin('DOCK_STAGE_SPEED stays the maneuvering speed', DOCK_STAGE_SPEED === 20);
-pin('DOCK_REQUEST_SPEED stays the final approach speed', DOCK_REQUEST_SPEED === 5);
+pin('DOCK_SETTLE_RANGE lands inside +X docking bay (+365 u)', DOCK_SETTLE_RANGE === 365);
+pin('DOCK_REQUEST_RANGE stays close to settle berth', DOCK_REQUEST_RANGE === 395);
+pin('DOCK_STAGE_ARRIVE stays maneuvering tolerance', DOCK_STAGE_ARRIVE === 28);
+pin('DOCK_STAGE_SPEED stays maneuvering speed', DOCK_STAGE_SPEED === 24);
+pin('DOCK_REQUEST_SPEED stays final approach speed', DOCK_REQUEST_SPEED === 10);
 pin('DOCK_FINAL_BRAKE_BUFFER stays physical', DOCK_FINAL_BRAKE_BUFFER === 2);
-// Braking distance from cruise doubles with the derived acceleration, so the
-// doubled stage range still contains a full stop.
-const accel = SHIP_CLASSES.light.cruise * 0.75; // hangar LIGHT_ACCEL_PER_CRUISE
+const accel = SHIP_CLASSES.light.cruise * (115 / 95); // hangar LIGHT_ACCEL_PER_CRUISE
 const stop = dockStopDistance(SHIP_CLASSES.light.cruise, accel);
-pin('cruise braking distance fits inside the doubled stage range (' + Math.round(stop) + ' u)', finite(stop) && stop < DOCK_STAGE_RANGE);
-pin('stage point stays inside the doubled cruise-start range', DOCK_STAGE_RANGE < DOCK_CRUISE_START_RANGE);
+pin('cruise braking distance fits inside the stage range (' + Math.round(stop) + ' u)', finite(stop) && stop < DOCK_STAGE_RANGE);
+pin('stage point stays inside cruise-start range', DOCK_STAGE_RANGE < DOCK_CRUISE_START_RANGE);
 
 // ---- 4. Gate travel-trigger geometry and its mirror table (4x megagates). --
 pin('JUMP.zone fits 4x megagate envelope', JUMP.zone === 175);
@@ -111,10 +109,10 @@ pin('wake-site discovery is exposed for this pin', typeof wakesSrc.WAKE_SITE_DIS
 pin('wake-site discovery is doubled in source', (await import('node:fs')).readFileSync(new URL('../src/systems/wakes.js', import.meta.url), 'utf8').includes('WAKE_SITE_DISCOVERY = 240'));
 
 // ---- 6. Steering law: angular gains are speed-independent. ----------------
-pin('light turn rate at the old cruise is capped', near(turnRateFor('light', 120), TURN_MAX.light));
-pin('light turn rate at the new cruise is the same cap', near(turnRateFor('light', 240), TURN_MAX.light));
-pin('light turn rate at the doubled burn is still the same cap', near(turnRateFor('light', 480), TURN_MAX.light));
-pin('turn law keeps the min-radius law below the cap', near(turnRateFor('light', 30), 30 / 90));
+pin('light turn rate at X4 cruise is capped', near(turnRateFor('light', 95), TURN_MAX.light));
+pin('light turn rate at X4 burn is the same cap', near(turnRateFor('light', 190), TURN_MAX.light));
+pin('light turn rate at Travel Drive is the same cap', near(turnRateFor('light', 1600), TURN_MAX.light));
+pin('turn law keeps the min-radius law below the cap', near(turnRateFor('light', 30), 30 / TURN_MIN_RADIUS.light));
 const combatSrc = (await import('node:fs')).readFileSync(new URL('../src/game/agent-combat.js', import.meta.url), 'utf8');
 pin('agent combat steering is normalized by the turn-rate law', combatSrc.includes('/ turnRate'));
 pin('agent combat closing damping stays speed-proportional', combatSrc.includes('/ 350'));
@@ -151,11 +149,11 @@ const rows = ids.map((id) => {
     extent,
   };
 });
-const burn = SHIP_CLASSES.light.burn;
-const cruise = SHIP_CLASSES.light.cruise;
-const gateTimes = rows.filter((r) => r.gate > 0).map((r) => r.gate / burn);
-const poiTimes = rows.filter((r) => r.poi > 0).map((r) => r.poi / cruise);
-const diameterTimes = rows.map((r) => (2 * r.extent) / burn);
+const travelSpd = SHIP_CLASSES.light.travel;
+const spool = TRAVEL_DRIVE.spoolSeconds;
+const gateTimes = rows.filter((r) => r.gate > 0).map((r) => r.gate / travelSpd + spool);
+const poiTimes = rows.filter((r) => r.poi > 0).map((r) => r.poi / travelSpd + spool);
+const diameterTimes = rows.map((r) => (2 * r.extent) / travelSpd + spool);
 const maxExtent = Math.max(...rows.map((r) => r.extent));
 const travel = {
   maxExtent: Math.round(maxExtent),
@@ -163,18 +161,15 @@ const travel = {
   gateTimeMax: Math.max(...gateTimes),
   poiTimeMin: Math.min(...poiTimes),
   poiTimeMax: Math.max(...poiTimes),
-  diameterBurnMax: Math.max(...diameterTimes),
-  diameterCruiseMax: Math.max(...rows.map((r) => (2 * r.extent) / cruise)),
+  diameterTravelMax: Math.max(...diameterTimes),
+  diameterHighwayMax: Math.max(...rows.map((r) => (2 * r.extent) / TRAVEL_DRIVE.highwayCruise)),
 };
 console.log('TRAVEL', JSON.stringify(travel));
-pin('the ×2 extent is the expected ~2,800 u ceiling', maxExtent >= 2700 && maxExtent <= 2900, maxExtent);
-// Pre-Phase-3 the gate radius was 850-1,200 u and the station +/-650 u, so the
-// shortest and longest station->gate burns were ~0.8-7.7 s; ×2 extent at ×2
-// burn keeps that band. The documented typical run is 3.5-5 s.
-pin('station -> gate at burn keeps the pre-Phase-3 0.8-7.7 s band', travel.gateTimeMin >= 0.7 && travel.gateTimeMax <= 8.0, travel);
-pin('station -> outer POI at cruise stays playable (<= 60 s)', travel.poiTimeMax <= 60, travel);
-pin('full diameter at burn stays playable (<= 60 s)', travel.diameterBurnMax <= 60, travel);
-pin('full diameter at cruise stays playable (<= 60 s)', travel.diameterCruiseMax <= 60, travel);
+pin('the X4 sector extent is in the 18,000-30,000 u band', maxExtent >= 18000 && maxExtent <= 30000, maxExtent);
+pin('station -> gate under Travel Drive keeps brisk 10-25 s crossing band', travel.gateTimeMin >= 10 && travel.gateTimeMax <= 26, travel);
+pin('station -> outer POI under Travel Drive stays playable (<= 30 s)', travel.poiTimeMax <= 30, travel);
+pin('full X4 sector diameter under Travel Drive stays playable (<= 45 s)', travel.diameterTravelMax <= 45, travel);
+pin('full X4 sector diameter on orbital highway stays brisk (<= 20 s)', travel.diameterHighwayMax <= 20, travel);
 pin('the speed pass preserves the documented crossing time (distance ×2 / speed ×2)', near((2 * 1100) / (2 * 120), 1100 / 120));
 
 // ---- 9. No new persistent field / save-format change. --------------------

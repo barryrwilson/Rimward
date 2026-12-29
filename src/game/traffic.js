@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { U, ESCAPE, SYSTEMS } from './state.js';
+import { PHY } from './physics.js';
 import { recordPosition, minerCountForCast } from './world.js';
 import { escapeActive, readEscape } from './npc-escape.js';
 import { spawnLiveShip, removeLiveShip, findHunterOf } from '../systems/npc.js';
@@ -607,6 +608,32 @@ export function initTraffic(ctx) {
         }
         if (!best) break;
         recordPosition(best, _pos);
+        // Never materialize a live hull inside the mega-station superstructure or
+        // dock canyon walls (even from legacy/saved route[0] coordinates).
+        const stObjPos = ctx.station?.position ?? ctx.config?.world?.stationPosition;
+        if (stObjPos && Number.isFinite(stObjPos.x) && Number.isFinite(stObjPos.z)) {
+          const stCol = ctx.station?.collider;
+          const stOuter = stCol && stCol.outerRadius > 0
+            ? (stCol.outerRadius * (stCol.scale || 1))
+            : (PHY.STATION_EXTERIOR_RADIUS || PHY.STATION_CYL_RADIUS);
+          const ownHullR = hullRadiusFor(visualClassFor(best));
+          const minStClear = Math.max(PHY.STATION_EXTERIOR_RADIUS || 0, stOuter + 24) + ownHullR + 20;
+          const sdx = _pos.x - stObjPos.x;
+          const sdy = _pos.y - stObjPos.y;
+          const sdz = _pos.z - stObjPos.z;
+          const stDist = Math.hypot(sdx, sdy, sdz);
+          if (stDist < minStClear) {
+            if (sdx > 80 && Math.abs(sdz) < 220 && Math.abs(sdy) < 160) {
+              // Departing the +X dock side: stage cleanly straight out the open canyon mouth.
+              _pos.set(stObjPos.x + minStClear, stObjPos.y + 12, stObjPos.z);
+            } else if (stDist > 1e-4) {
+              const s = minStClear / stDist;
+              _pos.set(stObjPos.x + sdx * s, stObjPos.y + sdy * s, stObjPos.z + sdz * s);
+            } else {
+              _pos.set(stObjPos.x + minStClear, stObjPos.y + 12, stObjPos.z);
+            }
+          }
+        }
         // Never materialize a live hull overlapping the player's collision sphere.
         const minPlayerClear = hullRadiusFor(visualClassFor(best)) + 2.4 + SEPARATION_PAD + 4;
         const playerDist = _pos.distanceTo(pp);

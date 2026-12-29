@@ -1,9 +1,20 @@
 import * as THREE from 'three';
-import { createShipState, U, POWER, JUMP, subsystemStatus } from '../game/state.js';
+import { createShipState, U, POWER, JUMP, TRAVEL_DRIVE, subsystemStatus } from '../game/state.js';
+import {
+  travelSpeedFor,
+  clearTravelDrive,
+  stationProximityBrake,
+  createTravelAudio,
+} from '../game/travel-drive.js';
 import { hoverTurnRateFor } from '../game/flight-feel.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { PHY } from '../game/physics.js';
 import { collectBodies, resolveMover } from '../game/collision.js';
+import {
+  buildBvhFromMeshes,
+  buildHullProbes,
+  colliderWorldRadius,
+} from '../game/mesh-bvh.js';
 import { P, SHIP_SCALE, scaleFor } from '../game/ship-scale.js';
 import {
   applyFlightEnvelope,
@@ -29,7 +40,8 @@ import { LIVING_GAIT, gaitFor } from '../game/living-gait.js';
 import { berthHeld } from './overlay-policy.js';
 import { registerBerthFlight } from '../game/launch-clearance.js';
 import { applyPadSpeedGovernor } from '../game/pad-speed-governor.js';
-import { corridorMultiplier } from '../game/regions.js';
+import { corridorMultiplier, corridorInfo } from '../game/regions.js';
+import { SYSTEMS } from '../game/state.js';
 import { createAfterburnerFx } from './afterburner-fx.js';
 
 export { applyFlightEnvelope };
@@ -107,6 +119,9 @@ const _lockInst = new THREE.Vector3();
 const _lockVel = new THREE.Vector3(); // smoothed lock world velocity (rock MATCH)
 const _lookTarget = new THREE.Vector3();
 const _moodColor = new THREE.Color(0x4fe0c8); // lerped toward the mood tint
+const _corridorState = { active: false, dirX: 0, dirY: 0, dirZ: 1, cx: 0, cy: 0, cz: 0 };
+const _velDir = new THREE.Vector3();
+const _hwyDir = new THREE.Vector3();
 const _targetColor = new THREE.Color();
 const _eyeBaseColor = new THREE.Color(0x9ffff0);
 const _eyeSurgeColor = new THREE.Color(0xe6fffc);
@@ -130,6 +145,7 @@ const _padGovFlags = {
   burnerActive: false,
   apDock: false,
 };
+const _padBayPos = { x: 0, y: 0, z: 0 };
 
 // Bio-expression tuning (§14: alive before a status label).
 const COLOR_LERP_RATE = 3; // 1/s — mood color easing
@@ -363,6 +379,78 @@ const _platedSize = new THREE.Vector3();
 // transform: it exists so an inner mesh can be sized in its own frame.
 const _platedScratch = new THREE.Group();
 
+const CLASS_MASS = Object.freeze({
+  light: 1,
+  ace: 1,
+  cutter: 2.5,
+  heavy: 6,
+  frigate: 18,
+  freighter: 45,
+});
+
+function shipClassMass(classKey) {
+  return Object.prototype.hasOwnProperty.call(CLASS_MASS, classKey) ? CLASS_MASS[classKey] : 1;
+}
+
+const livingHullColliders = new Map();
+
+function getLivingHullBaseCollider(classKey, hullMesh) {
+  const key = typeof classKey === 'string' && classKey ? classKey : 'light';
+  const cached = livingHullColliders.get(key);
+  if (cached) return cached;
+  hullMesh.updateMatrixWorld(true);
+  const invSelf = hullMesh.matrixWorld.clone().invert();
+  const bvh = buildBvhFromMeshes([hullMesh], invSelf);
+  const probes = bvh ? buildHullProbes(bvh) : null;
+  let outerRadius = PHY.PLAYER_RADIUS;
+  if (bvh && bvh.verts && bvh.verts.length >= 3) {
+    let maxR2 = 0;
+    const verts = bvh.verts;
+    for (let i = 0; i < verts.length; i += 3) {
+      const r2 = verts[i] * verts[i] + verts[i + 1] * verts[i + 1] + verts[i + 2] * verts[i + 2];
+      if (r2 > maxR2) maxR2 = r2;
+    }
+    if (maxR2 > 0) outerRadius = Math.sqrt(maxR2);
+  }
+  const entry = { bvh, probes, outerRadius };
+  livingHullColliders.set(key, entry);
+  return entry;
+}
+
+function attachPlayerCollider(ship, rig) {
+  if (!rig?.root) return null;
+  let collider = null;
+  if (rig.plated && rig.platedIsAsset && rig.plated.userData?.collider) {
+    const innerCol = rig.plated.userData.collider;
+    collider = {
+      position: rig.root.position,
+      quaternion: rig.root.quaternion,
+      scale: rig.root.scale,
+      scaleRef: rig.hull ? rig.hull.scale : null,
+      scaleRef2: rig.flesh ? rig.flesh.scale : null,
+      get bvh() { return innerCol.bvh; },
+      get probes() { return innerCol.probes; },
+      get outerRadius() { return innerCol.outerRadius; },
+      ensure: innerCol.ensure,
+    };
+  } else if (rig.kind === 'living' && rig.hull && !rig.plated) {
+    const baseCol = getLivingHullBaseCollider(rig.classKey || 'light', rig.hull);
+    collider = {
+      position: rig.root.position,
+      quaternion: rig.root.quaternion,
+      scale: rig.root.scale,
+      scaleRef: rig.flesh ? rig.flesh.scale : null,
+      scaleRef2: null,
+      bvh: baseCol.bvh,
+      probes: baseCol.probes,
+      outerRadius: baseCol.outerRadius,
+    };
+  }
+  rig.root.userData.collider = collider;
+  if (ship) ship.collider = collider;
+  return collider;
+}
+
 function publishHullPath(ship, rig) {
   if (!ship) return;
   ship.hullPath = rig.kind;
@@ -471,6 +559,7 @@ function buildLivingVisual(classKey = 'light') {
   const posAttr = geo.attributes.position;
   return {
     kind: 'living',
+    classKey,
     root,
     flesh,
     hull,
@@ -664,6 +753,7 @@ function loadPlatedAsset(ctx, rig) {
       if (!inner) return false;
       withoutGlobalRandom(() => {
         swapPlatedInner(rig, inner);
+        attachPlayerCollider(ctx.ship, rig);
         syncPlayerTurrets(ctx, rig, true);
       });
       return true;
@@ -749,6 +839,7 @@ export function remountPlayerHull(ctx) {
   ctx.scene.add(next.root);
   ship.object = next.root;
   ship.hullRig = next;
+  attachPlayerCollider(ship, next);
   ship.velocity?.set(0, 0, 0);
   ship.speed = 0;
   ship.camSnap = true;
@@ -776,12 +867,25 @@ export function initShip(ctx) {
   let root = born.root;
   currentRig = born;
   ship.hullRig = born;
+  attachPlayerCollider(ship, born);
   publishHullPath(ship, born);
 
   root.position.copy(config.world.shipSpawn);
-  // Object3D lookAt points +Z inward, so the ship's -Z nose creeps away from the sun.
-  root.lookAt(config.world.sunPosition);
+  // X4 proving ground: point -Z nose directly toward Freehold Landing on fresh spawn
+  // so the colossal mega-station fills the frame immediately.
+  const spawnStation = config.world.stationPosition;
+  if (spawnStation && root.position.distanceToSquared(spawnStation) > 100) {
+    root.lookAt(
+      root.position.x * 2 - spawnStation.x,
+      root.position.y * 2 - spawnStation.y,
+      root.position.z * 2 - spawnStation.z,
+    );
+  } else {
+    root.lookAt(config.world.sunPosition);
+  }
   scene.add(root);
+
+  const travelAudio = createTravelAudio();
 
   // --- Afterburner VFX: distinct Mech (plasma jet, Mach diamonds, shock rings,
   // exhaust ribbon, sparks, speed-needles) vs Living (Fresnel slipstream aura,
@@ -815,6 +919,7 @@ export function initShip(ctx) {
   let bankAngle = 0; // smoothed auto-bank visual roll
   let agentBurnerOwned = false;
   let dockHelmWasOn = false;
+  let amTravelWasOn = false;
   let burnerEndsAt = 0; // ctx.world.time when the current burn cuts out
   let driftEndsAt = 0; // ctx.world.time when vector-hold force-releases
   let realigning = false; // drift release: swinging velocity back to facing
@@ -835,6 +940,10 @@ export function initShip(ctx) {
     ship.speed = 0;
     ship.driftActive = false;
     ship.burnerActive = false;
+    clearTravelDrive(ctx);
+    ship.travelFactor = 0;
+    ship.highwayActive = false;
+    amTravelWasOn = false;
     burnSurge = 0;
     wasBurnerActive = false;
     burnKickZ = 0;
@@ -925,8 +1034,8 @@ export function initShip(ctx) {
       const engineOut = engStatus === 'out';
       const engineDegraded = engStatus === 'dmg';
       const thrustCap = engineOut ? ENGINE_OUT_THRUST : 1;
-      const engineSpeedMult = engineDegraded ? 0.75 : 1;
-      const engineTurnMult = engineDegraded ? 0.75 : 1;
+      const engineSpeedMult = (engineDegraded || engineOut) ? 0.75 : 1;
+      const engineTurnMult = (engineDegraded || engineOut) ? 0.75 : 1;
 
       // ======================= FLIGHT =======================
       // Match-speed: ship.js owns flags.matchSpeed. Do not write input.throttle.
@@ -1051,11 +1160,93 @@ export function initShip(ctx) {
         }
         const burnMult = ship.burnerActive ? shipCfg.afterburner.multiplier : 1;
 
-        // Issue #355 (P5b): inside a transit-lane corridor volume the ship's
-        // existing cruise/burn envelope is multiplied (no new key, no SKU).
-        // The multiplier ramps in fast and decays back to 1 over ~1 s after
-        // leaving the corridor; state is session-only (see game/regions.js).
+        // X4 Orbital Highway rail check: only activates inside a trimmed highway
+        // tube (well clear of the mega-station) AND when the nose is aligned along
+        // the lane, so you never get accidentally slingshotted near a station.
         const corridorMult = corridorMultiplier(ctx, root.position, dt);
+        const curDef = ctx.world?.currentSystem ? SYSTEMS[ctx.world.currentSystem] : null;
+        corridorInfo(curDef, root.position.x, root.position.y, root.position.z, _corridorState);
+        _forward.set(0, 0, -1).applyQuaternion(root.quaternion);
+        const laneDot = _corridorState.active
+          ? (_forward.x * _corridorState.dirX + _forward.y * _corridorState.dirY + _forward.z * _corridorState.dirZ)
+          : 0;
+        const laneAligned = _corridorState.active && Math.abs(laneDot) >= 0.65;
+        ship.highwayActive = laneAligned && corridorMult > 1.05 && !dockHelmOn && !amOn && !engineOut && !input.fullStop;
+
+        // --- X4 Travel Drive (KeyZ or Shift+1) ---
+        // Any hostile damage disrupts Travel Drive cleanly with a short cooldown.
+        if (ship.travelState && ship.travelState !== 'off' && Array.isArray(ctx.lastEvents)) {
+          for (let ei = 0; ei < ctx.lastEvents.length; ei++) {
+            const ev = ctx.lastEvents[ei];
+            if (ev && ev.type === 'playerHit' && (ev.damage ?? 1) > 0) {
+              clearTravelDrive(ctx, 'hit');
+              break;
+            }
+          }
+        }
+        const apWantTravel = !!(apOn && ap && ap.wantTravel === true);
+        const amWantTravel = !!(amOn && am && am.wantTravel === true);
+        const helmTravelControlled = apOn || amOn;
+        const helmWantTravel = apWantTravel || amWantTravel;
+        const amTravelDrop = amTravelWasOn && !amOn;
+        if (input.travelDrivePressed && !helmTravelControlled) {
+          if (ship.travelState === 'spooling' || ship.travelState === 'engaged') {
+            clearTravelDrive(ctx);
+          } else if (engineOut) {
+            clearTravelDrive(ctx, 'engine');
+          } else if (time >= (ship.travelCooldownUntil || 0)) {
+            ship.travelState = 'spooling';
+            ship.travelSpool = 0;
+            input.fullStop = false;
+            ctx.flags.matchSpeed = false;
+            if (ship.burnerActive) {
+              ship.burnerActive = false;
+              ship.burnerReadyAt = time + shipCfg.afterburner.cooldown;
+              agentBurnerOwned = false;
+            }
+          }
+        }
+        if (helmTravelControlled) {
+          if (helmWantTravel && !engineOut && time >= (ship.travelCooldownUntil || 0)) {
+            if (!ship.travelState || ship.travelState === 'off') {
+              ship.travelState = 'spooling';
+              ship.travelSpool = 0;
+              if (ship.burnerActive) {
+                ship.burnerActive = false;
+                ship.burnerReadyAt = time + shipCfg.afterburner.cooldown;
+                agentBurnerOwned = false;
+              }
+            }
+          } else if (!helmWantTravel && ship.travelState && ship.travelState !== 'off') {
+            clearTravelDrive(ctx);
+          }
+        } else if (
+          (ship.travelState === 'spooling' || ship.travelState === 'engaged')
+          && (engineOut || input.fullStop || ship.burnerActive || ctx.flags.matchSpeed || fleeOn || (amTravelDrop && !input.travelDrivePressed))
+        ) {
+          clearTravelDrive(ctx, engineOut ? 'engine' : '');
+        }
+
+        if (ship.travelState === 'spooling') {
+          const spoolSec = Math.max(0.2, TRAVEL_DRIVE.spoolSeconds);
+          ship.travelSpool = Math.min(1, (ship.travelSpool || 0) + dt / spoolSec);
+          if (ship.travelSpool >= 1) {
+            ship.travelState = 'engaged';
+          }
+        }
+        if (ship.travelState === 'engaged') {
+          if (!helmTravelControlled && stationProximityBrake(ctx, root.position, ship.velocity)) {
+            clearTravelDrive(ctx, 'proximity');
+          } else {
+            ship.travelFactor = Math.min(1, (ship.travelFactor || 0) + (1 - Math.exp(-TRAVEL_DRIVE.accelRate * dt)) * (1 - (ship.travelFactor || 0)) + dt * 0.18);
+            if (ship.travelFactor > 1) ship.travelFactor = 1;
+          }
+        } else {
+          ship.travelFactor = (ship.travelFactor || 0) * Math.exp(-TRAVEL_DRIVE.coastDamping * 2.2 * dt);
+          if (ship.travelFactor < 1e-3) ship.travelFactor = 0;
+        }
+        amTravelWasOn = amOn && (ship.travelState === 'spooling' || ship.travelState === 'engaged');
+        const travelEngaged = ship.travelState === 'engaged';
 
         // --- Vector-hold drift (§5.2): while held (and off cooldown) the
         // velocity vector is frozen while facing turns freely. On release
@@ -1088,6 +1279,11 @@ export function initShip(ctx) {
           hoverTurnRateFor(ctx.player?.classKey || 'light', ship.speed, turnMult) *
           bioTurnFactor *
           engineTurnMult;
+        // High-speed Travel Drive / Orbital Highway carries satisfying directional weight.
+        const highSpeedWeight = Math.min(1, (ship.travelFactor || 0) + (ship.highwayActive ? 0.55 : 0));
+        if (highSpeedWeight > 0.01) {
+          turn *= 1 - (1 - TRAVEL_DRIVE.turnMult) * highSpeedWeight;
+        }
         // Locked hull in front but off the nose: a small extra pull so a
         // chase can finish the last degrees into the sights.
         if (liveLock) {
@@ -1171,35 +1367,20 @@ export function initShip(ctx) {
                 ? 0
                 : Math.min(lockSpeed, shipCfg.maxSpeed * engineSpeedMult);
             } else {
-              // Near-station local airspace scale framing: smoothly ease normal
-              // cruise down to ~50% within the 420 u station approach envelope
-              // so flying past a 192 u base feels weighty and deliberate, while
-              // open space and afterburner stay full speed.
-              let localAirspaceMult = 1;
-              if (!ship.burnerActive && !apOn && !input.dockPressed && !ctx.flags.combat && ctx.station?.position) {
-                const sp = ctx.station.position;
-                const dSt = Math.hypot(
-                  root.position.x - sp.x,
-                  root.position.y - sp.y,
-                  root.position.z - sp.z,
-                );
-                const outerR = U.DOCK_RANGE * 3.5; // 420 u
-                const innerR = U.DOCK_RANGE + 40;  // 160 u
-                if (dSt < outerR) {
-                  const t = Math.max(0, Math.min(1, (dSt - innerR) / Math.max(outerR - innerR, 1)));
-                  localAirspaceMult = 0.50 + 0.50 * t;
-                }
+              if (ship.highwayActive && !input.fullStop && !helmIdle && (throttleSet >= 0.02 || travelEngaged)) {
+                fwdSpeed = TRAVEL_DRIVE.highwayCruise * bioSpeedFactor * engineSpeedMult;
+              } else if (travelEngaged) {
+                fwdSpeed = travelSpeedFor(ctx) * bioSpeedFactor * engineSpeedMult;
+              } else {
+                fwdSpeed = (input.fullStop || helmIdle)
+                  ? 0
+                  : arrivalIdle
+                    ? arrivalFwd
+                    : (shipCfg.creep + throttleEff * (shipCfg.maxSpeed - shipCfg.creep)) *
+                    bioSpeedFactor *
+                    engineSpeedMult *
+                    burnMult;
               }
-              fwdSpeed = (input.fullStop || helmIdle)
-                ? 0
-                : arrivalIdle
-                  ? arrivalFwd
-                  : (shipCfg.creep + throttleEff * (shipCfg.maxSpeed - shipCfg.creep)) *
-                  bioSpeedFactor *
-                  engineSpeedMult *
-                  burnMult *
-                  corridorMult *
-                  localAirspaceMult;
             }
             _targetVelocity
               .copy(_forward)
@@ -1208,16 +1389,50 @@ export function initShip(ctx) {
               .addScaledVector(_up, input.strafeY * shipCfg.strafeSpeed);
           }
 
-          _delta.subVectors(_targetVelocity, ship.velocity);
-          const deltaLen = _delta.length();
-          const maxStep = shipCfg.acceleration * dt;
-          if (deltaLen > maxStep) _delta.multiplyScalar(maxStep / deltaLen);
-          ship.velocity.add(_delta);
+          // Separate high-speed X4 Flight-Assist carving (Travel Drive / Orbital Highway)
+          // from local maneuvering so high-speed turns curve smoothly along the nose
+          // instead of sliding sideways like a brick on ice!
+          const curSpeed = ship.velocity.length();
+          if (ship.highwayActive && !input.fullStop && !helmIdle && (throttleSet >= 0.02 || travelEngaged)) {
+            const sign = laneDot >= 0 ? 1 : -1;
+            _hwyDir.set(_corridorState.dirX * sign, _corridorState.dirY * sign, _corridorState.dirZ * sign);
+            const targetSpd = TRAVEL_DRIVE.highwayCruise * bioSpeedFactor * engineSpeedMult;
+            const nextSpd = curSpeed + (targetSpd - curSpeed) * (1 - Math.exp(-2.2 * dt));
+            // Pull velocity crisply along the highway rail + gentle centering pull
+            ship.velocity.copy(_hwyDir).multiplyScalar(nextSpd);
+            ship.velocity.x += (_corridorState.cx - root.position.x) * 0.65;
+            ship.velocity.y += (_corridorState.cy - root.position.y) * 0.65;
+            ship.velocity.z += (_corridorState.cz - root.position.z) * 0.65;
+          } else if (travelEngaged) {
+            const targetSpd = travelSpeedFor(ctx) * bioSpeedFactor * engineSpeedMult;
+            const nextSpd = curSpeed + (targetSpd - curSpeed) * (1 - Math.exp(-0.95 * dt));
+            if (curSpeed > 1) {
+              _velDir.copy(ship.velocity).multiplyScalar(1 / curSpeed);
+              _velDir.lerp(_forward, 1 - Math.exp(-6.0 * dt)).normalize();
+            } else {
+              _velDir.copy(_forward);
+            }
+            ship.velocity.copy(_velDir).multiplyScalar(nextSpd);
+          } else if (!ship.burnerActive && !dockHelmOn && curSpeed > shipCfg.maxSpeed * 1.18) {
+            // Controlled X4 coast-down glide after dropping out of Travel Drive / Highway:
+            // decays speed cleanly while keeping heading locked to the nose (no wild slide).
+            const dampRate = (input.fullStop || amIdle) ? 2.4 : 1.15;
+            const nextSpd = Math.max(shipCfg.maxSpeed, curSpeed * Math.exp(-dampRate * dt));
+            _velDir.copy(ship.velocity).multiplyScalar(1 / curSpeed);
+            _velDir.lerp(_forward, 1 - Math.exp(-5.0 * dt)).normalize();
+            ship.velocity.copy(_velDir).multiplyScalar(nextSpd);
+          } else {
+            _delta.subVectors(_targetVelocity, ship.velocity);
+            const deltaLen = _delta.length();
+            const maxStep = shipCfg.acceleration * dt;
+            if (deltaLen > maxStep) _delta.multiplyScalar(maxStep / deltaLen);
+            ship.velocity.add(_delta);
+          }
 
           // Artificial drag at (near) zero throttle: settle in ~stopTime
           // instead of drifting forever (§5.1, §5.3 light row).
-          // Rock MATCH: damping would bleed the hold back to world rest.
-          if (throttleSet < 0.02 && !rockMatch && !(arrivalFwd > 0)) {
+          // Rock MATCH / Travel Drive / Highway own their own speed curves.
+          if (throttleSet < 0.02 && !rockMatch && !(arrivalFwd > 0) && !travelEngaged && !ship.highwayActive) {
             ship.velocity.multiplyScalar(Math.exp(-shipCfg.damping * dt));
           }
         }
@@ -1227,24 +1442,31 @@ export function initShip(ctx) {
         _padGovFlags.berthHold = held;
         _padGovFlags.paused = !!ctx.flags.paused;
         _padGovFlags.dockPressed = !!input.dockPressed;
-        _padGovFlags.burnerActive = !!ship.burnerActive;
+        _padGovFlags.burnerActive = !!(ship.burnerActive || ship.travelState === 'engaged' || ship.highwayActive);
         // Reuse the normal radial pad envelope once at explicit takeover:
         // a burn can enter closer than physical stopping distance in one
         // command interval. Subsequent updates use normal dock-helm physics.
-        _padGovFlags.apDock = dockHelmOn && !dockHelmTakeover;
-        applyPadSpeedGovernor(
-          ship.velocity,
-          root.position,
-          ctx.station && ctx.station.position,
-          _padGovFlags,
-          U.DOCK_RANGE,
-        );
+        _padGovFlags.apDock = (dockHelmOn && !dockHelmTakeover)
+          || !!(apOn && ap && (ap.mode === 'waypoint' || ap.mode === 'route'));
+        const stGovPos = ctx.station && ctx.station.position;
+        if (stGovPos) {
+          // Center the closing-speed pad cushion on the actual illuminated +X
+          // docking bay apron so flying around the exterior mega-station rings
+          // and piers stays brisk and unobstructed.
+          _padBayPos.x = stGovPos.x + PHY.STATION_BAY_OFFSET_X;
+          _padBayPos.y = stGovPos.y;
+          _padBayPos.z = stGovPos.z;
+          applyPadSpeedGovernor(
+            ship.velocity,
+            root.position,
+            _padBayPos,
+            _padGovFlags,
+            PHY.STATION_BAY_RADIUS,
+          );
+        }
 
-        // --- Integrate position; publish speed for the HUD.
-        root.position.addScaledVector(ship.velocity, dt);
-        ship.speed = ship.velocity.length();
-
-        // Sphere vs world bodies. Apply the slide every frame; throttle bodyHit.
+        // --- Integrate position & resolve collisions (sub-stepped at high speed
+        // so Travel Drive never tunnels through mega-station rings or canyon walls).
         if (root && !ctx.flags.docked && !ctx.gate.jumping && !ctx.input.dockPressed) {
           collectBodies(ctx, _bodies);
           let kept = 0;
@@ -1255,28 +1477,152 @@ export function initShip(ctx) {
             kept++;
           }
           _bodies.count = kept;
-          resolveMover(
-            root.position.x,
-            root.position.y,
-            root.position.z,
-            ship.velocity.x,
-            ship.velocity.y,
-            ship.velocity.z,
-            PHY.PLAYER_RADIUS,
-            _bodies,
-            'player',
-            -1,
-            _hit,
-          );
-          if (_hit.hit) {
-            root.position.set(_hit.px, _hit.py, _hit.pz);
-            ship.velocity.set(_hit.vx, _hit.vy, _hit.vz);
-            ship.speed = ship.velocity.length();
-            if (time - lastEmitAt >= BODY_HIT_EMIT_GAP || time < lastEmitAt) {
-              lastEmitAt = time;
-              ctx.emit('bodyHit', { kind: _hit.kind, speed: _hit.speed, damage: 0 });
+          const stepDist = ship.velocity.length() * dt;
+          const playerOuterR = ship.collider
+            ? Math.max(PHY.PLAYER_RADIUS, colliderWorldRadius(ship.collider))
+            : PHY.PLAYER_RADIUS;
+          const stCol = ctx.station && ctx.station.collider;
+          let nearMesh = false;
+          if (stCol && stCol.position) {
+            const boundR = (stCol.outerRadius * stCol.scale) + playerOuterR + stepDist + 40;
+            const dxs = root.position.x - stCol.position.x;
+            const dys = root.position.y - stCol.position.y;
+            const dzs = root.position.z - stCol.position.z;
+            nearMesh = (dxs * dxs + dys * dys + dzs * dzs) <= boundR * boundR;
+          }
+          if (!nearMesh) {
+            for (let i = 0; i < _bodies.count; i++) {
+              const b = _bodies.items[i];
+              if (!b || b.kind !== 'ship' || !b.collider) continue;
+              const sr = Math.max(b.r || 0, colliderWorldRadius(b.collider));
+              const boundR = sr + playerOuterR + stepDist + 24;
+              const dxs = root.position.x - b.x;
+              const dys = root.position.y - b.y;
+              const dzs = root.position.z - b.z;
+              if (dxs * dxs + dys * dys + dzs * dzs <= boundR * boundR) {
+                nearMesh = true;
+                break;
+              }
             }
           }
+          const maxStepLen = nearMesh ? 1.4 : 12;
+          const subSteps = stepDist > maxStepLen
+            ? Math.min(nearMesh ? 20 : 5, Math.ceil(stepDist / maxStepLen))
+            : 1;
+          const subDt = dt / subSteps;
+          const preVx = ship.velocity.x;
+          const preVy = ship.velocity.y;
+          const preVz = ship.velocity.z;
+          let anyHit = false;
+          let maxImpactSpeed = 0;
+          let impactKind = null;
+          let impactId = null;
+          let lastNx = 0;
+          let lastNy = 1;
+          let lastNz = 0;
+          for (let s = 0; s < subSteps; s++) {
+            root.position.addScaledVector(ship.velocity, subDt);
+            resolveMover(
+              root.position.x,
+              root.position.y,
+              root.position.z,
+              ship.velocity.x,
+              ship.velocity.y,
+              ship.velocity.z,
+              PHY.PLAYER_RADIUS,
+              _bodies,
+              'player',
+              -1,
+              _hit,
+              ship.collider || null,
+            );
+            if (_hit.hit) {
+              root.position.set(_hit.px, _hit.py, _hit.pz);
+              ship.velocity.set(_hit.vx, _hit.vy, _hit.vz);
+              if (!anyHit || _hit.speed > maxImpactSpeed) {
+                maxImpactSpeed = _hit.speed;
+                impactKind = _hit.kind;
+                impactId = _hit.hitId;
+                lastNx = _hit.nx;
+                lastNy = _hit.ny;
+                lastNz = _hit.nz;
+              }
+              anyHit = true;
+            }
+          }
+          if (anyHit) {
+            let effectiveSpeed = maxImpactSpeed;
+            let playerRecoilFrac = 1;
+            if (impactKind === 'ship' && impactId != null && ctx.ships) {
+              let struckNpc = null;
+              for (let i = 0; i < ctx.ships.length; i++) {
+                const cand = ctx.ships[i];
+                if (cand && cand.id === impactId) {
+                  struckNpc = cand;
+                  break;
+                }
+              }
+              if (struckNpc && struckNpc.object && !struckNpc.state?.destroyed) {
+                const nvx = Number.isFinite(struckNpc.ai?._vx) ? struckNpc.ai._vx : 0;
+                const nvy = Number.isFinite(struckNpc.ai?._vy) ? struckNpc.ai._vy : 0;
+                const nvz = Number.isFinite(struckNpc.ai?._vz) ? struckNpc.ai._vz : 0;
+                const relClose = -((preVx - nvx) * lastNx + (preVy - nvy) * lastNy + (preVz - nvz) * lastNz);
+                if (relClose > effectiveSpeed) effectiveSpeed = relClose;
+                const pMass = shipClassMass(ctx.player?.classKey || 'light');
+                const nMass = shipClassMass(struckNpc.state?.classKey || struckNpc.record?.classKey || 'light');
+                const sumMass = pMass + nMass;
+                playerRecoilFrac = Math.max(0.25, Math.min(1, nMass / sumMass));
+                const npcRecoilFrac = Math.max(0.04, Math.min(0.85, pMass / sumMass));
+                if (effectiveSpeed >= 6) {
+                  const push = Math.min(3.5, npcRecoilFrac * Math.max(0.4, effectiveSpeed * 0.03));
+                  struckNpc.object.position.x -= lastNx * push;
+                  struckNpc.object.position.y -= lastNy * push;
+                  struckNpc.object.position.z -= lastNz * push;
+                  if (struckNpc.ai?.driftVel) {
+                    const kick = Math.min(24, npcRecoilFrac * Math.max(6, effectiveSpeed * 0.35));
+                    struckNpc.ai.driftVel.x -= lastNx * kick;
+                    struckNpc.ai.driftVel.y -= lastNy * kick;
+                    struckNpc.ai.driftVel.z -= lastNz * kick;
+                  }
+                }
+                if (effectiveSpeed >= PHY.IMPACT_MIN_SPEED) {
+                  ship._impactNpc = {
+                    ship: struckNpc,
+                    speed: effectiveSpeed,
+                    massRatio: npcRecoilFrac,
+                    x: root.position.x,
+                    y: root.position.y,
+                    z: root.position.z,
+                  };
+                }
+              }
+            }
+            // Crisp bounce-off against solid station superstructure and ship hulls
+            // so ships visibly rebound clear instead of nose-grinding into geometry.
+            if ((impactKind === 'station' || impactKind === 'ship') && effectiveSpeed >= 6) {
+              const vOut = ship.velocity.x * lastNx + ship.velocity.y * lastNy + ship.velocity.z * lastNz;
+              const minRebound = impactKind === 'station'
+                ? Math.min(52, Math.max(18, effectiveSpeed * 0.45))
+                : Math.min(44, Math.max(14, effectiveSpeed * 0.42 * playerRecoilFrac));
+              if (vOut < minRebound) {
+                const kick = minRebound - vOut;
+                ship.velocity.x += lastNx * kick;
+                ship.velocity.y += lastNy * kick;
+                ship.velocity.z += lastNz * kick;
+              }
+              if (ship.travelState && ship.travelState !== 'off') {
+                clearTravelDrive(ctx, 'hit');
+              }
+            }
+            if (time - lastEmitAt >= BODY_HIT_EMIT_GAP || time < lastEmitAt) {
+              lastEmitAt = time;
+              ctx.emit('bodyHit', { kind: impactKind, speed: effectiveSpeed, damage: 0 });
+            }
+          }
+          ship.speed = ship.velocity.length();
+        } else {
+          root.position.addScaledVector(ship.velocity, dt);
+          ship.speed = ship.velocity.length();
         }
 
         // Player roll is a real axis now. Do not add a fake visual bank.
@@ -1307,6 +1653,10 @@ export function initShip(ctx) {
         ship.speed = 0;
         ship.driftActive = false;
         ship.burnerActive = false;
+        clearTravelDrive(ctx);
+        ship.travelFactor = 0;
+        ship.highwayActive = false;
+        amTravelWasOn = false;
         ctx.flags.matchSpeed = false;
         realigning = false;
         bankAngle += (0 - bankAngle) * (1 - Math.exp(-AUTOBANK_LERP_RATE * dt));
@@ -1485,7 +1835,12 @@ export function initShip(ctx) {
       // wide third-person eases smoothly into its +6° peripheral FOV bonus.
       const camMode = ctx.flags.camera || (ctx.flags.firstPerson ? 'first' : 'chase');
       const thirdFov = camMode === 'third' ? THIRD_FOV_BONUS : 0;
-      const fovTarget = baseFov + thirdFov + (ship.burnerActive ? shipCfg.fovKick : 0) + jumpFovKick;
+      const travelFov = reducedMotion
+        ? 0
+        : (ship.highwayActive
+          ? TRAVEL_DRIVE.highwayFovKick
+          : TRAVEL_DRIVE.fovKick * (ship.travelFactor || 0));
+      const fovTarget = baseFov + thirdFov + (ship.burnerActive ? shipCfg.fovKick : 0) + travelFov + jumpFovKick;
       if (Math.abs(camera.fov - fovTarget) > 0.01) {
         const fovRate = ctx.gate.jumping ? FOV_LERP_RATE * 1.45 : FOV_LERP_RATE;
         camera.fov += (fovTarget - camera.fov) * (1 - Math.exp(-fovRate * dt));
@@ -1721,6 +2076,8 @@ export function initShip(ctx) {
         }
       }
 
+      travelAudio.update(ctx, dt);
+
       // Afterburner 3D VFX runs after final hull & camera transforms so nozzle
       // jets and pelagic silk fin-veils stay 100% locked to the live hull pose.
       afterburnerFx.update({
@@ -1733,7 +2090,7 @@ export function initShip(ctx) {
         faction: effectiveFaction(ctx),
         moodKey: bio.mood || 'serene',
         moodColor: _moodColor,
-        burnerActive: ship.burnerActive,
+        burnerActive: ship.burnerActive || ship.travelState === 'engaged' || ship.highwayActive === true,
         speed: ship.speed,
         restScale,
         docked,

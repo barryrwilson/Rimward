@@ -72,6 +72,7 @@ export const COMMANDS = Object.freeze([
     helpLine: '{key} (hold) — throttle down · double-tap — full stop',
   }),
   Object.freeze({ id: 'afterburner', defaultCode: 'Space', label: 'Afterburner', helpLine: '{key} — afterburner' }),
+  Object.freeze({ id: 'travelDrive', defaultCode: 'KeyZ', label: 'Travel Drive', helpLine: '{key} (or Shift+1) — travel drive' }),
   Object.freeze({ id: 'drift', defaultCode: 'ShiftLeft', label: 'Vector-hold drift', helpLine: '{key} (hold) — vector-hold drift' }),
   Object.freeze({ id: 'fire', defaultCode: 'Mouse0', label: 'Fire', helpLine: '{key} (hold) — fire' }),
   Object.freeze({ id: 'fireAlt', defaultCode: 'Slash', label: 'Fire (keyboard alt)', helpLine: '{key} (hold) — fire (keyboard alt)' }),

@@ -98,14 +98,16 @@ const direction = new THREE.Vector3(
   recordedPlayer.y - recordedPrevious.y,
   (recordedPlayer.z - recordedPrevious.z) * 2).normalize();
 
-// Verify that this is a real Veridian asteroid inside the station stage
-// envelope (not a synthetic sphere). After the scaled-space celestial
-// redesign, belt asteroids hold their seeded positions instead of orbiting
-// empty origin space, so anchor on Veridian rock 54 near the station stage.
+// Verify that this is a real Veridian asteroid (not a synthetic sphere). Under
+// X4 sector scaling, Veridian's outer belt sits ~8km out beyond DOCK_CRUISE_START_RANGE,
+// so reposition real rock 54 into the station stage envelope (preserving its
+// id, radius, and real asteroid owner) to exercise stage-leg obstacle protection.
 const rock = ctx.asteroids.list[54];
 assert.equal(rock.id, 54);
 assert.ok(rock.radius > 5,
   'Veridian stage asteroid 54 body survives in the live field');
+const stationPos = ctx.station.position;
+rock.position.set(stationPos.x + 1350, stationPos.y + 26, stationPos.z - 260);
 const impactTime = ctx.world.time;
 const nearestXZ = 0;
 asteroidOwner.update(0);

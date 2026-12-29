@@ -168,6 +168,10 @@ for (const [kind, pivot] of Object.entries(pivots)) {
   const landmark = kind !== 'gate' && kind !== 'station';
   const id = (landmark ? 'landmark:' : '') + kind + ':freehold';
   const entry = MODEL_BY_ID.get(id);
+  if (kind === 'station') {
+    assert.ok(entry?.load && !entry.build, id + ' should use X4 mega-station GLB');
+    continue;
+  }
   assert.ok(entry.build && !entry.load, id + ' should use the animated sculpt');
   const model = entry.build();
   const near = model.object.getObjectByName('freehold-' + kind + '-near');

@@ -3,17 +3,18 @@
  * Pure: no THREE, DOM, ctx writes, input, or persistence.
  */
 
-// Issue #340 + 4x station scale overhaul: stage/cruise distances clear the
-// 128 u station cylinder with braking headroom from 240 u/s cruise; settle and
-// request ranges sit cleanly inside U.DOCK_RANGE (152 u) and outside the hull.
-export const DOCK_STAGE_RANGE = 372;
-export const DOCK_CRUISE_RANGE = 292;
-export const DOCK_CRUISE_START_RANGE = 1000;
-export const DOCK_SETTLE_RANGE = 142;
-export const DOCK_REQUEST_RANGE = 148;
-export const DOCK_STAGE_ARRIVE = 12;
-export const DOCK_STAGE_SPEED = 20;
-export const DOCK_REQUEST_SPEED = 5;
+// X4 Mega-Station Docking Geometry:
+// Stage aligns cleanly outside the illuminated +X docking canyon mouth (x = +880 u),
+// cruise starts at 2,200 u, and settle glides deep into the lit berth apron (+365 u)
+// between the flanking 144 u gantry walls.
+export const DOCK_STAGE_RANGE = 880;
+export const DOCK_CRUISE_RANGE = 740;
+export const DOCK_CRUISE_START_RANGE = 2200;
+export const DOCK_SETTLE_RANGE = 365;
+export const DOCK_REQUEST_RANGE = 395;
+export const DOCK_STAGE_ARRIVE = 28;
+export const DOCK_STAGE_SPEED = 24;
+export const DOCK_REQUEST_SPEED = 10;
 // The brake buffer is a safety margin for the exact stop-distance math, not a
 // travel distance: doubling it would make the stage hold brake to rest before
 // the DOCK_STAGE_ARRIVE tolerance and stall. Kept authored.

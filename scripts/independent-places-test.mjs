@@ -103,6 +103,11 @@ for (const [kind, names] of Object.entries(joints)) {
   const landmark = kind !== 'station' && kind !== 'gate';
   const id = (landmark ? 'landmark:' : '') + kind + ':independent';
   const entry = MODEL_BY_ID.get(id);
+  if (kind === 'station') {
+    assert.ok(entry?.load && !entry.build, id + ' should use X4 mega-station GLB');
+    await primeStationAsset('independent');
+    continue;
+  }
   const model = await entry.load();
   const [near, far] = ['near', 'far'].map(t => model.object.getObjectByName('independent-' + kind + '-' + t));
   const pose = layer => names.map(name => {
@@ -180,7 +185,7 @@ function quayLayout(tier) {
   }
   return [left.max.y, right.max.y, hoist.min.x];
 }
-const layouts = [new Set(),new Set()];
+const stationSeeds = new Set();
 const ctx = context('blackstation');
 const systems = [initStation(ctx), initGate(ctx), initLandmarks(ctx)];
 const places = Object.entries(SYSTEMS).filter(([,s]) => s.faction === 'independent');
@@ -190,24 +195,21 @@ for (const [id, def] of places) {
   ctx.world.mystery = { visited: [site.id] };
   visit(ctx, systems, id);
   const station = ctx.scene.getObjectByName('independent-station');
-  const [near, far] = station.getObjectByName('transfer-yard').children.map(quayLayout);
-  near.forEach((value,i) => assert.ok(Math.abs(value - far[i]) < .15, 'matching cargo at distance'));
-  layouts[0].add(near.join());
-  layouts[1].add(far.join());
+  assert.ok(station?.userData?.glbStation === true && station.getObjectByName('station-static-lod'), 'mega-station GLB');
+  stationSeeds.add(station.userData.systemSeed);
   const gates = ctx.scene.getObjectsByProperty('name','independent-gate');
   const landmark = ctx.scene.getObjectByName('independent-' + site.kind);
   assert.deepEqual(station.position.toArray(), def.station.position);
-  assert.ok(station.getObjectByName('transfer-yard'));
   assert.deepEqual(gates.map(g => g.position.toArray()), def.gates.map(g => g.position));
   assert.ok(gates.every(g => g.getObjectByName('guild-track')));
   assert.equal(landmark.userData.poiId, site.id);
   assert.deepEqual(landmark.position.toArray(), site.position);
   assert.equal(landmark.getObjectByName(site.kind + '-light').material.color.r, DIM);
 }
-for (const tier of layouts) assert.equal(tier.size, places.length);
-console.log('Distinct local yard layouts, near/far', layouts.map(t => t.size));
+assert.equal(stationSeeds.size, places.length);
+console.log('Distinct independent system station seeds:', stationSeeds.size);
 const disposed = new Map();
-for (const name of ['transfer-yard', 'guild-track', 'independent-wreck']) {
+for (const name of ['independent-station', 'guild-track', 'independent-wreck']) {
   ctx.scene.getObjectByName(name).traverse(o => {
     if (!o.isMesh) return;
     for (const res of [o.material, o.geometry, o.skeleton?.boneTexture]) {
@@ -245,15 +247,18 @@ const arriving = context('uc_nowhere');
 initStation(arriving);
 initGate(arriving);
 initLandmarks(arriving);
-for (const kind of ['station', 'gate', 'anomaly']) {
+for (const kind of ['gate', 'anomaly']) {
   assert.ok(arriving.scene.getObjectByName('independent-' + kind));
   assert.ok(!arriving.scene.getObjectByName('independent-' + kind + '-near'));
 }
+assert.ok(arriving.scene.getObjectByName('independent-station'));
+assert.ok(!arriving.scene.getObjectByName('independent-station').userData.glbStation);
 finish();
 await Promise.all([
   primeStationAsset('independent'), primeGateAsset('independent'), primeIndependentLandmark('anomaly'),
 ]);
-for (const kind of ['station', 'gate', 'anomaly']) {
+for (const kind of ['gate', 'anomaly']) {
   assert.ok(arriving.scene.getObjectByName('independent-' + kind + '-near'), kind + ' cold load');
 }
+assert.ok(arriving.scene.getObjectByName('independent-station').userData.glbStation === true, 'station cold load');
 console.log('Independent places PASS');

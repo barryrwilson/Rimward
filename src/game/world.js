@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { COMMODITIES, SHIP_CLASSES, SYSTEMS, BANDS, ACES, ORIGIN_ARCS, NAMED_GUNS, CALLOW, JUMP, ESCAPE, DEFENSE, FACTIONS } from './state.js'; // FACTIONS: issue #367 war-linked dock walk
 import { initPrices, tickPrices, applyEventPressure } from './market.js';
 import { writeStationHold } from './traffic-feel.js';
+import { PHY } from './physics.js';
 import { tickDerelicts, writeDerelictPosition } from './derelict.js';
+import { minableAsteroidGroups } from './asteroid-fields.js';
 // Issue #367: the war-quarry replenish sanitizes generated names exactly the
 // way station.js's warDisplayName does. stripControlChars is a hoisted
 // function declaration read only at tick time, so this edge never fires at
@@ -129,21 +131,78 @@ function stationHoldVec(station, fromPos) {
   return hold;
 }
 
-/** Station hold → dest gate. `outboundTo` is always a physical `gates[n].to`. */
+/**
+ * Build diversified sector destinations for traders: physical gates, Lamplighter
+ * hub junctions (weighted for multi-route hubs), and outer sub-regions.
+ * Only physical `gates[n]` entries carry a non-null `outboundTo` for migration.
+ */
+function sectorTraderDestinations(def) {
+  const dests = [];
+  const gates = Array.isArray(def?.gates) ? def.gates : [];
+  for (let g = 0; g < gates.length; g++) {
+    const p = gates[g]?.position;
+    if (Array.isArray(p) && p.length >= 3) {
+      dests.push({ pos: new THREE.Vector3(p[0], p[1], p[2]), outboundTo: gates[g].to ?? null, kind: 'gate' });
+    }
+  }
+  const hub = def?.hub;
+  if (hub && Array.isArray(hub.position) && hub.position.length >= 3 && Array.isArray(hub.routes) && hub.routes.length > 0) {
+    const hp = hub.position;
+    // A multi-route Lamplighter hub handles heavy multi-system traffic; give it
+    // 2 slots when serving 3+ destinations so traffic balances naturally.
+    const slots = hub.routes.length >= 3 ? 2 : 1;
+    for (let s = 0; s < slots; s++) {
+      dests.push({ pos: new THREE.Vector3(hp[0], hp[1], hp[2]), outboundTo: null, kind: 'hub' });
+    }
+  }
+  const regions = Array.isArray(def?.regions) ? def.regions : [];
+  for (let r = 0; r < regions.length; r++) {
+    const c = regions[r]?.center;
+    if (Array.isArray(c) && c.length >= 3) {
+      dests.push({ pos: new THREE.Vector3(c[0], c[1], c[2]), outboundTo: null, kind: 'region' });
+    }
+  }
+  return dests;
+}
+
+/** Station hold → diversified sector destination (gates, Lamplighter hub, sub-regions). */
 export function traderRouteWaypoints(def, i) {
   const station = stationPoint(def);
-  const gates = def.gates;
-  if (!gates?.length) {
+  const dests = sectorTraderDestinations(def);
+  if (!dests.length) {
     return { waypoints: [stationHoldVec(station, plusXOf(station))], outboundTo: null };
   }
-  const idx = ((i % gates.length) + gates.length) % gates.length;
-  const dest = gates[idx];
-  const p = dest.position;
-  const gate = new THREE.Vector3(p[0], p[1], p[2]);
+  const idx = ((i % dests.length) + dests.length) % dests.length;
+  const pick = dests[idx];
   return {
-    waypoints: [stationHoldVec(station, gate), gate],
-    outboundTo: dest.to,
+    waypoints: [stationHoldVec(station, pick.pos), pick.pos.clone()],
+    outboundTo: pick.outboundTo,
   };
+}
+
+/**
+ * Diversified outer-sector patrol / pirate lane anchors (hub, physical gates,
+ * asteroid belt, and inhabited sub-regions) so security and raiders spread across
+ * the whole sector rather than crowding a single gate.
+ */
+function sectorAxisPoints(def) {
+  const pts = [];
+  for (const g of def?.gates ?? []) {
+    if (Array.isArray(g?.position) && g.position.length >= 3) {
+      pts.push(new THREE.Vector3(g.position[0], g.position[1], g.position[2]));
+    }
+  }
+  if (Array.isArray(def?.hub?.position) && def.hub.position.length >= 3) {
+    pts.push(new THREE.Vector3(def.hub.position[0], def.hub.position[1], def.hub.position[2]));
+  }
+  for (const r of def?.regions ?? []) {
+    if (Array.isArray(r?.center) && r.center.length >= 3) {
+      pts.push(new THREE.Vector3(r.center[0], r.center[1], r.center[2]));
+    }
+  }
+  const field = rawFieldVec(def);
+  if (field) pts.push(field);
+  return pts;
 }
 
 function traderArrivalWaypoints(def, fromId) {
@@ -166,8 +225,17 @@ function stationPoint(def) {
   const p = def.station.position;
   return new THREE.Vector3(p[0], p[1], p[2]);
 }
-function fieldPoint(def) {
-  // Asteroid field center. Never a planet — miners haul rock, not colony lanes.
+function fieldPoint(def, groupIndex = 0) {
+  // Pick among the system's 3–8 consolidated minable asteroid clusters so NPC
+  // miners fan out across belts instead of piling into one spot.
+  const groups = minableAsteroidGroups(def);
+  if (groups.length > 0) {
+    const idx = Number.isInteger(groupIndex) && groupIndex >= 0 ? (groupIndex % groups.length) : 0;
+    const c = groups[idx]?.center;
+    if (Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]) && Number.isFinite(c[2])) {
+      return new THREE.Vector3(c[0], c[1], c[2]);
+    }
+  }
   const f = def.field;
   const c = f && f.center;
   if (Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]) && Number.isFinite(c[2])) {
@@ -688,11 +756,12 @@ function createRecords(ctx, sysId) {
     );
   }
   const rawField = rawFieldVec(def);
+  const axes = sectorAxisPoints(def);
   for (let i = 0; i < cast.pirates; i++) {
-    // Issue #487: vary pirate haunt corridors (mid-lane, ore field, cross-lane,
-    // outer approach) clear of both the station law zone and physical gate bores,
-    // preserving the exact 3 jitter() draws so the boot RNG stream stays unchanged.
-    const [hauntA, hauntB, hauntC] = pirateHauntAnchors(station, gate, rawField, i);
+    // Spread pirates across ALL busy sector trade axes (gates, Lamplighter hub,
+    // asteroid belt, and outer sub-regions) rather than crowding one gate.
+    const axisAnchor = axes.length ? axes[i % axes.length] : gate;
+    const [hauntA, hauntB, hauntC] = pirateHauntAnchors(station, axisAnchor, rawField, i);
     jitter(hauntB, 90);
     const rec = makeRecord(ctx, {
       name: poolName(PIRATE_NAMES, sysId, i, 'Reaver'),
@@ -719,31 +788,24 @@ function createRecords(ctx, sysId) {
     records.push(rec);
   }
   for (let i = 0; i < cast.patrols; i++) {
-    // Issue #125: a patrol flies its home system's flag. The neighbour's
-    // faction on every patrol past index 0 put a Veridian Combine heavy in
-    // Freehold Drift that hunted a Marked player (Veridian −15) on standing
-    // alone, while the war board described the same hull as patrolling the
-    // far dock. War quarry comes from the target faction's own bank
-    // (pickWarQuarry already prefers it); a foreign patrol in an old bank
-    // keeps its flag but npc.js mayHuntPlayer no longer lets it enforce
-    // standing law away from home.
+    const legA = axes.length ? axes[i % axes.length] : gate;
+    const legB = axes.length > 1 ? axes[(i + 1) % axes.length] : planet;
     records.push(
       makeRecord(ctx, {
         name: poolName(PATROL_NAMES, sysId, i, 'Patrol'),
         classKey: 'heavy',
         faction: def.faction,
         role: 'patrol',
-        route: [writeStationHold(new THREE.Vector3(), station, 'heavy', gate), jitter(gate.clone(), 50), jitter(planet.clone(), 60)],
+        route: [writeStationHold(new THREE.Vector3(), station, 'heavy', legA), jitter(legA.clone(), 120), jitter(legB.clone(), 140)],
         cargo: [],
         system: sysId,
       }),
     );
   }
   const minerN = minerCountForCast(cast);
-  const field = fieldPoint(def);
   const minerFactions = [def.faction, 'independent'];
   for (let i = 0; i < minerN; i++) {
-    const destWp = field.clone();
+    const destWp = fieldPoint(def, i);
     records.push(
       makeRecord(ctx, {
         name: poolName(MINER_NAMES, sysId, i, 'Miner'),
@@ -790,9 +852,33 @@ function createRecords(ctx, sysId) {
       if (typeof r.coverName === 'string') seen.add(r.coverName);
     }
     const traderCrowd = crowd.traders | 0;
+    const regionPts = (Array.isArray(def.regions) ? def.regions : [])
+      .filter((r) => Array.isArray(r?.center) && r.center.length >= 3)
+      .map((r) => new THREE.Vector3(r.center[0], r.center[1], r.center[2]));
+    const hubVec = (Array.isArray(def.hub?.position) && def.hub.position.length >= 3)
+      ? new THREE.Vector3(def.hub.position[0], def.hub.position[1], def.hub.position[2])
+      : null;
     for (let i = 0; i < traderCrowd; i++) {
-      const planned = traderRouteWaypoints(def, i);
-      const destWp = (planned.waypoints[1] ?? planned.waypoints[0]).clone();
+      // Every 3rd crowd freighter runs an outer orbital ring / hub-to-outpost
+      // trade route when sub-regions exist, so commerce flows across the entire
+      // X4 sector instead of only radiating from one gate!
+      let wp0;
+      let wp1;
+      let outTo = null;
+      if (regionPts.length >= 2 && i % 3 === 2) {
+        const ringIndex = Math.floor(i / 3);
+        const startPts = hubVec ? [...regionPts, hubVec] : regionPts;
+        const fromPt = startPts[ringIndex % startPts.length].clone();
+        const toPt = startPts[(ringIndex + 1) % startPts.length].clone();
+        wp0 = crowdJitter(fromPt, 160, sysId, 'CrowdFreighter', i, 'ringA');
+        wp1 = crowdJitter(toPt, 160, sysId, 'CrowdFreighter', i, 'ringB');
+      } else {
+        const planned = traderRouteWaypoints(def, i + cast.traders);
+        wp0 = planned.waypoints[0].clone();
+        const destWp = (planned.waypoints[1] ?? planned.waypoints[0]).clone();
+        wp1 = crowdJitter(destWp, 120, sysId, 'CrowdFreighter', i, 'dest');
+        outTo = planned.outboundTo;
+      }
       records.push(
         makeRecord(ctx, {
           // Crowd ids use their own namespace so every legacy 'rec-N' id is
@@ -802,10 +888,10 @@ function createRecords(ctx, sysId) {
           classKey: 'freighter',
           faction: traderFactions[i % traderFactions.length],
           role: 'trader',
-          route: [planned.waypoints[0].clone(), crowdJitter(destWp, 60, sysId, 'CrowdFreighter', i, 'dest')],
+          route: [wp0, wp1],
           cargo: crowdCargo(sysId, i),
           system: sysId,
-          outboundTo: planned.outboundTo,
+          outboundTo: outTo,
           legT: crowdUnit(sysId, 'CrowdFreighter', i, 'legT'),
           personality: crowdUnit(sysId, 'CrowdFreighter', i, 'personality') * 20 - 10,
           resolveSeed: crowdUnit(sysId, 'CrowdFreighter', i, 'resolve'),
@@ -814,8 +900,9 @@ function createRecords(ctx, sysId) {
     }
     const pirateCrowd = crowd.pirates | 0;
     for (let i = 0; i < pirateCrowd; i++) {
-      const laneMid = new THREE.Vector3().lerpVectors(station, gate, 0.5);
-      crowdJitter(laneMid, 90, sysId, 'CrowdReaver', i, 'lane');
+      const axis = axes.length ? axes[(i + cast.pirates) % axes.length] : gate;
+      const laneMid = new THREE.Vector3().lerpVectors(station, axis, 0.45 + 0.25 * (i % 2));
+      crowdJitter(laneMid, 240, sysId, 'CrowdReaver', i, 'lane');
       const rec = makeRecord(ctx, {
         id: `crowd-${sysId}-pirate-${i}`,
         name: crowdName(sysId, 'CrowdReaver', i, seen),
@@ -823,9 +910,9 @@ function createRecords(ctx, sysId) {
         faction: i % 2 === 0 ? 'redledger' : 'independent',
         role: 'pirate',
         route: [
-          crowdJitter(gate.clone(), 90, sysId, 'CrowdReaver', i, 'gateA'),
+          crowdJitter(axis.clone(), 280, sysId, 'CrowdReaver', i, 'gateA'),
           laneMid,
-          crowdJitter(gate.clone(), 120, sysId, 'CrowdReaver', i, 'gateB'),
+          crowdJitter(axis.clone(), 340, sysId, 'CrowdReaver', i, 'gateB'),
         ],
         cargo: [],
         bounty: 0,
@@ -835,10 +922,13 @@ function createRecords(ctx, sysId) {
         resolveSeed: crowdUnit(sysId, 'CrowdReaver', i, 'resolve'),
       });
       ensureRouteOutsideLawZone(rec, station);
+      ensureRouteClearOfGates(rec, def, station);
       records.push(rec);
     }
     const patrolCrowd = crowd.patrols | 0;
     for (let i = 0; i < patrolCrowd; i++) {
+      const legA = axes.length ? axes[(i + cast.patrols) % axes.length] : gate;
+      const legB = axes.length > 1 ? axes[(i + cast.patrols + 1) % axes.length] : planet;
       records.push(
         makeRecord(ctx, {
           id: `crowd-${sysId}-patrol-${i}`,
@@ -847,9 +937,9 @@ function createRecords(ctx, sysId) {
           faction: def.faction,
           role: 'patrol',
           route: [
-            writeStationHold(new THREE.Vector3(), station, 'heavy', gate),
-            crowdJitter(gate.clone(), 50, sysId, 'CrowdPatrol', i, 'gate'),
-            crowdJitter(planet.clone(), 60, sysId, 'CrowdPatrol', i, 'planet'),
+            writeStationHold(new THREE.Vector3(), station, 'heavy', legA),
+            crowdJitter(legA.clone(), 160, sysId, 'CrowdPatrol', i, 'gate'),
+            crowdJitter(legB.clone(), 180, sysId, 'CrowdPatrol', i, 'planet'),
           ],
           cargo: [],
           system: sysId,
@@ -862,6 +952,7 @@ function createRecords(ctx, sysId) {
     const minerCrowd = crowd.miners | 0;
     for (let i = 0; i < minerCrowd; i++) {
       const classKey = i % 2 === 0 ? 'light' : 'cutter';
+      const targetBelt = fieldPoint(def, i + minerN);
       records.push(
         makeRecord(ctx, {
           id: `crowd-${sysId}-miner-${i}`,
@@ -870,8 +961,8 @@ function createRecords(ctx, sysId) {
           faction: minerFactions[i % minerFactions.length],
           role: 'miner',
           route: [
-            writeStationHold(new THREE.Vector3(), station, classKey, field),
-            crowdJitter(field.clone(), 50, sysId, 'CrowdMiner', i, 'field'),
+            writeStationHold(new THREE.Vector3(), station, classKey, targetBelt),
+            crowdJitter(targetBelt.clone(), 50, sysId, 'CrowdMiner', i, 'field'),
           ],
           cargo: [],
           system: sysId,
@@ -1448,7 +1539,8 @@ export function healPadHome(rec) {
   const wx = wp0.x;
   const wz = wp0.z;
   if (!Number.isFinite(wx) || !Number.isFinite(wz)) return rec;
-  if (Math.hypot(wx - sx, wz - sz) > PAD_HOME_EPS) return rec;
+  const minClear = Math.max(PAD_HOME_EPS, (PHY.STATION_EXTERIOR_RADIUS || PHY.STATION_CYL_RADIUS) - 20);
+  if (Math.hypot(wx - sx, wz - sz) > minClear) return rec;
   const station = { x: sx, y: sy, z: sz };
   route[0] = writeStationHold({ x: 0, y: 0, z: 0 }, station, holdClassFor(rec), holdFromPos(rec, def, station));
   rec.legLens = computeLegLens(route);
@@ -1657,6 +1749,16 @@ export function traderOutboundDest(rec, sysId) {
   if (!id || !Object.hasOwn(SYSTEMS, id)) return null;
   const gates = SYSTEMS[id].gates;
   if (!gates?.length) return null;
+  // Local hub / sub-region freighters keep outboundTo === null so they shuttle
+  // cleanly across the sector without teleporting through an unrelated gate.
+  if (rec.outboundTo === null && Array.isArray(rec.route) && rec.route.length >= 2) {
+    const destPt = rec.route[rec.route.length - 1];
+    const nearGate = destPt && gates.some((g) => {
+      const gp = g?.position;
+      return Array.isArray(gp) && Math.hypot((destPt.x || 0) - gp[0], (destPt.z || 0) - gp[2]) <= 600;
+    });
+    if (!nearGate) return null;
+  }
   if (rec.outboundTo && gates.some((g) => g.to === rec.outboundTo)) return rec.outboundTo;
   let pick = 0;
   const n = rec.id;
@@ -1678,6 +1780,7 @@ export function traderAtOutboundGate(rec, ctx = null) {
   // escaping record is never an ordinary migration candidate.
   if (escapeActive(rec)) return false;
   normalizeTraderRecord(rec);
+  if (!rec.outboundTo) return false;
   const lastLeg = rec.route.length - 2;
   if (lastLeg < 0) return false;
   if (rec.leg !== lastLeg || rec.legT < 0.98) return false;
@@ -2023,9 +2126,15 @@ export function tickBank(bank, sysId, ctx) {
     }
     if (ctx.world.time < rec.dwellUntil) continue;
     let speed = SHIP_CLASSES[rec.classKey]?.cruise ?? 90;
-    if (hurry && rec.role === 'pirate') speed *= 1.6;
     const legs = rec.legLens;
     const legLen = (legs && legs[rec.leg]) || 1;
+    // X4 sector Travel Drive parity for off-screen NPC traffic: ships on long
+    // inter-POI legs (> 4,000 u) engage Travel Drive so 100 km lanes stay lively.
+    if (legLen > 4000) {
+      const travelSpd = SHIP_CLASSES[rec.classKey]?.travel ?? (speed * 10);
+      speed = Math.max(speed, travelSpd * 0.65);
+    }
+    if (hurry && rec.role === 'pirate') speed *= 1.6;
     rec.legT += (speed * GALAXY_TICK * rec.dir) / legLen;
     if (!Number.isFinite(rec.legT)) rec.legT = 0;
     if (rec.legT >= 1) {

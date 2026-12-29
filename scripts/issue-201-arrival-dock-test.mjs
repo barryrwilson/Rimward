@@ -90,6 +90,9 @@ console.log('issue-201 PASS');
 // A cancelled departure cannot leave its private gate waypoint in a later
 // ordinary dock approach. Use a remote station pose solely for this cleanup pin.
 nav.undockStation(); tick(60);
+// Keep random Freehold pirates from interrupting this cleanup-pin setup leg on
+// the 23km X4 gate run (Part 1 above already exercises live traffic).
+ctx.world.jumpGraceUntil = ctx.world.time + 120;
 assert.equal(act('plotRoute', { dest: 'veridian' }).ok, true);
 assert.equal(act('engageAutopilot').ok, true);
 assert.equal(act('approachDock').status, 'queued');

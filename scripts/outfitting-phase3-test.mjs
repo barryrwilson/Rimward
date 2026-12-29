@@ -1091,13 +1091,13 @@ function runApproachDockCheck(label, hullId, setupFit, expectMassPredicate) {
   tick(1, dockOwners);
   const start = ctx.world.time;
   const hits = [];
-  for (let frame = 0; frame < 115 * 60 && !ctx.flags.docked && ctx.autopilot.engaged; frame++) {
+  for (let frame = 0; frame < 150 * 60 && !ctx.flags.docked && ctx.autopilot.engaged; frame++) {
     tick(1, dockOwners);
     hits.push(...ctx.lastEvents.filter((e) => ['bodyHit', 'playerDestroyed', 'sunHeat'].includes(e.type)));
   }
   const elapsed = Math.round((ctx.world.time - start) * 10) / 10;
   pin(label,
-    massOk && ctx.flags.docked === true && hits.length === 0 && elapsed < 110,
+    massOk && ctx.flags.docked === true && hits.length === 0 && elapsed < 140,
     { massRatio: resolved.massRatio, docked: ctx.flags.docked, elapsed, hits, ap: ctx.autopilot });
 }
 

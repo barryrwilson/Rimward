@@ -13,9 +13,11 @@ import { DOCK_STAGE_RANGE } from '../src/game/dock-approach.js';
 // relative swept spheres detect impacts even when a crossing happens between
 // samples. Every case must make progress, so stopping forever cannot pass.
 function scenario(kind, crossing, yaw = 0) {
-  const station = new THREE.Vector3(0, 0, -2000);
-  const start = new THREE.Vector3(0, 0, 1000);
-  const forward = new THREE.Vector3(DOCK_STAGE_RANGE, 0, -3000).normalize();
+  // Scale cruise baseline with 8x mega-station DOCK_STAGE_RANGE (880 u) so
+  // the lateral crossing angle preserves the original ~5.5 deg cruise geometry.
+  const station = new THREE.Vector3(0, 0, -6000);
+  const start = new THREE.Vector3(0, 0, 3000);
+  const forward = new THREE.Vector3(DOCK_STAGE_RANGE, 0, -9000).normalize();
   const velocity = crossing ? new THREE.Vector3(-60, 0, 0) : new THREE.Vector3();
   const obstacle = start.clone().addScaledVector(forward, 480).addScaledVector(velocity, -4);
   let radius = 20;
