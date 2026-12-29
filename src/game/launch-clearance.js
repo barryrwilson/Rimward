@@ -438,7 +438,10 @@ export function planLaunch(ctx) {
   let ry = py - sy;
   let rz = pz - sz;
   let start = Math.hypot(rx, ry, rz);
-  const inDockBay = rx > PHY.STATION_CYL_RADIUS * 0.5 && Math.abs(ry) < 95 && Math.abs(rz) < 110;
+  const inDockBay = rx > PHY.STATION_CYL_RADIUS * 0.5
+    && rx < PHY.STATION_EXTERIOR_RADIUS + 200
+    && Math.abs(ry) < 95
+    && Math.abs(rz) < 110;
   if (inDockBay) {
     rx = 1; ry = 0; rz = 0;
     start = Math.max(start, PHY.STATION_BAY_OFFSET_X + 20);
@@ -473,18 +476,20 @@ export function planLaunch(ctx) {
   //    detached orbital cluster islands). Never pulls the hull inward and never
   //    skips past non-station obstructions (enforced strictly in steps 2 & 3).
   const stationReach = maxStationReach(_bodies, sx, sy, sz, releaseR + LAUNCH_STEP);
-  const scanLimit = Math.min(LAUNCH_SEARCH_LIMIT, Math.max(start, stationReach));
-  const scanSteps = Math.ceil(Math.max(0, scanLimit - start) / LAUNCH_STEP);
+  const scanLimit = Math.min(LAUNCH_SEARCH_LIMIT, stationReach);
   let lastStationT = -1;
-  for (let i = 0; i <= scanSteps; i++) {
-    const t = Math.min(start + i * LAUNCH_STEP, scanLimit);
-    if (stationOverlapAt(_bodies, sx + rx * t, sy + ry * t, sz + rz * t, releaseR)) {
-      lastStationT = t;
+  if (start <= scanLimit) {
+    const scanSteps = Math.ceil((scanLimit - start) / LAUNCH_STEP);
+    for (let i = 0; i <= scanSteps; i++) {
+      const t = Math.min(start + i * LAUNCH_STEP, scanLimit);
+      if (stationOverlapAt(_bodies, sx + rx * t, sy + ry * t, sz + rz * t, releaseR)) {
+        lastStationT = t;
+      }
     }
   }
   const release = lastStationT < 0 ? start : (lastStationT + LAUNCH_STEP);
   if (
-    release > LAUNCH_SEARCH_LIMIT
+    (lastStationT >= 0 && release > LAUNCH_SEARCH_LIMIT)
     || stationOverlapAt(_bodies, sx + rx * release, sy + ry * release, sz + rz * release, releaseR)
   ) {
     // Still inside station structure at the search limit. Name any non-station
