@@ -7,10 +7,10 @@ Lore:
 Sculptural signature:
   - Ghostly frost-rimed echo of Freehold relay architecture: weathered
     slate-brown steel bones encrusted in jagged crystalline rime-frost sheets.
-  - Primary ~50 u ancient twin-mast relay tower rising from an octagonal
-    buttressed base with twin commemorative plaque frames, stacked coreward
+  - Primary ~50 u ancient twin-mast relay tower with a frozen
+    spindle with twin commemorative plaque frames, stacked coreward
     parabolic dish array, and a rotating frosted lantern cage.
-  - Crouched ~30 u secondary reply-mast offset ~11 u away aimed directly back
+  - Offset ~30 u secondary reply-mast ~11 u away aimed directly back
     coreward, linked by a frozen lower signal-conduit catenary truss.
   - Runtime FX anchors: RIMWARD_FX_ANCHOR_BEAM, RIMWARD_FX_ANCHOR_REPLY.
 """
@@ -180,42 +180,26 @@ def build(buckets, mats, detail):
     # 1. PRIMARY ANCIENT TWIN-MAST TOWER (~50 u tall, centered at x=0, z=0)
     # =========================================================================
 
-    # Stepped octagonal Freehold foundation plinths (y = 0..5.4)
-    oct_prism(
-        hull, 'le-base-tier0', (0.0, 1.1, 0.0), 6.5, 5.9, 2.2, hull_mat,
-        color=ladder['recess'], role='recess', bevel=0.18, segments=2 if detail >= 2 else 1,
-        ao_grad=0.28,
-    )
-    oct_prism(
-        hull, 'le-base-tier1', (0.0, 3.0, 0.0), 5.4, 4.7, 1.9, hull_mat,
-        color=base_col, role='hull', bevel=0.14, segments=2 if detail >= 2 else 1,
-        ao_grad=0.22,
-    )
-    oct_prism(
-        hull, 'le-base-cap', (0.0, 4.45, 0.0), 4.6, 4.2, 1.1, hull_mat,
-        color=panel_col, role='panel', bevel=0.10, segments=2 if detail >= 2 else 1,
-        ao_grad=0.15,
-    )
-    # Heavy octagonal anchor buttresses around the base
-    n_but = 8 if detail >= 2 else 4
-    for i in range(n_but):
-        th = math.tau * (i / float(n_but)) + math.pi / 8.0
+    # The answering beacon has the old Freehold return spindle under the
+    # plaque gallery, locked in a spray of unequal, downswept rime blades.
+    oct_prism(hull, 'le-relay-drum', (0, 3.6, 0), 5.1, 4.2, 3.1, hull_mat,
+              color=panel_col, bevel=.15, segments=1)
+    oct_prism(hull, 'le-return', (0, -.6, 0), 2.25, 5.1, 5.5, hull_mat,
+              color=base_col, bevel=.10, segments=1)
+    rib_collar(hull, 'le-return-collar', (0, -3.25, 0), 2.35, .52, .67,
+               8, hull_mat, color=panel_col, rib_color=trim_col, detail=detail)
+    oct_prism(hull, 'le-icebound-tip', (0, -5.1, 0), .42, 1.95, 3.7,
+              hull_mat, color=ladder['recess'], bevel=.06, segments=1)
+    for i, extent in enumerate((6.8, 9.5, 5.8, 10.4, 7.2, 8.1, 5.4, 7.1)):
+        th = math.tau * i / 8
         c, s = math.cos(th), math.sin(th)
-        box(
-            hull, f'le-buttress-{i}', (c * 5.2, 2.4, s * 5.2),
-            (1.9, 4.1, 0.85), hull_mat,
-            color=ladder['worn'] if i % 2 == 0 else trim_col, role='armour',
-            bevel=0.08, segments=2 if detail >= 3 else 1,
-            rot_euler=brot_xyz(rx=0.0, ry=-th, rz=0.22), ao_grad=0.25,
-        )
-        if detail >= 2:
-            # Grounded anchor footpad
-            box(
-                hull, f'le-foot-{i}', (c * 6.3, 0.42, s * 6.3),
-                (1.4, 0.84, 1.15), hull_mat,
-                color=ladder['recess'], role='recess', bevel=0.06, segments=1,
-                rot_y=-th,
-            )
+        strut(hull, f'le-return-spar-{i}', (c * 4.7, 3.6, s * 4.7),
+              (c * 2.2, -3.4, s * 2.2), .56, hull_mat,
+              color=ladder['worn'] if i % 2 else trim_col, sides=4)
+        crystal_shard(glaze, f'le-return-frost-{i}',
+                      (c * 2.8, .45 - extent * .5, s * 2.8), .8 + (i % 3) * .28,
+                      extent, glaze_mat, sides=5, color=FROST_MID if i % 2 else FROST_DEEP,
+                      rot_euler=brot_xyz(ry=-th, rz=-.27))
 
     # Twin weathered commemorative plaque frames flanking the lower gallery
     _plaque_frame(hull, glaze, 'le-plaque-front', (0.0, 5.2, 4.45), 0.0, mats, ladder, trim_col, detail)
@@ -395,7 +379,7 @@ def build(buckets, mats, detail):
     # 3. CRYSTALLINE RIME-FROST ENCRUSTATIONS (glaze) ON PRIMARY TOWER
     # =========================================================================
     frost_specs = [
-        # Base ice skirts & jagged windward sails
+        # Spindle ice & jagged windward sails
         ((-4.6, 1.4, 2.8), 3.6, 6.4, 0.42, (0.14, 0.55, -0.22), FROST_MID),
         ((4.4, 1.8, 3.2), 3.2, 5.6, 0.38, (-0.10, -0.68, 0.25), FROST_LIGHT),
         ((-3.8, 4.6, -3.4), 2.9, 5.2, 0.34, (0.18, 2.35, -0.15), FROST_DEEP),
@@ -429,28 +413,22 @@ def build(buckets, mats, detail):
             )
 
     # =========================================================================
-    # 4. CROUCHED SECONDARY REPLY-MAST (~30 u tall, offset ~11.2 u away)
+    # 4. OFFSET SECONDARY REPLY-MAST (~30 u tall, offset ~11.2 u away)
     # =========================================================================
     rx_off, rz_off = 11.2, -3.0
-    # Crouched hexagonal anchor plinth + splayed tripod-quad legs
-    hex_prism(
-        hull, 'le-reply-base', (rx_off, 1.4, rz_off), 3.6, 2.9, 2.8, hull_mat,
-        color=ladder['recess'], role='recess', bevel=0.12, segments=2 if detail >= 2 else 1,
-        ao_grad=0.26,
-    )
-    hex_prism(
-        hull, 'le-reply-plinth', (rx_off, 3.3, rz_off), 2.75, 2.25, 1.3, hull_mat,
-        color=base_col, role='hull', bevel=0.08, segments=1,
-    )
-    for li in range(4):
-        th = math.tau * (li / 4.0) + 0.4
+    # The secondary counterpoise is shorter, nested in three split ribs.
+    hex_prism(hull, 'le-reply-hub', (rx_off, 2.9, rz_off), 3.05, 2.28, 2.2,
+              hull_mat, color=panel_col, bevel=.12, segments=1)
+    hex_prism(hull, 'le-reply-coil', (rx_off, -.45, rz_off), 1.1, 3.05, 4.6,
+              hull_mat, color=base_col, bevel=.10, segments=1)
+    crystal_shard(glaze, 'le-reply-ice', (rx_off, -3.28, rz_off), 1.28, 5.6,
+                  glaze_mat, color=FROST_LIGHT)
+    for i in range(3):
+        th = math.tau * i / 3 + .4
         c, s = math.cos(th), math.sin(th)
-        strut(
-            hull, f'le-reply-leg-{li}',
-            (rx_off + c * 4.2, 0.2, rz_off + s * 4.2),
-            (rx_off + c * 1.6, 5.2, rz_off + s * 1.6),
-            0.52, hull_mat, color=ladder['worn'], role='worn', sides=6,
-        )
+        strut(hull, f'le-reply-spar-{i}', (rx_off + c * 2.9, 2.5, rz_off + s * 2.9),
+              (rx_off + c * .55, -4.1, rz_off + s * .55),
+              .47, hull_mat, color=trim_col, sides=6)
 
     # Tapered single reply lattice mast (y = 3.8..24.8)
     reply_bays = 7 if detail >= 3 else (5 if detail == 2 else 4)
@@ -512,7 +490,7 @@ def build(buckets, mats, detail):
         rot_euler=brot_xyz(rx=-0.12, ry=0.85, rz=-0.24), seed=44202, detail=detail,
     )
 
-    # Overhead frozen signal-conduit truss linking primary base terrace to reply-mast base
+    # Overhead frozen signal-conduit truss linking the two relay drums
     truss_span(
         hull, 'le-link-truss', (3.6, 4.6, -0.9), (rx_off - 2.3, 3.6, rz_off + 0.6),
         0.95, 0.85, 5 if detail >= 2 else 3, 0.12, hull_mat,

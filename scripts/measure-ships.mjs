@@ -1,8 +1,8 @@
 /**
- * Ship asset measurement — pins every LOD0 GLB against the SHIP_SCALE charter.
+ * Ship asset measurement — pins every LOD0 ship against the SHIP_SCALE charter.
  *
- * Loads public/assets/ships/<faction>/<class>/lod0.glb for each faction and
- * class, derives scene-space hull extents and area-neutral triangle-centre samples,
+ * Loads the live Unknowables fields or each other faction's lod0.glb,
+ * derives scene-space hull extents and area-neutral triangle-centre samples,
  * then checks:
  *   - span bands against SHIP_SCALE[class].span
  *   - silhouette proportions via proportionFor(class, faction)
@@ -23,9 +23,11 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import {
-  P, proportionFor, scaleFor, CLASS_ORDER, FACTION_REBUILD_ORDER,
+  P, proportionFor, scaleFor, CLASS_ORDER, CLASS_RENDER_SCALE, FACTION_REBUILD_ORDER,
 } from '../src/game/ship-scale.js';
 import { measure, proxyCover, proxyFit } from './ship-metrics.mjs';
+import { buildShipAsset, primeShipAsset, releaseShipAsset } from '../src/systems/ship-assets.js';
+import { FIELD_RADIUS } from '../src/systems/unknowable-field-shaders.js';
 
 // ---- GLB loading -----------------------------------------------------------
 
@@ -68,15 +70,13 @@ function collectHullGeometry(scene) {
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
   const c = new THREE.Vector3();
-  scene.traverse((obj) => {
-    if (!obj.isMesh || inGlowSubtree(obj)) return;
-    const geo = obj.geometry;
+  function sample(geo, transform) {
     const pos = geo?.attributes?.position;
     if (!pos) return;
     const index = geo.index;
     const point = new THREE.Vector3();
     for (let i = 0; i < pos.count; i++) {
-      point.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld);
+      point.fromBufferAttribute(pos, i).applyMatrix4(transform);
       extentPoints.push(point.x, point.y, point.z);
     }
     const triangleCount = index ? index.count / 3 : pos.count / 3;
@@ -85,11 +85,29 @@ function collectHullGeometry(scene) {
       const ia = index ? index.getX(base) : base;
       const ib = index ? index.getX(base + 1) : base + 1;
       const ic = index ? index.getX(base + 2) : base + 2;
-      a.fromBufferAttribute(pos, ia).applyMatrix4(obj.matrixWorld);
-      b.fromBufferAttribute(pos, ib).applyMatrix4(obj.matrixWorld);
-      c.fromBufferAttribute(pos, ic).applyMatrix4(obj.matrixWorld);
+      a.fromBufferAttribute(pos, ia).applyMatrix4(transform);
+      b.fromBufferAttribute(pos, ib).applyMatrix4(transform);
+      c.fromBufferAttribute(pos, ic).applyMatrix4(transform);
       a.add(b).add(c).multiplyScalar(1 / 3);
       coverPoints.push(a.x, a.y, a.z);
+    }
+  }
+  scene.traverse((obj) => {
+    if (!obj.isMesh || inGlowSubtree(obj)) return;
+    const geo = obj.geometry;
+    const cells = geo?.attributes?.cell;
+    if (!cells || !geo.isInstancedBufferGeometry) {
+      sample(geo, obj.matrixWorld);
+      return;
+    }
+    // Apply the same rest centres and radii as the field vertex shader.
+    const matrix = new THREE.Matrix4();
+    for (let i = 0; i < cells.count; i++) {
+      const r = cells.getW(i) / FIELD_RADIUS;
+      matrix.makeScale(r, r, r).setPosition(
+        cells.getX(i) / FIELD_RADIUS, cells.getY(i) / FIELD_RADIUS, cells.getZ(i) / FIELD_RADIUS,
+      );
+      sample(geo, matrix.premultiply(obj.matrixWorld));
     }
   });
   if (extentPoints.length === 0 || coverPoints.length === 0) return null;
@@ -122,16 +140,25 @@ for (const faction of targets) {
   const sizes = {};
 
   for (const ck of CLASS_ORDER) {
-    let gltf;
+    let hull, liveProxy;
     try {
-      gltf = await loadGlb(faction, ck);
+      if (faction === 'unknowables') {
+        await primeShipAsset(faction, ck);
+        const field = buildShipAsset(ck, faction);
+        liveProxy = field.userData.proxy;
+        hull = collectHullGeometry(field.userData.lod.levels[0].object);
+        releaseShipAsset(field);
+      } else {
+        const gltf = await loadGlb(faction, ck);
+        gltf.scene.scale.multiplyScalar(CLASS_RENDER_SCALE[ck] ?? 1);
+        hull = collectHullGeometry(gltf.scene);
+      }
     } catch (err) {
-      console.log(`${faction} ${ck}: GLB LOAD FAIL — ${err.message}`);
+      console.log(`${faction} ${ck}: SHIP LOAD FAIL — ${err.message}`);
       failures++;
       continue;
     }
 
-    const hull = collectHullGeometry(gltf.scene);
     if (!hull) {
       console.log(`${faction} ${ck}: no hull geometry in LOD0`);
       failures++;
@@ -144,7 +171,7 @@ for (const faction of targets) {
     const sizeAxis = h.spanX >= h.spanY && h.spanX >= h.spanZ ? 'X'
       : h.spanY >= h.spanZ ? 'Y' : 'Z';
 
-    const proxy = deriveProxy(h);
+    const proxy = liveProxy ?? deriveProxy(h);
     const coverPct = proxyCover(hull.coverGeometry, proxy);
     const fit = proxyFit(h, proxy);
 

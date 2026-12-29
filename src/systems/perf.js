@@ -338,6 +338,8 @@ export function initPerf(ctx) {
 
   function onKeyDown(event) {
     if (!event || event.code !== 'F3') return;
+    // This capture listener runs before text editors can stop propagation.
+    if (event.target?.type === 'text') return;
     if (typeof event.preventDefault === 'function') event.preventDefault();
     setVisible(!perf.visible);
   }

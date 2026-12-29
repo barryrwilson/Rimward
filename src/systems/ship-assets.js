@@ -11,10 +11,11 @@ import {
 } from '../game/living-cadence.js';
 import { gaitFor } from '../game/living-gait.js';
 import { styleFor } from '../game/faction-style.js';
-import { CLASS_RENDER_SCALE } from '../game/ship-scale.js';
+import { CLASS_RENDER_SCALE, scaleFor } from '../game/ship-scale.js';
 import { buildBvhFromMeshes, buildHullProbes } from '../game/mesh-bvh.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
-import { attachThruster, updateThruster, releaseThruster } from './thruster-fx.js';
+import { attachThruster, updateThruster, releaseThruster, driveSockets } from './thruster-fx.js';
+import { createMechanicalShip, hasMechanicalRig } from './mechanical-ships.js';
 
 export { SWIM_IDLE_HZ, SWIM_CRUISE_HZ };
 
@@ -35,6 +36,8 @@ const templateColliders = new Map();
 const materialSets = new Map();
 const instances = new Map();
 
+// Disk inventory. The old Unknowables GLBs remain available to the asset
+// tools, but the game builds their animated fields without a GLB or atlas.
 export const NPC_SHIP_ASSETS = Object.freeze(Object.fromEntries(
   NPC_FACTIONS.flatMap((faction) => NPC_CLASSES.map((classKey) => {
     const lods = classKey === 'freighter' ? ['lod0', 'lod1', 'lod2', 'lod3'] : ['lod0', 'lod1', 'lod2'];
@@ -63,18 +66,22 @@ let ktx2Loader = null;
 const FLARE_VERTEX = /* glsl */ `
 varying float vFacing;
 void main() {
-  vec3 n = normalize(normalMatrix * normal);
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vec3 v = normalize(-mv.xyz);
+  #include <beginnormal_vertex>
+  #include <defaultnormal_vertex>
+  #include <begin_vertex>
+  #include <project_vertex>
+  vec3 n = normalize(transformedNormal);
+  vec3 v = normalize(-mvPosition.xyz);
   vFacing = abs(dot(n, v));
-  gl_Position = projectionMatrix * mv;
 }
 `;
 const FLARE_FRAGMENT = /* glsl */ `
 uniform vec3 uColor;
 varying float vFacing;
 void main() {
-  float f = max(vFacing, 0.001);
+  // MSAA can extrapolate vFacing above 1 at triangle edges. The powers
+  // below would turn a single outlier into a bright bloom flash (#530).
+  float f = clamp(vFacing, 0.001, 1.0);
   float halo = pow(f, 2.4);
   float hot = pow(f, 5.0);
   vec3 col = mix(uColor, vec3(1.0), hot * 0.72) * (halo * 1.85);
@@ -108,71 +115,61 @@ function engineFlareMaterial(faction) {
   return mat;
 }
 
-// Beautiful NPC GPU swim. Matches player idle→cruise Hz (ship.js) without a
-// CPU vertex loop. Per-instance uniform objects: shared module uniforms would
-// lock every Beautiful NPC to one speed. Hz/sweep scales live in living-cadence.js.
-// Gait axis mix lives in living-gait.js (floats, one program).
-const SWIM_PROGRAM_KEY = 'rimward-beautiful-swim-gait-tissue';
+// The six authored strokes are baked into the GLBs as two harmonics, including
+// the normal changes. The gait controls add effort along each anatomical axis
+// at speed while leaving the authored idle poses intact.
+const SWIM_PROGRAM_KEY = 'rimward-beautiful-swim-gait-harmonics';
+const TAU = Math.PI * 2;
 
 function makeSwimUniforms() {
   return {
-    uSwimTime: { value: 0 },
-    uSwimAmp: { value: 1 },
-    uSwimHz: { value: SWIM_IDLE_HZ },
+    uSwimHz: { value: 0 },
+    uSwimPhase: { value: 0 },
+    uSwimAmp: { value: 0 },
     uSwimSweep: { value: 1 },
     uSwimSpineX: { value: 1 },
     uSwimFlapY: { value: 1 },
-    uSwimKickZ: { value: 0 },
+    uSwimKickZ: { value: 1 },
     uSwimRadial: { value: 0 },
+    uStroke: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uSheen: { value: new THREE.Color() },
   };
 }
 
 function injectSwim(uniforms) {
   return (shader) => {
-    shader.uniforms.uSwimTime = uniforms.uSwimTime;
-    shader.uniforms.uSwimAmp = uniforms.uSwimAmp;
-    shader.uniforms.uSwimHz = uniforms.uSwimHz;
-    shader.uniforms.uSwimSweep = uniforms.uSwimSweep;
-    shader.uniforms.uSwimSpineX = uniforms.uSwimSpineX;
-    shader.uniforms.uSwimFlapY = uniforms.uSwimFlapY;
-    shader.uniforms.uSwimKickZ = uniforms.uSwimKickZ;
-    shader.uniforms.uSwimRadial = uniforms.uSwimRadial;
-    shader.vertexShader = 'uniform float uSwimTime;\nuniform float uSwimAmp;\nuniform float uSwimHz;\nuniform float uSwimSweep;\nuniform float uSwimSpineX;\nuniform float uSwimFlapY;\nuniform float uSwimKickZ;\nuniform float uSwimRadial;\nattribute vec4 aSwim;\n' + shader.vertexShader.replace(
-      '#include <begin_vertex>',
-      `#include <begin_vertex>
-{
-  float swimPhase = uSwimTime * 6.28318530718 * uSwimHz;
-  #ifdef USE_MORPHTARGETS
-    swimPhase += morphTargetInfluences[ MORPHTARGETS_COUNT - 1 ]; // per-ship phase
-  #endif
-  float zn = aSwim.x;       // 0 nose -> 1 tail
-  float wing = aSwim.y;    // 0 spine -> 1 tips
-  float xn = aSwim.z;      // 0 spine -> 1 tip (normalized)
-  float sz = aSwim.w;      // ship size for amplitude scaling
-  float bodyAmp = 0.025 * sz;
-  float flapAmp = 0.045 * sz;
-  float lag = 1.4 * xn;    // span-wise phase lag
-  float breath = 1.0 + 0.012 * uSwimAmp * sin(uSwimTime * 6.28318530718 * 0.25);
-  transformed *= breath;
-  float spineWave = sin(6.9 * zn - swimPhase);
-  float flap = sin(swimPhase - lag);
-  float kick = sin(swimPhase - 2.1 * zn);
-  transformed.x += uSwimAmp * bodyAmp * zn * zn * spineWave * uSwimSpineX;
-  transformed.y += uSwimAmp * flapAmp * wing * flap * uSwimSweep * uSwimFlapY;
-  transformed.z += uSwimAmp * bodyAmp * zn * zn * kick * uSwimKickZ;
-  float pulse = 1.0 + uSwimAmp * 0.04 * uSwimRadial * sin(swimPhase);
-  transformed *= pulse;
-}`
-    );
-    // Three's vertex colors tint diffuse light, not emission. Preserve the
-    // authored photophore/tendril-tip colors rather than bleaching them white.
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      `#include <emissivemap_fragment>
-#if defined(USE_COLOR) || defined(USE_COLOR_ALPHA)
-  totalEmissiveRadiance *= vColor.rgb;
-#endif`
-    );
+    Object.assign(shader.uniforms, uniforms);
+    // GLTFLoader lowercases application-specific attributes. Position deltas
+    // use quarter-length units in normalized mesh space, normal deltas use 2.
+    shader.vertexShader = /* glsl */ `
+attribute vec4 _wave0, _wave1, _wave2, _wave3, _wave4, _wave5, _lumen;
+uniform vec4 uStroke;
+uniform float uSwimPhase;
+uniform float uSwimAmp;
+uniform float uSwimSweep;
+uniform float uSwimSpineX;
+uniform float uSwimFlapY;
+uniform float uSwimKickZ;
+uniform float uSwimRadial;
+varying vec4 vLumen;
+` + shader.vertexShader
+      .replace('#include <beginnormal_vertex>', /* glsl */ `#include <beginnormal_vertex>
+vec3 effort = vec3(uSwimSpineX, uSwimFlapY * uSwimSweep, uSwimKickZ);
+objectNormal += 2.0 * effort * vec3(dot(_wave3, uStroke), dot(_wave4, uStroke), dot(_wave5, uStroke));`)
+      .replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
+float flap = dot(_wave1, uStroke) * uSwimFlapY;
+transformed += 0.25 * vec3(dot(_wave0, uStroke) * uSwimSpineX,
+                          flap * uSwimSweep, dot(_wave2, uStroke) * uSwimKickZ);
+transformed.xy *= 1.0 + uSwimRadial * uStroke.y;
+float wave = 0.5 + 0.5 * cos(uSwimPhase - 6.2831853 * _lumen.w);
+vLumen = vec4(2.0 * _lumen.rgb, mix(0.5, wave, min(1.0, uSwimAmp)));`);
+    shader.fragmentShader = /* glsl */ `
+varying vec4 vLumen;
+uniform vec3 uSheen;
+` + shader.fragmentShader.replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
+float glint = pow(max(vLumen.w, 0.0), 5.0);
+totalEmissiveRadiance = vLumen.rgb * (0.69 + 1.16 * glint)
+  + uSheen * glint * 0.14 * diffuseColor.b;`);
   };
 }
 
@@ -374,6 +371,14 @@ function loadMaterials(faction, role, classKey) {
   const key = materialKey(faction, role, classKey);
   if (!materialPromises.has(key)) {
     const [resolvedFaction, resolvedRole, surface] = key.split(':');
+    if (hasMechanicalRig(resolvedFaction)) {
+      // The new hulls carry their own colours and PBR finish instead of
+      // addressing the legacy trader and pirate texture atlases.
+      const set = { bindRig: (spec) => createMechanicalShip(spec, resolvedFaction, resolvedRole) };
+      materialSets.set(key, set);
+      materialPromises.set(key, Promise.resolve(set));
+      return materialPromises.get(key);
+    }
     const tissue = resolvedFaction === 'beautiful';
     const membrane = surface === 'membrane';
     const path = `${MATERIAL_ROOT}/${resolvedFaction}/${resolvedRole}`;
@@ -394,16 +399,11 @@ function loadMaterials(faction, role, classKey) {
       const hull = tissue ? new THREE.MeshPhysicalMaterial({
         name: `RIMWARD_HULL:${key}`,
         color: 0xffffff,
-        metalness: 0.06,
-        roughness: membrane ? 0.48 : 0.46,
-        clearcoat: 0.3,
-        clearcoatRoughness: 0.38,
-        iridescence: 0.38,
-        iridescenceIOR: 1.3,
-        iridescenceThicknessRange: [160, 360],
-        // Cathedral's bell must reveal its sanctuary without alpha sorting.
+        metalness: 0.14,
+        roughness: 0.37,
         transmission: membrane ? 0.32 : 0,
         thickness: membrane ? 0.3 : 0,
+        side: THREE.DoubleSide,
       }) : new THREE.MeshPhysicalMaterial({
         name: `RIMWARD_HULL:${key}`,
         map,
@@ -422,8 +422,9 @@ function loadMaterials(faction, role, classKey) {
         name: `RIMWARD_EMISSIVE:${key}`,
         emissive: 0xffffff,
         emissiveMap,
-        emissiveIntensity: tissue ? 1.85 : 2.8,
-        roughness: tissue ? 0.46 : 0.42,
+        emissiveIntensity: tissue ? 1 : 2.8,
+        side: tissue ? THREE.DoubleSide : THREE.FrontSide,
+        roughness: tissue ? 0.3 : 0.42,
         metalness: tissue ? 0.06 : 0.15,
       });
       const field = new THREE.MeshBasicMaterial({
@@ -495,43 +496,30 @@ async function loadTemplate(faction, classKey, lod) {
           }
           if (node.isMesh && node.geometry && !scaledGeos.has(node.geometry)) {
             scaledGeos.add(node.geometry);
-            node.geometry.scale(renderScale, renderScale, renderScale);
+            // Keep the quantized rest shape and its packed displacements
+            // in the same local frame, including the smaller Spore-Ark.
+            if (resolvedFaction === 'beautiful' || hasMechanicalRig(resolvedFaction)) node.scale.multiplyScalar(renderScale);
+            else node.geometry.scale(renderScale, renderScale, renderScale);
           }
         });
       }
-      // Beautiful Ones swim data: per-vertex aSwim attribute and dummy morph
-      // for phase offset. Only needed once per cached template.
+      if (hasMechanicalRig(resolvedFaction)) {
+        // Rigged ships use the third mesh for windows. Keep empty drive
+        // sockets on the template, outside the tree cloned for each LOD.
+        template.flareSocket = removeEngineNode(template.scene);
+        template.flareSocket.scale.multiplyScalar(renderScale);
+        if (template.flareSocket.userData.sockets) {
+          const meshScale = template.scene.getObjectByName('RIMWARD_HULL').scale.x;
+          template.drives = driveSockets(template.flareSocket, renderScale, meshScale);
+        }
+      }
       if (resolvedFaction === 'beautiful') {
-        template.scene.traverse((node) => {
-          if (!node.isMesh || !node.geometry?.attributes.position) return;
-          const geo = node.geometry;
-          if (geo.attributes.aSwim) return; // Already processed
-          const pos = geo.attributes.position;
-          const count = pos.count;
-          const aSwim = new THREE.BufferAttribute(new Float32Array(count * 4), 4);
-          // Compute bounding box for this geometry
-          const bbox = new THREE.Box3().setFromBufferAttribute(pos);
-          const zMin = bbox.min.z, zMax = bbox.max.z, zSpan = zMax - zMin;
-          const xMax = Math.max(Math.abs(bbox.min.x), Math.abs(bbox.max.x));
-          const size = Math.max(zSpan, xMax * 2);
-          for (let i = 0; i < count; i++) {
-            const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-            const zNorm = zSpan > 0 ? (z - zMin) / zSpan : 0.5;
-            const xAbs = Math.abs(x);
-            const xNorm = xMax > 0 ? xAbs / xMax : 0;
-            const wingness = Math.pow(Math.min(xNorm, 1), 1.5);
-            aSwim.setXYZW(i, zNorm, wingness, xNorm, size);
-          }
-          geo.attributes.aSwim = aSwim;
-          // Add dummy morph for phase offset if not present
-          if (!geo.morphAttributes.position || geo.morphAttributes.position.length === 0) {
-            const dummy = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
-            geo.morphAttributes.position = [dummy];
-            geo.morphTargetsRelative = true;
-            // Update mesh's morphTargetInfluences array
-            node.updateMorphTargets();
-          }
-        });
+        // Bind the authored idle roll to the shared visual parent. Its phase
+        // then survives LOD switches and never rotates the simulation root.
+        const idle = template.animations.find((clip) => clip.name === 'idle');
+        for (const track of idle?.tracks ?? []) {
+          if (track.name === 'RIMWARD_SHIP_ROOT.quaternion') track.name = '.quaternion';
+        }
       }
       return template;
     }));
@@ -539,7 +527,7 @@ async function loadTemplate(faction, classKey, lod) {
   return templatePromises.get(key);
 }
 
-function bindMaterials(root, materials) {
+function bindMaterials(root, materials, mechanical) {
   root.traverse((object) => {
     if (!object.isMesh) return;
     const material = Array.isArray(object.material) ? object.material[0] : object.material;
@@ -547,6 +535,8 @@ function bindMaterials(root, materials) {
     if (material?.name === 'RIMWARD_HULL') object.material = hasVC ? materials.hullVC : materials.hull;
     else if (material?.name === 'RIMWARD_EMISSIVE') object.material = hasVC ? materials.emissiveVC : materials.emissive;
     else if (material?.name === 'RIMWARD_FIELD') object.material = hasVC ? materials.fieldVC : materials.field;
+    else if (material?.name === 'RIMWARD_GLASS') object.material = materials.glassVC;
+    mechanical?.bindBounds(object);
   });
 }
 
@@ -556,8 +546,8 @@ function removeEngineNode(root) {
   return engine;
 }
 
-function proxyFor(root) {
-  const size = new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3());
+function proxyFor(bounds) {
+  const size = bounds.getSize(new THREE.Vector3());
   return {
     rx: Math.max(size.x * 0.62, 0.1),
     ry: Math.max(size.y * 0.62, 0.1),
@@ -638,20 +628,21 @@ function getOrBuildShipTemplateCollider(faction, classKey, template) {
   return entry;
 }
 
+const LOD_PIXEL_BANDS = [Infinity, 240, 80, 24];
+
 function addLevel(instance, lod, template, materials) {
   const visual = cloneSkinned(template.scene);
-  bindMaterials(visual, materialsForInstance(materials, instance.userData.swimUniforms, instance.userData.privateMaterials));
+  const { mechanical, swimUniforms, privateMaterials } = instance.userData;
+  bindMaterials(visual, mechanical?.materials ?? materialsForInstance(materials, swimUniforms, privateMaterials), mechanical);
   removeEngineNode(visual);
-  // Beautiful Ones: set swim phase on the new LOD meshes
-  if (instance.userData.swimPhase !== undefined) {
-    visual.traverse((node) => {
-      if (node.isMesh && node.morphTargetInfluences) {
-        const count = node.morphTargetInfluences.length;
-        if (count > 0) node.morphTargetInfluences[count - 1] = instance.userData.swimPhase;
-      }
-    });
+  // THREE.LOD inserts by distance. An earlier level may have already been
+  // projected to camera units by the time a second download completes.
+  let distance = lod.distance;
+  if (mechanical) {
+    visual.userData.lodIndex = lod.distance;
+    if (mechanical.diameterPixels) distance = mechanical.diameterPixels / LOD_PIXEL_BANDS[lod.distance];
   }
-  instance.userData.lod.addLevel(visual, lod.distance, lod.hysteresis);
+  instance.userData.lod.addLevel(visual, distance, lod.hysteresis);
 }
 
 function updateDistanceBands(instance, camera) {
@@ -659,11 +650,13 @@ function updateDistanceBands(instance, camera) {
   const radius = instance.userData.radius;
   if (!camera?.isPerspectiveCamera || !radius) return;
   const pixelsPerUnit = window.innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
-  const distanceFor = (pixels) => (radius * 2 * pixelsPerUnit) / pixels;
-  const levels = lod.levels;
-  if (levels[1]) levels[1].distance = distanceFor(240);
-  if (levels[2]) levels[2].distance = distanceFor(80);
-  if (levels[3]) levels[3].distance = distanceFor(24);
+  const mechanical = instance.userData.mechanical;
+  const diameterPixels = radius * 2 * pixelsPerUnit;
+  if (mechanical) mechanical.diameterPixels = diameterPixels;
+  for (let i = 1; i < lod.levels.length; i++) {
+    const level = lod.levels[i];
+    level.distance = diameterPixels / LOD_PIXEL_BANDS[mechanical ? level.object.userData.lodIndex : i];
+  }
 }
 
 function attachLowerLods(faction, classKey, role) {
@@ -681,6 +674,74 @@ function attachLowerLods(faction, classKey, role) {
       }
     }).catch((error) => console.error(`Ship LOD load failed for ${key}:${lodName}`, error));
   }
+}
+
+// The review sculpts have a ten-unit major axis. Bank the narrow fields
+// around their travel axis and fit the wider orbits to the class charter.
+// These are presentation transforms only. Nothing rotates the flight root.
+const FIELD_FIT = {
+  light: { beam: 1.035 },
+  ace: { beam: 1.1 },
+  cutter: { bank: -34 },
+  heavy: { length: 1.19 },
+  frigate: { bank: -6, beam: 1.03 },
+  freighter: { beam: 1.16 },
+};
+
+// Give each Three construction its own UUID stream without drawing from
+// the simulation. A fixed seed would give sibling ships identical UUIDs.
+let fieldSeed = 0x4649454c;
+let mechanicalFlareSeed = 0x464c4152;
+
+function primeField(classKey) {
+  const key = `unknowables:${classKey}:field`;
+  if (!templatePromises.has(key)) {
+    const task = import('./unknowable-fields.js').then(({ prepareUnknowableField, createUnknowableField, fieldBounds }) => {
+      const count = classKey === 'freighter' ? 4 : 3;
+      withoutGlobalRandom(() => {
+        for (let i = 0; i < count; i++) prepareUnknowableField(classKey, i);
+      }, ++fieldSeed);
+      // A test-reader reset can invalidate an outstanding async prime.
+      if (templatePromises.get(key) === task) templates.set(key, { count, createUnknowableField, fieldBounds });
+    });
+    templatePromises.set(key, task);
+  }
+  return templatePromises.get(key);
+}
+
+function buildField(classKey, role, template) {
+  const root = new THREE.Group();
+  root.name = 'npc-ship-asset';
+  const lod = new THREE.LOD();
+  const glow = new THREE.Group();
+  glow.name = 'engine-effect';
+  root.add(lod, glow);
+
+  const time = { value: 0 };
+  const power = { value: 1 };
+  const privateMaterials = new Set();
+  const loadedLods = new Set();
+  const { bank = 0, length = 1, beam = 1 } = FIELD_FIT[classKey];
+  const scale = scaleFor(classKey).target / 10;
+  for (let i = 0; i < template.count; i++) {
+    const field = template.createUnknowableField(classKey, i, time, power, role === 'pirate');
+    field.rotateZ(THREE.MathUtils.degToRad(bank));
+    field.scale.set(beam * scale, scale, length * scale);
+    field.traverse((child) => {
+      if (child.material) privateMaterials.add(child.material);
+    });
+    field.visible = i === 0;
+    lod.addLevel(field, i, 0.1);
+    loadedLods.add(`lod${i}`);
+  }
+  template.bounds ??= template.fieldBounds(lod.levels[0].object);
+  Object.assign(root.userData, {
+    classKey, glow, lod, shipVisual: lod, loadedLods, privateMaterials,
+    field: { time, power },
+    proxy: proxyFor(template.bounds),
+    radius: template.bounds.getBoundingSphere(new THREE.Sphere()).radius,
+  });
+  return root;
 }
 
 /** Configure KTX2 decoding for a renderer before its first NPC asset load. */
@@ -704,13 +765,15 @@ export function configureShipAssetFileReader(nextReader = null) {
   materialSets.clear();
 }
 
-/** Resolve the live LOD0 template and role materials without creating a placeholder. */
+/** Prime the shared visual resources without creating a placeholder. */
 export async function primeShipAsset(faction, classKey, role = 'trader') {
+  if (faction === 'unknowables') return primeField(canonicalClass(classKey));
   await Promise.all([loadTemplate(faction, classKey, 'lod0'), loadMaterials(faction, role, classKey)]);
   attachLowerLods(faction, classKey, role);
 }
 
 export function isShipAssetReady(faction, classKey, role = 'trader') {
+  if (faction === 'unknowables') return templates.has(`unknowables:${canonicalClass(classKey)}:field`);
   return templates.has(`${templateKey(faction, classKey)}:lod0`) && materialSets.has(materialKey(faction, role, classKey));
 }
 
@@ -719,6 +782,11 @@ export function buildShipAsset(classKey, faction, role = 'trader') {
   const resolvedFaction = canonicalFaction(faction);
   const resolvedClass = canonicalClass(classKey);
   const resolvedRole = canonicalRole(role);
+  if (resolvedFaction === 'unknowables') {
+    const field = templates.get(`unknowables:${resolvedClass}:field`);
+    if (!field) throw new Error(`NPC asset not primed: ${resolvedFaction}:${resolvedClass}:${resolvedRole}`);
+    return withoutGlobalRandom(() => buildField(resolvedClass, resolvedRole, field), ++fieldSeed);
+  }
   const template = templates.get(`${resolvedFaction}:${resolvedClass}:lod0`);
   const resolvedMaterials = materialSets.get(materialKey(resolvedFaction, resolvedRole, resolvedClass));
   if (!template || !resolvedMaterials) throw new Error(`NPC asset not primed: ${resolvedFaction}:${resolvedClass}:${resolvedRole}`);
@@ -727,11 +795,17 @@ export function buildShipAsset(classKey, faction, role = 'trader') {
   const lod = new THREE.LOD();
   const visual = cloneSkinned(template.scene);
   const swimUniforms = resolvedFaction === 'beautiful' ? makeSwimUniforms() : null;
+  if (swimUniforms) swimUniforms.uSheen.value.setHex(visual.getObjectByName('RIMWARD_SHIP_ROOT').userData.tint);
   // Beautiful clones its swim materials per LOD level so each ship owns its
   // uniforms; the set lets releaseShipAsset free every clone, bound or not.
-  const privateMaterials = swimUniforms ? new Set() : null;
-  const boundMaterials = materialsForInstance(resolvedMaterials, swimUniforms, privateMaterials);
-  bindMaterials(visual, boundMaterials);
+  const mechanical = resolvedMaterials.bindRig
+    ? resolvedMaterials.bindRig(visual.getObjectByName('RIMWARD_SHIP_ROOT').userData.rig)
+    : null;
+  const privateMaterials = mechanical
+    ? new Set(Object.values(mechanical.materials))
+    : swimUniforms ? new Set() : null;
+  const boundMaterials = mechanical?.materials ?? materialsForInstance(resolvedMaterials, swimUniforms, privateMaterials);
+  bindMaterials(visual, boundMaterials, mechanical);
   const engine = removeEngineNode(visual);
   lod.addLevel(visual, 0, 0.1);
   root.add(lod);
@@ -744,22 +818,29 @@ export function buildShipAsset(classKey, faction, role = 'trader') {
     if (resolvedFaction === 'beautiful') {
       engine.material = engine.geometry?.attributes.color ? boundMaterials.fieldVC : boundMaterials.field;
       engine.visible = false;
-    } else if (resolvedFaction === 'unknowables') {
-      engine.material = engine.geometry?.attributes.color ? boundMaterials.fieldVC : boundMaterials.field;
     } else {
       engine.material = engineFlareMaterial(resolvedFaction);
     }
     glow.add(engine);
+  } else if (mechanical) {
+    const socket = template.flareSocket;
+    const material = engineFlareMaterial(resolvedFaction);
+    bead = withoutGlobalRandom(() => template.drives
+      ? new THREE.InstancedMesh(glowGeometry, material, template.drives.sockets.length)
+      : new THREE.Mesh(glowGeometry, material), ++mechanicalFlareSeed);
+    bead.name = socket.name;
+    // NPC drive signals scale the entire effect. Anchor that scale at the
+    // nozzle so a brightening pulse cannot move the flare away from the hull.
+    if (!template.drives) glow.position.copy(socket.position);
+    bead.scale.copy(socket.scale);
+    glow.add(bead);
   } else {
-    bead = new THREE.Mesh(
-      glowGeometry,
-      resolvedFaction === 'unknowables' ? boundMaterials.field : engineFlareMaterial(resolvedFaction),
-    );
+    bead = new THREE.Mesh(glowGeometry, engineFlareMaterial(resolvedFaction));
     if (resolvedFaction === 'beautiful') bead.visible = false;
     glow.add(bead);
   }
   root.add(glow);
-  root.userData.proxy = proxyFor(visual);
+  root.userData.proxy = proxyFor(new THREE.Box3().setFromObject(visual));
   root.userData.glow = glow;
   root.userData.shipVisual = lod;
   root.userData.lod = lod;
@@ -778,33 +859,30 @@ export function buildShipAsset(classKey, faction, role = 'trader') {
     get outerRadius() { return baseCol.outerRadius; },
     ensure: baseCol.ensure,
   };
+  if (mechanical) {
+    root.userData.mechanical = mechanical;
+    root.userData[resolvedFaction] = mechanical;
+    root.userData.previewDirection = [-0.85, 0.42, -0.8];
+    root.userData.privateMaterials = privateMaterials;
+  }
   // Velocity-driven drive plume behind the flare (thruster-fx.js). Built hulls
   // only: the Beautiful Ones swim (no nozzle) and the Unknowables are light
   // fields (no hull), so attach is a no-op for both.
-  attachThruster(root, resolvedFaction, resolvedClass, glow, bead);
+  attachThruster(root, resolvedFaction, resolvedClass, glow, bead, template.drives);
   const idle = template.animations.find((clip) => clip.name === 'idle');
   if (idle) {
-    const mixer = new THREE.AnimationMixer(visual);
+    const mixer = new THREE.AnimationMixer(swimUniforms ? lod : visual);
     mixer.clipAction(idle).play();
     root.userData.mixer = mixer;
   }
-  // Beautiful Ones swim phase: per-ship random phase offset (visual only).
   if (swimUniforms) {
-    const gait = gaitFor(resolvedClass);
-    swimUniforms.uSwimSpineX.value = gait.spineX;
-    swimUniforms.uSwimFlapY.value = gait.flapY;
-    swimUniforms.uSwimKickZ.value = gait.kickZ;
-    swimUniforms.uSwimRadial.value = gait.radial;
     root.userData.swimUniforms = swimUniforms;
     root.userData.privateMaterials = privateMaterials;
-    root.userData.swimPhase = Math.random() * Math.PI * 2;
-    // Set morphTargetInfluences on all meshes (visual + glow engine)
-    root.traverse((node) => {
-      if (node.isMesh && node.morphTargetInfluences) {
-        const count = node.morphTargetInfluences.length;
-        if (count > 0) node.morphTargetInfluences[count - 1] = root.userData.swimPhase;
-      }
-    });
+    root.userData.swimPeriod = idle.duration;
+    root.userData.swimPhase = Math.random() * TAU;
+    // Keep the rest pose until the first visual update. Shipyard framing
+    // and hull measurements during construction must not depend on phase.
+    swimUniforms.uSwimHz.value = 1 / idle.duration;
   }
   const key = `${resolvedFaction}:${resolvedClass}:${resolvedRole}`;
   root.userData.assetInstanceKey = key;
@@ -819,8 +897,8 @@ export function releaseShipAsset(root) {
   root.userData.mixer?.stopAllAction();
   if (!root.userData.released) {
     root.userData.released = true;
-    // Only per-instance swim clones are private. Shared templates, geometries,
-    // textures, and the cached base material sets stay alive for other ships.
+    // Swim, mechanical rig and animated field materials are private. Shared geometries,
+    // textures and cached base material sets stay alive for other ships.
     const privateMaterials = root.userData.privateMaterials;
     if (privateMaterials) {
       for (const material of privateMaterials) material.dispose();
@@ -836,31 +914,48 @@ export function releaseShipAsset(root) {
 }
 
 export function updateShipAsset(object, elapsed, reducedMotion = false, camera, speed) {
-  const mixer = object.userData.mixer;
-  if (mixer && !reducedMotion) mixer.setTime(elapsed);
+  const data = object.userData;
+  if (data.mixer && !data.swimUniforms && !reducedMotion) data.mixer.setTime(elapsed);
   if (camera) {
     updateDistanceBands(object, camera);
-    object.userData.lod?.update(camera);
+    data.lod?.update(camera);
   }
-  const rawBurn = object.userData.burnIntensity;
+  const rawBurn = data.burnIntensity;
   const burn = Number.isFinite(rawBurn) && rawBurn > 0 ? Math.min(rawBurn, 1) : 0;
-  updateThruster(object, speed, elapsed, reducedMotion, camera, burn); // built hulls only (no-op otherwise)
-  const uniforms = object.userData.swimUniforms;
-  if (!uniforms) return;
+  if (data.field) {
+    // The drive signal modulates the whole field.
+    // Freezing the clock also stops the moving cells and the shader currents.
+    const field = data.field;
+    if (Number.isFinite(elapsed)) {
+      if (!reducedMotion) field.time.value += Math.max(0, elapsed - (field.last ?? 0));
+      field.last = elapsed;
+    }
+    field.power.value = data.glow.visible ? data.glow.scale.x * (1 + 0.18 * burn) : 0.28;
+    return;
+  }
+  data.mechanical?.update(elapsed, reducedMotion);
+  updateThruster(object, speed, elapsed, reducedMotion, camera, burn);
+  const u = data.swimUniforms;
+  if (!u) return;
   const spd = Number.isFinite(speed) ? Math.max(speed, 0) : 0;
-  const cadence = cadenceFor(object.userData.classKey);
-  const cruise = classCruise(object.userData.classKey);
-  const speedNorm = Math.min(spd / cruise, 1);
-  uniforms.uSwimTime.value = elapsed;
-  uniforms.uSwimAmp.value = reducedMotion ? 0 : 1;
-  uniforms.uSwimHz.value =
-    (SWIM_IDLE_HZ + (SWIM_CRUISE_HZ - SWIM_IDLE_HZ) * speedNorm) *
-    cadence.hzScale *
-    (1 + 0.48 * burn);
-  uniforms.uSwimSweep.value = reducedMotion ? 0 : cadence.sweepScale * (1 + 0.36 * burn);
-  const gait = gaitFor(object.userData.classKey);
-  uniforms.uSwimSpineX.value = gait.spineX;
-  uniforms.uSwimFlapY.value = gait.flapY;
-  uniforms.uSwimKickZ.value = gait.kickZ;
-  uniforms.uSwimRadial.value = gait.radial;
+  const cruise = Math.min(spd / classCruise(data.classKey), 1);
+  const hz = (1 + 0.7 * cruise) * (1 + 0.48 * burn) / data.swimPeriod;
+  // Integrate cadence: changing throttle must not jump to elapsed * newHz.
+  const dt = Math.max(0, elapsed - (data.swimTime ?? elapsed));
+  data.swimTime = elapsed;
+  if (!reducedMotion) data.swimPhase = (data.swimPhase + dt * TAU * hz) % TAU;
+  const p = data.swimPhase;
+  const gait = gaitFor(data.classKey);
+  const effort = 0.08 * cruise + 0.28 * burn;
+  u.uSwimHz.value = hz;
+  u.uSwimPhase.value = p;
+  u.uSwimAmp.value = reducedMotion ? 0 : 1;
+  u.uSwimSweep.value = 1 + 0.08 * cruise * cadenceFor(data.classKey).sweepScale;
+  u.uSwimSpineX.value = 1 + effort * gait.spineX;
+  u.uSwimFlapY.value = 1 + 0.28 * burn * gait.flapY;
+  u.uSwimKickZ.value = 1 + effort * gait.kickZ;
+  u.uSwimRadial.value = 0.1 * effort * gait.radial;
+  u.uStroke.value.set(Math.cos(p), Math.sin(p), Math.cos(2 * p), Math.sin(2 * p)).multiplyScalar(u.uSwimAmp.value);
+  if (reducedMotion) data.lod.quaternion.identity();
+  else data.mixer.setTime(data.swimPeriod * p / TAU);
 }

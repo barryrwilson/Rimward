@@ -57,15 +57,16 @@ globalThis.localStorage = {
   assert.ok(Math.abs(Math.max(size.x, size.y, size.z) - 32.0) < 0.2,
     `beautiful frigate fits charter 32u span (got ${size.toArray().map((n) => n.toFixed(2)).join('x')})`);
 
-  // Unknowables frigate also loads its faction GLB while staying living
+  // Unknowables frigate mounts the animated field while staying living.
   ctx.player.faction = 'unknowables';
   ctx.player.hullKind = 'built'; // must be forced to living
   remountPlayerHull(ctx);
   assert.equal(ctx.player.hullKind, 'living', 'unknowables forced to living');
   assert.equal(ctx.ship.hullPath, 'living', 'unknowables frigate keeps living hullPath');
   const unkUpgraded = await ctx.ship.hullRig.platedLoad;
-  assert.equal(unkUpgraded, true, 'unknowables frigate upgrades to real GLB');
-  assert.equal(ctx.ship.hullRig.platedIsAsset, true, 'unknowables frigate wears GLB asset');
+  assert.equal(unkUpgraded, true, 'unknowables frigate upgrades to its field');
+  assert.equal(ctx.ship.hullRig.platedIsAsset, true, 'unknowables frigate wears a ship asset');
+  assert.ok(ctx.ship.hullRig.plated.getObjectByName('unknowables-frigate-lod0'));
 }
 
 // 1b. Independent procedural living hull class silhouettes differ from light

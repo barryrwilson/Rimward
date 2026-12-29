@@ -9,8 +9,8 @@
  * demand and caches its resolved model. Builders are thin wrappers around the
  * systems they pull from (npc.js for ships, station.js, gate.js, and others).
  *
- * NPC ship entries load the shared GLB asset templates. Beautiful and
- * Unknowables use the same asset and material path as every other faction.
+ * NPC ship entries share the live asset builder, including animated GLB
+ * sculpts and the Unknowables' shader-driven fields.
  */
 
 import * as THREE from 'three';
@@ -18,7 +18,7 @@ import { buildShipMesh, animateShipMesh } from '../systems/npc.js';
 import { primeShipAsset } from '../systems/ship-assets.js';
 import { isStationGlbFaction, primeStationAsset } from '../systems/station-assets.js';
 import { isGateGlbFaction, primeGateAsset } from '../systems/gate-assets.js';
-import { hasLandmarkGlb, primeLandmarkAsset } from '../systems/landmark-assets.js';
+import { hasLandmarkGlb, primeLandmarkAsset, primeIndependentLandmark, primeHollowLandmark } from '../systems/landmark-assets.js';
 import { makeLivingHull, makeVeinTexture } from '../systems/ship.js';
 import { buildStationModel } from '../systems/station.js';
 import { buildGateModel } from '../systems/gate.js';
@@ -233,6 +233,13 @@ for (const kind of LANDMARK_KINDS) {
       category: 'Landmarks',
       faction,
       build: () => buildLandmarkModel(kind, faction),
+      ...(faction === 'independent' || faction === 'hollow' ? {
+        load: async () => {
+          if (faction === 'hollow') await primeHollowLandmark(kind);
+          else await primeIndependentLandmark(kind);
+          return buildLandmarkModel(kind, faction);
+        },
+      } : {}),
     });
   }
 }

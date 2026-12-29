@@ -9,6 +9,23 @@
 
 ## 1. File Layout
 
+**Hollow Reach (#526).** Edit `assets-source/gates/hollow.blend`. The exporter
+applies a 1.032 scale before the existing 4× visual multiplier to keep the
+moving baffle edges outside the 120-unit transit bore. Flight and Models load
+both levels from `public/assets/gates/hollow/track.glb`.
+Follow the [Hollow Reach rebuild steps](LandmarkAssetPipeline.md#hollow-reach-526).
+
+**Independent (#525).** Edit the gate in `assets-source/gates/independent.blend`. Keep the bore clear.
+Flight and Models use `public/assets/gates/independent/track.glb`.
+Follow the [Independent rebuild steps](ShipAssetPipeline.md#independent-fleet-and-orbitals-525)
+and run `npm run test:independent-places`.
+
+**Lamplighter Guild.** Flight and Models use the animated gate in
+`src/systems/lamplighter-sculpts.js`. The Blender scene and gate GLBs below
+describe the earlier static design. Hub junctions carry the Guild’s route
+lamps on the host faction’s gate. Run `npm run test:lamplighter-places` to
+check the current gate.
+
 ```
 scripts/gate_kit.py                     Architectural & organic Blender 5.2 gate kit
 scripts/gate_builders/__init__.py       Registry of all 12 faction gate builders

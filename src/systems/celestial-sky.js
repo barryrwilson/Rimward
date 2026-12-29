@@ -16,6 +16,8 @@ import { withoutGlobalRandom } from '../game/random-scope.js';
  * High-contrast dark-space discipline: background space remains deep black so
  * ships, planets, distant traffic drive lights, and HUD reticles read crisply.
  *
+ * Issue #545: bake the smooth radiance once per profile. Keep the sharp dust
+ * points procedural at the actual pixel resolution, even when zooming in.
  * Zero module-level THREE allocations; all construction is wrapped in
  * `withoutGlobalRandom`; `applyProfile()` updates uniforms in place with zero
  * allocations and zero GPU resource rebuilds across system jumps.
@@ -41,6 +43,9 @@ uniform float uBand;
 uniform float uStarRichness;
 uniform mat3 uGalacticBasis;
 uniform vec3 uSeedOffset;
+#ifdef SKY_CACHED
+uniform samplerCube uSkyMap;
+#endif
 
 varying vec3 vDir;
 
@@ -90,6 +95,10 @@ void main() {
   vec3 d = normalize(vDir);
   vec3 gd = normalize(uGalacticBasis * d);
 
+#ifdef SKY_CACHED
+  // Both passes use the same local direction. The mesh still rotates in space.
+  vec4 sky = textureCube(uSkyMap, d);
+#else
   // Galactic band attenuation toward Band 4 (Verge).
   float bandFade = clamp(1.0 - uBand * 0.19, 0.22, 1.0);
   float density = clamp(uNebulaDensity, 0.05, 0.95);
@@ -155,6 +164,13 @@ void main() {
   // and preserves crisp silhouette contrast for ships, stations, and reticles.
   cosmic = cosmic / (1.0 + cosmic * 1.55);
 
+  float dustStarMask = planeBroad * absorption * clamp(uStarRichness, 0.35, 1.35) * bandFade;
+  vec4 sky = vec4(voidBase + cosmic, dustStarMask);
+#endif
+
+#ifdef SKY_BAKE
+  gl_FragColor = sky;
+#else
   // --- 5. Faint Background Pinpoint Star-Dust Micro-Shimmer ---
   vec3 dustGridA = floor(gd * 185.0);
   vec3 dustGridB = floor(gd * 310.0);
@@ -162,14 +178,61 @@ void main() {
   float hB = hash31(dustGridB - uSeedOffset * 2.3);
   float speckA = smoothstep(0.986, 1.0, hA);
   float speckB = smoothstep(0.990, 1.0, hB) * 0.7;
-  float dustStarMask = planeBroad * absorption * clamp(uStarRichness, 0.35, 1.35) * bandFade;
   vec3 dustStarTint = mix(vec3(0.75, 0.84, 1.0), vec3(1.0, 0.88, 0.72), hash31(dustGridA + 7.1));
-  vec3 microStars = dustStarTint * ((speckA + speckB) * 0.13 * dustStarMask);
+  vec3 microStars = dustStarTint * ((speckA + speckB) * 0.13 * sky.a);
 
-  vec3 col = voidBase + cosmic + microStars;
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(sky.rgb + microStars, 1.0);
+#endif
 }
 `;
+
+function createSkyCache(geometry, uniforms) {
+  // 12 MiB for all six linear RGBA16F faces. No depth, mips or MSAA needed
+  // for the smooth component. WebGL2 filters cubemaps across face boundaries.
+  const target = new THREE.WebGLCubeRenderTarget(512, {
+    type: THREE.HalfFloatType,
+    depthBuffer: false,
+    generateMipmaps: false,
+  });
+  const camera = new THREE.CubeCamera(1, 20000, target);
+  // Only this unrotated sphere enters the capture, never the live sky scene.
+  const sphere = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+    defines: { SKY_BAKE: 1 },
+    vertexShader: SKY_VERTEX_SHADER,
+    fragmentShader: SKY_FRAGMENT_SHADER,
+    uniforms,
+    side: THREE.BackSide,
+    depthTest: false,
+    depthWrite: false,
+  }));
+
+  function bake(renderer) {
+    const previous = renderer.getRenderTarget();
+    const face = renderer.getActiveCubeFace();
+    const level = renderer.getActiveMipmapLevel();
+    const xr = renderer.xr.enabled;
+    try {
+      const gl = renderer.getContext();
+      renderer.setRenderTarget(target);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
+      camera.update(renderer, sphere);
+      return !gl.isContextLost();
+    } catch {
+      // The original procedural shader remains available if capture fails.
+      return false;
+    } finally {
+      renderer.xr.enabled = xr;
+      renderer.setRenderTarget(previous, face, level);
+    }
+  }
+
+  function dispose() {
+    target.dispose();
+    sphere.material.dispose();
+  }
+
+  return { texture: target.texture, bake, dispose };
+}
 
 /**
  * Fill a 3x3 column-major rotation matrix (tilt around X, yaw around Y)
@@ -229,6 +292,9 @@ export function createCosmicSkyDome() {
   let geometry = null;
   let material = null;
   let mesh = null;
+  let cache = null;
+  let generation = null;
+  let dirty = true;
 
   withoutGlobalRandom(() => {
     geometry = new THREE.SphereGeometry(18500, 32, 24);
@@ -249,6 +315,7 @@ export function createCosmicSkyDome() {
         uStarRichness: { value: 1.0 },
         uGalacticBasis: { value: basis },
         uSeedOffset: { value: seedOffset },
+        uSkyMap: { value: null },
       },
       side: THREE.BackSide,
       depthWrite: false,
@@ -260,7 +327,32 @@ export function createCosmicSkyDome() {
     mesh.name = 'cosmic-sky-dome';
     mesh.renderOrder = -10;
     mesh.frustumCulled = false;
+    mesh.onBeforeRender = prepareSky;
   });
+
+  function prepareSky(renderer) {
+    // Three replaces capabilities on both context restore and full renderer
+    // replacement. The first draw can precede any system update while paused.
+    if (generation !== renderer.capabilities) {
+      generation = renderer.capabilities;
+      cache = generation?.isWebGL2 && renderer.extensions.has('EXT_color_buffer_float')
+        ? withoutGlobalRandom(() => createSkyCache(geometry, material.uniforms))
+        : null;
+      dirty = true;
+    }
+    if (!dirty) return;
+    dirty = false;
+    if (cache && !cache.bake(renderer)) {
+      cache.dispose();
+      cache = null;
+    }
+    material.uniforms.uSkyMap.value = cache?.texture ?? null;
+    if (Boolean(material.defines.SKY_CACHED) !== Boolean(cache)) {
+      if (cache) material.defines.SKY_CACHED = 1;
+      else delete material.defines.SKY_CACHED;
+      material.needsUpdate = true;
+    }
+  }
 
   /**
    * Update all sky shader uniforms in place from `resolveCelestialProfile(sys).sky`.
@@ -279,10 +371,12 @@ export function createCosmicSkyDome() {
     const yaw = Number.isFinite(skyProfile.dustLaneYaw) ? skyProfile.dustLaneYaw : 0.85;
     writeGalacticBasis(u.uGalacticBasis.value, tilt, yaw);
     writeSeedOffset(u.uSeedOffset.value, skyProfile.seed ?? 0x5c7a1d);
+    dirty = true;
   }
 
   function dispose() {
     if (mesh && mesh.parent) mesh.parent.remove(mesh);
+    cache?.dispose();
     if (geometry) geometry.dispose();
     if (material) material.dispose();
   }

@@ -1,4 +1,71 @@
 # RIMWARD Player-Experience Wishlist
+
+## Renaming owned ships
+
+Implemented locally (#547). In **Drydock → Hangar**, choose **Rename** to select the current name and start typing. **Save name** changes only that ship. **Cancel** or **Esc** keeps its old name.
+
+## In-flight frame rate
+
+Implemented locally (#537). Turn on **Show FPS** in **Settings** to see your frame rate in a corner during play. The game remembers your choice.
+
+Verified locally (#545). At native 1080p with 4× antialiasing, quiet flight on the reference laptop exceeded the 30 FPS goal on both Intel UHD and the RTX 3050. Combat and jumps can still stutter.
+
+## Nearby combat sounds
+
+Implemented locally (#531). Gunfire and explosions from other ships fade as you fly away. You still hear your own weapons, hits, mining laser and pod pickups.
+
+## Hollow Reach ships and objects
+
+Implemented locally (#526). Search **Hollow Reach** in **Models** to compare the six ships, then switch on **Pirate livery**. Look for the Ace’s low receiver between the vanes and the Freighter’s four shielded holds. In flight, approach the Quiet Beacon from below to see how its mast grips a broken asteroid. Reduced motion holds the receivers and gate shutters still.
+
+## Independent ships and objects
+
+Implemented locally (#525). Search **Independent** in **Models** to compare six civilian hulls and their secondhand repairs. Switch on **Pirate livery** to see the alternate paint. Look for the Cutter’s recessed salvage jaws, the Freighter’s cargo lift and the patched service yard. Reduced motion holds the machinery still.
+
+## Lamplighter Guild ships and objects
+
+Implemented. Search **Lamplighter** in **Models** to inspect all six service ships, the station, jump gate and four landmarks. Select **Pirate livery** to compare ship colors or **Hub junction** on the gate to see its route lamps. Watch the clamps work and the cable drums turn. Reduced motion holds the machinery still.
+
+## The Assembly ships and objects
+
+Implemented. Search **Assembly** in **Models** to inspect the six ships, station, jump gate, wreck, beacon, monument and anomaly. Watch the survey head sweep back and forth while the dish turns around the engines. At Census Registry, look for daughter probes riding the foundry’s rotating carousel. Reduced motion holds the mechanisms still.
+
+## Congregation of the Further Shore ships and objects
+
+Implemented. Search **Congregation** in **Models** to see the six ships, station, jump gate, wreck, beacon, monument and anomaly. Compare the Light’s paired sails with the Freighter’s fan of foils and rows of amber windows. At Vigil Chapel, look beneath the central sanctuary for eight shrines turning in procession. Reduced motion holds the mechanisms still.
+
+## Gilded Chain ships and objects
+
+Implemented. Search **Gilded Chain** in **Models** to inspect all six ships, the station, jump gate, wreck, beacon, monument and anomaly. Compare the Ace’s swept scales with the Freighter’s sealed vaults. At The Grand Auction, watch the rotunda turn above the docking galleries. Reduced motion holds the mechanisms still.
+
+## Ferrous Hegemony ships and objects
+
+Implemented. Search **Ferrous Hegemony** in **Models** to inspect all six ships, the station, jump gate, wreck, beacon, monument and anomaly. Compare the Frigate’s stepped command tower with the Freighter’s rows of cargo blocks. The ships hold their shape in flight. At Bastion Foundry, watch the station’s tracking array sweep the approaches and the jump gate’s inner ring turn.
+
+## Red Ledger ships and objects
+
+Implemented. Search **Red Ledger** in **Models** to inspect the six ships, station, jump gate, wreck, beacon, monument and anomaly. Try the Cutter to see its jaws open around a rotating transfer lock. Watch the Freighter move cargo along its spine and the monument weigh two ransom vaults. Select **Pirate livery** to compare ship finishes. Reduced motion holds the mechanisms still.
+
+## Veridian Combine ships and objects
+
+Implemented. Search **Veridian** in **Models** to inspect the six ship classes, station, jump gate, wreck, beacon, monument and anomaly. Watch the Ace pivot its twin drives, the Frigate launch its survey craft and the Freighter run its two refiners in opposite directions. At the station, two survey heads track the approaches as a pilot launch moves out. Reduced motion holds the moving parts still.
+
+## Freehold Compact ships and objects
+
+Implemented. In **Models**, search for **Freehold** to inspect the six ship classes, station, jump gate, wreck, beacon, monument and anomaly. Watch the Cutter lower its rescue hook, the Frigate slide out its rescue craft and the Freighter turn its inhabited wheel. The station's farm ring turns beneath seven berths. The jump gate's two rows of guide lights travel in opposite directions. Reduced motion holds the moving parts still.
+
+## Beautiful Ones structures
+
+Implemented. The Cradle opens its layered crown over five living berths. The jump gate frames the stars with curled shells and gold and turquoise pearls. In **Models**, search for **Beautiful Ones** to see the station, gate, broken rib cage, beacon, suspended pearl monument and spiral anomaly alongside the fleet.
+
+## The Quiet and the Unknowables gate
+
+Implemented. In The Veil, two streams of cells travel around The Quiet. A braided rim frames the jump to the Hush. In **Models**, search for **Unknowables** to inspect both structures and the wreck, beacon, monument and anomaly. Zoom in to watch the currents independently of the turntable.
+
+## The Unknowables fleet
+
+Implemented. Open **Models** and search for **Unknowables** to inspect all six classes. Follow the currents between the Frigate’s branches or watch the cells stream along the Freighter. Pirates have warmer highlights. Reduced motion holds the currents and cells still.
+
 ## A deliberate double-agent choice — #240
 
 Implemented and verified on candidate `c0a20d32`: a new exclusive Red Ledger
@@ -2561,7 +2628,9 @@ Use the full feedback stack where appropriate:
 
 ### FX-02 — Prioritized audio
 
-**Status:** First pass DONE (Wave 54).
+**Status:** First pass DONE (Wave 54). Cinematic pass adds varied discharges,
+layered shield and hull impacts, delayed breakup, speed-sensitive drive rumble
+and distinct mining, engine failure, docking and gate cues.
 
 Prioritize weapon, impact, engine, and warning audio. Do **not** prioritize
 music, radio chatter, or station ambience based on current play feedback.

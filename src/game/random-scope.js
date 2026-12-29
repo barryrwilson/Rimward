@@ -16,9 +16,9 @@
  * Do NOT wrap content generation that is supposed to consume the global seeded
  * stream (starfield star positions, world casts, ...).
  */
-export function withoutGlobalRandom(fn) {
+export function withoutGlobalRandom(fn, seed = 0x9e3779b9) {
   const saved = Math.random;
-  let n = 0x9e3779b9;
+  let n = seed;
   Math.random = () => {
     n = (Math.imul(n, 1664525) + 1013904223) >>> 0;
     return n / 4294967296;

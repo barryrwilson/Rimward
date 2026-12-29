@@ -22,6 +22,7 @@
  * reads the bool live, same as mute.
  */
 
+import { createFpsCounter } from '../core/fps.js';
 import { COMMANDS, sanitizeBindings, codeOf, shortLabel, commandLabel, conflictFor } from './bindings.js';
 import {
   STEERING_MODES,
@@ -73,6 +74,7 @@ const FIELDS = {
   muted: (v) => typeof v === 'boolean',
   hudAlerts: (v) => typeof v === 'boolean',
   hints: (v) => typeof v === 'boolean',
+  showFps: (v) => typeof v === 'boolean',
   textScale: (v) => TEXT_SCALES.includes(v),
   masterVolume: (v) => typeof v === 'number' && v >= 0 && v <= 1,
   mouseSensitivity: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0.25 && v <= 3,
@@ -97,6 +99,7 @@ const FIELD_DEFAULTS = {
   muted: false,
   hudAlerts: false,
   hints: true,
+  showFps: false,
   textScale: 1,
   masterVolume: 1,
   mouseSensitivity: DEFAULT_MOUSE_SENSITIVITY,
@@ -147,6 +150,7 @@ const CHECKBOXES = [
   ['hudAlerts', 'HUD audio alerts'],
   ['muted', 'Mute all audio'],
   ['hints', 'Onboarding hints'],
+  ['showFps', 'Show FPS'],
 ];
 
 export function initSettings(ctx) {
@@ -203,8 +207,13 @@ export function initSettings(ctx) {
   tellControlsRebuild(ctx);
 
   const hudEl = document.getElementById('hud');
+  const fpsEl = document.createElement('span');
+  fpsEl.id = 'rw-fps';
+  const fps = createFpsCounter(fpsEl);
+  document.body.appendChild(fpsEl);
 
   function apply() {
+    if (!s.showFps) fps.reset();
     document.body.classList.toggle('rw-colorblind', s.colorblind);
     document.body.classList.toggle('rw-contrast', s.highContrast);
     document.body.classList.toggle('rw-reduced-motion', s.reducedMotion);
@@ -336,7 +345,7 @@ export function initSettings(ctx) {
   }
 
   addSectionHead('ACCESSIBILITY');
-  const A11Y_KEYS = ['colorblind', 'highContrast', 'reducedMotion', 'hints'];
+  const A11Y_KEYS = ['colorblind', 'highContrast', 'reducedMotion', 'hints', 'showFps'];
   for (const [key, label] of CHECKBOXES) {
     if (A11Y_KEYS.includes(key)) addCheckbox(key, label);
   }
@@ -2128,6 +2137,8 @@ export function initSettings(ctx) {
   });
 
   ctx.settingsApi = {
+    resetFps: fps.reset,
+    recordFrame: fps.recordFrame,
     isOpen() {
       try { return open === true; } catch { return false; }
     },

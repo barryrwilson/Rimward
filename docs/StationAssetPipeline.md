@@ -8,6 +8,22 @@
 
 ## 1. File Layout
 
+**Hollow Reach (#526).** Edit `assets-source/stations/hollow.blend`. The azimuth
+ring scans independently of the four docks. Each system tunes the six outer
+aerials. Keep the collector above −25 units. Flight and Models load both
+detail levels from `public/assets/stations/hollow/array.glb`.
+Follow the [Hollow Reach rebuild steps](LandmarkAssetPipeline.md#hollow-reach-526).
+
+**Independent (#525).** Edit the service yard in `assets-source/stations/independent.blend`.
+Flight and Models use `public/assets/stations/independent/yard.glb`.
+Follow the [Independent rebuild steps](ShipAssetPipeline.md#independent-fleet-and-orbitals-525)
+and run `npm run test:independent-places`.
+
+**Lamplighter Guild.** The Last Beacon now uses the animated station in
+`src/systems/lamplighter-sculpts.js` in both flight and Models. The Blender
+scene and station GLBs below describe the earlier static design. Run
+`npm run test:lamplighter-places` to check the current station.
+
 ```
 scripts/station_kit.py                 Architectural Blender 5.2 primitive kit
 scripts/station_builders/__init__.py   Registry of migrated GLB station builders

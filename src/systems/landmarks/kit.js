@@ -68,6 +68,27 @@ export function tagPiece(obj, def, kind) {
   return obj;
 }
 
+// Share the same visit lifetime, LOD clock and survey dimming for all rigged landmarks.
+export function animatedLandmark(kind, build, scale, direction) {
+  return (def, h) => {
+    const place = build(kind);
+    const { group } = place;
+    group.scale.setScalar(scale);
+    group.userData.previewDirection = direction;
+    group.traverse((part) => {
+      tagPiece(part, def, kind);
+      if (part.geometry) h.ownGeo(part.geometry);
+      if (part.isInstancedMesh) h.addCleanup(() => part.dispose());
+    });
+    for (const material of place.materials.values()) h.ownMat(material);
+    const dim = h.registerDimmable(def.id, 'visited');
+    dim.onDim.push((_, factor) => { place.power.value = factor; });
+    h.addAnimation(place.animate);
+    h.addLod(place.updateLod);
+    return group;
+  };
+}
+
 export function createSession() {
   return {
     ownedMats: [],
@@ -77,6 +98,7 @@ export function createSession() {
     ghosts: [],
     shaders: [],
     cleanups: [],
+    animations: [],
     lods: [],
     organicRoots: [],
     dimmables: [],
@@ -123,9 +145,12 @@ export function helpersFor(session) {
   function addLod(fn) {
     if (typeof fn === 'function') session.lods.push(fn);
   }
+  function addAnimation(fn) {
+    session.animations.push(fn);
+  }
   return {
     session, ownMat, ownGeo, registerDimmable, addPulse, addSpin, addGhost,
-    addShader, addCleanup, addLod,
+    addShader, addCleanup, addLod, addAnimation,
   };
 }
 
@@ -172,6 +197,7 @@ export function applyDim(d, discovered) {
 }
 
 export function tickSession(session, elapsed, reducedMotion, camera = null) {
+  for (const animate of session.animations) animate(elapsed, reducedMotion);
   for (let i = 0; i < session.pulse.length; i++) {
     const p = session.pulse[i];
     p.mat.emissiveIntensity =

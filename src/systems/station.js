@@ -30,6 +30,9 @@ import {
   updateStationShaderTime,
 } from './station-assets.js';
 import { buildMegaStationComplex } from './station-mega.js';
+import { withPlaceRandom } from './unknowable-places.js';
+import { grow } from './beautiful-places.js';
+import { cradleCrown, cradleNursery } from './stations/beautiful.js';
 import { assembleUnknowablesStation, UNKNOWABLES_STATION_PATH } from './stations/unknowables.js'; // wave 94: dedicated Unknowables origin dock
 import { detailBuilder } from './station-detail.js'; // waves 43-45: merged-geometry detail kit
 import { freeholdStation } from './stations/freehold.js'; // wave 45: one detail sculpt module per faction
@@ -42,8 +45,8 @@ import { assemblyStation } from './stations/assembly.js';
 import { lamplighterStation } from './stations/lamplighter.js';
 import { independentStation } from './stations/independent.js'; // wave 46: the placeholder loses its live sites
 import { hollowStation } from './stations/hollow.js';
-import { isBeautiful, ORGANIC, organicMaterials, makePetalGeometry, makeStarfishArmGeometry, makeWebGeometry, makeOrganicVeinTexture, makeOrganicGlowTexture, tagSway, tagBreath, tagPulse, collectOrganic, animateOrganic } from './organic.js'; // wave 27: Beautiful Ones grown station
-import { renderShipyardDesk, handleShipyardDigit, setShipyardPane, cancelYardPending, cancelGraftPending, cancelTrainPending, cancelSellPending, cancelClaimPending, cancelRenamePending, claimedDockNotice, resetShipyardSale, SHIPYARD_PANE_HANGAR, SHIPYARD_PANE_BUY } from './shipyard-desk.js';
+import { isBeautiful, ORGANIC, organicMaterials, makeStarfishArmGeometry, makeWebGeometry, makeOrganicVeinTexture, makeOrganicGlowTexture, tagSway, tagBreath, tagPulse, collectOrganic, animateOrganic } from './organic.js'; // wave 27: Beautiful Ones grown station
+import { renderShipyardDesk, handleShipyardDigit, setShipyardPane, cancelYardPending, cancelGraftPending, cancelTrainPending, cancelSellPending, cancelClaimPending, cancelRenamePending, claimedDockNotice, resetShipyardSale, HANGAR_RENAME_ID, SHIPYARD_PANE_HANGAR, SHIPYARD_PANE_BUY } from './shipyard-desk.js';
 import {
   DRYDOCK_TABS,
   renderOutfittingDesk,
@@ -523,13 +526,18 @@ function makeGlowTexture(inner, outer) {
 
 function buildUnknowablesStation(ctx, systemId, def) {
   const scheme = schemeFor(def);
-  const kit = assembleUnknowablesStation(def, scheme);
-  return stationRecord(ctx, {
-    scheme,
-    group: kit.group,
-    lightMat: kit.lightMat,
-    beaconMat: kit.beaconMat,
-  }, kit.ringGroup, DETAIL_BEACON_Y);
+  return withPlaceRandom(() => {
+    const kit = assembleUnknowablesStation(def, scheme);
+    const record = stationRecord(ctx, { ...kit, scheme }, kit.ringGroup, DETAIL_BEACON_Y);
+    record.field = kit.field;
+    record.updateLod = kit.field.updateLod;
+    // The field carries its own light. Keep both navigation sprites subtle.
+    for (const child of record.group.children) {
+      if (child.isSprite) child.scale.setScalar(child.position.y > 1 ? 8 : 63);
+      if (child.material === kit.beaconMat) child.scale.setScalar(.47);
+    }
+    return record;
+  });
 }
 
 function buildGlbStation(ctx, systemId, def) {
@@ -552,7 +560,8 @@ function buildGlbStation(ctx, systemId, def) {
         if (child.position.lengthSq() > 1) child.scale.setScalar(18);
         else child.scale.setScalar(110);
       } else if (child.isMesh && child.material === beaconMat) {
-        child.scale.setScalar(0.75);
+        // Fit the yard beacon inside the lantern cage on its mast.
+        child.scale.setScalar(built.field ? .32 : .75);
       }
     }
     // Per-part emissive hues live in COLOR_0 on GLB stations; pulse white scalar
@@ -560,6 +569,7 @@ function buildGlbStation(ctx, systemId, def) {
     rec.lightColor = new THREE.Color(0xffffff);
     rec.isGlbStation = true;
     rec.collider = built.collider || null;
+    rec.field = built.field;
     rec.updateLod = built.updateLod;
     rec.releaseAsset = built.release;
     // The Beautiful Ones sanctuary is a living xenobiology organism: give its
@@ -779,7 +789,7 @@ function stationRecord(ctx, kit, ringGroup, beaconAnchor) {
   const { group, scheme } = kit;
   const [bx, by, bz] = Array.isArray(beaconAnchor) ? beaconAnchor : [0, beaconAnchor, 0];
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 8), kit.beaconMat);
-  beacon.position.set(bx, by, bz);
+  beacon.position.fromArray(kit.beaconPosition ?? [bx, by, bz]);
   group.add(beacon);
   const glowMat = new THREE.SpriteMaterial({
     map: makeGlowTexture(scheme.glowInner, scheme.glowOuter),
@@ -794,7 +804,7 @@ function stationRecord(ctx, kit, ringGroup, beaconAnchor) {
   });
   const beaconGlow = new THREE.Sprite(beaconGlowMat);
   beaconGlow.scale.setScalar(30);
-  beaconGlow.position.set(bx, by, bz);
+  beaconGlow.position.copy(beacon.position);
   group.add(beaconGlow);
   ctx.scene.add(group);
   return {
@@ -846,6 +856,20 @@ function seedForSystem(systemId) {
  */
 function buildDetailStation(ctx, systemId, def, spec) {
   const scheme = schemeFor(def);
+  if (spec.mount) {
+    return withPlaceRandom(() => {
+      const kit = spec.mount(def, scheme);
+      const record = stationRecord(ctx, { ...kit, scheme }, kit.ringGroup, DETAIL_BEACON_Y);
+      record.field = kit.field;
+      record.updateLod = kit.field.updateLod;
+      record.lightColor.set(0xffffff);
+      for (const child of record.group.children) {
+        if (child.isSprite) child.scale.setScalar(child.position.y > 1 ? 12 : 78);
+        if (child.material === kit.beaconMat) child.scale.setScalar(.57);
+      }
+      return record;
+    });
+  }
   const st = styleFor(def.faction);
 
   const hullMat = new THREE.MeshStandardMaterial({
@@ -957,10 +981,16 @@ function bloomVeinTexture() {
   return _bloomVeinTex;
 }
 
-function buildBeautifulStation(ctx, systemId, def) {  const mats = organicMaterials(); // cached shared set — never disposed, never pulse-tagged
+function buildBeautifulStation(ctx, systemId, def) {
+  return grow(() => assembleCradle(ctx, def));
+}
+
+function assembleCradle(ctx, def) {
+  const mats = organicMaterials();
   const group = new THREE.Group();
   group.name = 'beautiful-station';
   group.userData.organic = true;
+  group.userData.previewDirection = [.51, .34, 1];
   group.position.fromArray(def.station.position);
 
   const lightMat = new THREE.MeshBasicMaterial({ color: 0x7fe0a8 }); // chandeliers
@@ -1041,6 +1071,8 @@ function buildBeautifulStation(ctx, systemId, def) {  const mats = organicMateri
   // second sway axis (incommensurate frequencies never dwell). Every arm
   // carries its hearth, its dorsal landing pad, and its root node orb
   // INSIDE the holder/flex chain so they ride the sway.
+  const berths = new THREE.Group();
+  group.add(berths);
   const armGeo = makeStarfishArmGeometry({ length: 20, rootRadius: 3.4, tipRadius: 0.4, droop: 6.5 });
   // Arm spine (see makeStarfishArmGeometry): at parameter t the center is
   // (2.4·sin πt, −6.5·t², 20·t), radius (3.4−3t)(1+0.15·sin πt) — the
@@ -1137,7 +1169,7 @@ function buildBeautifulStation(ctx, systemId, def) {  const mats = organicMateri
 
     tagSway(holder, { axis: 'x', amp: 0.09, hz: 0.09, phase: i * 1.1 }); // vertical sweep: ±1.8u at the tip
     tagSway(flex, { axis: 'z', amp: 0.06, hz: 0.13, phase: i * 1.7 + 0.9 }); // lateral roll: ±1.2u, off-beat
-    group.add(holder);
+    berths.add(holder);
   }
 
   // --- five membrane webs fanning between adjacent arms, breathing against
@@ -1149,110 +1181,16 @@ function buildBeautifulStation(ctx, systemId, def) {  const mats = organicMateri
     web.rotation.y = ((i + 0.5) * Math.PI * 2) / 5;
     web.position.y = 0.5;
     tagBreath(web, { depth: 0.03, hz: 0.13, phase: i * 0.7 });
-    group.add(web);
+    berths.add(web);
   }
 
-  // --- petal crown: THREE whorls rooted at the arm-ring center (y 4, inside
-  // the bell pod) so the flower grows OUT of the starfish disc — seven
-  // large outer petals, seven smaller inner sepals offset a half-step, and
-  // (wave 33) five steep, nearly-closed bud petals at the heart offset a
-  // quarter-step, raising the crown into the tall layered bud of the
-  // reference. Deterministic per-petal jitter (sin-hash walk) in angle,
-  // openness, and size: grown, never machined. petalMat is per-build
-  // glassy lagoon-pale flesh carrying the bloom vein emissiveMap — the
-  // flower shares the body's living veins. Activity: every petal flexes
-  // open/closed on its OWN incommensurate frequency, the whole crown
-  // breathes and slowly nods; update() spins it as always (RING_SPIN).
-  const petalMat = new THREE.MeshPhysicalMaterial({
-    color: 0x9fd0c8, // pale glassy lagoon petal flesh (harmonized with the skin)
-    roughness: 0.45, metalness: 0,
-    clearcoat: 0.4, clearcoatRoughness: 0.4,
-    emissive: 0xffffff, emissiveMap: bloomVeinTexture(), emissiveIntensity: 0.35,
-    transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false,
-  });
-  tagPulse(petalMat, { base: 0.35, amp: 0.12, hz: 0.09, phase: 1.1 }); // petal veins breathe, offset from skin/web
-  const ringGroup = new THREE.Group();
-  ringGroup.position.y = 4;
-  const outerGeo = makePetalGeometry({ length: 26, width: 11, curl: 8, cup: 3.2, segs: 14 });
-  const innerGeo = makePetalGeometry({ length: 17, width: 8, curl: 10, cup: 4.5, segs: 12 });
-  const PETALS = 7;
-  for (let i = 0; i < PETALS; i++) {
-    // Deterministic 0..1 jitter per petal (no RNG import; stable per index).
-    const j1 = Math.sin(i * 12.9898) * 0.5 + 0.5;
-    const j2 = Math.sin(i * 78.233) * 0.5 + 0.5;
-    // Outer whorl.
-    const tilt = new THREE.Group();
-    tilt.rotation.y = (i * Math.PI * 2) / PETALS + (j1 - 0.5) * 0.14;
-    const petal = new THREE.Mesh(outerGeo, petalMat);
-    petal.rotation.x = -0.55 - j1 * 0.18; // uneven openness
-    petal.scale.set(1 + (j2 - 0.5) * 0.24, 1, 1 + (j1 - 0.5) * 0.2);
-    tagSway(petal, { axis: 'x', amp: 0.11 + j1 * 0.06, hz: 0.09 + j2 * 0.09, phase: i * 0.9 }); // deeper, slower flex
-    tilt.add(petal);
-    ringGroup.add(tilt);
-    // Inner whorl — half-step offset, steeper, smaller.
-    const tilt2 = new THREE.Group();
-    tilt2.rotation.y = ((i + 0.5) * Math.PI * 2) / PETALS + (j2 - 0.5) * 0.12;
-    const sepal = new THREE.Mesh(innerGeo, petalMat);
-    sepal.rotation.x = -0.95 - j2 * 0.15;
-    sepal.scale.setScalar(0.9 + j1 * 0.2);
-    tagSway(sepal, { axis: 'x', amp: 0.09 + j2 * 0.05, hz: 0.11 + j1 * 0.07, phase: i * 1.3 + 0.6 });
-    tilt2.add(sepal);
-    ringGroup.add(tilt2);
-  }
-  // Innermost bud whorl (wave 33): five steep, nearly-closed petals cupped
-  // tight around the crown heart — taller curl/cup, smaller scale, offset a
-  // quarter-step from the inner whorl. 7 outer + 7 inner + 5 bud = 19.
-  const budGeo = makePetalGeometry({ length: 15, width: 6, curl: 12, cup: 5.5, segs: 12 });
-  const BUDS = 5;
-  for (let i = 0; i < BUDS; i++) {
-    const j1 = Math.sin(i * 12.9898 + 4.7) * 0.5 + 0.5; // same sin-hash, own salt
-    const j2 = Math.sin(i * 78.233 + 2.3) * 0.5 + 0.5;
-    const tilt3 = new THREE.Group();
-    tilt3.rotation.y = ((i + 0.25) * Math.PI * 2) / BUDS + (j1 - 0.5) * 0.1; // quarter-step offset
-    const bud = new THREE.Mesh(budGeo, petalMat);
-    bud.rotation.x = -1.2 - j2 * 0.15; // nearly closed: -1.20..-1.35
-    bud.scale.setScalar(0.85 + j1 * 0.2);
-    tagSway(bud, { axis: 'x', amp: 0.07 + j1 * 0.04, hz: 0.13 + j2 * 0.06, phase: i * 1.9 + 0.3 });
-    tilt3.add(bud);
-    ringGroup.add(tilt3);
-  }
-  tagBreath(ringGroup, { depth: 0.04, hz: 0.07 }); // the whole bloom slowly opens/closes
-  tagSway(ringGroup, { axis: 'x', amp: 0.06, hz: 0.04 }); // …and nods (rotation.y spin is +=, unaffected)
-  const crownHeart = new THREE.Mesh(new THREE.SphereGeometry(2.5, 14, 10), mats.gilt);
-  ringGroup.add(crownHeart);
-  group.add(ringGroup);
+  const { crown: ringGroup, setDetail } = cradleCrown(bloomVeinTexture());
+  const field = cradleNursery();
+  group.add(ringGroup, field.group);
 
-  // --- no docking arm: the bloom is a single unified creature (dock logic
-  // is position-only — ctx.station.position — so no silhouette is needed).
-  // (bulbGeo is declared with the arm geometries above.)
-
-  // --- chandelier light clusters hanging tight beneath the body underside
-  // (lightMat — update() pulses its color toward lightColor, as on every
-  // station). Kept close to the bell so they read as hanging FROM it, not
-  // floating mid-air.
-  for (let c = 0; c < 3; c++) {
-    const ca = (c * Math.PI * 2) / 3 + 0.5;
-    const cx = Math.cos(ca) * 3;
-    const cz = Math.sin(ca) * 3;
-    const cy = -1.5 - c * 1.2;
-    for (let i = 0; i < 5; i++) {
-      const bulb = new THREE.Mesh(bulbGeo, lightMat);
-      const s = 0.55 + ((i + c) % 3) * 0.22;
-      bulb.scale.setScalar(s);
-      bulb.position.set(
-        cx + Math.cos(i * 2.4) * 1.6,
-        cy - i * 1.0,
-        cz + Math.sin(i * 2.4) * 1.6,
-      );
-      group.add(bulb);
-    }
-  }
-
-  // --- beacon: a small pearl lantern nestled at the flower's throat (where
-  // the petals converge), modest glow — update() blinks it as always. No
-  // floating ball above the silhouette.
+  // One navigation light above the living crown.
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.5, 14, 10), beaconMat);
-  beacon.position.set(0, 11, 0);
+  beacon.position.set(0, 25, 0);
   group.add(beacon);
   const beaconGlowMat = new THREE.SpriteMaterial({
     map: makeOrganicGlowTexture('rgba(215,255,235,0.95)', 'rgba(127,224,168,0)'),
@@ -1260,7 +1198,7 @@ function buildBeautifulStation(ctx, systemId, def) {  const mats = organicMateri
   });
   const beaconGlow = new THREE.Sprite(beaconGlowMat);
   beaconGlow.scale.setScalar(12);
-  beaconGlow.position.set(0, 11, 0);
+  beaconGlow.position.copy(beacon.position);
   group.add(beaconGlow);
 
   // --- halo: big mint-tinted additive glow (update() breathes its opacity).
@@ -1269,7 +1207,7 @@ function buildBeautifulStation(ctx, systemId, def) {  const mats = organicMateri
     blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.3,
   });
   const glow = new THREE.Sprite(glowMat);
-  glow.scale.setScalar(150);
+  glow.scale.setScalar(85);
   group.add(glow);
 
   // --- spore lantern motes: tiny bioluminescent bulbs drifting on slow
@@ -1283,13 +1221,23 @@ function buildBeautifulStation(ctx, systemId, def) {  const mats = organicMateri
     mote.position.set(20 + (i % 3) * 4, -14 + i * 4, 0);
     orbit.add(mote);
     tagSway(orbit, { axis: 'y', amp: 0.6, hz: 0.07, phase: i * 0.8 });
-    group.add(orbit);
+    berths.add(orbit);
   }
 
   ctx.scene.add(group);
   return {
     group, ringGroup, lightMat, beaconMat, glowMat, beaconGlowMat,
     lightColor: new THREE.Color(0x7fe0a8),
+    field,
+    releaseAsset() {
+      // Instanced attributes belong to the mesh, outside the geometry buffers.
+      ringGroup.traverse((obj) => { if (obj.isInstancedMesh) obj.dispose(); });
+    },
+    updateLod(camera) {
+      field.updateLod(camera);
+      setDetail(field.near.visible);
+      berths.visible = field.near.visible;
+    },
     organicParts: collectOrganic(group),
   };
 }
@@ -1340,6 +1288,7 @@ export function buildStationModel(faction, systemId = faction) {
         record.glowMat.opacity = 0.3;
         record.beaconGlowMat.opacity = 0.85;
       }
+      record.field?.animate(elapsed, reducedMotion);
       if (record.organicParts) animateOrganic(record.organicParts, elapsed, reducedMotion);
       if (camera && record.updateLod) record.updateLod(camera);
     },
@@ -1353,25 +1302,29 @@ function teardownMesh(ctx, mesh) {
     mesh.megaComplex.dispose();
     mesh.megaComplex = null;
   }
+  // Multiple meshes (including hidden LODs) may reference one local material.
+  // Resolve ownership by identity, skipping caches that outlive this station.
+  const released = new Set();
+  function release(resource) {
+    if (!resource || resource.userData?.shared || released.has(resource)) return;
+    released.add(resource);
+    resource.dispose();
+  }
+  function releasePart(obj) {
+    release(obj.geometry);
+    const mat = obj.material;
+    if (mat && !mat.userData.shared) {
+      release(mat.map);
+      release(mat);
+    }
+  }
   if (mesh?.approachFunnel) {
     ctx.scene.remove(mesh.approachFunnel);
-    mesh.approachFunnel.geometry?.dispose?.();
-    mesh.approachFunnel.material?.map?.dispose?.();
-    mesh.approachFunnel.material?.dispose?.();
+    releasePart(mesh.approachFunnel);
     mesh.approachFunnel = null;
   }
   ctx.scene.remove(mesh.group);
-  mesh.group.traverse((obj) => {
-    if (obj.geometry && !obj.geometry.userData?.shared) obj.geometry.dispose();
-    const mat = obj.material;
-    if (mat) {
-      // Wave 27: cached shared organic materials (and their maps) are
-      // never disposed — they outlive any single station build.
-      if (mat.userData.shared) return;
-      if (mat.map && !mat.map.userData.shared) mat.map.dispose();
-      mat.dispose();
-    }
-  });
+  mesh.group.traverse(releasePart);
 }
 
 // ------------------------------------------------------------- helpers ----
@@ -11097,8 +11050,9 @@ export function initStation(ctx) {
     releaseJobsPress();
     if (ui.service !== 'market' || !ctx.flags.docked) ui.bulk = null;
     const focused = document.activeElement;
-    const focusId = focused?.id?.startsWith('market-bulk-') || focused?.id === 'market-memory-toggle' ? focused.id : null;
-    const range = focused?.id === 'market-bulk-quantity'
+    const focusId = focused?.id === HANGAR_RENAME_ID || focused?.id?.startsWith('market-bulk-')
+      || focused?.id === 'market-memory-toggle' ? focused.id : null;
+    const range = focusId === HANGAR_RENAME_ID || focusId === 'market-bulk-quantity'
       ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
     const oldPanel = renderedPanel;
     const sameView = !!oldPanel && renderedView === view;
@@ -12667,6 +12621,7 @@ export function initStation(ctx) {
         }
       }
       if (mesh?.megaComplex) mesh.megaComplex.update(dt, ctx.elapsed, reducedMotion);
+      mesh?.field?.animate(ctx.elapsed, reducedMotion);
       if (mesh?.organicParts) animateOrganic(mesh.organicParts, ctx.elapsed, ctx.settings.reducedMotion);
       if (mesh?.updateLod && ctx.camera) mesh.updateLod(ctx.camera);
 

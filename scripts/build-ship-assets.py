@@ -4,8 +4,11 @@ Run with Blender in background mode. This script creates original geometry only.
 The Player ship and all runtime systems remain outside this production step.
 """
 from pathlib import Path
+import runpy
+import subprocess
 import sys
 import math
+from tempfile import TemporaryDirectory
 import bpy
 from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -528,8 +531,54 @@ def export_glb(path):
     )
 
 
+def create_sculpt_sources(faction, classes):
+    """Build the procedural sculpts in Node and import their uncompressed LOD0s.
+
+    The generator also delivers the compressed game LODs with motion attributes.
+    Never re-export them from Blender, which would discard those attributes.
+    """
+    keys = list(dict.fromkeys(classes))
+    destination = SOURCE_ROOT / faction
+    destination.mkdir(parents=True, exist_ok=True)
+    generator = ROOT / 'scripts' / f'build-{faction}-ships.mjs'
+    with TemporaryDirectory(dir=destination) as tmp:
+        stage = Path(tmp)
+        subprocess.run(
+            ['node', str(generator), '--source-dir', tmp, *keys],
+            cwd=ROOT, check=True,
+        )
+        for key in keys:
+            glb = stage / f'{key}.glb'
+            if not glb.is_file():
+                raise FileNotFoundError(f'Missing {faction} source: {glb}')
+            clear_scene()
+            result = bpy.ops.import_scene.gltf(filepath=str(glb), import_scene_as_collection=False)
+            if 'FINISHED' not in result or 'RIMWARD_SHIP_ROOT' not in bpy.data.objects:
+                raise RuntimeError(f'Invalid {faction} source: {glb}')
+            # Staging prevents Blender from rotating existing .blend1 backups.
+            result = bpy.ops.wm.save_as_mainfile(
+                filepath=str(stage / f'{key}.blend'), check_existing=False, copy=True,
+            )
+            if 'FINISHED' not in result:
+                raise RuntimeError(f'Cannot save {faction} source: {key}')
+        for key in keys:
+            (stage / f'{key}.blend').replace(destination / f'{key}.blend')
+
+
 def create_source_and_delivery(factions=None, classes=None):
     for faction in (factions or FACTIONS):
+        if faction in ('independent', 'hollow'):
+            # These are hand-authored Blender sources. Read them in place,
+            # then use the rigged fleet packer without replacing the .blends.
+            keys = list(dict.fromkeys(classes or CLASSES))
+            export = runpy.run_path(str(ROOT / 'scripts' / f'export-{faction}.py'))['export']
+            for key in keys:
+                export(key)
+            subprocess.run(['node', f'scripts/build-{faction}-ships.mjs', *keys], cwd=ROOT, check=True)
+            continue
+        if faction in ('beautiful', 'freehold', 'veridian', 'redledger', 'ferrous', 'gilded', 'congregation', 'assembly', 'lamplighter'):
+            create_sculpt_sources(faction, classes or CLASSES)
+            continue
         for key in (classes or CLASSES):
             lods = ('lod0', 'lod1', 'lod2', 'lod3') if key == 'freighter' else ('lod0', 'lod1', 'lod2')
             for lod in lods:
@@ -777,6 +826,8 @@ def write_pbr_atlas(base_path, skin, role):
 
 def create_texture_inputs(factions=None):
     for faction in (factions or FACTIONS):
+        if faction in ('independent', 'hollow'):
+            continue  # Packed paint and wear are exported from the models above.
         skin = SKINS[faction]
         for role in ('trader', 'pirate'):
             base_path = MATERIAL_ROOT / faction / role / 'basecolor.png'

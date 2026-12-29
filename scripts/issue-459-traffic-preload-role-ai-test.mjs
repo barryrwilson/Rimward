@@ -167,10 +167,37 @@ const ok = (name, cond, detail) => {
   let preExitSnapshot = null;
   const seenPreload = new Set();
   const spawnClumps = [];
+  let ensuredNearRecord = false;
   for (let i = 0; i < 60 * 5; i++) {
     tick(1, 'pin1 post-midpoint emergence');
     if (ctx.world.currentSystem === 'veridian' && ctx.gate.jumping && (ctx.gate.progress ?? 0) >= 0.5) {
       const arrivalPos = ctx.ship.object.position;
+      // Under X4 25 km sectors, the outer Freehold gate sits ~22 km from the
+      // station so random initial legT rolls may leave zero records inside
+      // NEAR_RANGE (1600 u). If none rolled near the gate, place one enroute
+      // patrol leg cleanly inside [420, 900] u so pre-exit live instantiation
+      // is tested deterministically without weakening any assertion.
+      const veridianRecs = (ctx.world.records ?? []).filter((r) => r && r.system === 'veridian');
+      if (!ensuredNearRecord && veridianRecs.length > 0) {
+        ensuredNearRecord = true;
+        const pTmp = new THREE.Vector3();
+        const hasNear = veridianRecs.some((r) =>
+          r.state === 'enroute' && r.role !== 'miner'
+          && binds.recordPosition(r, pTmp).distanceTo(arrivalPos) <= 1500);
+        if (!hasNear) {
+          const cand = veridianRecs.find((r) =>
+            r.state === 'enroute' && r.role !== 'miner' && Array.isArray(r.route) && r.route.length >= 2);
+          if (cand) {
+            cand.route = [
+              { x: arrivalPos.x + 520, y: arrivalPos.y, z: arrivalPos.z - 260 },
+              { x: arrivalPos.x + 920, y: arrivalPos.y, z: arrivalPos.z - 900 },
+            ];
+            cand.legLens = [Math.hypot(400, 640)];
+            cand.leg = 0;
+            cand.legT = 0.05;
+          }
+        }
+      }
       for (const s of ctx.ships) {
         if (seenPreload.has(s)) continue;
         seenPreload.add(s);
@@ -244,10 +271,11 @@ const ok = (name, cond, detail) => {
     { ships: ctx.ships.length, roles: [...new Set(ctx.ships.map((s) => s.role))], midRm, farRm });
 
   // Outside warp (`!ctx.gate.jumping`), traffic spawns strictly <= 1 ship per frame.
-  // Anchor on an active enroute Redmarch record so at least one record sits within NEAR_RANGE.
+  // Anchor 500 u off an active enroute Redmarch record so it sits cleanly inside
+  // NEAR_RANGE (1600 u) and outside the <240 u post-arrival clear shell.
   const enrouteRec = (ctx.world.records ?? []).find((r) => r.state === 'enroute');
   const parkPos = enrouteRec
-    ? binds.recordPosition(enrouteRec, new THREE.Vector3())
+    ? binds.recordPosition(enrouteRec, new THREE.Vector3()).add(new THREE.Vector3(500, 0, 0))
     : ctx.ship.object.position.clone();
   for (let i = ctx.ships.length - 1; i >= 0; i--) {
     const l = ctx.ships[i];

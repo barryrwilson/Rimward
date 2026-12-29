@@ -484,6 +484,75 @@ check('Cross-hull Locker transfer (0 UU), Role Presets across save/restore, 60% 
   assert.equal(rw.observe().ship.fit.sockets.hp_fore_l.mod, 'pulse_cannon_s2', 'Preset 0 restored pulse_cannon_s2 from Locker');
 });
 
+check('#547 Hangar Rename owns typing, survives refresh and edits only the chosen hull', () => {
+  ctx.stationDesk.switchDrydockTab('hangar');
+  const names = () => ctx.world.hangar.hulls.map(row => row.name);
+  const original = names();
+  assert.equal(original.length, 2);
+  const rename = i => allOverlayNodes().filter(n => n.textContent === 'Rename')[i].click();
+  const editor = () => allOverlayNodes().find(n => n.classList?.contains('drydock-text-input'));
+
+  // Give the boot DOM real focus and selection semantics just for this input.
+  const { createElement, getElementById, activeElement } = document;
+  document.getElementById = id => allOverlayNodes().find(n => n.id === id) ?? getElementById(id);
+  document.createElement = tag => {
+    const el = createElement(tag);
+    if (tag === 'input') {
+      el.focus = () => { document.activeElement = el; };
+      el.setSelectionRange = (start, end) => { el.selectionStart = start; el.selectionEnd = end; };
+      el.select = () => el.setSelectionRange(0, el.value.length);
+    }
+    return el;
+  };
+  function key(code, key = code) {
+    const target = editor();
+    let prevented = false;
+    for (const type of ['keydown', 'keyup']) {
+      let stopped = false;
+      const event = { code, key, target, preventDefault() { prevented = true; }, stopPropagation() { stopped = true; } };
+      for (const fn of target._listeners[type] ?? []) fn(event);
+      if (!stopped) for (const fn of dom.winListeners[type] ?? []) fn(event);
+      if (type === 'keyup') assert.equal(stopped, false, 'releases still reach flight controls');
+    }
+    return prevented;
+  }
+  function edit(value) {
+    const input = editor();
+    input.value = value;
+    for (const fn of input._listeners.input) fn({ target: input });
+  }
+  try {
+    rename(1);
+    assert.ok(editor() && document.activeElement === editor(), 'Rename focuses the new field');
+    assert.deepEqual([editor().selectionStart, editor().selectionEnd], [0, original[1].length]);
+    for (const code of ['KeyO', 'KeyP', 'KeyB', 'KeyI', 'Digit2', 'Space', 'ArrowLeft', 'Backspace']) {
+      assert.equal(key(code), false, code + ' keeps native editing');
+      assert.equal(ctx.settingsApi.isOpen(), false);
+      assert.equal(ctx.flags.docked, true);
+      assert.ok(document.activeElement === editor());
+    }
+    edit('Orbit 2');
+    editor().setSelectionRange(1, 4);
+    const old = editor();
+    // The boot stub has no closest() match, so a credit change forces a rebuild.
+    ctx.world.credits++;
+    tick(61);
+    assert.ok(editor() !== old && document.activeElement === editor(), 'redraw keeps editor focused');
+    assert.deepEqual([editor().value, editor().selectionStart, editor().selectionEnd], ['Orbit 2', 1, 4]);
+    allOverlayNodes().find(n => n.textContent === 'Save name').click();
+    assert.deepEqual(names(), [original[0], 'Orbit 2']);
+    assert.equal(ctx.world.shipName, original[0]);
+    rename(0);
+    edit('Discard');
+    key('Escape');
+    assert.ok(!editor());
+    assert.deepEqual(names(), [original[0], 'Orbit 2']);
+  } finally {
+    Object.assign(document, { createElement, getElementById, activeElement });
+    ctx.stationDesk.switchDrydockTab('outfit');
+  }
+});
+
 check('Digit 8 stays Launch, Digit 9 stays Standing, and WebGL preview cache cleans up on undock', () => {
   dom.dispatchKey('Escape'); // leave outfitting -> level 1
   tick(1);

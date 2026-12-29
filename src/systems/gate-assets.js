@@ -17,18 +17,10 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { withoutGlobalRandom } from '../game/random-scope.js';
 import { GATE_VISUAL_SCALE } from '../game/gate-scale.js';
 import { getSharedKtx2Loader } from './ship-assets.js';
+import { buildHollowPlace } from './hollow-places.js';
+import { buildIndependentPlace } from './independent-places.js';
 
 export const GATE_GLB_FACTIONS = Object.freeze([
-  'veridian',
-  'freehold',
-  'ferrous',
-  'redledger',
-  'gilded',
-  'assembly',
-  'congregation',
-  'lamplighter',
-  'beautiful',
-  'unknowables',
   'independent',
   'hollow',
 ]);
@@ -446,11 +438,13 @@ export function configureGateAssetFileReader(nextReader = null) {
 
 export async function primeGateAsset(faction) {
   if (!isGateGlbFaction(faction)) return;
+  if (faction === 'independent' || faction === 'hollow') return loadTemplate(faction, 'track');
   await Promise.all([loadTemplate(faction, 'lod0'), loadMaterials(faction)]);
   attachLowerLods(faction);
 }
 
 export function isGateAssetReady(faction) {
+  if (faction === 'independent' || faction === 'hollow') return templates.has(`${faction}:track`);
   return isGateGlbFaction(faction)
     && templates.has(`${faction}:lod0`)
     && materialSets.has(faction);
@@ -474,6 +468,22 @@ export function mountGateAsset(targetGroup, faction) {
   withoutGlobalRandom(() => {
     targetGroup.userData.glbGate = true;
     targetGroup.userData.gateFaction = faction;
+
+    if (faction === 'independent' || faction === 'hollow') {
+      const hollow = faction === 'hollow';
+      const field = hollow
+        ? buildHollowPlace('gate', templates.get('hollow:track'))
+        : buildIndependentPlace('gate', templates.get('independent:track'));
+      field.group.name = hollow ? 'watch-track' : 'guild-track';
+      field.group.scale.setScalar(GATE_VISUAL_SCALE);
+      targetGroup.add(field.group);
+      out = {
+        field, hull: field.group, updateLod: field.updateLod,
+        beaconPos: [0, (hollow ? 56 : 40.65) * GATE_VISUAL_SCALE, 0],
+        disposeMats: [...field.materials.values()],
+      };
+      return;
+    }
 
     const emissiveMat = makeInstanceEmissiveMaterial(faction, sharedMats.tissue);
     const baseEmissiveIntensity = emissiveMat.emissiveIntensity;

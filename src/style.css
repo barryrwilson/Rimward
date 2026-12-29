@@ -28,6 +28,21 @@ body {
   z-index: 10;
 }
 
+/* Fit in the 14px gutter above the HUD's resource panel at all text scales. */
+#rw-fps {
+  position: fixed;
+  top: 1px;
+  right: 14px;
+  z-index: 11;
+  pointer-events: none;
+  user-select: none;
+  padding: 0 4px;
+  background: rgba(9, 16, 30, 0.78);
+  color: #dce8f4;
+  font: 11px/12px 'Cascadia Mono', Consolas, 'Courier New', monospace;
+  white-space: nowrap;
+}
+
 /* Agent play badge (PR5). Body child, not a HUD hub child. Tokens match hud.css 12–21. */
 .rw-agent-badge {
   --rw-accent: #6ff2e0;

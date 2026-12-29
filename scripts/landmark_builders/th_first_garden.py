@@ -6,10 +6,10 @@ Lore:
 
 Sculptural signature:
   - Heptagonal cold weathered basalt sanctuary ring (~38 u outer diameter) with
-    carved pale-stone inlay causeways and 7 sunken polygonal foundation sockets.
+    seven split basalt roots and carved inlays.
   - 6 ancient sculpted monoliths seated into sockets 1..6; the 7th socket
     (facing coreward -Z) is DELIBERATELY EMPTY with displaced wedge shims.
-  - Tiered dark-stone stepped sanctuary plinth at center cradling an impossible,
+  - Dark-stone seed pod at center cradling an impossible,
     softly luminescent crystalline/organic heart-bloom (faceted crystal crown,
     sweeping opalescent glaze petals, and glowing core).
   - Runtime FX anchor: RIMWARD_FX_ANCHOR_BLOOM.
@@ -23,7 +23,7 @@ from landmark_kit import (
     bloc, brot_y, brot_xyz, rng, weather_hex, weather_ladder, mix_hex,
     apply_box_uv, fx_anchor,
     box, prism, hex_prism, oct_prism, carved_monolith,
-    ring_tube, crystal_shard,
+    ring_tube, crystal_shard, fractured_spur,
 )
 
 PALETTE = {
@@ -110,12 +110,12 @@ def _bloom_petal(parts, name, loc, length, max_width, thickness, curl_rad, yaw,
 
 def _socket_cradle(hull, emissive, name, cx, cz, inward_yaw, is_empty,
                    mats, ladder, inlay_col, detail):
-    """Sunken polygonal stone foundation socket for one of the 7 sanctuary positions."""
+    """Split basalt socket for one of the 7 sanctuary positions."""
     hull_mat = mats['hull']
     emit_mat = mats['emissive']
-    # Sunken dark base pad
+    # Upper lip of the root
     oct_prism(
-        hull, f'{name}-pad', (cx, -0.35, cz), 3.7, 3.4, 1.1, hull_mat,
+        hull, f'{name}-lip', (cx, -0.35, cz), 2.85, 3.58, 1.1, hull_mat,
         color=ladder['recess'], role='recess', bevel=0.10, segments=1,
         rot_y=inward_yaw, ao_grad=0.25,
     )
@@ -205,31 +205,19 @@ def build(buckets, mats, detail):
     n_sites = 7
     ring_r = 16.5
 
-    # Outer broken heptagonal basalt sanctuary ring curbs between sockets
+    # Broken pale inlays follow the heptagon, each in a different plane.
+    # The gap facing coreward remains clear under the missing stone.
     for i in range(n_sites):
-        a0 = -math.pi * 0.5 + math.tau * (i / float(n_sites))
-        a1 = -math.pi * 0.5 + math.tau * ((i + 1) / float(n_sites))
-        am = 0.5 * (a0 + a1)
-        chord_len = 2.0 * ring_r * math.sin(math.pi / float(n_sites)) - 6.6
-        mx = math.cos(am) * (ring_r + 0.6)
-        mz = math.sin(am) * (ring_r + 0.6)
-        # Leave the coreward approach flanks slightly lower as an entrance threshold
-        curb_h = 0.72 if i in (0, 6) else 1.15
-        box(
-            hull, f'fg-curb-{i}', (mx, curb_h * 0.4, mz),
-            (chord_len, curb_h, 2.35), hull_mat,
-            color=ladder['recess'] if i % 2 == 0 else base_col, role='hull',
-            bevel=0.10, segments=2 if detail >= 2 else 1,
-            rot_y=-(am + math.pi * 0.5), ao_grad=0.22,
-        )
+        a = -math.pi * .5 + math.tau * (i + .5) / n_sites
+        height = (.85, -1.5, -.35, 1.2, -1.15, .2, -.75)[i]
+        mx, mz = math.cos(a) * 15.2, math.sin(a) * 15.2
+        rot = brot_xyz(rx=.26, ry=-a - math.pi * .5, rz=.19 * (-1)**i)
+        box(hull, f'fg-inlay-{i}', (mx, height, mz), (6.4, .82, 1.65), hull_mat,
+            color=inlay_col, bevel=.14, segments=1, rot_euler=rot)
         if detail >= 2:
-            # Pale-stone coping inlay atop each outer curb
-            box(
-                hull, f'fg-curb-inlay-{i}', (mx, curb_h * 0.92, mz),
-                (chord_len * 0.78, 0.22, 0.88), hull_mat,
-                color=inlay_col, role='panel', bevel=0.04, segments=1,
-                rot_y=-(am + math.pi * 0.5),
-            )
+            fractured_spur(hull, f'fg-arch-{i}', (mx, height, mz),
+                           5.8, 1.64, 2.8 + (i % 3) * .6, hull_mat, base_col,
+                           44250 + i, rot_euler=rot)
 
     # 7 Sunken polygonal sockets: site 0 sits at (0, -ring_r) facing coreward (-Z)
     monolith_heights = [0.0, 21.5, 24.8, 19.2, 25.6, 20.8, 23.4]
@@ -246,20 +234,22 @@ def build(buckets, mats, detail):
             mats, ladder, inlay_col, detail,
         )
 
-        # Radial sunken flagstone causeway linking each socket to the central plinth
-        inv_len = max(1e-4, math.hypot(cx, cz))
-        ix, iz = -cx / inv_len, -cz / inv_len
-        n_stones = 3 if detail >= 2 else 2
-        for si in range(n_stones):
-            frac = 0.28 + 0.20 * si
-            px = cx * (1.0 - frac)
-            pz = cz * (1.0 - frac)
-            box(
-                hull, f'fg-flag-{i}-{si}', (px, 0.14 + si * 0.08, pz),
-                (2.1 - si * 0.12, 0.36, 2.3), hull_mat,
-                color=ladder['worn'] if si % 2 == 0 else inlay_col, role='hull',
-                bevel=0.05, segments=1, rot_y=inward_yaw,
-            )
+        # Unequal, paired root tips carry the vein down each stone. The
+        # missing seventh has a shallow, visibly snapped root.
+        length = (3.6, 9.8, 6.7, 11.2, 8.4, 6.2, 9.1)[i]
+        fractured_spur(hull, f'fg-root-{i}', (cx, -.48, cz), 5.78, 5.65,
+                       length, hull_mat, base_col if i % 2 else ladder['worn'],
+                       44280 + 29 * i, rot_y=inward_yaw)
+        if not is_empty:
+            nx, nz = math.cos(ang), math.sin(ang)
+            crystal_shard(glaze, f'fg-root-glass-{i}',
+                          (cx + nx * 1.55, -length * .41, cz + nz * 1.55), .95, length * .83,
+                          glaze_mat, color=BLOOM_TEAL, rot_euler=brot_xyz(ry=-ang, rz=-.22))
+            if detail >= 2:
+                fractured_spur(hull, f'fg-root-cleft-{i}',
+                               (cx - nz * 1.8, -.5, cz + nx * 1.8),
+                               2.15, 3.7, length * .7, hull_mat, inlay_col, 44400 + i,
+                               rot_y=inward_yaw)
 
         if is_empty:
             continue
@@ -270,7 +260,7 @@ def build(buckets, mats, detail):
         md = 2.4 + ((i + 1) % 2) * 0.42
         # Gentle ceremonial inward lean toward center (0, 0, 0)
         lean = 0.055 + (i % 3) * 0.015
-        # Local +Z of monolith faces inward (dir = (ix, 0, iz)) when rot_y = inward_yaw.
+        # Local +Z of monolith faces inward when rot_y = inward_yaw.
         # Compute lean around axis perpendicular to inward direction:
         rot_m = Euler(brot_y(inward_yaw), 'XYZ').to_matrix() @ Euler((lean, 0.0, 0.0), 'XYZ').to_matrix()
         rot_e = rot_m.to_euler('XYZ')
@@ -328,23 +318,22 @@ def build(buckets, mats, detail):
                 )
 
     # =========================================================================
-    # 2. TIERED DARK-STONE STEPPED SANCTUARY PLINTH (Center, y = 0..4.8)
+    # 2. SEVEN-PART SEED POD. Inverted calyx echoes the bloom above.
     # =========================================================================
-    prism(
-        hull, 'fg-plinth-t0', (0.0, 0.75, 0.0), 8.2, 7.6, 1.5, 7, hull_mat,
-        color=ladder['recess'], role='recess', bevel=0.14, segments=2 if detail >= 2 else 1,
-        rot_y=math.pi / 7.0, ao_grad=0.25,
-    )
-    prism(
-        hull, 'fg-plinth-t1', (0.0, 2.15, 0.0), 6.4, 5.8, 1.35, 7, hull_mat,
-        color=base_col, role='hull', bevel=0.12, segments=2 if detail >= 2 else 1,
-        rot_y=math.pi / 7.0, ao_grad=0.20,
-    )
-    prism(
-        hull, 'fg-plinth-t2', (0.0, 3.45, 0.0), 4.9, 4.5, 1.25, 7, hull_mat,
-        color=ladder['worn'], role='worn', bevel=0.10, segments=2 if detail >= 2 else 1,
-        rot_y=math.pi / 7.0, ao_grad=0.16,
-    )
+    prism(hull, 'fg-seed-shell', (0, 2.18, 0), 6.7, 4.55, 3.96, 7, hull_mat,
+          color=base_col, bevel=.14, segments=1, rot_y=math.pi / 7)
+    prism(hull, 'fg-seed-taper', (0, -2.48, 0), 1.7, 6.7, 5.42, 7, hull_mat,
+          color=ladder['worn'], bevel=.10, segments=1, rot_y=math.pi / 7)
+    crystal_shard(glaze, 'fg-seed-glass', (0, -6.62, 0), 2.34, 9.72,
+                  glaze_mat, sides=7, color=BLOOM_TEAL)
+    crystal_shard(emissive, 'fg-seed-core', (0, -6.54, 0), .91, 7.82,
+                  emit_mat, sides=7, color=BLOOM_PEARL, role='emissive')
+    for i in range(n_sites):
+        a = math.tau * i / n_sites
+        # Curve from the underside towards the light, leaving open slits.
+        _bloom_petal(hull, f'fg-sepal-{i}', (0, -12.2, 0),
+                     length=13.7, max_width=2.82, thickness=.6, curl_rad=.21,
+                     yaw=a, mat=hull_mat, color=inlay_col, role='hull', detail=detail)
     # Raised pale-stone sanctuary basin lip
     ring_tube(
         hull, 'fg-basin-rim', (0.0, 4.35, 0.0), 4.25, 0.75, 0.62, hull_mat,

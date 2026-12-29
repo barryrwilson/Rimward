@@ -1,12 +1,11 @@
-"""The Tithe Stone — The Redmarch authored hero landmark (monument, ~58 u tall).
+"""The Tithe Stone — The Redmarch authored hero landmark (monument, ~70 u tall).
 
 Lore:
     "A ledger carved in rock ten decks tall. The names stop mid-column,
     chisel marks still fresh."
 
-Architectural composition (~58.5 u tall, y in [0.0, 58.6], footprint ~24 u):
-    1. Stepped fractured basalt bedrock foundation & bolted Red Ledger iron
-       tribute pedestal (y = 0.0..5.2).
+Architectural composition (~70 u tall, y in [-11.5, 58.6], footprint ~24 u):
+    1. Split basalt roots stitched together with Red Ledger clamps.
     2. Colossal faceted split-basalt `carved_monolith` (y = 3.2..58.2) with a
        dramatic split upper crown cleft mended by bolted iron-and-copper tie
        plates, flanking basalt strata buttresses, and 4 massive bolted iron-
@@ -67,20 +66,37 @@ def _shaft_scale(y):
     return 1.0 - (1.0 - MONO_TAPER) * t
 
 
-def _add_pedestal_and_monolith(hull, hmat, detail):
-    """Fractured basalt bedrock pedestal, colossal carved monolith, and split crown."""
+def _add_split_monolith(hull, hmat, detail):
+    """Fractured basalt roots, colossal carved monolith, and split crown."""
     rand = lk.rng(439301)
 
-    # Heavy fractured basalt bedrock base slabs
-    lk.box(hull, 'bed-base', (0.0, 1.35, 0.0), (21.5, 2.70, 14.8), hmat,
-           color=BASALT_DARK, bevel=0.35, segments=2 if detail >= 2 else 1, ao_grad=0.32)
-    lk.box(hull, 'bed-step', (0.0, 3.25, 0.0), (18.6, 1.65, 12.2), hmat,
-           color=BASALT, bevel=0.25, segments=1, ao_grad=0.24)
-    # Bolted Red Ledger iron & crimson tribute rim around pedestal deck
-    lk.box(hull, 'bed-rim', (0.0, 4.18, 0.0), (18.9, 0.42, 12.5), hmat,
-           color=IRON, bevel=0.08, segments=1)
-    lk.box(hull, 'bed-crimson-trim', (0.0, 4.46, 0.0), (17.6, 0.24, 11.4), hmat,
-           color=CRIMSON, bevel=0.05, segments=1)
+    # The split in the crown continues below the ledger. Unequal cleaved
+    # lengths and parallel secondary splinters show the exposed basalt grain.
+    for i, (x, z, w, d, length, col) in enumerate((
+        (-3.45, 0.0, 9.9, 10.2, 15.7, BASALT_LITE),
+        (4.1, 0.2, 8.7, 10.3, 10.2, BASALT),
+        (0.9, 3.5, 3.6, 3.8, 8.4, BASALT_FRESH),
+        (-7.2, -2.0, 3.2, 6.6, 7.6, BASALT),
+        (6.1, -3.7, 5.1, 3.8, 12.7, BASALT_LITE),
+    )):
+        lk.fractured_spur(hull, f'ledger-split-{i}', (x, 4.3, z), w, d, length,
+                          hmat, col, seed=439320 + i * 19)
+    # Open clamp frame at the scaffold attachment. Returning copper ties
+    # bridge the fracture on both faces without sealing the exposed ends.
+    for side in (-1, 1):
+        lk.box(hull, f'ledger-side-{side}', (side * 8.4, 4.05, 0), (1.8, .76, 11.6),
+               hmat, color=IRON_WORN, bevel=.10, segments=1)
+        lk.box(hull, f'ledger-brace-{side}', (0, 4.05, side * 5.2), (17.8, .78, 1.2),
+               hmat, color=CRIMSON, bevel=.10, segments=1)
+        for j, x in enumerate((-4.7, 4.9)):
+            start = (x, -1.8 + j, side * 4.05)
+            lk.strut(hull, f'ledger-cramp-{side}-{j}', (x * 1.6, 4.1, side * 5.6),
+                     start, .68, hmat, color=COPPER, sides=4)
+            lk.strut(hull, f'ledger-pin-{side}-{j}', (x, start[1], side * 2), start,
+                     .88, hmat, color=IRON_WORN, sides=6)
+            if detail >= 2:
+                lk.cyl_z(hull, f'ledger-rivet-{side}-{j}', start, .28, .36, 8, hmat, color=COPPER_BRIGHT)
+
     # Corner tribute bollards
     for sx in (-1.0, 1.0):
         for sz in (-1.0, 1.0):
@@ -415,7 +431,7 @@ def build(buckets, mats, detail=3):
     glaze = buckets['glaze']
     hmat, gmat, zmat = mats['hull'], mats['emissive'], mats['glaze']
 
-    _add_pedestal_and_monolith(hull, hmat, detail)
+    _add_split_monolith(hull, hmat, detail)
     _add_clamp_collars(hull, hmat, detail)
     _add_carved_ledger_columns(hull, hmat, detail)
     _add_scaffolding_and_davits(hull, glow, glaze, hmat, gmat, zmat, detail)

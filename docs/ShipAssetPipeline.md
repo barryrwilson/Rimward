@@ -49,8 +49,184 @@ a re-authoring round while every gate stayed green.
 
 ## 1. What builds a ship now
 
-Geometry is authored in Python, baked by Blender, delivered as Meshopt GLB LODs,
-and loaded at runtime. Nothing procedural runs in the browser any more.
+### Hollow Reach (#526)
+
+The six packed Blender 5.2 scenes in `assets-source/ships/hollow/` are
+the editable masters. The compact dishes include the revised upright
+Ace mount. Its swept vanes move while its dish stays fixed. Keep the
+named drive core meshes, parenting and bearing properties intact. The
+exporter samples the original rotation axes and reads the frame periods
+and angles from the saved scene. Frame 1 holds the rest pose at 24 fps.
+
+From the repository root, with Blender 5.2 on PATH, run
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P scripts/export-hollow.py
+npm run build:hollow-ships
+npm run build:hollow-ships -- --check
+npm run test:hollow-ships
+npm run ships:measure -- hollow
+npm run ships:validate
+```
+
+The exporter writes ignored intermediates to `out/hollow/` for ships
+and orbital models. Append `-- light ace` to the Blender command to
+refresh only those two scenes. The generic ship builder dispatches
+to the same exporter. The old Python sculpts document Wave 14.
+
+The ship packer bakes ceramic variation into vertex color. All 19 GLBs
+use the three mechanical surface batches, per-instance livery and shared
+joint layout across levels. Keep each drive attached to its own core.
+Check the mast supports at distance, especially the forward receiver
+pair on the Freighter. The original flight lengths in class order are
+7.04230, 7.54595, 11.06382, 17.54303, 32.61461 and 47.44911 units.
+The Freighter is already authored at flight scale. The packer compensates
+for the existing 0.6 runtime multiplier exactly once. Collision proxies
+follow the changed widths and heights through the regular bounds path.
+
+### Independent fleet and orbitals (#525)
+
+Edit the six scenes in `assets-source/ships/independent/`, the station and
+gate in `assets-source/{stations,gates}/independent.blend` and the four
+`assets-source/landmarks/independent_*.blend` scenes in Blender 5.2. The
+packed paint maps, named assemblies, raised markings and Cutter pivot empties
+belong to the sources. Preserve their names when editing moving parts.
+The older Independent Python sculpts document the previous fleet.
+
+From the repository root, with Blender 5.2 on PATH, run
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P scripts/export-independent.py
+npm run build:independent-ships
+npm run build:independent-places
+npm run test:independent-ships
+npm run test:independent-places
+```
+
+The exporter turns Blender +Y forward and +Z up into game −Z forward and
++Y up. It keeps model units and produces temporary, indexed meshes in
+`out/independent/`. To refresh specific intermediates, append e.g. `-- cutter gate`
+to the Blender command. Export `light` to rebuild the shared diffuse tile
+`public/assets/independent-wear.png` from its packed wear and abrasion masks.
+Plate colors and service age are stored in the vertices. The renderer uses this
+tile and the box projection UVs to approximate the full studio paint shader.
+
+`scripts/build-independent-ships.mjs` packs 19 GLBs under
+`public/assets/ships/independent/`. The target flight lengths from Light to
+Freighter are 6.93645, 7.42595, 11.04935, 17.17329, 32.36090 and 47.52548.
+The ship packer divides the Freighter length by `CLASS_RENDER_SCALE.freighter`
+before export so flight applies the 0.6 scale exactly once. Rebuild the ships
+after changing pivot names or bind poses in `src/game/independent-motion.js`.
+`scripts/build-independent-places.mjs` writes `stations/independent/yard.glb`,
+`gates/independent/track.glb` and the four `landmarks/independent/*.glb` files
+under `public/assets/`. Run both packers after shared paint edits. Append
+`-- --check` to either npm build command to compare output with disk.
+
+### Other fleets
+
+The Lamplighter Guild uses the six service craft in
+`scripts/ship_builders/lamplighter/sculpts/`. Run
+`node scripts/build-lamplighter-ships.mjs` to regenerate all 19 compressed
+GLBs. Add `--check` to compare the output with the files on disk. To refresh
+all six editable scenes, run the Blender command in §2 with `-- lamplighter`
+and no class filter. Rebuild the GLBs after changing the clamp or drum bind
+poses in `src/game/lamplighter-motion.js`.
+
+The fleet and scenery share `src/systems/lamplighter-paint.js`. The station,
+gate and four landmarks use `lamplighter-sculpts.js` and `lamplighter-places.js`
+in that directory. Run `npm run test:lamplighter-ships` and
+`npm run test:lamplighter-places` to verify both paths.
+
+The Assembly uses the six survey probe designs in
+`scripts/ship_builders/assembly/sculpts/`. Run `node scripts/build-assembly-ships.mjs`
+to regenerate all 19 compressed GLBs. Add `--check` to compare them with the
+files on disk. Run the Blender command in §2 with `-- assembly` and no class
+filter to refresh the six editable scenes. The survey head and report dish
+move independently in `src/game/assembly-motion.js`. Rebuild the GLBs after
+changing the bind pose.
+
+The ships and scenery share `src/systems/assembly-paint.js`. The station,
+jump gate and four landmarks use `assembly-sculpts.js` and `assembly-places.js`
+in the same directory. Run `npm run test:assembly-ships` and
+`npm run test:assembly-places` to check both paths.
+
+The Congregation of the Further Shore uses six rigid hulls from
+`scripts/ship_builders/congregation/sculpts/`. Run
+`node scripts/build-congregation-ships.mjs` to regenerate all 19 compressed
+GLBs. Add `--check` to compare them with the files on disk. To refresh the
+six editable scenes, run the Blender command in §2 with `-- congregation`
+and no class filter. The fleet and scenery share `src/systems/congregation-paint.js`.
+The station, gate and four landmarks use `congregation-sculpts.js` and
+`congregation-places.js` in that directory. Run `npm run test:congregation-ships`
+and `npm run test:congregation-places` to verify both paths.
+
+The Gilded Chain uses rigid hulls from `scripts/ship_builders/gilded/sculpts/`.
+Run `node scripts/build-gilded-ships.mjs` to regenerate all 19 compressed GLBs.
+Append `--check` to compare them with the files on disk. Run the Blender
+command in §2 with `-- gilded` and no class filter to refresh the six editable
+scenes from those GLBs. Fleet and scenery share `src/systems/gilded-paint.js`.
+The station, gate and four landmark types use `src/systems/gilded-sculpts.js`
+and `src/systems/gilded-places.js` in flight and in Models.
+Run `npm run test:gilded-ships` and `npm run test:gilded-places` to check both paths.
+
+The Ferrous Hegemony fleet uses rigid hulls from `scripts/ship_builders/ferrous/sculpts/`.
+Run `node scripts/build-ferrous-ships.mjs`
+to regenerate all 19 compressed GLBs. Add `--check` to compare them with the
+files on disk. Then run the Blender command in §2 with `-- ferrous` and no
+class filter to refresh all six editable scenes. The engine sockets stay
+fixed on the hull at every detail level. The station, gate and four landmark
+types use `src/systems/ferrous-sculpts.js` and `src/systems/ferrous-places.js`.
+Run `npm run test:ferrous-ships` and `npm run test:ferrous-places` to check
+the fleet and scenery.
+
+The Red Ledger fleet uses the sculpts under
+`scripts/ship_builders/redledger/sculpts/`. Run `node scripts/build-redledger-ships.mjs`
+to regenerate all 19 compressed GLBs. Add `--check` to compare them with the
+files on disk. The Blender command in §2 with `redledger` imports the finished
+rest poses into six editable scenes. The older Python builders remain as
+references. Edit the joints in `src/game/redledger-motion.js` and rebuild
+the GLBs whenever a bind pose changes.
+
+The fleet and scenery share the metal finish in `src/systems/redledger-paint.js`.
+The station, gate and four landmark types use `redledger-sculpts.js` and
+`redledger-places.js` in the same directory. Lamplighter, Assembly, Congregation, Gilded, Ferrous, Red Ledger and Veridian use
+`rigged-places.js` to batch moving parts, synchronize their two detail levels
+and release their skeletons. Run `npm run test:redledger-ships` and
+`npm run test:redledger-places` to check the live builders.
+
+The Veridian Combine sculpts live under
+`scripts/ship_builders/veridian/sculpts/`. Run `node scripts/build-veridian-ships.mjs`
+to generate the 19 compressed GLBs. Append `--check` to verify them without
+writing. The Blender command in §2 with `veridian` refreshes the editable
+rest poses. Edit the survey and cargo mechanisms in `src/game/veridian-motion.js`.
+Rebuild the GLBs if the bind pose changes.
+
+Lamplighter, Assembly, Congregation, Gilded, Ferrous, Red Ledger, Veridian and Freehold share the packing code in `scripts/build-rigged-ships.mjs`
+and the shader in `src/systems/mechanical-ships.js`. Veridian uses the emission
+channel in the glass batch to distinguish coated lenses from transparent
+canopies. The engine node stores the first nozzle and its extra sockets.
+The cruise flares, plumes and player afterburner follow each socket's joint
+and direction, including both pivoting drives on the Ace.
+
+The station, gate and four Veridian landmark types are built in the game from
+`src/systems/veridian-sculpts.js`. Their animation lives in
+`src/systems/veridian-places.js`. Fleet and scenery share the brushed finish
+from `src/systems/veridian-paint.js`. Run `npm run test:veridian-ships` and
+`npm run test:veridian-places` to check both paths.
+
+The Freehold Compact hulls come from the JavaScript sculpts under
+`scripts/ship_builders/freehold/sculpts/`. Run `node scripts/build-freehold-ships.mjs`
+to rebuild the 19 compressed GLBs or append `--check` to verify them without
+writing. The Blender command in §2 also refreshes the six editable rest poses.
+The earlier Python package below remains a reference for the other fleets.
+
+The Freehold generator packs paint, lit surfaces and glass separately. Each
+vertex carries a joint index and surface properties in `_RIG`. The game shares
+one set of joint transforms across a ship's detail levels. Edit the motion in
+`src/game/freehold-motion.js` and rebuild the GLBs after changing a rest pose.
+Re-exporting the Blender scenes would lose the joint data.
+
+Most other mechanical fleets use the Python and Blender pipeline below.
 
 ```
 scripts/ship_kit.py             primitive kit: box, cyl, sphere, torus, wedge,
@@ -78,7 +254,7 @@ a time without turning the fleet red.
 
 ### Faction module layout
 
-A single file is fine for two or three classes (`ship_builders/ferrous.py`). Six
+A single file is fine for two or three classes. Six
 research-level classes do not fit in one file — Freehold is a package:
 
 ```
@@ -117,7 +293,8 @@ look like a toy.
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b \
   -P scripts/build-ship-assets.py -- freehold --class=heavy,frigate
 
-# 2. compress the paths you rebuilt (prefix-scoped; never all 228 files)
+# 2. compress the paths you rebuilt (Hollow Reach, Independent, Lamplighter, Assembly, Congregation, Gilded, Ferrous, Red Ledger, Freehold, Veridian and Beautiful are already compressed
+#    by their own generators and the compressor skips them)
 node scripts/compress-ship-assets.mjs freehold/heavy freehold/frigate
 
 # 3. gates
@@ -159,10 +336,21 @@ lod0 60 000 triangles, lod1 24 000, lod2 8 000, lod3 4 000 (freighter only class
 with lod3); ≤ 3 material slots, ≤ 3 draw calls, non-uniform hull `COLOR_0`,
 TEXCOORD_0 inside [0, 1], engine glow present and at the stern.
 
-`scripts/probe-ship-islands.mjs` voxelises at 0.06 and demands ONE 26-connected
-component. This is the gate that catches bad authoring, and it reports each
-floating group's cell count and bounding box — POST-CENTRING, because
-`centre_parts` shifts every object before export. Read those boxes as the bug
+`scripts/probe-ship-islands.mjs` voxelises at 0.06 and demands one 26-connected
+component per check. The Veridian Cutter exports `Custody_Inspector_L` deployed
+and the Frigate exports `SurveyLaunch` deployed. For each carrier the probe
+checks the main hull and deployed craft separately, then checks that they
+form one body when stowed. Run `node scripts/issue-517-ship-islands-test.mjs`
+to verify that loose fittings and a gap in the stowed assembly still fail.
+
+Run `node scripts/issue-519-veridian-fittings-test.mjs` to check every Veridian
+Frigate, Heavy and Freighter tier. A gap smaller than a voxel can pass the
+probe, so the test also checks that each Frigate LOD2 array intersects the
+fixed hull at rest and after rotation. Lifting one array away from the hull
+in memory must fail both checks.
+
+The probe reports each floating group's cell count and bounding box after
+centring by `centre_parts` during export. Read those boxes as the bug
 report they are: full-beam paper-thin groups are seam strips or panel lines
 placed at a typed `y`; tiny groups in pairs are window or lamp rows; one medium
 group is a pod, panel or docked craft with no strut and no overlap.
@@ -681,6 +869,9 @@ and let the boom carry the island probe. A boom along +Z sits edge-on
 to the light and cannot push the ship.
 
 ### Wave 12 — Lamplighter Guild
+
+This section describes the original static ships. For the current articulated
+fleet, see [What builds a ship now](#1-what-builds-a-ship-now).
 
 The plate (`docs/FactionExamples/10-lamplighter-guild-ship.png` and the
 overview-ships bottom-right tile) is CONCEPT ART, not a model to

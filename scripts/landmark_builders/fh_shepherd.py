@@ -1,16 +1,16 @@
-"""The Shepherd — Freehold Drift authored hero landmark (beacon, ~48 u tall).
+"""The Shepherd — Freehold Drift authored hero landmark (beacon, ~57 u tall).
 
 Lore:
     "A navigation beacon, older than the charts that cite it. Still
     broadcasting a lane nobody flies."
 
-Architectural composition (~48.5 u tall, y in [-2.0, 46.8], footprint ~18 u):
-    1. Heavy octagonal ballast foundation with bolted anchor cleats, mismatched
+Architectural composition (~57 u tall, y in [-10.3, 46.8], footprint ~18 u):
+    1. Split-truss ballast spindle with a warm return lamp, mismatched
        riveted Freehold hull-patch plates (weathered brown, faded cream, barn
        red, faded slate-blue), lower service gallery, and a deeply recessed
        memorial dedication plaque frame on the +Z face with warm uplights.
     2. Towering diagonal-braced open lattice `truss_tower` braced by 4 heavy
-       tension guy-struts to corner ballast piers, with a central armored
+       tension guy-struts to outboard cable junctions, with a central armored
        waveguide column and mid-height crow's-nest maintenance deck.
     3. Tiered stack of 3 deep `parabolic_dish` lane receivers cantilevered on
        steel booms and aimed rimward (+Z), each uniquely patched and braced.
@@ -100,13 +100,32 @@ def _add_plaque(hull, glow, hmat, gmat, detail):
                (0.18, 0.10, 0.08), gmat, color=GLOW_WARM, bevel=0.01, segments=1)
 
 
-def _add_ballast_foundation(hull, glow, hmat, gmat, detail):
-    """Heavy octagonal ballast foundation with mismatched riveted hull patches."""
+def _add_ballast_spindle(hull, glow, hmat, gmat, detail):
+    """Octagonal ballast spindle with mismatched riveted hull patches."""
     rand = lk.rng(439101)
 
-    # Undercarriage counterweight keel & sub-plinth
-    lk.oct_prism(hull, 'ballast-keel', (0.0, -1.45, 0.0), 4.6, 5.8, 1.1, hmat,
-                 color=IRON, bevel=0.14, segments=2 if detail >= 2 else 1, ao_grad=0.30)
+    # Opposite the lantern, four tension runs close around a small return
+    # optic. Leave the truss bays open to preserve the forked silhouette.
+    lk.oct_prism(hull, 'ballast-shoulder', (0, -2.15, 0), 3.50, 5.66, 2.7, hmat,
+                 color=STEEL, bevel=.12, segments=1)
+    lk.oct_prism(hull, 'ballast-return', (0, -5.25, 0), 1.1, 2.3, 4.0, hmat,
+                 color=BROWN_DARK, bevel=.12, segments=1)
+    lk.rib_collar(hull, 'return-coupler', (0, -3.5, 0), 2.85, .95, .72, 8,
+                  hmat, color=BARN_RED, rib_color=CREAM_DIM, detail=detail)
+    lk.oct_prism(hull, 'return-shroud', (0, -7.85, 0), 1.22, 2.0, 1.7, hmat,
+                 color=SLATE_BLUE, bevel=.10, segments=1)
+    lk.oct_prism(hull, 'return-brow', (0, -8.6, 0), 1.34, 1.44, .46, hmat,
+                 color=BRASS, bevel=.04, segments=1)
+    lk.crystal_shard(glow, 'return-optic', (0, -8.94, 0), .78, 2.72, gmat,
+                     sides=8, color=GLOW_WARM, role='emissive')
+    for i in range(4):
+        ang = i * math.pi * .5
+        c, s = math.cos(ang), math.sin(ang)
+        lk.strut(hull, f'return-rib-{i}', (c * 5.42, -.7, s * 5.42),
+                 (c * 1.6, -7.72, s * 1.6), .52, hmat, color=CREAM_DIM, sides=4)
+        if detail >= 2:
+            lk.strut(hull, f'return-feed-{i}', (c * 3.34, -3.47, s * 3.34),
+                     (c * 1.78, -7.3, s * 1.78), .25, hmat, color=BRASS)
     # Primary massive octagonal ballast drum
     lk.oct_prism(hull, 'ballast-core', (0.0, 1.95, 0.0), 5.65, 4.95, 5.8, hmat,
                  color=BROWN, bevel=0.18, segments=2 if detail >= 2 else 1, ao_grad=0.24)
@@ -180,7 +199,7 @@ def _add_ballast_foundation(hull, glow, hmat, gmat, detail):
     _add_plaque(hull, glow, hmat, gmat, detail)
 
 
-def _add_guy_piers_and_mast(hull, glow, hmat, gmat, detail):
+def _add_guy_struts_and_mast(hull, glow, hmat, gmat, detail):
     """Towering open lattice truss_tower, central waveguide core, and 4 tension guy-struts."""
     # Main tapered 4-leg open lattice tower from y=6.5 to y=36.0
     lk.truss_tower(hull, 'mast-truss', (0.0, 6.5, 0.0), 29.5, 4.9, 2.35,
@@ -238,41 +257,37 @@ def _add_guy_piers_and_mast(hull, glow, hmat, gmat, detail):
             lk.strut(hull, f'ladder-r-{k}', (lx, ly, -0.34), (lx, ly, 0.34),
                      0.06, hmat, color=STEEL, sides=4)
 
-    # 4 Heavy Outrigger Ballast Piers + Tension Guy-Struts bracing the lattice tower
-    pier_r = 9.2
+    # Each guy passes through a sheave and returns to the ventral shroud.
     for i in range(4):
-        ang = (math.pi * 0.25) + i * (math.pi * 0.5)
+        ang = math.pi * .25 + i * math.pi * .5
         cx, cz = math.cos(ang), math.sin(ang)
-        px, pz = cx * pier_r, cz * pier_r
-
-        # Heavy beveled anchor shoe / counterweight pier
-        lk.oct_prism(hull, f'pier-{i}', (px, 0.15, pz), 1.65, 1.25, 2.35, hmat,
-                     color=BROWN_DARK if i % 2 == 0 else IRON, bevel=0.10, segments=1,
-                     ao_grad=0.22)
-        lk.box(hull, f'pier-cap-{i}', (px, 1.50, pz), (1.75, 0.42, 1.75), hmat,
-               color=CREAM_DIM if i % 2 == 0 else SLATE_BLUE, bevel=0.05, segments=1,
-               rot_y=-ang)
-        # Horizontal tie-beam from ballast base out to pier
-        lk.strut(hull, f'pier-tie-{i}', (cx * 4.8, 0.55, cz * 4.8), (px, 0.55, pz),
-                 0.44, hmat, color=IRON, sides=6)
-
-        # Primary upper tension guy-strut from pier up to y=24.6 on mast
+        px, pz = cx * 9.2, cz * 9.2
+        sheave = (px, 1.55, pz)
+        lk.cyl_z(hull, f'sheave-{i}', sheave, 1.0, .92, 10, hmat,
+                 color=BARN_RED if i % 2 == 0 else SLATE_BLUE, bevel=.06, rot_y=-ang)
+        lk.cyl_z(hull, f'sheave-pin-{i}', sheave, .47, 1.25, 8, hmat,
+                 color=BRASS, bevel=.04, rot_y=-ang)
+        lk.strut(hull, f'sheave-boom-{i}', (cx * 4.8, 3.55, cz * 4.8),
+                 sheave, .68, hmat, color=IRON)
+        lk.strut(hull, f'sheave-tie-{i}', (cx * 5.25, -.72, cz * 5.25),
+                 sheave, .42, hmat, color=STEEL)
+        lk.strut(hull, f'guy-return-{i}', sheave, (cx * 1.6, -7.52, cz * 1.6),
+                 .26, hmat, color=BRASS)
         mast_hi = (cx * 1.92, 24.6, cz * 1.92)
-        pier_top = (px, 1.55, pz)
-        lk.strut(hull, f'guy-hi-{i}', pier_top, mast_hi, 0.24, hmat, color=STEEL, sides=6)
+        lk.strut(hull, f'guy-hi-{i}', sheave, mast_hi, 0.24, hmat, color=STEEL, sides=6)
 
         # Secondary lower knee-brace strut up to y=13.4
         mast_lo = (cx * 2.58, 13.4, cz * 2.58)
-        lk.strut(hull, f'guy-lo-{i}', pier_top, mast_lo, 0.20, hmat, color=BROWN_LITE, sides=6)
+        lk.strut(hull, f'guy-lo-{i}', sheave, mast_lo, 0.20, hmat, color=BROWN_LITE, sides=6)
 
         # Turnbuckle tension sleeve halfway along the main guy-strut
         if detail >= 2:
-            mx = pier_top[0] * 0.55 + mast_hi[0] * 0.45
-            my = pier_top[1] * 0.55 + mast_hi[1] * 0.45
-            mz = pier_top[2] * 0.55 + mast_hi[2] * 0.45
-            tx = pier_top[0] * 0.45 + mast_hi[0] * 0.55
-            ty = pier_top[1] * 0.45 + mast_hi[1] * 0.55
-            tz = pier_top[2] * 0.45 + mast_hi[2] * 0.55
+            mx = sheave[0] * 0.55 + mast_hi[0] * 0.45
+            my = sheave[1] * 0.55 + mast_hi[1] * 0.45
+            mz = sheave[2] * 0.55 + mast_hi[2] * 0.45
+            tx = sheave[0] * 0.45 + mast_hi[0] * 0.55
+            ty = sheave[1] * 0.45 + mast_hi[1] * 0.55
+            tz = sheave[2] * 0.45 + mast_hi[2] * 0.55
             lk.strut(hull, f'guy-tb-{i}', (mx, my, mz), (tx, ty, tz),
                      0.42, hmat, color=BARN_RED if i % 2 == 0 else BRASS, sides=6)
 
@@ -430,8 +445,8 @@ def build(buckets, mats, detail=3):
     glow = buckets['emissive']
     hmat, gmat = mats['hull'], mats['emissive']
 
-    _add_ballast_foundation(hull, glow, hmat, gmat, detail)
-    _add_guy_piers_and_mast(hull, glow, hmat, gmat, detail)
+    _add_ballast_spindle(hull, glow, hmat, gmat, detail)
+    _add_guy_struts_and_mast(hull, glow, hmat, gmat, detail)
     _add_dish_stack(hull, glow, hmat, gmat, detail)
     _add_lantern_crown(buckets, mats, detail)
 

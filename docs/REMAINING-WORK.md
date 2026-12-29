@@ -1,3 +1,93 @@
+## Hangar rename shortcuts (#547)
+
+Implemented locally. Rename focuses the selected hull’s name and keeps the selection across station redraws. Editing leaves keyboard shortcuts idle and still releases held controls. Run `npm run test:outfitting-phase2` for the two-hull regression.
+
+## Gameplay frame time (#545)
+
+Verified locally. The renderer caches the smooth sky per system and skips unused depth copies. Fine stardust still renders at native resolution. Run `npm run test:celestial-profiles` for cache recovery and 4× MSAA checks.
+
+In 60-second Chrome samples at native 1080p with **Show FPS** on, the reference laptop’s default Intel UHD improved from 12.0 to 52.6 FPS in quiet flight and from 11.0 to 38.0 near the station. With Chrome using the RTX 3050 Laptop GPU, the same views averaged 144.0 and 141.1 FPS. Slow frames still occur, especially in combat and during jumps.
+
+## Optional FPS counter (#537)
+
+Implemented locally. **Show FPS** defaults off and persists with the other client settings. The counter measures completed main scene renders over at least half a second and starts fresh after a pause, tab switch or graphics context loss. The sampling and settings tests run in `npm run test:boot`.
+
+## Local combat sounds (#531)
+
+Implemented locally. NPC combat effects play at full level within 100 units, then fade to silence at 800 units. NPC mining and pod collection produced no sound in the baseline and remain silent. Run `npm run test:weapon-sfx-bio` for distance, moving listener and player feedback checks.
+
+## Hollow Reach fleet and scenery (#526)
+
+The six ships use 19 levels of detail across the fleet, shared by both liveries. The stations and gates serve Hollow Reach, The Hush and The Verge. The Quiet Beacon and The First Wreck occupy their original sites. The faction’s generic monument and anomaly are available in Models. Named story landmarks in The Hush and The Verge keep their own designs.
+
+Run `npm run test:hollow-ships` and `npm run test:hollow-places` for the fleet and orbital checks. See the [ship](ShipAssetPipeline.md), [station](StationAssetPipeline.md), [gate](GateAssetPipeline.md) and [landmark](LandmarkAssetPipeline.md) guides for rebuild steps.
+
+## Independent fleet and scenery (#525)
+
+Implemented locally. The six hulls share 19 compressed ship models across both liveries. The station, gate, wreck, beacon, monument and anomaly use the same weathered finishes. Existing routes, landmark placements and ship balance remain unchanged.
+
+Run `npm run test:independent-ships` and `npm run test:independent-places` for focused checks. See [Independent rebuild steps](ShipAssetPipeline.md#independent-fleet-and-orbitals-525).
+
+## Lamplighter Guild fleet and scenery
+
+The six hulls share 19 compressed models across flight, the shipyard and Models. Both liveries carry articulated clamps and cable drums. At The Last Beacon, look for the station, the three jump gates and the wreck **Way Hull**. The beacon, monument, anomaly and hub gate variant are available in Models.
+
+Run `npm run test:lamplighter-ships` and `npm run test:lamplighter-places` for focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for rebuild commands.
+
+## The Assembly fleet and scenery
+
+The six ships use 19 compressed models in flight, Models and the shipyard. The station, jump gate and four landmark designs share the fleet’s ivory panels, orange repairs and teal optics. Find The Courier Hull in Census and Filed Courier Hull in Archive. The beacon, monument and anomaly are available in Models.
+
+Run `npm run test:assembly-ships` and `npm run test:assembly-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for rebuild commands.
+
+## Congregation of the Further Shore fleet and scenery
+
+The six ships use 19 compressed models across flight, Models and the shipyard. Their silver ribs and violet Wakeglass carry through to the station, jump gate and four landmarks. Find The Unshriven Vow-Stone in Vigil, The Chapel Ship in Psalm and The Vigil Answer in The Further Shore. The beacon is available in Models.
+
+Run `npm run test:congregation-ships` and `npm run test:congregation-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for rebuild commands.
+
+## Gilded Chain fleet and scenery
+
+The six ships share a black ceramic, ivory and gold finish across 19 compressed models in flight, Models and the shipyard. The station, gate, wreck, beacon, monument and anomaly use the same builders in flight and Models. Look for The Galleon in The Auction and Saleroom Shimmer in Lot Seven. The beacon and monument are available in Models.
+
+Run `npm run test:gilded-ships` and `npm run test:gilded-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for the rebuild commands.
+
+## Ferrous Hegemony fleet and scenery
+
+The six rigid hulls use 19 compressed models in flight, Models and the shipyard. The station, jump gate, wreck, beacon, monument and anomaly share their builders between flight and Models. Only the station array, gate mechanisms, beacon sweep and anomaly field move. Reduced motion holds those effects still.
+
+Run `npm run test:ferrous-ships` and `npm run test:ferrous-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for the rebuild commands.
+
+## Red Ledger fleet and scenery
+
+The six ships use 19 compressed models. Their moving parts and drive effects stay aligned as the camera changes distance. Ledger Anchorage, the toll gate and four general landmark designs share their builders between flight and Models. The Tithe Stone retains its authored design in The Redmarch. The earlier station and gate GLBs remain available to asset tools.
+
+Run `npm run test:redledger-ships` and `npm run test:redledger-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for the rebuild commands.
+
+## Veridian Combine fleet and scenery
+
+Implemented. The six ships share their animated parts across 19 detail levels in flight, Models and the shipyard. Each engine has a matching flare and plume. The station, jump gate, wreck, beacon, monument and anomaly use the same builders in flight and in Models. Authored landmarks keep their original designs and locations. Reduced motion holds the mechanisms still.
+
+Run `npm run test:veridian-ships` and `npm run test:veridian-places` for the focused checks. Run `node scripts/issue-519-veridian-fittings-test.mjs` to check attachments at every Frigate, Heavy and Freighter detail level. See [Ship asset pipeline](ShipAssetPipeline.md) for the rebuild commands.
+
+## Freehold Compact fleet and scenery
+
+The six ships use 19 compressed models. Each ship keeps the same moving parts in sync as its level of detail changes. The station, jump gate and four landmark types use the same animated builders in flight and in Models. Authored landmarks such as The Shepherd retain their own designs and locations. The earlier station and gate GLBs remain available for asset tooling.
+
+Run `npm run test:freehold-ships` and `npm run test:freehold-places` for the focused checks. See [Ship asset pipeline](ShipAssetPipeline.md) for the rebuild commands.
+
+## Beautiful Ones station, gate and landmarks
+
+The six living structures use the same builders in flight and in Models. The Cradle, The Stolen Womb and Moss retain their authored monuments. The wreck, beacon and anomaly are available through Models and the procedural landmark builders. The old station and gate GLBs remain available for asset tooling. Run `npm run test:beautiful-places` to check the transit opening, station bounds, distance detail, motion, visited state and resource disposal.
+
+## Unknowables station, gate and landmarks
+
+Implemented the faction's six scenery models with the fleet's field materials. The Quiet and the Hush-bound gate use the same builders in flight and in Models. The Veil has no authored landmark placements. Its four faction landmark designs are available through the catalog and procedural builders. Existing docking, gate and discovery rules are unchanged. Run `npm run test:unknowable-places` to check bounds, animation, detail levels, visited state and disposal.
+
+## The Unknowables fleet
+
+Implemented the six approved animated fields in the shared ship builder for player hulls, NPCs and previews. The game loads their geometry and shaders on demand. The old GLBs remain on disk for asset tooling. `npm run ships:measure` checks the live fields against class sizes and collision bounds. `npm run test:unknowable-ships` covers detail levels, livery, motion and resource release.
+
 ## Faction War economy, standing cycle, cross-stacking & negative-standing Outfitting balance — #506
 
 Implemented on `fix/issue-506-war-economy-balance`. Single-employer Faction War is now genuinely profitable after Restitution (`+3,960 UU` net per 8-strike Stranger→Known cycle vs `0 UU` before; `~11,970 UU/hr` net over a 2-hour career funding mid-tier Shipyard hulls cleanly), cross-faction duplicate-bounty stacking on the exact same patrol record is closed across boards, accepts, and legacy-save settlement, sanctioned war kills drop target standing by `-3` total (`-1` sanctioned kill + `-2` war settlement, giving 8 strikes before `< -25` gate lockout instead of 3 while keeping uncontracted/civilian kills at `-5`), and basic universal T1–T2 Outfitting stays open down to standing `-15` with a `+20%` hostile-dock surcharge so two-sided war pilots are not hard-locked out of basic refits at `-1` — while preserving Wave 80/80w/83/111 contracts, `PATROL_REWARD = 300`, `KILL_STANDING_DELTA = -5`, `WAR_TARGET_DELTA = -2`, `RESTITUTION_UU = 1200` / `REMOTE_RESTITUTION_UU = 1500`, T3/T4 rank gates, Shipyard `< 0` hull refusal, `0` new `WORLD_FIELDS`, `0` new `EVENT_TYPES`, `0` new keys/digits/SKUs/gauges, exact boot RNG parity (`72,386` boot draws), and Agent API `VERSION = 2`:
